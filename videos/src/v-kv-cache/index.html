@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<!-- v-kv-cache (M17): KV cache dan GQA dalam 90 detik, tanpa suara. Storyboard: research/R17-efisiensi-attention.md §8.
+     Config Llama 3.1 8B (L 32, n_h 32, n_kv 8, d_head 128) sama dengan aset konfig-model yang dibaca Lab 17.1; bobot
+     8.030.261.248 parameter (R12). CEK di bawah mencocokkan hasil dengan readout Lab 17.1 (131.072 byte/token, 16 GiB pada
+     131.072 token, bobot 14,96 GiB, T impas 122.532). Intensitas decode = n_h / n_kv FLOP per byte (bf16), seperti R17. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>KV cache dan GQA dalam 90 detik</title>
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-kv-cache" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M17</b><span>Efisiensi Attention: KV Cache, GQA, MLA &amp; FlashAttention</span></div>
+  <div class="foot clip" data-start="0" data-duration="90">Llama 3.1 8B · bf16 · config.json resmi</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, ribu, seg } = K;
+
+/* ---------- angka ---------- */
+const CFG = { L: 32, nh: 32, nkv: 8, dh: 128, b: 2, params: 8030261248 }, GIB = 2 ** 30;
+const perTok = (nkv) => 2 * CFG.L * nkv * CFG.dh * CFG.b, cacheGiB = (Tt, nkv) => (perTok(nkv) * Tt) / GIB, W_GIB = (CFG.params * CFG.b) / GIB;
+const T_MAX = 131072, T_IMPAS = Math.round((W_GIB * GIB) / perTok(CFG.nkv));
+const CEK = perTok(8) === 131072 && Math.abs(cacheGiB(T_MAX, 8) - 16) < 1e-9 && Math.abs(W_GIB - 14.957) < 1e-3 && T_IMPAS === 122532;
+if (!CEK) throw new Error('angka tidak cocok dengan Lab 17.1');
+const gib = (v) => (v >= 10 ? fx(v, v === Math.round(v) ? 0 : 2) : fx(v, 2)) + ' GiB';
+
+/* ---------- teks layar ---------- */
+Kit.title('Setiap token baru menyimpan key dan value', 0.2, 11.6);
+Kit.sub('Saat membangkitkan teks, K dan V token lama tidak dihitung ulang. Keduanya disimpan di cache, satu pasang per token di setiap layer.', 0.9, 11.6);
+Kit.title('Berapa byte per token?', 12.1, 26.6);
+Kit.sub(`Dua tensor (K dan V) × ${CFG.L} layer × ${CFG.nkv} KV head × ${CFG.dh} dimensi × 2 byte bf16 = ${ribu(perTok(8))} byte = 128 KiB untuk setiap token.`, 12.6, 26.6);
+Kit.title('Konteks panjang: cache melewati bobot', 27.1, 41.6);
+Kit.sub(`Pada ${ribu(T_MAX)} token, cache satu sekuens = 16 GiB, sedangkan bobot bf16 hanya ${fx(W_GIB, 2)} GiB. Titik impasnya ${ribu(T_IMPAS)} token.`, 27.6, 41.6);
+Kit.title('GQA: query tetap, key dan value dibagi', 42.1, 59.6);
+Kit.sub('32 query head tetap ada. Yang dikurangi hanya KV head: 32 (MHA) → 8 (GQA, yang dirilis) → 1 (MQA). Cache ikut menyusut 64 → 16 → 2 GiB.', 42.6, 59.6);
+Kit.title('Decode dibatasi bandwidth memori', 60.1, 77.6);
+Kit.sub('Setiap token baru harus membaca seluruh cache. Hitungannya sedikit dibanding byte yang dibaca: n_h / n_kv FLOP per byte, yaitu 1, 4, atau 32.', 60.6, 77.6);
+Kit.title('Tiga kenop untuk memperkecil cache', 78.1, 90);
+Kit.sub('Kurangi KV head (GQA/MQA), mampatkan yang disimpan per token (MLA), atau batasi jumlah token yang disimpan per layer (jendela). Coba sendiri di Lab 17.1.', 78.6, 90);
+
+/* ---------- adegan 1: rak K/V empat layer ---------- */
+const TOKS = ['budi', 'membeli', 'buku', 'baru', 'di', 'pasar', 'itu'];
+function shelves(t) {
+  const A0 = fade(t, 0.6, 12.0, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    const n = clamp(Math.floor((t - 1.5) / 1.4) + 1, 0, TOKS.length), x0 = 520, y0 = 300;
+    TOKS.forEach((tk, j) => { const a = j < n ? 1 : 0.18, x = x0 + j * 170; alpha(a, () => { box(x, y0 - 26, 150, 48, 10, j === n - 1 ? 'rgba(242,95,180,.2)' : C.panel2, j === n - 1 ? C.acc : C.line2, 2); T(tk, x + 75, y0 - 1, { mono: true, size: 20, w: 800, color: C.ink, align: 'center' }); }); });
+    for (let l = 0; l < 4; l++) {
+      const y = y0 + 90 + l * 100; T(`layer ${l}`, x0 - 30, y + 20, { mono: true, size: 18, w: 750, color: C.ink2, align: 'right' });
+      line(x0 - 10, y + 52, x0 + TOKS.length * 170, y + 52, C.line2, 2);
+      for (let j = 0; j < n; j++) { const a = j === n - 1 ? seg(t, 1.5 + 1.4 * j + 0.2 + 0.08 * l, 1.5 + 1.4 * j + 0.6 + 0.08 * l) : 1, x = x0 + j * 170; alpha(a, () => { box(x + 8, y + 4, 62, 44, 6, 'rgba(166,140,255,.75)', null); T('K', x + 39, y + 27, { mono: true, size: 18, w: 800, color: '#0b0d12', align: 'center' }); box(x + 78, y + 4, 62, 44, 6, 'rgba(63,208,147,.75)', null); T('V', x + 109, y + 27, { mono: true, size: 18, w: 800, color: '#0b0d12', align: 'center' }); }); }
+    }
+    alpha(seg(t, 6.0, 6.6), () => T(`${n} token × 4 layer = ${4 * n} pasang K/V tersimpan (model mainan 4 layer)`, x0, y0 + 90 + 4 * 100 + 18, { size: 19, w: 650, color: C.yel }));
+  });
+}
+
+/* ---------- adegan 2: rumus suku demi suku ---------- */
+function formula(t) {
+  const A0 = fade(t, 12.4, 27.0, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    const terms = [['2', 'K dan V', C.ink], [String(CFG.L), 'layer', C.cyan], [String(CFG.nkv), 'KV head', C.acc], [String(CFG.dh), 'd_head', C.vio], ['2', 'byte (bf16)', C.yel]];
+    const x0 = 300, y = 470, w = 230;
+    terms.forEach(([v, lab, col], i) => { const a = seg(t, 13.5 + 1.6 * i, 14.1 + 1.6 * i), x = x0 + i * w; alpha(a, () => { box(x, y - 60, 170, 120, 16, 'rgba(20,24,33,.95)', col, 3); T(v, x + 85, y - 6, { mono: true, size: 54, w: 800, color: col, align: 'center' }); T(lab, x + 85, y + 40, { size: 18, w: 650, color: C.ink2, align: 'center' }); if (i < terms.length - 1) T('×', x + 200, y - 6, { size: 40, w: 800, color: C.mut, align: 'center' }); }); });
+    alpha(seg(t, 22.0, 22.8), () => { T('=', 960, y + 130, { size: 46, w: 800, color: C.mut, align: 'center' }); seq([[ribu(perTok(8)), C.yel], [' byte = ', C.ink2], ['128 KiB', C.yel], [' per token', C.ink2]], 960, y + 200, { size: 40, align: 'center' }); });
+  });
+}
+
+/* ---------- adegan 3: T tumbuh, cache vs bobot ---------- */
+const Tat = (t) => Math.round(Math.exp(lerp(Math.log(256), Math.log(T_MAX), seg(t, 29.0, 38.0))));
+function growth(t) {
+  const A0 = fade(t, 27.4, 42.0, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    const Tt = Tat(t), cg = cacheGiB(Tt, 8), x0 = 360, wmax = 1300, sc = wmax / 18, y1 = 470, y2 = 590;
+    T('panjang konteks T', x0, 330, { size: 20, w: 650, color: C.mut }); seq([[ribu(Tt), C.acc], [' token', C.ink2]], x0, 372, { size: 34 });
+    T('bobot bf16', x0 - 20, y1, { size: 20, w: 700, color: C.ink2, align: 'right' }); box(x0, y1 - 26, W_GIB * sc, 52, 8, '#c3cad7', null); T(gib(W_GIB), x0 + W_GIB * sc + 14, y1, { mono: true, size: 22, w: 800, color: C.ink });
+    T('KV cache', x0 - 20, y2, { size: 20, w: 700, color: C.acc, align: 'right' }); box(x0, y2 - 26, Math.max(3, cg * sc), 52, 8, C.acc, null); T(gib(cg), x0 + Math.max(3, cg * sc) + 14, y2, { mono: true, size: 22, w: 800, color: C.acc });
+    const over = Tt >= T_IMPAS; alpha(seg(t, 38.2, 38.8), () => { line(x0 + W_GIB * sc, y1 - 40, x0 + W_GIB * sc, y2 + 40, 'rgba(246,196,69,.7)', 2, [6, 6]); T(`impas: ${ribu(T_IMPAS)} token`, x0 + W_GIB * sc, y2 + 64, { size: 19, w: 750, color: C.yel, align: 'center' }); });
+    if (over) alpha(seg(t, 38.8, 39.4), () => T(`cache = ${fx(cg / W_GIB, 2)} × bobot`, x0, 700, { size: 26, w: 800, color: C.acc }));
+  });
+}
+
+/* ---------- adegan 4: MHA → GQA → MQA ---------- */
+function gqa(t) {
+  const A0 = fade(t, 42.4, 60.0, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    const stage = t < 48.5 ? 0 : t < 54.5 ? 1 : 2, u = stage === 0 ? 0 : stage === 1 ? seg(t, 48.5, 50.5) : seg(t, 54.5, 56.5);
+    const kvFrom = [32, 32, 8][stage], kvTo = [32, 8, 1][stage], nkv = Math.round(lerp(kvFrom, kvTo, u)), x0 = 200, qy = 360, ky = 560, cw = 44;
+    T('query head (tetap 32)', x0, qy - 46, { size: 19, w: 700, color: C.cyan });
+    for (let i = 0; i < 32; i++) box(x0 + i * cw, qy - 18, cw - 8, 36, 5, 'rgba(62,199,233,.75)', null);
+    T(`KV head: ${nkv}`, x0, ky - 46, { size: 19, w: 700, color: C.acc });
+    // tiap KV head digambar selebar grup query yang ia layani; garis dari query ke KV
+    const grp = 32 / nkv;
+    for (let k = 0; k < nkv; k++) { const xa = x0 + k * grp * cw, wd = grp * cw - 8; box(xa, ky - 18, wd, 36, 6, 'rgba(166,140,255,.8)', null); box(xa, ky + 24, wd, 36, 6, 'rgba(63,208,147,.8)', null); if (wd > 60) { T('K', xa + wd / 2, ky + 1, { mono: true, size: 15, w: 800, color: '#0b0d12', align: 'center' }); T('V', xa + wd / 2, ky + 43, { mono: true, size: 15, w: 800, color: '#0b0d12', align: 'center' }); } for (let q = 0; q < grp; q++) { const xq = x0 + (k * grp + q) * cw + (cw - 8) / 2; line(xq, qy + 18, xa + wd / 2, ky - 18, 'rgba(195,202,215,.18)', 1); } }
+    const names = ['MHA (32 KV head)', 'GQA-8 (dirilis)', 'MQA (1 KV head)'], bars = [32, 8, 1];
+    bars.forEach((n, i) => { const a = i <= stage ? (i === stage ? seg(t, [43, 50.5, 56.5][i], [43.6, 51.1, 57.1][i]) : 1) : 0, y = 700 + i * 50, sc = 900 / 64; alpha(a, () => { T(names[i], x0 + 250, y, { size: 19, w: 700, color: i === 1 ? C.acc : C.ink2, align: 'right' }); box(x0 + 270, y - 16, cacheGiB(T_MAX, n) * sc, 32, 6, i === 1 ? C.acc : 'rgba(242,95,180,.45)', null); T(gib(cacheGiB(T_MAX, n)), x0 + 282 + cacheGiB(T_MAX, n) * sc, y, { mono: true, size: 19, w: 800, color: C.ink }); }); });
+    T(`cache pada ${ribu(T_MAX)} token`, x0 + 270, 664, { size: 17, w: 650, color: C.mut });
+  });
+}
+
+/* ---------- adegan 5: satu langkah decode ---------- */
+function decode(t) {
+  const A0 = fade(t, 60.4, 78.0, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    const x0 = 200, y0 = 330, n = 30, cw = 26;
+    T('cache satu layer (T token)', x0, y0 - 30, { size: 19, w: 700, color: C.mut });
+    for (let i = 0; i < n; i++) { box(x0 + i * cw, y0, cw - 4, 40, 4, 'rgba(166,140,255,.7)', null); box(x0 + i * cw, y0 + 46, cw - 4, 40, 4, 'rgba(63,208,147,.7)', null); }
+    const sweep = seg(t, 62.0, 66.0); box(x0 - 4, y0 - 6, (n * cw) * sweep + 4, 98, 6, null, C.yel, 3);
+    box(x0 + n * cw + 40, y0 + 6, 120, 76, 10, 'rgba(242,95,180,.2)', C.acc, 3); T('token baru', x0 + n * cw + 100, y0 + 44, { size: 18, w: 750, color: C.ink, align: 'center' });
+    alpha(seg(t, 64.0, 64.6), () => arrow(x0 + n * cw + 36, y0 + 44, x0 + n * cw * sweep + 10, y0 + 44, C.yel, 3, 14));
+    alpha(seg(t, 66.6, 67.2), () => T('satu token baru = baca SELURUH cache, sekali per langkah', x0, y0 + 136, { size: 22, w: 750, color: C.yel }));
+    // meteran intensitas
+    const items = [['MHA', 32, 32], ['GQA-8', 32, 8], ['MQA', 32, 1]];
+    items.forEach(([nm, nh, nkv], i) => { const a = seg(t, 68.5 + 1.2 * i, 69.1 + 1.2 * i), y = 600 + i * 70, v = nh / nkv; alpha(a, () => { T(nm, x0 + 140, y, { size: 22, w: 800, color: C.ink, align: 'right' }); box(x0 + 160, y - 18, 1000, 36, 6, C.panel2, null); box(x0 + 160, y - 18, 1000 * (v / 32), 36, 6, i === 1 ? C.acc : 'rgba(242,95,180,.5)', null); T(`${v} FLOP/byte`, x0 + 1180, y, { mono: true, size: 20, w: 800, color: C.ink }); }); });
+    T('intensitas aritmetika attention saat decode = n_h / n_kv (bf16)', x0 + 160, 560, { size: 18, w: 650, color: C.mut });
+  });
+}
+
+/* ---------- adegan 6: tiga kenop ---------- */
+function knobs(t) {
+  const A0 = seg(t, 78.4, 79.2); if (A0 <= 0) return;
+  alpha(A0, () => {
+    const K3 = [['n_kv', 'GQA / MQA', 'kurangi KV head', '2 × L × n_kv × d_head × b', C.acc], ['d_c', 'MLA', 'simpan vektor laten kecil', 'L × (d_c + d_rope) × b', C.vio], ['W', 'jendela', 'simpan W token terakhir saja', '× min(T, W) di layer lokal', C.cyan]];
+    K3.forEach(([sym, nm, desc, f, col], i) => { const a = seg(t, 79.2 + 0.9 * i, 79.8 + 0.9 * i), x = 200 + i * 540; alpha(a, () => { box(x, 340, 480, 360, 20, 'rgba(20,24,33,.95)', col, 3); dot(x + 240, 440, 54, 'rgba(20,24,33,.98)', col, 4); T(sym, x + 240, 442, { mono: true, size: 34, w: 800, color: col, align: 'center' }); T(nm, x + 240, 534, { size: 28, w: 800, color: C.ink, align: 'center' }); T(desc, x + 240, 574, { size: 19, w: 650, color: C.ink2, align: 'center' }); T(f, x + 240, 640, { mono: true, size: 17, w: 700, color: C.mut, align: 'center' }); }); });
+    alpha(seg(t, 83.0, 83.6), () => T('DeepSeek-V3 (MLA) menyimpan 512 + 64 = 576 angka per token per layer (Lab 17.3)', 960, 760, { size: 19, w: 650, color: C.vio, align: 'center' }));
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); shelves(t); formula(t); growth(t); gqa(t); decode(t); knobs(t); });
+Kit.done();
+</script>
+</body>
+</html>

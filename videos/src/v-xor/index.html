@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>XOR: pola kecil yang mengalahkan satu neuron</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-xor" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M04</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, kotak, garis, bulat, alur, panah, pil, campur, grafik, penutup, seg, lerp, clamp, id, lebar } = Papan;
+/* Warna tetap: kuning = kelas 1, biru muda = kelas 0, merah muda = garis pemisah, ungu = lembar bidang dan lipatannya, merah = salah, hijau = benar. */
+const KUNING = C.yel, BIRU = C.cyan, PISAH = C.acc, LEMBAR = C.vio, SALAH = C.red, BENAR = C.gre;
+
+/* ---------- hitungan (sekali saja): sama dengan bagian "XOR diselesaikan dua neuron ReLU" di M04 ---------- */
+const XOR = [[0, 0, 0], [0, 1, 1], [1, 0, 1], [1, 1, 0]], warna = (k) => (XOR[k][2] ? KUNING : BIRU), nama = (k) => (XOR[k][2] ? 'kuning' : 'biru'), relu = (v) => Math.max(0, v);
+const lurus = ([a, b]) => [a + b, a + b - 1], h = (x) => lurus(x).map(relu), y3 = ([a, b]) => a - 2 * b;
+const salah = (w1, w2, b) => { const n = XOR.filter(([a, c, y]) => (w1 * a + w2 * c + b > 0 ? 1 : 0) !== y).length; return Math.min(n, 4 - n); }; // warna kedua sisi garis dipilih yang paling menguntungkan
+let TERBAIK = 4; for (let a = -8; a <= 8; a++) for (let c = -8; c <= 8; c++) for (let b = -8; b <= 8; b++) TERBAIK = Math.min(TERBAIK, salah(a / 4, c / 4, b / 4 + 0.013));
+const ZSATU = XOR.map(([a, c]) => a + c - 0.5), HH = XOR.map(h), YY = HH.map(y3), YL = XOR.map((x) => y3(lurus(x))), D_GPT2 = 768, FFN = 4 * D_GPT2, BLOK = 12;
+window.UJI = { satuNeuron: ZSATU, benarSatuNeuron: XOR.filter(([a, c, y], k) => (ZSATU[k] > 0 ? 1 : 0) === y).length, salahPalingSedikit: TERBAIK, hiddenRelu: HH, keluaran: YY, sebelumRelu: XOR.map(lurus), keluaranTanpaRelu: YL, ffnGPT2: FFN, totalNeuronGPT2: FFN * BLOK, titikDigambar: 64 * 48 };
+
+/* ---------- alat gambar ---------- */
+const bidang = (x, y, w, t, x0, x1, y0, y1) => ({ x, y, w, t, x0, x1, y0, y1, X: (v) => x + ((v - x0) / (x1 - x0)) * w, Y: (v) => y + t - ((v - y0) / (y1 - y0)) * t });
+const dasar = (B, { xt = [0, 1], yt = [0, 1], xl, yl, al = 1, angka = 1 } = {}) => redup(al, () => { kotak(B.x, B.y, B.w, B.t, { isi: '#10141d', tepi: C.line, lw: 2, r: 10 });
+  xt.forEach((v) => { garis(B.X(v), B.y + 3, B.X(v), B.y + B.t - 3, { col: C.line, lw: v ? 1.5 : 3 }); if (angka) txt(String(v).replace('-', '−'), B.X(v) + 9, B.y + B.t - 12, { sz: 22, col: C.mut, mono: 1 }); }); yt.forEach((v) => { garis(B.x + 3, B.Y(v), B.x + B.w - 3, B.Y(v), { col: C.line, lw: v ? 1.5 : 3 }); if (v && angka) txt(String(v).replace('-', '−'), B.x + 12, B.Y(v) - 9, { sz: 22, col: C.mut, mono: 1 }); });
+  if (xl) txt(xl, B.x + B.w - 14, B.y + B.t - 14, { sz: 26, col: C.mut, a: 'right' }); if (yl) txt(yl, B.x + 14, B.y + 34, { sz: 26, col: C.mut }); });
+/** separuh bidang tempat w1·x + w2·y + b > 0 */
+const separuh = (B, w1, w2, b, col, al) => redup(al, () => { const P = [[B.x0, B.y0], [B.x1, B.y0], [B.x1, B.y1], [B.x0, B.y1]], z = ([a, c]) => w1 * a + w2 * c + b, o = []; P.forEach((q, k) => { const r = P[(k + 1) % 4], u = z(q), v = z(r); if (u > 0) o.push(q); if (u > 0 !== v > 0) o.push([lerp(q[0], r[0], u / (u - v)), lerp(q[1], r[1], u / (u - v))]); }); if (o.length < 3) return; g.fillStyle = col; g.beginPath(); o.forEach(([a, c], k) => (k ? g.lineTo(B.X(a), B.Y(c)) : g.moveTo(B.X(a), B.Y(c)))); g.closePath(); g.fill(); });
+/** potongan garis w1·x + w2·y + b = 0 di dalam bidang; u = bagian yang sudah tergambar */
+const batas = (B, w1, w2, b, { col = PISAH, u = 1, al = 1, lw = 7 } = {}) => { const P = [], tepi = (a, c) => { if (a >= B.x0 - 1e-9 && a <= B.x1 + 1e-9 && c >= B.y0 - 1e-9 && c <= B.y1 + 1e-9) P.push([a, c]); }; if (Math.abs(w2) > 1e-9) [B.x0, B.x1].forEach((a) => tepi(a, -(b + w1 * a) / w2)); if (Math.abs(w1) > 1e-9) [B.y0, B.y1].forEach((c) => tepi(-(b + w2 * c) / w1, c)); if (P.length < 2 || u <= 0.01) return; P.sort((a, c) => a[0] - c[0] || a[1] - c[1]); const [a, c] = [P[0], P[P.length - 1]]; garis(B.X(a[0]), B.Y(a[1]), B.X(lerp(a[0], c[0], u)), B.Y(lerp(a[1], c[1], u)), { col, lw, al }); };
+const bola = (x, y, col, { r = 24, al = 1 } = {}) => redup(al, () => { bulat(x, y, r + 6, { isi: '#0b0d12' }); bulat(x, y, r, { isi: col }); });
+const centang = (x, y, u = 1, k = 1) => alur([[x - 15 * k, y], [x - 4 * k, y + 12 * k], [x + 17 * k, y - 14 * k]], { col: BENAR, lw: 7, al: u }), silang = (x, y, u = 1, k = 1) => redup(u, () => { garis(x - 13 * k, y - 13 * k, x + 13 * k, y + 13 * k, { col: SALAH, lw: 7 }); garis(x + 13 * k, y - 13 * k, x - 13 * k, y + 13 * k, { col: SALAH, lw: 7 }); });
+const simpul = (x, y, r, s, { col = C.ink, isi = C.panel, al = 1, sz = 40, lw = 4 } = {}) => redup(al, () => { bulat(x, y, r, { isi, tepi: col, lw }); txt(s, x, y + sz * 0.35, { sz, a: 'center', col, w: 700 }); });
+const denyut = (t, a) => { const u = clamp((t - a) / 0.9); return u > 0 && u < 1 ? u : 0; }, cincin = (x, y, t, a, col, r = 30) => { const u = denyut(t, a); if (u) bulat(x, y, r + 46 * u, { isi: null, tepi: col, lw: 6 * (1 - u) + 1, al: 1 - u }); };
+
+/* ---------- 0–8 satu bidang yang sama: dicoba dengan garis, lalu garisnya jadi neuron ---------- */
+judul('Empat titik, satu garis', 0, 2);
+judul('Namanya XOR', 3, 3);
+judul('Satu neuron = satu garis', 4, 8);
+lapis(0, 8, (t) => {
+  const B = bidang(lerp(lerp(650, 250, seg(t, S(1) - 0.5, S(1) + 0.4)), 1176, seg(t, S(4) - 0.5, S(4) + 0.5)), 232, 620, 560, -0.5, 1.5, -0.4, 1.406), pusat = saat(1, 'garis') - 0.1, miring = seg(t, saat(2, 'Miring') - 0.15, saat(2, 'Miring') + 0.7), geser = seg(t, saat(2, 'Digeser') - 0.1, saat(2, 'Digeser') + 1.1);
+  dasar(B, { xl: 'x₁', yl: 'x₂' });
+  // garis percobaan: berputar lewat tengah (selalu 2 salah), lalu miring di x₁ + x₂ = 0,5 dan digeser ke 1,5 (selalu 1 salah)
+  const s = t < S(6) - 0.5 ? lerp(lerp(1, 0.5, miring), 1.5, geser) : 0.5, coba = seg(t, pusat, pusat + 0.4) * (1 - seg(t, S(3) - 0.4, S(3))), th = lerp(1.25, -0.75, seg(t, pusat, S(2) - 0.1)) * Math.PI, w1 = Math.cos(th), w2 = Math.sin(th), b = -(w1 + w2) * 0.5 * s;
+  const ygKuning = s < 1 ? 1 : -1, neuron = seg(t, saat(6, 'setengah') - 0.1, saat(6, 'setengah') + 0.5), arsir = Math.max(coba * miring * clamp(Math.abs(s - 1) * 4 - 0.4), neuron);
+  if (arsir > 0) { separuh(B, ygKuning, ygKuning, -ygKuning * s, KUNING, 0.17 * arsir); separuh(B, -ygKuning, -ygKuning, ygKuning * s, BIRU, 0.17 * arsir); }
+  if (coba > 0) batas(B, w1, w2, b, { al: coba }); if (neuron > 0) batas(B, 1, 1, -0.5, { u: neuron });
+  // titiknya: abu-abu dulu, lalu diberi warna saat disebut
+  const wk = pada(0, 'kuning', 0.4), wb = pada(0, 'biru', 0.4);
+  XOR.forEach(([a, c, y], k) => { const X = B.X(a), Y = B.Y(c), m = seg(t, S(0) - 0.2 + 0.18 * k, S(0) + 0.25 + 0.18 * k), u = y ? wk : wb; bola(X, Y, campur('#8b95a9', y ? KUNING : BIRU, u), { r: 26 * m, al: m }); txt(`(${a}, ${c})`, X, Y - 44, { sz: 27, a: 'center', col: C.ink2, mono: 1, al: m }); cincin(X, Y, t, saat(0, y ? 'kuning' : 'biru'), y ? KUNING : BIRU);
+    const keliru = coba * (k === 3 ? miring * (1 - seg(geser, 0.25, 0.5)) : k === 0 ? seg(geser, 0.5, 0.8) : 0) + (k === 3 ? pada(8, 'kuning', 0.4) : 0); if (keliru > 0) { bulat(X, Y, 40, { isi: null, tepi: SALAH, lw: 6, al: keliru }); silang(X + 58, Y + 4, keliru, 0.95); } });
+  // penghitung di kanan selama mencoba
+  redup(coba * (1 - seg(t, S(3) - 0.5, S(3) - 0.1)), () => { const n = t < saat(2, 'Miring') + 0.25 ? 2 : 1; txt('titik yang salah', 1360, 360, { sz: 38, a: 'center', col: C.mut }); txt(String(n), 1360, 540, { sz: 180, w: 800, a: 'center', col: SALAH }); txt('dari 4', 1360, 606, { sz: 34, a: 'center', col: C.mut }); pil(`paling sedikit ${TERBAIK} salah, di mana pun garisnya`, 1360, 706, { sz: 32, col: SALAH, tepi: SALAH, pad: 28, al: pada(2, 'pernah', 0.5) }); });
+  // tabel XOR
+  redup(Math.min(seg(t, S(3) - 0.1, S(3) + 0.3), 1 - seg(t, S(4) - 0.5, S(4) - 0.15)), () => { txt('XOR', 1040, 300, { sz: 64, w: 800, col: PISAH, al: pada(3, 'XOR', 0.4) }); XOR.forEach(([a, c, y], k) => { const Y = 400 + k * 104, u = y ? pada(3, 'Kuning', 0.4) : pada(3, 'biru', 0.4), n = p(3, 0, 0.25); redup(n, () => { kotak(1040, Y - 44, 730, 84, { isi: C.panel, tepi: C.line, r: 16 }); txt(`${a}   ${c}`, 1080, Y + 14, { sz: 42, mono: 1, w: 700 }); }); redup(u, () => { txt(y ? 'berbeda' : 'sama', 1290, Y + 13, { sz: 36, col: C.ink2 }); bola(1560, Y - 2, warna(k), { r: 20 }); txt(nama(k), 1600, Y + 12, { sz: 36, w: 700, col: warna(k) }); }); }); });
+});
+// neuron dan hitungannya di kiri
+lapis(4, 8, (t) => {
+  const i1 = pada(4, 'masukan', 0.5), i2 = pada(4, 'bobot', 0.5), i3 = pada(4, 'dijumlahkan', 0.5), i4 = pada(4, 'bias', 0.5), a1 = pada(6, 'bobotnya', 0.4), a2 = pada(6, 'biasnya', 0.4), X = 190, N = 520, Y1 = 290, Y2 = 450, YN = 370;
+  [[Y1, 'x₁', 'w₁'], [Y2, 'x₂', 'w₂']].forEach(([Y, s, w]) => { simpul(X, Y, 44, s, { al: i1 }); panah(X + 50, Y, N - 78, lerp(Y, YN, 0.72), { u: i2, col: PISAH, lw: 5 }); const Yw = lerp(Y, YN, 0.36) + (Y < YN ? -22 : 44); txt('× ' + w, 330, Yw, { sz: 34, a: 'center', col: PISAH, al: i2 * (1 - a1), w: 700 }); txt('× 1', 330, Yw, { sz: 34, a: 'center', col: PISAH, al: a1, w: 700 }); });
+  simpul(N, YN, 66, 'Σ', { al: Math.max(0.25 * i1, i3), sz: 56 }); panah(N, YN + 142, N, YN + 74, { u: i4, col: PISAH, lw: 5 }); txt('+ b', N + 28, YN + 126, { sz: 34, col: PISAH, w: 700, al: i4 * (1 - a2) }); txt('− 0,5', N + 28, YN + 126, { sz: 34, col: PISAH, w: 700, al: a2 });
+  panah(N + 72, YN, 676, YN, { u: i4, lw: 5 }); txt('z', 704, YN + 14, { sz: 46, w: 800, al: i4 });
+  [[pada(5, 'kuning', 0.4), 'z > 0', 'kuning', KUNING, 326], [pada(5, 'biru', 0.4), 'z ≤ 0', 'biru', BIRU, 418]].forEach(([u, s, n, col, Y]) => redup(u, () => { kotak(772, Y - 38, 316, 74, { isi: C.panel, tepi: col, r: 16 }); txt(s, 796, Y + 13, { sz: 34, mono: 1, w: 700 }); txt(n, 1064, Y + 12, { sz: 34, w: 700, col, a: 'right' }); }));
+  // hitungan tiap titik
+  const muncul = [p(7, 0, 0.12), pada(7, 'Titik', 0.4, 2), pada(7, 'kuning', 0.4), p(8, 0, 0.12)], isi = [pada(7, 'minus', 0.4), pada(7, 'menghasilkan', 0.4, 2), pada(7, 'kuning', 0.4), pada(8, 'menghasilkan', 0.5)], hasil = [pada(7, 'biru', 0.4), pada(7, 'kuning', 0.4), pada(7, 'kuning', 0.4), pada(8, 'kuning', 0.4)];
+  XOR.forEach(([a, c], k) => { const Y = 588 + k * 62; redup(muncul[k], () => { txt(`(${a}, ${c})`, 120, Y, { sz: 34, mono: 1, col: C.ink2 }); txt(`${a} + ${c} − 0,5`, 300, Y, { sz: 34, mono: 1, al: isi[k] }); txt(`= ${id(ZSATU[k], 1)}`, 600, Y, { sz: 36, mono: 1, w: 800, al: isi[k] }); redup(hasil[k], () => { const col = ZSATU[k] > 0 ? KUNING : BIRU; bola(836, Y - 12, col, { r: 16 }); txt(ZSATU[k] > 0 ? 'kuning' : 'biru', 868, Y, { sz: 33, w: 700, col }); }); }); if (k < 3) centang(1050, Y - 12, pada(7, 'Benar', 0.4)); else silang(1050, Y - 12, pada(8, 'Padahal', 0.4)); });
+});
+
+/* ---------- 9–12 bukti: dua jumlah yang sama ---------- */
+judul('Buktinya: dua jumlah yang sama', 9, 12);
+lapis(9, 12, (t) => {
+  const sama = pada(12, 'sama', 0.6), mustahil = pada(12, 'mustahil', 0.5);
+  redup(p(9, 0.1, 0.5), () => txt2([['z = ', C.ink], ['w₁', PISAH], ['·x₁ + ', C.ink], ['w₂', PISAH], ['·x₂ + ', C.ink], ['b', PISAH]], 96, 286, { sz: 50, w: 700 })); txt('w₁, w₂, dan b boleh angka apa pun', 96, 334, { sz: 28, col: C.mut, al: pada(9, 'Percuma', 0.5) });
+  [[96, KUNING, 10, 'dua titik kuning: harus di atas nol', [['(0, 1)', 'w₂ + b', '> 0'], ['(1, 0)', 'w₁ + b', '> 0']], '> 0'], [984, BIRU, 11, 'dua titik biru: tidak boleh di atas nol', [['(0, 0)', 'b', '≤ 0'], ['(1, 1)', 'w₁ + w₂ + b', '≤ 0']], '≤ 0']].forEach(([X, col, i, kepala, baris, tanda]) => redup(Math.max(0.3 * pada(9, 'buktinya', 0.6), p(i, 0, 0.12)), () => {
+    kotak(X, 372, 840, 318, { isi: C.panel, tepi: col, r: 20, lw: 3 }); txt(kepala, X + 32, 424, { sz: 32, w: 700, col });
+    baris.forEach(([ttk, isi, td], k) => { const Y = 486 + k * 56; redup(p(i, 0.18 + 0.14 * k, 0.36 + 0.14 * k), () => { txt(ttk, X + 32, Y, { sz: 32, mono: 1, col: C.mut }); txt(isi, X + 560, Y, { sz: 38, w: 650, a: 'right' }); txt(td, X + 600, Y, { sz: 38, w: 700, col }); }); });
+    redup(pada(i, i === 10 ? 'jumlah' : 'jumlahnya', 0.5), () => { garis(X + 32, 566, X + 808, 566, { col: C.line, lw: 3 }); txt('jumlah', X + 32, 634, { sz: 32, col: C.ink2 }); kotak(X + 232, 586, 344, 72, { isi: null, tepi: PISAH, lw: 5, r: 12, al: sama }); txt('w₁ + w₂ + 2b', X + 560, 636, { sz: 44, w: 800, a: 'right', col: campur('#e9ecf3', PISAH, sama) }); txt(tanda, X + 600, 636, { sz: 44, w: 800, col }); });
+  }));
+  redup(sama, () => txt('angka yang sama', 960, 746, { sz: 34, w: 700, a: 'center', col: PISAH, al: 1 - mustahil }));
+  redup(mustahil, () => { kotak(430, 712, 1060, 84, { isi: '#2a1218', tepi: SALAH, r: 20, lw: 4 }); txt('Di atas nol sekaligus tidak di atas nol: mustahil', 960, 767, { sz: 38, w: 750, a: 'center', col: '#ffc4cb', maks: 1000 }); });
+});
+
+/* ---------- 13–18 dua neuron dan ReLU ---------- */
+judul('Dua neuron dulu, lalu ReLU', 13, 18);
+lapis(13, 18, (t) => {
+  const n = pada(13, 'dua', 0.6), f1 = pada(14, 'menjumlahkan', 0.5), f2 = pada(14, 'dikurangi', 0.5), r = pada(15, 'ReLU', 0.5), X = 190, N = 520, Y1 = 350, Y2 = 610;
+  [[Y1, 'x₁'], [Y2, 'x₂']].forEach(([Y, s]) => { simpul(X, Y, 48, s, { al: p(13, 0, 0.2) }); [Y1, Y2].forEach((Z) => panah(X + 54, Y, N - 82, lerp(Y, Z, 0.82), { u: n, col: C.mut, lw: 4 })); });
+  [[Y1, '1', 'x₁ + x₂', f1, PISAH, -1], [Y2, '2', 'x₁ + x₂ − 1', f2, LEMBAR, 1]].forEach(([Y, s, f, u, col, k]) => { simpul(N, Y, 70, s, { al: n, col, sz: 50 }); redup(u, () => txt2([['ReLU( ', campur('#0b0d12', C.gre, r)], [f, col], [' )', campur('#0b0d12', C.gre, r)]], N, Y + k * 104 + (k > 0 ? 24 : 0), { sz: 36, w: 700, a: 'center' })); });
+  simpul(806, 480, 52, '3', { al: 0.32 * n, col: C.mut, sz: 40 }); [Y1, Y2].forEach((Y) => panah(N + 76, Y, 806 - 58, lerp(Y, 480, 0.86), { u: n, col: C.mut, lw: 3, al: 0.3 }));
+  // bidang yang sama: tiap neuron punya garis nolnya sendiri, dan garis nol neuron 2 lewat tepat di kedua titik kuning
+  redup(Math.min(p(13, 0.05, 0.35), 1 - seg(t, S(15) - 0.35, S(15))), () => { const B = bidang(1176, 232, 620, 560, -0.5, 1.5, -0.4, 1.406); dasar(B, { xl: 'x₁', yl: 'x₂', angka: 0 }); batas(B, 1, 1, 0, { col: PISAH, u: f1 }); batas(B, 1, 1, -1, { col: LEMBAR, u: f2 }); XOR.forEach(([a, c], k) => { bola(B.X(a), B.Y(c), warna(k), { r: 26 }); txt(`(${a}, ${c})`, B.X(a) + (k === 0 ? 74 : 0), B.Y(c) - 44, { sz: 27, a: 'center', col: C.ink2, mono: 1 }); }); txt('neuron 1 = 0', B.X(0.4), B.Y(-0.27), { sz: 28, w: 700, col: PISAH, al: f1 }); txt('neuron 2 = 0', B.X(0.58), B.Y(0.5), { sz: 28, w: 700, col: LEMBAR, al: f2 }); });
+  // grafik ReLU selama dijelaskan
+  redup(Math.min(p(15, 0, 0.15), 1 - seg(t, S(16) - 0.35, S(16))), () => { const G = grafik({ x: 1130, y: 290, w: 620, h: 430, xr: [-2, 2], yr: [-0.6, 2], xt: [[-2, '−2'], [-1, '−1'], [0, '0'], [1, '1'], [2, '2']], yt: [[0, '0'], [1, '1'], [2, '2']], yl: 'keluar', xl: 'masuk' }); G.kurva((v) => v, { col: C.mut, lw: 3, putus: true }); G.kurva((v) => relu(v), { col: C.gre, lw: 9, u: p(15, 0.35, 1) }); const m = pada(15, 'minus', 0.8); if (m > 0) { panah(G.X(-1.2), G.Y(-0.55), G.X(-1.2), G.Y(-0.06), { col: SALAH, u: m, lw: 6 }); txt('minus jadi nol', G.X(-1.05), G.Y(0.3), { sz: 30, w: 700, a: 'center', al: m }); } });
+  // tabel hitungan
+  redup(seg(t, S(16) - 0.1, S(16) + 0.3), () => {
+    txt('neuron 1', 1360, 282, { sz: 34, w: 750, a: 'center', col: PISAH }); txt('neuron 2', 1660, 282, { sz: 34, w: 750, a: 'center', col: LEMBAR });
+    const m1 = [pada(16, 'pertama', 0.4), pada(17, 'satu', 0.4), pada(17, 'satu', 0.4), pada(18, 'dua', 0.4)], m2 = [pada(16, 'minus', 0.4), pada(17, 'nol', 0.4), pada(17, 'nol', 0.4), pada(18, 'satu', 0.4, 3)], m2b = [pada(16, 'jadi', 0.4), ...m2.slice(1)], buka = [1, p(17, 0, 0.15), p(17, 0, 0.15), p(18, 0, 0.15)];
+    XOR.forEach((x, k) => { const Y = 366 + k * 112, [u, v] = lurus(x); redup(Math.max(0.3, buka[k]), () => { kotak(1060, Y - 48, 764, 96, { isi: C.panel, tepi: buka[k] > 0.5 ? warna(k) : C.line, r: 16, lw: 2.5 }); bola(1100, Y, warna(k), { r: 16 }); txt(`(${x[0]}, ${x[1]})`, 1130, Y + 12, { sz: 32, mono: 1 }); });
+      [[u, 1360, m1[k], m1[k], PISAH], [v, 1660, m2[k], m2b[k], LEMBAR]].forEach(([z, cx, q, q2, col]) => { txt(id(z, 0), cx - 62, Y + 13, { sz: 34, mono: 1, a: 'center', col: C.mut, al: q }); panah(cx - 30, Y, cx + 14, Y, { u: q2, lw: 4, col: C.gre, kepala: 13 }); txt(id(relu(z), 0), cx + 54, Y + 18, { sz: 52, w: 800, mono: 1, a: 'center', col, al: q2 }); }); });
+  });
+});
+
+/* ---------- 19–27 bidang yang diremas lalu ditekuk; lembar yang sama dipakai sampai ReLU dicabut ---------- */
+judul('Bidangnya diremas, lalu ditekuk', 19, 22);
+judul('Neuron ketiga tinggal menarik garis', 23, 24);
+judul('Kalau ReLU-nya dicabut?', 25, 27);
+const KIRI = bidang(130, 236, 560, 560, -0.35, 1.35, -0.35, 1.35), KANAN = bidang(930, 236, 860, 560, -1, 3, -1.25, 1.3547), px = (B, [a, c]) => [B.X(a), B.Y(c)], campurTitik = (a, b, u) => [lerp(a[0], b[0], u), lerp(a[1], b[1], u)];
+const JALA = []; for (let k = 0; k <= 8; k++) { const v = k / 8; JALA.push(Array.from({ length: 33 }, (_, i) => [v, i / 32]), Array.from({ length: 33 }, (_, i) => [i / 32, v])); }
+lapis(19, 27, (t) => {
+  const kiriAda = 1 - seg(t, S(23) - 0.5, S(23)), remas = seg(t, saat(21, 'diremas') - 0.35, saat(21, 'garis') + 0.35), tekuk = seg(t, saat(21, 'ditekuk') - 0.1, saat(21, 'ditekuk') + 1.1) * (1 - seg(t, saat(26, 'lurus') - 0.4, saat(26, 'lurus') + 0.7)), polos = (x) => { const [a, c] = lurus(x); return [a, lerp(c, relu(c), tekuk)]; };
+  redup(kiriAda, () => { dasar(KIRI, { xl: 'x₁', yl: 'x₂', angka: 0 }); }); dasar(KANAN, { xt: [0, 1, 2], yt: [-1, 0, 1], xl: 'neuron 1', yl: 'neuron 2', al: p(19, 0, 0.2) });
+  // garis pemisah y = 0,5 di ruang baru, dengan kedua sisinya
+  const pisah = pada(22, 'garis', 0.8), hilang = seg(t, saat(26, 'lurus') - 0.5, saat(26, 'lurus') + 0.1); if (pisah > 0) redup(1 - hilang, () => { separuh(KANAN, 1, -2, -0.5, KUNING, 0.15 * pisah); separuh(KANAN, -1, 2, 0.5, BIRU, 0.15 * pisah); batas(KANAN, 1, -2, -0.5, { u: pisah }); });
+  // lembar kotak: dari bidang kiri, diremas ke satu garis, lalu ditekuk oleh ReLU
+  const lembar = (f, al, lw) => JALA.forEach((L) => alur(L.map(f), { col: LEMBAR, lw, al })); redup(kiriAda, () => lembar((x) => px(KIRI, x), 0.34, 2.5)); if (remas > 0.002) lembar((x) => campurTitik(px(KIRI, x), px(KANAN, polos(x)), remas), lerp(0.5, 0.9, remas), lerp(2.5, 7, remas));
+  redup(kiriAda, () => XOR.forEach(([a, c], k) => { bola(...px(KIRI, [a, c]), warna(k)); txt(`(${a}, ${c})`, KIRI.X(a), KIRI.Y(c) + (c ? -42 : 62), { sz: 25, mono: 1, a: 'center', col: C.ink2 }); }));
+  // titiknya terbang ke posisi baru
+  const t0 = saat(19, 'posisi') - 0.1; XOR.forEach((x, k) => { const u = seg(t, t0 + 0.42 * k, t0 + 0.42 * k + 1), [ax, ay] = px(KIRI, x), tuju = t < saat(26, 'lurus') - 0.4 ? HH[k] : polos(x), [bx, by] = px(KANAN, tuju); if (u <= 0.002) return; const X = lerp(ax, bx, u), Y = lerp(ay, by, u) - 110 * Math.sin(Math.PI * u); if (u < 1) panah(ax, ay, X, Y, { col: warna(k), lw: 3, al: 0.5 * (1 - u), kepala: 4 }); bola(X, Y, warna(k), { r: k === 2 ? 17 : 26 }); if (k === 2) bulat(X, Y, 19, { isi: null, tepi: '#0b0d12', lw: 4 }); });
+  const label = seg(t, t0 + 2.1, t0 + 2.6) * (1 - seg(t, S(26) - 0.2, S(26) + 0.2)); [[0, '(0, 0)', -58, -34], [1, '(1, 0)', 20, 66], [3, '(2, 1)', 0, -44]].forEach(([k, s, dx, dy]) => txt(s, KANAN.X(HH[k][0]) + dx, KANAN.Y(HH[k][1]) + dy, { sz: 28, mono: 1, a: 'center', w: 700, col: warna(k), al: label }));
+  cincin(...px(KANAN, HH[1]), t, saat(20, 'kuning'), KUNING); cincin(...px(KANAN, HH[1]), t, saat(20, 'sama'), KUNING); pil('dua titik kuning, satu tempat', KANAN.X(1) + 190, KANAN.Y(-0.62), { sz: 30, col: KUNING, tepi: KUNING, al: pada(20, 'mendarat', 0.4) * (1 - seg(t, S(21) - 0.3, S(21))) });
+  [0, 3].forEach((k) => cincin(...px(KANAN, HH[k]), t, saat(22, 'ujungnya'), BIRU)); const jepit = pada(26, 'terjepit', 0.5); if (jepit > 0) { pil('terjepit di antara dua biru', KANAN.X(1) + 230, KANAN.Y(-0.42), { sz: 30, col: SALAH, tepi: SALAH, al: jepit }); cincin(...px(KANAN, [1, 0]), t, saat(26, 'terjepit'), SALAH); }
+});
+// kiri, 23–26: keluaran neuron ketiga, dengan dan tanpa ReLU
+lapis(23, 26, (t) => {
+  const cabut = seg(t, S(26) - 0.35, S(26)), nilai = [pada(24, 'nol', 0.35), pada(24, 'satu', 0.35), pada(24, 'satu', 0.35, 2), pada(24, 'nol', 0.35, 2)], tanpa = [pada(26, 'dua', 0.35), pada(26, 'satu', 0.35), pada(26, 'satu', 0.35, 2), pada(26, 'nol', 0.35)];
+  redup(p(23, 0.05, 0.35), () => { txt('keluaran', 110, 280, { sz: 30, col: C.mut }); txt2([['y = ', C.ink], ['neuron 1', PISAH], [' − 2 × ', C.ink], ['neuron 2', LEMBAR]], 110, 340, { sz: 46, w: 750 }); });
+  redup(pada(25, 'dicabut', 0.5), () => { pil('tanpa ReLU', 762, 268, { sz: 28, col: SALAH, tepi: SALAH }); });
+  XOR.forEach((x, k) => { const Y = 440 + k * 100, [a, b] = HH[k], [c, d] = lurus(x), kurung = (v) => (v < 0 ? `(${id(v, 0)})` : id(v, 0)); redup(p(23, 0.55, 0.9), () => { kotak(110, Y - 42, 760, 84, { isi: C.panel, tepi: C.line, r: 16 }); bola(152, Y, warna(k), { r: 16 }); txt(`(${x[0]}, ${x[1]})`, 184, Y + 12, { sz: 32, mono: 1 }); });
+    redup((1 - cabut) * nilai[k], () => { txt(`${a} − 2 × ${b}`, 356, Y + 12, { sz: 34, mono: 1, col: C.ink2 }); txt(`= ${id(YY[k], 0)}`, 660, Y + 16, { sz: 46, mono: 1, w: 800, col: warna(k) }); }); centang(824, Y - 2, (1 - cabut) * pada(24, 'Persis', 0.4));
+    redup(cabut * tanpa[k], () => { txt(`${c} − 2 × ${kurung(d)}`, 356, Y + 12, { sz: 34, mono: 1, col: C.ink2 }); txt(`= ${id(YL[k], 0)}`, 660, Y + 16, { sz: 46, mono: 1, w: 800, col: warna(k) }); }); });
+});
+// kiri, 27: seribu lapis linear menciut menjadi satu
+lapis(27, 27, (t) => {
+  const u = seg(t, saat(27, 'sama') - 0.2, saat(27, 'sama') + 1), n = 24; txt('1.000 lapis linear', 490, 330, { sz: 44, w: 750, a: 'center', al: 1 - u }); txt('= 1 lapis linear', 490, 330, { sz: 44, w: 750, a: 'center', col: LEMBAR, al: seg(u, 0.6, 1) });
+  for (let k = n - 1; k >= 0; k--) { const x = lerp(140 + k * 28, 462, u); kotak(x, 400, 56, 250, { isi: campur('#141821', LEMBAR, 0.18 + (0.3 * (n - k)) / n), tepi: LEMBAR, lw: 2, r: 8, al: p(27, 0.02 * k, 0.12 + 0.02 * k) }); } txt('digambar 24 saja', 490, 716, { sz: 26, a: 'center', col: C.mut, al: 1 - u });
+});
+
+/* ---------- 28–29 di dalam GPT-2 ---------- */
+judul('Trik yang sama di dalam GPT-2', 28, 29);
+lapis(28, 29, (t) => {
+  const X0 = 110, Y0 = 232, J = 11.8, sebar = seg(t, saat(28, 'dalam') - 0.1, E(28) - 0.4), hitung = pada(29, 'tiga', 1.6);
+  for (let i = 0; i < 48; i++) for (let j = 0; j < 64; j++) { const k = i * 64 + j, dua = k < 2, u = dua ? 1 : seg(sebar, 0.75 * (Math.hypot(i / 48, j / 64) / 1.42), 0.75 * (Math.hypot(i / 48, j / 64) / 1.42) + 0.25); if (u <= 0.01) continue; const besar = 1 - sebar, r = dua ? lerp(40, 4.4, sebar) : 4.4 * u, x = dua ? lerp(330 + 260 * j, X0 + j * J + 5, sebar) : X0 + j * J + 5, y = dua ? lerp(500, Y0 + 5, sebar) : Y0 + i * J + 5; g.fillStyle = k === 0 ? PISAH : k === 1 ? LEMBAR : k / FFN < hitung ? C.gre : '#3a4357'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); if (dua && besar > 0.05) txt(String(k + 1), x, y + 14 * besar, { sz: Math.max(1, 42 * besar), w: 800, a: 'center', col: C.bg, al: besar }); }
+  const n = id(lerp(2, FFN, hitung), 0).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); redup(p(28, 0, 0.2), () => { txt('contoh XOR tadi', 960, 290, { sz: 32, col: C.mut, al: 1 - seg(hitung, 0, 0.2) }); txt('GPT-2 small, tiap blok', 960, 290, { sz: 32, col: C.mut, al: seg(hitung, 0.2, 0.4) }); txt(n, 960, 392, { sz: 104, w: 800, col: C.gre }); txt('neuron', 960 + lebar(n, 104, 800) + 24, 392, { sz: 44, w: 700, col: C.ink2 }); });
+  redup(pada(29, 'neuron', 0.5), () => txt(`${BLOK} blok × 3.072 = 36.864 neuron`, 960, 452, { sz: 34, col: C.ink2 }));
+  redup(p(29, 0.1, 0.25), () => { const gelu = (v) => 0.5 * v * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (v + 0.044715 * v ** 3))), G = grafik({ x: 1010, y: 520, w: 520, h: 236, xr: [-3, 3], yr: [-0.6, 3], xt: [[-3, '−3'], [0, '0'], [3, '3']], yt: [[0, '0'], [3, '3']] }); G.kurva((v) => relu(v), { col: C.mut, lw: 4, putus: true }); G.kurva(gelu, { col: C.gre, lw: 7, u: pada(29, 'tekukan', 1.2) }); txt('GELU, dipakai GPT-2', 1566, 610, { sz: 28, w: 700, col: C.gre, maks: 258, al: pada(29, 'tekukan', 0.4) }); txt('ReLU', 1566, 660, { sz: 28, w: 700, col: C.mut }); });
+});
+
+penutup(30, [[30, 'Satu neuron hanya bisa menarik satu garis lurus', 'Satu'], [30, 'Aktivasi menekuk ruangnya', 'Aktivasi'], [30, 'Lapis berikutnya menggabungkan garis-garis itu', 'Lapis']], 'Coba di M04: MLP Playground');
+Kit.done();
+</script>
+</body>
+</html>

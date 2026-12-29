@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<!-- v-attention-lahir (M09): dari bottleneck satu vektor ke soft alignment, 90 detik, tanpa suara.
+     Storyboard: research/R09-seq2seq-attention.md §8. Kurva Gambar 2 Bahdanau dkk. (2014), contoh hitungan tangan,
+     dan garis waktu dibaca dari data.js (dibangkitkan buat_data.cjs dari sidecar R09); peta alignment dari aset
+     marian-align (cross-attention MarianMT, sama dengan lab-alignment M09). Tidak ada angka yang diketik tangan. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Lahirnya attention: dari bottleneck ke soft alignment</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-attention-lahir" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M09</b><span>Seq2seq &amp; Lahirnya Attention</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="data.js"></script>
+<script src="../../../assets/models/marian-align.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, seg } = K;
+const D = window.V09, MA = VAI.assets['marian-align'];
+
+/* ---------- data ---------- */
+const KAL = MA.pairs[0].src_words.filter((w) => w !== '</s>' && w !== '.'), NK = KAL.length;   // Kucing hitam itu tidur di dapur
+const F2 = D.fig2, at = (k, L) => F2[k][L];
+const CT = D.contoh, ADD = CT.additive;
+const P10 = MA.pairs[9], SRC = P10.src_words.slice(0, -1), TGT = P10.tgt_words.slice(0, -1);
+const MAT = P10.l6h0.slice(0, TGT.length).map((row) => { const r = row.slice(0, SRC.length), s = r.reduce((a, b) => a + b, 0); return r.map((v) => v / s); }); // tanpa </s>, baris dinormalkan ulang (seperti lab)
+const BLOK = { r0: TGT.indexOf('nearest'), r1: TGT.indexOf('station'), c0: SRC.indexOf('stasiun'), c1: SRC.indexOf('terdekat') };
+const W = Object.fromEntries(D.waktu.map((i) => [i.nama, i])), TA = W['Attention (soft alignment)'], TT = W['Attention Is All You Need'];
+const bulanAntara = (a, b) => { const [y1, m1, d1] = a.split('-').map(Number), [y2, m2, d2] = b.split('-').map(Number); let m = (y2 - y1) * 12 + (m2 - m1); if (d2 < d1) m--; return m; };
+const BLN = bulanAntara(TA.t, TT.t), THN = Math.floor(BLN / 12), SIS = BLN % 12;
+const NAMA_BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const tgl = (s) => { const [y, m, d] = s.split('-').map(Number); return d ? `${d} ${NAMA_BLN[m - 1]} ${y}` : `${NAMA_BLN[m - 1]} ${y}`; };
+
+/* ---------- teks di layar ---------- */
+Kit.title('2014: kalimat diringkas menjadi satu vektor', 0.2, 9.6);
+Kit.sub('Encoder RNN membaca kata satu per satu dan menyerahkan satu vektor c ke decoder. Seluruh makna kalimat harus muat di situ.', 0.9, 9.6);
+Kit.title('Kalimat panjang, banyak yang hilang', 10.1, 24.6);
+Kit.sub(`Pada Gambar 2 Bahdanau dkk., BLEU model tanpa attention (RNNenc-30) turun dari ${nf(at('RNNenc-30', 10), 1)} di panjang 10 menjadi ${nf(at('RNNenc-30', 50), 1)} di panjang 50.`, 10.6, 24.6);
+Kit.title('Ide Bahdanau, Cho & Bengio: simpan semua state', 25.1, 39.6);
+Kit.sub('Jangan peras kalimat menjadi satu vektor. Simpan state h₁…h₆ untuk setiap kata, lalu biarkan decoder memilih yang ia perlukan di setiap langkah.', 25.6, 39.6);
+Kit.title('Skor → softmax → rata-rata berbobot', 40.1, 54.6);
+Kit.eq('\\alpha_j = \\exp(e_j)\\,/\\textstyle\\sum_k \\exp(e_k),\\quad \\mathbf c = \\textstyle\\sum_j \\alpha_j\\,\\mathbf h_j', 40.8, 54.6, { left: '1110px', top: '222px', fontSize: '30px' });
+Kit.sub('Decoder memberi skor tiap state (aditif: vᵀ tanh(W s + U h)), softmax menjadikannya bobot α, dan context vector c adalah rata-rata berbobot state itu.', 40.6, 54.6);
+Kit.title('Bobot attention membentuk peta alignment', 55.1, 69.6);
+Kit.sub('Contoh nyata (cross-attention MarianMT): “stasiun kereta terdekat” menjadi “nearest train station”. Urutan kata yang terbalik tampak sebagai pola di luar diagonal.', 55.6, 69.6);
+Kit.title('RNNsearch-50: kalimat panjang tidak runtuh', 70.1, 79.6);
+Kit.sub(`Di panjang 50, RNNsearch-50 masih ${nf(at('RNNsearch-50', 50), 1)} BLEU, sementara RNNenc-30 tinggal ${nf(at('RNNenc-30', 50), 1)}.`, 70.6, 79.6);
+Kit.title(`${THN} tahun ${SIS} bulan kemudian: Transformer`, 80.1, 90);
+Kit.sub(`“Attention Is All You Need” (${tgl(TT.t)}) membuang rekurensi sepenuhnya. Attention tetap tinggal dan menjadi inti semua LLM di kursus ini.`, 80.6, 90);
+
+/* ---------- komponen ---------- */
+const chipW = (s, size = 28) => { g.save(); g.font = `700 ${size}px ${K.SANS}`; const w = g.measureText(s).width + 28; g.restore(); return w; };
+const chip = (s, x, y, o = {}) => { const w = o.w || chipW(s, o.size); alpha(o.a ?? 1, () => { box(x - w / 2, y - 26, w, 52, 12, o.fill || C.panel2, o.stroke || C.line2, o.lw || 2); T(s, x, y + 1, { size: o.size || 28, w: 700, color: o.color || C.ink, align: 'center' }); }); return w; };
+const WX = (i) => 240 + i * 175; // posisi kata kalimat 6 kata
+
+/* ---------- adegan 1 & 3: encoder ---------- */
+function encoder(t) {
+  const A = Math.min(seg(t, 0.4, 1.0), 1 - seg(t, 39.6, 40.2)); if (A <= 0) return;
+  const s2 = seg(t, 10.0, 10.8) * (1 - seg(t, 24.6, 25.4)); // adegan 2: encoder meredup ke kiri atas
+  alpha(A * (1 - 0.85 * s2), () => {
+    const split = seg(t, 26.0, 28.0), yW = 330, yH = 500;
+    KAL.forEach((w, i) => { const a = seg(t, 0.6 + 0.25 * i, 1.0 + 0.25 * i); chip(w, WX(i), yW, { a, stroke: (t > 1.8 + 0.7 * i && t < 2.6 + 0.7 * i) ? C.cyan : C.line2 }); });
+    // sel RNN
+    KAL.forEach((w, i) => {
+      const lit = t > 1.8 + 0.7 * i, a = seg(t, 1.6 + 0.7 * i, 2.0 + 0.7 * i);
+      alpha(a, () => { arrow(WX(i), yW + 28, WX(i), yH - 36, C.mut, 2, 12); box(WX(i) - 50, yH - 32, 100, 64, 14, split > 0 ? `rgba(62,199,233,${0.12 + 0.18 * split})` : C.panel2, lit ? C.cyan : C.line2, 2.5); T(split > 0.5 ? `h${'₁₂₃₄₅₆'[i]}` : 'RNN', WX(i), yH + 1, { size: 24, w: 700, color: split > 0.5 ? C.cyan : C.ink2, align: 'center' }); if (i < NK - 1) arrow(WX(i) + 52, yH, WX(i + 1) - 54, yH, lit ? C.cyan : C.line2, 2.5, 12); });
+    });
+    // kotak c tunggal (adegan 1–2), pecah di adegan 3
+    const cx = WX(NK - 1) + 210, ca = seg(t, 6.4, 7.0) * (1 - split);
+    alpha(ca, () => { arrow(WX(NK - 1) + 52, yH, cx - 46, yH, C.acc, 3, 16); box(cx - 42, yH - 42, 84, 84, 12, 'rgba(242,95,180,.25)', C.acc, 3); T('c', cx, yH + 1, { size: 40, w: 800, color: C.acc, align: 'center' }); T('satu vektor', cx, yH + 70, { size: 22, w: 650, color: C.acc, align: 'center' }); });
+    // decoder + lampu sorot (adegan 3)
+    const da = seg(t, 29.0, 30.0);
+    alpha(da, () => {
+      const dx = 1450, dy = 730; box(dx - 110, dy - 40, 220, 80, 16, 'rgba(166,140,255,.18)', C.vio, 2.5); T('decoder', dx, dy + 1, { size: 26, w: 750, color: C.vio, align: 'center' });
+      const sweep = (Math.sin((t - 30) * 1.3) + 1) / 2, j = Math.round(sweep * (NK - 1)), tx = WX(j);
+      g.fillStyle = 'rgba(246,196,69,.16)'; g.beginPath(); g.moveTo(dx - 100, dy - 40); g.lineTo(dx + 60, dy - 40); g.lineTo(tx + 56, yH + 34); g.lineTo(tx - 56, yH + 34); g.closePath(); g.fill();
+      box(tx - 54, yH - 36, 108, 72, 16, null, C.yel, 3);
+      T('lampu sorot attention', dx, dy + 66, { size: 22, w: 650, color: C.yel, align: 'center' });
+    });
+  });
+}
+
+/* ---------- adegan 2 & 6: grafik Gambar 2 ---------- */
+function chart(t) {
+  const A = Math.min(fade(t, 10.2, 25.0, 0.6, 0.4) + fade(t, 70.0, 80.2, 0.6, 0.4), 1); if (A <= 0) return;
+  alpha(A, () => {
+    const x0 = 1110, x1 = 1800, y0 = 770, y1 = 360, sx = (L) => x0 + (L / 60) * (x1 - x0), sy = (b) => y0 - (b / 30) * (y0 - y1);
+    box(x0 - 80, y1 - 96, x1 - x0 + 120, y0 - y1 + 196, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('BLEU terhadap panjang kalimat (WMT’14 en→fr)', x0 - 50, y1 - 66, { size: 22, w: 700, color: C.ink2 });
+    [0, 10, 20, 30].forEach((b) => { line(x0, sy(b), x1, sy(b), 'rgba(139,149,169,.15)', 1); T(String(b), x0 - 12, sy(b), { mono: true, size: 18, w: 600, color: C.mut, align: 'right' }); });
+    [0, 10, 20, 30, 40, 50, 60].forEach((L) => T(String(L), sx(L), y0 + 22, { mono: true, size: 18, w: 600, color: C.mut, align: 'center' }));
+    T('panjang kalimat (kata)', x0 + 120, y0 + 50, { size: 18, w: 600, color: C.mut, align: 'center' });
+    const S = [['RNNenc-30', C.ora, [8, 4], 10.8, 14.8], ['RNNenc-50', '#ffb36b', [3, 4], 11.4, 15.4], ['RNNsearch-30', '#b9a8ff', [3, 4], 71.0, 74.0], ['RNNsearch-50', C.vio, null, 71.6, 74.6]];
+    S.forEach(([k, col, dash, a0, a1], si) => {
+      const u = seg(t, a0, a1); if (u <= 0) return; const n = Math.max(2, Math.round(60 * u));
+      g.save(); if (dash) g.setLineDash(dash); g.strokeStyle = col; g.lineWidth = k === 'RNNsearch-50' ? 4 : 3; g.beginPath(); for (let L = 0; L < n; L++) { const x = sx(L), y = sy(at(k, L)); L ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); g.restore();
+      alpha(seg(t, a0, a0 + 0.5), () => { const lx = x0 - 50 + si * 170, ly = y1 - 32; g.save(); if (dash) g.setLineDash(dash); line(lx, ly, lx + 34, ly, col, 3); g.restore(); T(k, lx + 42, ly, { size: 17, w: 700, color: col }); });
+    });
+    // penanda panjang 50
+    const m = seg(t, 15.4, 16.0) + seg(t, 75.0, 75.6), L50 = sx(50);
+    alpha(Math.min(1, m), () => { line(L50, y1, L50, y0, C.ink2, 1.5, [6, 6]); dot(L50, sy(at('RNNenc-30', 50)), 6, C.ora); T(nf(at('RNNenc-30', 50), 1), L50 + 10, sy(at('RNNenc-30', 50)) - 12, { mono: true, size: 20, w: 800, color: C.ora }); if (t > 75) { dot(L50, sy(at('RNNsearch-50', 50)), 6, C.vio); T(nf(at('RNNsearch-50', 50), 1), L50 - 10, sy(at('RNNsearch-50', 50)) - 30, { mono: true, size: 20, w: 800, color: C.vio }); } });
+    T('diekstrak dari Gambar 2 Bahdanau dkk. (2014), bukan tabel resmi', x1, y0 + 78, { size: 16, w: 600, color: C.mut, align: 'right' });
+  });
+  // kalimat makin panjang masuk ke kotak c yang ukurannya tetap (metafora, adegan 2)
+  const B = fade(t, 11.0, 24.8, 0.5, 0.4); if (B <= 0) return;
+  alpha(B, () => {
+    [[6, 12.0], [20, 14.5], [50, 17.0]].forEach(([n, a0], r) => {
+      const a = seg(t, a0, a0 + 0.8), y = 620 + r * 80, cw = Math.min(22, 580 / n), fit = 8;
+      alpha(a, () => { T(`${n} kata`, 140, y, { size: 24, w: 700, color: C.ink2 }); for (let i = 0; i < n; i++) box(260 + i * cw, y - 12, cw - 3, 24, 4, i < fit ? 'rgba(62,199,233,.75)' : `rgba(62,199,233,${Math.max(0.08, 0.55 - 0.03 * (i - fit))})`); arrow(260 + n * cw + 8, y, 884, y, C.mut, 2, 12); });
+    });
+    box(890, 620 - 30, 70, 220, 12, 'rgba(242,95,180,.22)', C.acc, 3); T('c', 925, 730, { size: 36, w: 800, color: C.acc, align: 'center' });
+    T('ukuran tetap', 925, 836, { size: 20, w: 650, color: C.acc, align: 'center' });
+  });
+}
+
+/* ---------- adegan 4: hitungan tangan ---------- */
+function scene4(t) {
+  const A = fade(t, 40.2, 55.0, 0.6, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    const X0 = 180, Y0 = 330, cols = ['j = 1', 'j = 2', 'j = 3'];
+    box(X0 - 30, Y0 - 50, 860, 440, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('contoh hitungan tangan: 3 state, skor aditif', X0, Y0 - 16, { size: 22, w: 700, color: C.mut });
+    cols.forEach((c, j) => T(c, X0 + 330 + j * 170, Y0 + 30, { mono: true, size: 22, w: 700, color: C.mut, align: 'right' }));
+    const rows = [['h_j', CT.h.map((h) => `(${h.join(', ')})`), C.cyan, 41.2], ['skor e_j', ADD.e.map((v) => nf(v, 4)), C.ink, 43.0], ['α_j = softmax', ADD.alpha.map((v) => nf(v, 4)), C.acc, 45.4]];
+    rows.forEach(([nm, vals, col, a0], r) => { const a = seg(t, a0, a0 + 0.6), y = Y0 + 90 + r * 70; alpha(a, () => { T(nm, X0, y, { mono: true, size: 26, w: 700, color: C.ink2 }); vals.forEach((v, j) => T(v, X0 + 330 + j * 170, y, { mono: true, size: 28, w: 800, color: col, align: 'right' })); }); });
+    alpha(seg(t, 47.6, 48.2), () => { seq([['c = Σ α_j h_j = ', C.ink2], [`(${ADD.c.map((v) => nf(v, 4)).join('; ')})`, C.yel]], X0, Y0 + 320, { size: 30 }); seq([['s (state decoder) = ', C.mut], [`(${CT.s_prev.map((v) => nf(v, 2)).join('; ')})`, C.ink]], X0, Y0 + 366, { size: 22 }); });
+    // bidang 2D kecil
+    const O = [1420, 650], U = 140, X = (x) => O[0] + U * x, Y = (y) => O[1] - U * y, pa = seg(t, 42.0, 43.0);
+    alpha(pa, () => {
+      box(1110, 330, 640, 520, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+      line(1130, O[1], 1730, O[1], C.line2, 2); line(O[0], 400, O[0], 830, C.line2, 2);
+      g.fillStyle = 'rgba(62,199,233,.10)'; g.beginPath(); CT.h.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); g.fill();
+      CT.h.forEach(([x, y], j) => { const w = seg(t, 45.4, 46.2), lw = 2 + 8 * ADD.alpha[j] * w; arrow(O[0], O[1], X(x), Y(y), C.ink2, lw, 16); T(`h${'₁₂₃'[j]}${w > 0.5 ? ' · ' + nf(ADD.alpha[j], 2) : ''}`, X(x) + (j === 1 ? -14 : 14), Y(y) - 18, { size: 22, w: 700, color: C.ink, align: j === 1 ? 'right' : 'left' }); });
+      arrow(O[0], O[1], X(CT.s_prev[0]), Y(CT.s_prev[1]), C.red, 3, 14); T('s', X(CT.s_prev[0]) + 14, Y(CT.s_prev[1]) + 4, { size: 24, w: 800, color: C.red });
+      alpha(seg(t, 47.6, 48.2), () => { dot(X(ADD.c[0]), Y(ADD.c[1]), 11, C.yel, C.panel, 2); T('c', X(ADD.c[0]) + 16, Y(ADD.c[1]) + 4, { size: 26, w: 800, color: C.yel }); });
+      T('c selalu di dalam selimut cembung h₁, h₂, h₃', 1430, 830, { size: 18, w: 600, color: C.mut, align: 'center', a: seg(t, 48.6, 49.2) });
+    });
+  });
+}
+
+/* ---------- adegan 5: peta alignment nyata ---------- */
+function scene5(t) {
+  const A = fade(t, 55.2, 70.2, 0.6, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    const X0 = 520, Y0 = 330, cw = 150, ch = 66, NR = TGT.length, NC = SRC.length;
+    SRC.forEach((w, c) => T(w, X0 + c * cw + cw / 2, Y0 - 24, { size: 24, w: 700, color: C.ink2, align: 'center' }));
+    T('sumber (Indonesia) →', X0, Y0 - 62, { size: 20, w: 650, color: C.mut });
+    for (let r = 0; r < NR; r++) {
+      const a = seg(t, 56.4 + 0.9 * r, 57.0 + 0.9 * r); if (a <= 0) continue;
+      alpha(a, () => {
+        T(TGT[r], X0 - 18, Y0 + r * ch + ch / 2, { size: 24, w: 700, color: C.ink, align: 'right' });
+        for (let c = 0; c < NC; c++) { const v = MAT[r][c], col = `rgba(${Math.round(70 + 180 * v)},${Math.round(90 + 110 * v)},${Math.round(160 - 60 * v)},${0.25 + 0.75 * v})`; box(X0 + c * cw + 3, Y0 + r * ch + 3, cw - 6, ch - 6, 8, col); T(nf(v, 2), X0 + c * cw + cw / 2, Y0 + r * ch + ch / 2, { mono: true, size: 22, w: 700, color: v > 0.5 ? '#111' : C.ink, align: 'center' }); }
+      });
+    }
+    const bl = seg(t, 62.6, 63.2) * (0.6 + 0.4 * Math.abs(Math.sin((t - 62.6) * 3)));
+    alpha(bl, () => { g.save(); g.strokeStyle = C.acc; g.lineWidth = 4; g.strokeRect(X0 + BLOK.c0 * cw, Y0 + BLOK.r0 * ch, (BLOK.c1 - BLOK.c0 + 1) * cw, (BLOK.r1 - BLOK.r0 + 1) * ch); g.restore(); T('urutan terbalik', X0 + NC * cw + 18, Y0 + (BLOK.r0 + 1.5) * ch, { size: 24, w: 750, color: C.acc }); });
+    T('cross-attention MarianMT (layer 6, head 0), baris dinormalkan tanpa </s> · bukan attention RNN 2014', 960, Y0 + NR * ch + 36, { size: 18, w: 600, color: C.mut, align: 'center' });
+  });
+}
+
+/* ---------- adegan 7: garis waktu ---------- */
+function scene7(t) {
+  const A = seg(t, 80.2, 81.0); if (A <= 0) return;
+  alpha(A, () => {
+    const items = D.waktu.filter((i) => i.t >= TA.t && i.t <= TT.t && /Attention|Effective Approaches|GNMT|ConvS2S/.test(i.nama));
+    const tnum = (s) => { const [y, m, d] = s.split('-').map(Number); return y + (m - 1) / 12 + ((d || 1) - 1) / 365; };
+    const x0 = 260, x1 = 1660, ya = 560, t0 = tnum(TA.t), t1 = tnum(TT.t), X = (s) => x0 + ((tnum(s) - t0) / (t1 - t0)) * (x1 - x0);
+    line(x0, ya, x1, ya, C.line2, 3);
+    items.forEach((it, k) => { const a = seg(t, 81.0 + 0.7 * k, 81.6 + 0.7 * k), x = X(it.t), up = k % 2 === 0, last = it === TT; alpha(a, () => { dot(x, ya, last ? 12 : 8, last ? C.acc : C.cyan); line(x, ya, x, ya + (up ? -70 : 70), C.line2, 1.5); T(it.nama.replace(' (soft alignment)', ''), x, ya + (up ? -96 : 96), { size: 22, w: 750, color: last ? C.acc : C.ink, align: 'center' }); T(tgl(it.t), x, ya + (up ? -70 - 52 : 70 + 52), { mono: true, size: 18, w: 600, color: C.mut, align: 'center' }); }); });
+    // rantai RNN memudar, attention tetap
+    const fd = 1 - seg(t, 85.0, 87.5);
+    alpha(seg(t, 82.4, 83.0), () => {
+      alpha(fd, () => { for (let i = 0; i < 5; i++) { box(560 + i * 120, 760, 90, 54, 10, C.panel2, C.cyan, 2); T('RNN', 605 + i * 120, 787, { size: 20, w: 700, color: C.cyan, align: 'center' }); if (i < 4) arrow(652 + i * 120, 787, 678 + i * 120, 787, C.cyan, 2, 10); } });
+      box(1200, 750, 260, 74, 14, 'rgba(242,95,180,.2)', C.acc, 3); T('attention', 1330, 787, { size: 28, w: 800, color: C.acc, align: 'center' });
+      T(fd < 0.5 ? 'rekurensi dibuang · attention tetap' : 'RNN + attention', 1060, 860, { size: 22, w: 650, color: C.mut, align: 'center' });
+    });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); encoder(t); chart(t); scene4(t); scene5(t); scene7(t); });
+Kit.done();
+</script>
+</body>
+</html>

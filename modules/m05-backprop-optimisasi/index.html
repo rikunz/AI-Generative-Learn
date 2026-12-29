@@ -1,0 +1,1526 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M05 · Backpropagation, Autograd &amp; Optimisasi — Generative AI Engineering</title>
+<meta name="description" content="Bagaimana bobot belajar: loss dan gradien, backprop di graf komputasi dan MLP bentuk matriks, autograd dari nol, SGD sampai AdamW dan Muon persis seperti torch.optim, learning-rate schedule, inisialisasi Xavier/He, vanishing/exploding gradient, regularisasi, double descent, grokking, dan daftar periksa debugging training.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  /* gaya kecil khusus M05 */
+  .dg .ln.red { stroke: var(--red); } .dg .ah.red { fill: var(--red); } .dg .ah.cyan { fill: var(--cyan); }
+  .dg .ln.thick { stroke-width: 2.2; } .dg .ln.dot { stroke-dasharray: 2 3; }
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .f-orange { fill: var(--orange); }
+  .dg .band { fill: var(--green); opacity: .12; }
+  .dg .grid { stroke: var(--line); stroke-width: 1; }
+  .dg .axis { stroke: var(--line-2); stroke-width: 1.2; fill: none; }
+  .dg .t.sm { font-size: 12px; } .dg .s.lg { font-size: 12.5px; }
+  .m05-num td, .m05-num th { font-variant-numeric: tabular-nums; }
+  .lab .stage-cap { font-size: 13.5px; color: var(--muted); margin: 8px 0 0; }
+  .lab-controls input[type=number], .lab-controls input[type=text] { width: 100%; min-width: 0; font: 500 14px var(--font-mono); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); }
+  .m05-vars { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px 10px; }
+  .m05-vars .ctrl { font-size: 13px; }
+  .lab .info-panel table { width: 100%; border-collapse: collapse; }
+  .lab .info-panel code { font-size: 12px; overflow-wrap: anywhere; }
+  .lab > .src-date { margin: 0 18px 14px; }
+  .m05-split { grid-template-rows: auto 1fr; }
+  .m05-split > .lab-stage { grid-column: 1; grid-row: 1; }
+  .m05-split > .lab-controls { grid-column: 2; grid-row: 1 / span 2; }
+  .m05-split > .m05-under { grid-column: 1; grid-row: 2; padding: 0 18px 16px; min-width: 0; }
+  @media (max-width: 900px) { .m05-split > .lab-stage, .m05-split > .lab-controls, .m05-split > .m05-under { grid-column: 1; grid-row: auto; } .m05-split > .m05-under { padding-top: 14px; } }
+</style>
+</head>
+<body class="course" data-module="m05" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M05</span><span data-mod-part></span></div>
+      <h1>Backpropagation, Autograd &amp; Optimisasi</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> bagaimana jutaan bobot tahu ke arah mana harus berubah? Jawabannya dua pekerjaan yang terpisah. <span data-g="Backpropagation">Backpropagation</span> menghitung, untuk setiap bobot, seberapa besar loss berubah bila bobot itu digeser sedikit. Optimizer lalu memakai angka itu untuk melangkah. Modul ini membedah keduanya sampai ke aturan update persis seperti di <code>torch.optim</code>, lalu menutupnya dengan cara mendiagnosis training yang gagal.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-gradien">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-backprop-stepper">Langsung ke lab</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m05"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan loss sebagai fungsi parameter dan gradient descent sebagai langkah menuruni lereng.</li>
+            <li>Menjalankan backprop dengan tangan pada graf komputasi kecil dan pada MLP dua layer dalam bentuk matriks, termasuk hasil \(\partial L/\partial z = p - y\) untuk softmax + cross-entropy.</li>
+            <li>Menulis mesin autograd skalar (gaya micrograd) dan menjelaskan padanannya di PyTorch: <code>requires_grad</code>, <code>.grad</code>, <code>no_grad</code>, <code>detach</code>, akumulasi gradien.</li>
+            <li>Menuliskan aturan update SGD, momentum, Adam, dan AdamW persis seperti <code>torch.optim</code>, dan menjelaskan beda weight decay terpisah dengan regularisasi L2.</li>
+            <li>Merancang learning-rate schedule (warmup + cosine) dan memakai gradient clipping.</li>
+            <li>Menurunkan varians inisialisasi Xavier dan He, lalu menjelaskan vanishing dan exploding gradient pada jaringan dalam.</li>
+            <li>Membaca kurva train/validation, mengenali overfitting, memilih regularisasi, dan mengenal double descent serta grokking sebagai fenomena yang terdokumentasi.</li>
+            <li>Mendiagnosis training yang gagal dengan daftar periksa: loss awal ≈ \(\ln V\), overfit satu batch, norma gradien, NaN.</li>
+          </ol>
+        </div>
+        <div data-anatomy="ring-training seg-embedding seg-mixer seg-ffn seg-norm seg-norm-akhir seg-unembedding"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1 · s-gradien
+     ===================================================================== -->
+<section class="sec" id="s-gradien" data-title="Loss & gradient descent">
+  <h2>Loss, gradien, dan gradient descent</h2>
+  <p>Peta anatomi di atas menyorot semua bagian yang berisi bobot: embedding, attention, FFN, normalisasi, unembedding. Semuanya dilatih dengan mekanisme yang sama, dan mekanisme itulah isi modul ini. Di <a href="../m04-neuron-mlp/index.html#s-mlp">M04</a> kamu menghitung forward pass sebuah MLP. Di <a href="../m03-probabilitas-ngram/index.html#s-entropi">M03</a> kamu mengukur kualitas prediksi dengan cross-entropy. Sekarang pertanyaannya dibalik: bila prediksinya buruk, bobot mana yang harus diubah, ke arah mana, dan sejauh apa?</p>
+
+  <h3>Loss sebagai fungsi parameter</h3>
+  <p>Sebuah <span data-g="Loss function">loss function</span> mengubah prediksi dan target menjadi satu angka kesalahan. Untuk data latih \(D = \{(x_i, y_i)\}_{i=1}^{N}\) dan model \(f_\theta\) dengan parameter \(\theta\), loss rata-ratanya:</p>
+  $$L(\theta) \;=\; \frac{1}{N}\sum_{i=1}^{N} \ell\big(f_\theta(x_i),\, y_i\big)$$
+  <dl class="eq-explain">
+    <dt>\(\theta \in \mathbb{R}^P\)</dt><dd>semua parameter model dijajarkan menjadi satu vektor panjang \(P\); untuk GPT-2 small, \(P\) = 124.439.808</dd>
+    <dt>\(\ell\)</dt><dd>loss per contoh, misalnya cross-entropy \(-\ln p_y\) untuk klasifikasi atau token berikutnya</dd>
+    <dt>\(N\)</dt><dd>jumlah contoh; rata-rata membuat skala loss tidak bergantung pada ukuran data</dd>
+  </dl>
+  <p>Perhatikan pergeseran sudut pandang. Saat inferensi, \(\theta\) tetap dan \(x\) berubah-ubah. Saat training, data dianggap tetap dan yang menjadi variabel adalah \(\theta\). Loss adalah fungsi dari bobot. Melatih model berarti mencari \(\theta\) yang membuat fungsi itu kecil.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan loss sebagai ketinggian tanah dan parameter sebagai posisimu di sebuah lembah berkabut. Kamu tidak bisa melihat dasar lembah. Kamu hanya bisa merasakan kemiringan tanah di bawah kaki. <span data-g="Gradien">Gradien</span> adalah kemiringan itu: ia menunjuk ke arah tanjakan paling curam. Kamu melangkah ke arah sebaliknya. Learning rate adalah panjang langkahmu.</p>
+  </div>
+
+  <h3>Turunan, turunan parsial, dan gradien</h3>
+  <p>Turunan \(L'(w)\) mengukur sensitivitas: bila \(w\) digeser sejauh \(\Delta\) yang kecil, loss berubah kira-kira \(L'(w)\,\Delta\). Model punya banyak parameter, jadi kita mengukur sensitivitas terhadap masing-masing parameter sambil menahan yang lain tetap. Itulah turunan parsial \(\partial L/\partial\theta_j\). Semua turunan parsial yang dijajarkan membentuk gradien:</p>
+  $$\nabla_\theta L \;=\; \left(\frac{\partial L}{\partial \theta_1},\; \frac{\partial L}{\partial \theta_2},\; \dots,\; \frac{\partial L}{\partial \theta_P}\right)$$
+  <p>Gradien ber-shape sama dengan parameternya. Bila \(W\) adalah matriks (64, 64), \(\partial L/\partial W\) juga matriks (64, 64). Aturan sederhana ini akan menyelamatkanmu berkali-kali saat menurunkan backprop dalam bentuk matriks.</p>
+  <p>Mengapa gradien menunjuk ke tanjakan tercuram? Untuk arah satuan \(u\), perubahan loss per satuan langkah adalah \(\nabla L \cdot u\) (dot product, <a href="../m02-vektor-ruang/index.html#s-dot-cosine">M02</a>). Dot product dua vektor paling besar bila keduanya searah, jadi arah kenaikan tercuram adalah \(u = \nabla L/\lVert\nabla L\rVert\), dan arah penurunan tercuram adalah kebalikannya.</p>
+
+  <h3>Gradient descent</h3>
+  <p><span data-g="Gradient descent">Gradient descent</span> mengulang satu aturan:</p>
+  $$\theta_{t+1} \;=\; \theta_t \;-\; \eta\,\nabla_\theta L(\theta_t)$$
+  <dl class="eq-explain">
+    <dt>\(t\)</dt><dd>nomor langkah (iterasi) training</dd>
+    <dt>\(\eta\)</dt><dd><span data-g="Learning rate">learning rate</span>: pengali panjang langkah, misalnya 0,1 atau 3·10⁻⁴</dd>
+    <dt>\(\nabla_\theta L(\theta_t)\)</dt><dd>gradien yang dihitung di posisi sekarang; tanda minus berarti melangkah menurun</dd>
+  </dl>
+
+  <h3>Peran learning rate, dihitung dengan tangan</h3>
+  <figure class="fig" id="video-learning-rate">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-learning-rate.jpg" src="../../videos/v-learning-rate.mp4" aria-label="Video: Learning rate: satu angka yang menentukan nasib bola"></video>
+    <figcaption><b>Video 189 detik, bernarasi.</b> Satu bola di lembah (w − 3)² dicoba dengan empat learning rate: 0,1 pelan, 0,5 sekali langkah, 0,9 bolak-balik, 1,1 meledak. Angka tiap langkahnya sama dengan tabel di bawah ini. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Ambil loss satu parameter \(L(w) = (w-3)^2\). Minimumnya di \(w = 3\) dan turunannya \(L'(w) = 2(w-3)\). Tulis galat \(e_t = w_t - 3\). Satu langkah gradient descent memberi:</p>
+  $$e_{t+1} \;=\; w_t - \eta\cdot 2(w_t-3) - 3 \;=\; e_t - 2\eta\,e_t \;=\; (1-2\eta)\,e_t$$
+  <p>Setiap langkah mengalikan galat dengan faktor yang sama, \(1 - 2\eta\). Dari \(w_0 = 0\) (galat −3):</p>
+  <div class="table-wrap">
+    <table class="m05-num">
+      <thead><tr><th>\(\eta\)</th><th>faktor \(1-2\eta\)</th><th>\(w_1\)</th><th>\(w_2\)</th><th>Perilaku</th></tr></thead>
+      <tbody>
+        <tr><td>0,1</td><td>0,8</td><td>0,6</td><td>1,08</td><td>konvergen pelan, monoton</td></tr>
+        <tr><td>0,5</td><td>0</td><td>3</td><td>3</td><td>tepat di minimum dalam satu langkah</td></tr>
+        <tr><td>0,9</td><td>−0,8</td><td>5,4</td><td>1,08</td><td>berosilasi, tetapi konvergen</td></tr>
+        <tr><td>1,0</td><td>−1</td><td>6</td><td>0</td><td>berosilasi selamanya</td></tr>
+        <tr><td>1,1</td><td>−1,2</td><td>6,6</td><td>−1,32</td><td>meledak: galat dikali 1,2 tiap langkah</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Secara umum, untuk loss kuadrat dengan kelengkungan \(\lambda = L''\), faktornya \(1 - \eta\lambda\). Gradient descent stabil hanya bila \(|1 - \eta\lambda| &lt; 1\), yaitu \(\eta &lt; 2/\lambda\). Di contoh ini \(\lambda = 2\), jadi batasnya \(\eta &lt; 1\).</p>
+  <p>Pada loss dua dimensi, setiap arah punya kelengkungannya sendiri. Kelengkungan <b>terbesar</b> menentukan batas learning rate, karena arah itulah yang meledak lebih dulu. Kelengkungan <b>terkecil</b> menentukan kecepatan, karena di arah itu faktor \(1 - \eta\lambda_{\min}\) paling dekat dengan 1. Bila keduanya berbeda jauh, kita terjebak: learning rate harus kecil demi arah curam, tetapi lalu lambat sekali di arah landai. Inilah masalah "lembah sempit" yang akan kamu lihat di lab 3D. Angka terukur pada mangkuk \(x^2 + y^2\) (\(\lambda = 2\)) dari titik (−1,5; 1): learning rate 1,05 membuat loss naik dari 3,25 ke 989,6 dalam 30 langkah (faktor 1,21 per langkah, karena \(1{,}1^2 = 1{,}21\)), sedangkan learning rate 0,9 menurunkan loss ke 5·10⁻⁶ di langkah 30.</p>
+
+  <div class="lab" id="lab-gd-1d" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Gradient descent satu dimensi: peran learning rate</h3></div>
+    <p class="lab-goal">Yang harus disadari: galat dikali \(1 - 2\eta\) setiap langkah. Di bawah \(\eta = 1\) galat menyusut; tepat di 1 ia berayun selamanya; di atas 1 ia meledak secara eksponensial.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="kurva" aria-label="Kurva loss (w − 3) kuadrat dengan titik-titik langkah gradient descent"></canvas><canvas data-role="galat" aria-label="Besar galat terhadap langkah pada sumbu logaritmik"></canvas></div>
+        <p class="stage-cap"><b>Kiri:</b> posisi \(w_t\) di kurva loss (titik biru = awal). <b>Kanan:</b> \(|w_t - 3|\) di sumbu log; garis putus-putus adalah prediksi \(|e_0|\,|1-2\eta|^t\).</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Learning rate η</span><output></output><input type="range" data-c="lr" min="0.02" max="1.2" step="0.01" value="0.1"></label>
+        <label class="ctrl"><span>Titik awal w₀</span><output></output><input type="range" data-c="w0" min="-3" max="9" step="0.5" value="0"></label>
+        <label class="ctrl"><span>Jumlah langkah</span><output></output><input type="range" data-c="n" min="1" max="30" step="1" value="10"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="p05">η = 0,5</button><button class="btn sm" type="button" data-c="p09">η = 0,9</button><button class="btn sm" type="button" data-c="p10">η = 1</button><button class="btn sm" type="button" data-c="p11">η = 1,1</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Dengan setelan awal (η = 0,1, w₀ = 0), panel info menunjukkan w₁ = 0,6. Faktor galat 0,8: garis di panel kanan turun lurus karena sumbunya logaritmik.</li>
+        <li>Klik "η = 0,5": w sampai di 3 dalam satu langkah dan galat langsung nol (panel kanan memotong ke dasar).</li>
+        <li>Klik "η = 0,9": titik melompat bolak-balik melewati minimum, tetapi tetap mendekat (faktor −0,8).</li>
+        <li>Klik "η = 1,1": sesudah 10 langkah w ≈ −15,575 dan loss ≈ 345. Naikkan jumlah langkah ke 30: loss sekitar 5,1·10⁵. Learning rate yang sedikit terlalu besar tidak "sedikit lebih buruk"; ia meledak.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Gradien numerik: pemeriksa yang lambat tetapi jujur</h3>
+  <p>Turunan bisa didekati tanpa kalkulus, cukup dengan dua evaluasi loss. Beda-tengah (central difference) untuk parameter ke-\(j\):</p>
+  $$\frac{\partial L}{\partial \theta_j} \;\approx\; \frac{L(\theta + h\,e_j) - L(\theta - h\,e_j)}{2h}$$
+  <dl class="eq-explain">
+    <dt>\(e_j\)</dt><dd>vektor satuan yang hanya bernilai 1 di posisi \(j\)</dd>
+    <dt>\(h\)</dt><dd>langkah kecil, mis. 10⁻⁵ atau 10⁻⁶ dalam float64; galat pendekatannya sebanding \(h^2\)</dd>
+  </dl>
+  <p>Biayanya dua evaluasi loss per parameter, jadi \(2P\) forward pass untuk satu gradien penuh. Untuk 124 juta parameter itu mustahil. Untuk model mainan, ia pemeriksa sempurna: pada MLP 2-2-2 di bagian berikut, selisih maksimum antara gradien numerik (h = 10⁻⁶, float64) dan backprop hanya 1,07·10⁻¹⁰. Backprop menghitung gradien yang sama secara eksak dengan biaya hanya beberapa kali satu forward pass.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "learning rate lebih besar selalu lebih cepat".</b> Itu benar hanya sampai \(\eta = 2/\lambda_{\max}\). Lewat dari batas itu, setiap langkah memperbesar galat di arah paling curam, dan loss meledak secara eksponensial. Lab 3D di bagian optimizer memperlihatkan hal yang sama pada permukaan dua parameter: lembah sempit (\(\lambda_{\max} = 10\)) sudah meledak di learning rate 0,21.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     2 · s-backprop
+     ===================================================================== -->
+<section class="sec" id="s-backprop" data-title="Backpropagation">
+  <h2>Backpropagation: chain rule di graf komputasi</h2>
+  <p>Gradient descent butuh gradien. Untuk model dengan jutaan parameter, kita butuh cara menghitung semua turunan parsial itu sekaligus dan murah. Caranya adalah backpropagation: algoritma yang menghitung gradien loss terhadap setiap parameter dengan berjalan mundur dari loss ke masukan.</p>
+
+  <div class="callout intuition">
+    <p>Sebuah model hanyalah rantai panjang operasi kecil: kali, tambah, tanh, softmax. Setiap operasi hanya perlu tahu turunan <b>lokal</b>-nya sendiri: kalau masukanku berubah sedikit, seberapa keluaranku berubah? Backprop berjalan dari loss ke belakang dan, di setiap simpul, mengalikan "gradien yang datang dari hilir" dengan turunan lokal itu. Tidak ada simpul yang perlu memahami seluruh model.</p>
+  </div>
+
+  <figure class="fig">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-backprop.png" src="../../videos/v-backprop.mp4" aria-label="Video: satu langkah maju dan mundur pada graf komputasi L = (a·b + c)·f"></video>
+    <figcaption><b>Video 94 detik, bernarasi.</b> Satu langkah lengkap pada graf \(L = (a\cdot b + c)\cdot f\) dengan a = 2, b = −3, c = 10, f = −2. Forward menyimpan e = −6, d = 4, L = −8; backward mengalirkan gradien dari L sampai daun (6, −4, −2, 4); satu langkah lr 0,01 menurunkan L ke −8,7263. Angkanya sama dengan lab <a href="#lab-backprop-stepper">Backprop Langkah demi Langkah</a> di bawah. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <h3>Graf komputasi dan aturan rantai</h3>
+  <p>Sebuah <span data-g="Computational graph">computational graph</span> menulis perhitungan sebagai graf berarah: daun berisi masukan dan parameter, simpul dalam berisi operasi, dan ujungnya adalah loss. Untuk simpul \(v = g(u_1, \dots, u_k)\), <span data-g="Chain rule kalkulus">chain rule kalkulus</span> memberi:</p>
+  $$\frac{\partial L}{\partial u_i} \;\mathrel{+}=\; \underbrace{\frac{\partial L}{\partial v}}_{\text{dari hilir}} \cdot \underbrace{\frac{\partial g}{\partial u_i}}_{\text{lokal}}$$
+  <dl class="eq-explain">
+    <dt>\(\partial L/\partial v\)</dt><dd>gradien yang sudah terkumpul di simpul \(v\) dari semua pemakainya di hilir</dd>
+    <dt>\(\partial g/\partial u_i\)</dt><dd>turunan lokal operasi \(g\) terhadap masukan ke-\(i\), dievaluasi dengan nilai yang disimpan saat forward</dd>
+    <dt>\(\mathrel{+}=\)</dt><dd>bila \(u_i\) dipakai di beberapa tempat, kontribusi semua jalur <b>dijumlahkan</b> (aturan rantai multivariat)</dd>
+  </dl>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Graf komputasi L = (a·b + c)·f dengan nilai forward dan gradien backward di setiap simpul">
+      <defs>
+        <marker id="g1-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="g1-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker>
+      </defs>
+      <path class="ln" d="M150 61 L258 103" marker-end="url(#g1-f)"/><path class="ln" d="M150 161 L258 119" marker-end="url(#g1-f)"/>
+      <path class="ln" d="M410 111 L508 163" marker-end="url(#g1-f)"/><path class="ln" d="M410 231 L508 179" marker-end="url(#g1-f)"/>
+      <path class="ln" d="M660 171 L758 213" marker-end="url(#g1-f)"/><path class="ln" d="M660 291 L758 229" marker-end="url(#g1-f)"/>
+      <path class="ln red dash" d="M256 127 L152 172" marker-end="url(#g1-b)"/><path class="ln red dash" d="M256 93 L152 74" marker-end="url(#g1-b)"/>
+      <path class="ln red dash" d="M506 189 L412 242" marker-end="url(#g1-b)"/><path class="ln red dash" d="M506 153 L412 124" marker-end="url(#g1-b)"/>
+      <path class="ln red dash" d="M756 239 L662 302" marker-end="url(#g1-b)"/><path class="ln red dash" d="M756 203 L662 184" marker-end="url(#g1-b)"/>
+      <g data-tip="<b>Daun a</b><br>Nilai 2. Gradien 6 = ∂L/∂e · b = (−2)·(−3)."><rect class="box cyan" x="20" y="30" width="130" height="62" rx="10"/><text class="t" x="85" y="52" text-anchor="middle">a</text><text class="s m f-cyan" x="85" y="70" text-anchor="middle">nilai 2</text><text class="s m f-red" x="85" y="86" text-anchor="middle">grad 6</text></g>
+      <g data-tip="<b>Daun b</b><br>Nilai −3. Gradien −4 = ∂L/∂e · a = (−2)·2."><rect class="box cyan" x="20" y="130" width="130" height="62" rx="10"/><text class="t" x="85" y="152" text-anchor="middle">b</text><text class="s m f-cyan" x="85" y="170" text-anchor="middle">nilai −3</text><text class="s m f-red" x="85" y="186" text-anchor="middle">grad −4</text></g>
+      <g data-tip="<b>e = a·b</b><br>Simpul kali: menukar. Gradien −2 datang dari simpul tambah."><rect class="box violet" x="260" y="80" width="150" height="62" rx="10"/><text class="t" x="335" y="102" text-anchor="middle">e = a·b</text><text class="s m f-cyan" x="335" y="120" text-anchor="middle">nilai −6</text><text class="s m f-red" x="335" y="136" text-anchor="middle">grad −2</text></g>
+      <g data-tip="<b>Daun c</b><br>Simpul tambah meneruskan gradien apa adanya: −2."><rect class="box cyan" x="260" y="200" width="150" height="62" rx="10"/><text class="t" x="335" y="222" text-anchor="middle">c</text><text class="s m f-cyan" x="335" y="240" text-anchor="middle">nilai 10</text><text class="s m f-red" x="335" y="256" text-anchor="middle">grad −2</text></g>
+      <g data-tip="<b>d = e + c</b><br>Gradien −2 = ∂L/∂L · f."><rect class="box violet" x="510" y="140" width="150" height="62" rx="10"/><text class="t" x="585" y="162" text-anchor="middle">d = e + c</text><text class="s m f-cyan" x="585" y="180" text-anchor="middle">nilai 4</text><text class="s m f-red" x="585" y="196" text-anchor="middle">grad −2</text></g>
+      <g data-tip="<b>Daun f</b><br>Gradien 4 = ∂L/∂L · d."><rect class="box cyan" x="510" y="260" width="150" height="62" rx="10"/><text class="t" x="585" y="282" text-anchor="middle">f</text><text class="s m f-cyan" x="585" y="300" text-anchor="middle">nilai −2</text><text class="s m f-red" x="585" y="316" text-anchor="middle">grad 4</text></g>
+      <g data-tip="<b>L = d·f</b><br>Akar graf: ∂L/∂L = 1."><rect class="box acc" x="760" y="190" width="150" height="62" rx="10"/><text class="t" x="835" y="212" text-anchor="middle">L = d·f</text><text class="s m f-cyan" x="835" y="230" text-anchor="middle">nilai −8</text><text class="s m f-red" x="835" y="246" text-anchor="middle">grad 1</text></g>
+      <path class="ln" d="M640 24 H690" marker-end="url(#g1-f)"/><text class="s" x="698" y="28">forward: nilai mengalir ke kanan</text>
+      <path class="ln red dash" d="M690 46 H640" marker-end="url(#g1-b)"/><text class="s" x="698" y="50">backward: gradien mengalir ke kiri</text>
+    </svg>
+    <figcaption><b>Gambar 5.1.</b> Graf komputasi \(L = (a\cdot b + c)\cdot f\). Forward menyimpan nilai (biru); backward memakai nilai-nilai itu untuk mengisi gradien (merah) dari kanan ke kiri. Arahkan kursor ke kotak untuk melihat hitungannya. Angka dari video micrograd Karpathy, dihitung ulang di riset R05.</figcaption>
+  </figure>
+
+  <h3>Contoh skalar, langkah demi langkah</h3>
+  <p>Ambil \(e = a\cdot b\), \(d = e + c\), \(L = d\cdot f\) dengan a = 2, b = −3, c = 10, f = −2. Forward menghitung dan <b>menyimpan</b> e = −6, d = 4, L = −8. Backward berjalan dalam urutan terbalik:</p>
+  <ol class="steps">
+    <li><b>Akar.</b> \(\partial L/\partial L = 1\).</li>
+    <li><b>Simpul \(L = d\cdot f\)</b> (kali). Turunan lokal terhadap \(d\) adalah \(f\), terhadap \(f\) adalah \(d\). Jadi \(\partial L/\partial d = 1\cdot f = -2\) dan \(\partial L/\partial f = 1\cdot d = 4\).</li>
+    <li><b>Simpul \(d = e + c\)</b> (tambah). Turunan lokal keduanya 1, jadi gradien diteruskan apa adanya: \(\partial L/\partial e = \partial L/\partial c = -2\).</li>
+    <li><b>Simpul \(e = a\cdot b\)</b> (kali). \(\partial L/\partial a = -2\cdot b = -2\cdot(-3) = 6\) dan \(\partial L/\partial b = -2\cdot a = -4\).</li>
+  </ol>
+  <p>Satu langkah gradient descent dengan learning rate 0,01 menggeser setiap daun melawan gradiennya: a = 1,94, b = −2,96, c = 10,02, f = −2,04. Forward ulang memberi L = −8,7263. Loss turun dari −8 karena setiap daun bergerak ke arah yang menurunkannya. Perhatikan bahwa backprop sendiri tidak mengubah apa pun; perubahan terjadi di langkah terpisah.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Satu simpul kali diperbesar: gradien lokal dikali gradien dari hilir, dan tiga pola gerbang">
+      <defs>
+        <marker id="g2-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="g2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker>
+      </defs>
+      <rect class="box cyan" x="30" y="30" width="120" height="50" rx="10"/><text class="t" x="90" y="51" text-anchor="middle">u = 2</text><text class="s m f-red" x="90" y="70" text-anchor="middle">∂L/∂u = 6</text>
+      <rect class="box cyan" x="30" y="150" width="120" height="50" rx="10"/><text class="t" x="90" y="171" text-anchor="middle">w = −3</text><text class="s m f-red" x="90" y="190" text-anchor="middle">∂L/∂w = −4</text>
+      <circle class="box violet" cx="320" cy="130" r="44"/><text class="t big" x="320" y="140" text-anchor="middle" style="font-size:28px">×</text>
+      <rect class="box acc" x="470" y="105" width="130" height="50" rx="10"/><text class="t" x="535" y="126" text-anchor="middle">v = −6</text><text class="s m f-red" x="535" y="145" text-anchor="middle">∂L/∂v = −2</text>
+      <path class="ln" d="M150 52 L282 108" marker-end="url(#g2-f)"/><path class="ln" d="M150 178 L282 152" marker-end="url(#g2-f)"/><path class="ln" d="M364 122 H466" marker-end="url(#g2-f)"/>
+      <path class="ln red dash thick" d="M466 142 H368" marker-end="url(#g2-b)"/>
+      <path class="ln red dash thick" d="M282 98 L154 66" marker-end="url(#g2-b)"/><path class="ln red dash thick" d="M282 164 L154 192" marker-end="url(#g2-b)"/>
+      <text class="s m lg f-red" x="30" y="102">−2 × w = −2 × (−3) = 6</text>
+      <text class="s m lg f-red" x="30" y="222">−2 × u = −2 × 2 = −4</text>
+      <text class="s" x="372" y="170">dari hilir: −2</text>
+      <text class="s" x="30" y="276">Turunan lokal simpul kali terhadap u adalah w (nilai yang disimpan forward), dan sebaliknya.</text>
+      <rect class="box" x="650" y="20" width="290" height="250" rx="12"/>
+      <text class="t" x="670" y="46">Tiga pola gerbang</text>
+      <text class="t sm" x="670" y="76">tambah = distributor</text><text class="s" x="670" y="94">gradien yang sama ke semua input (×1)</text>
+      <text class="t sm" x="670" y="124">kali = penukar</text><text class="s" x="670" y="142">gradien × nilai input yang LAIN</text>
+      <text class="t sm" x="670" y="172">tanh = pengali</text><text class="s" x="670" y="190">gradien × (1 − t²), t = nilai forward</text>
+      <text class="t sm" x="670" y="220">percabangan: +=</text><text class="s" x="670" y="238">nilai yang dipakai dua kali menerima</text><text class="s" x="670" y="254">jumlah kontribusi dari dua jalur</text>
+    </svg>
+    <figcaption><b>Gambar 5.2.</b> Satu simpul kali diperbesar. Gradien dari hilir (−2) dikali gradien lokal masing-masing input. Kotak kanan merangkum tiga pola gerbang yang cukup untuk menurunkan hampir semua backprop dengan tangan.</figcaption>
+  </figure>
+
+  <p>Tiga pola itu layak dihafal. <b>Tambah</b> adalah distributor: gradien yang sama dikirim ke semua input. <b>Kali</b> adalah penukar: gradien untuk satu input sama dengan gradien hilir dikali nilai input yang lain. <b>Fungsi satu input</b> seperti tanh adalah pengali: gradien hilir dikali turunan lokal yang dihitung dari nilai forward, misalnya \(1 - t^2\) dengan \(t = \tanh(\cdot)\) yang sudah tersimpan.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "gradien mengalir mundur melalui data".</b> Yang mengalir mundur adalah turunan, dan jalurnya adalah <b>operasi</b>. Data hanya muncul sebagai angka yang disimpan saat forward lalu dipakai sebagai faktor pengali: di simpul kali, nilai a yang tersimpan menjadi pengali gradien b. Itulah sebabnya training butuh memori untuk menyimpan aktivasi setiap layer.</p>
+  </div>
+
+  <div class="lab" id="lab-backprop-stepper" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Backprop Langkah demi Langkah</h3></div>
+    <p class="lab-goal">Yang harus disadari: backward hanya mengalikan dan menjumlahkan angka yang sudah disimpan forward. Saat sebuah simpul diproses mundur, kotak yang nilainya dipakai menyala biru.</p>
+    <div class="lab-body m05-split">
+      <div class="lab-stage">
+        <canvas data-role="graf" aria-label="Graf komputasi dengan nilai, gradien lokal, dan gradien terkumpul di setiap simpul"></canvas>
+        <p class="stage-cap">Biru = nilai yang disimpan forward. Merah = gradien terkumpul. Panah merah putus-putus = jalur yang sudah dilewati backward; labelnya gradien lokal.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Graf</span><select data-c="mode"><option value="skalar">Skalar: L = (a·b + c)·f</option><option value="neuron">Neuron: o = tanh(x₁w₁ + x₂w₂ + b)</option><option value="ganda">Dipakai dua kali: L = a·a + a</option><option value="mlp">MLP 2-2-1, L = ½(o − t)²</option></select></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="fwd">Forward ▸</button><button class="btn primary sm" type="button" data-c="bwd">Backward ◂</button><button class="btn sm" type="button" data-c="all">Jalankan semua</button><button class="btn sm" type="button" data-c="reset">Reset</button><button class="btn sm" type="button" data-c="num">Cek numerik</button></div>
+        <label class="ctrl"><span>Ubah daun</span><select data-c="leaf" aria-label="Pilih daun"></select></label>
+        <label class="ctrl"><span>Nilai daun</span><input type="number" step="any" data-c="val" aria-label="Nilai daun"></label>
+        <label class="toggle"><input type="checkbox" data-c="rumus"> Label rumus lokal di panah</label>
+      </div>
+      <div class="m05-under"><div class="info-panel" data-role="info"></div></div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Lab dimulai dengan forward selesai (L = −8). Klik Backward ◂ empat kali: grad a = 6 dan grad b = −4 muncul di langkah terakhir, dan kotak a serta b menyala biru karena nilai keduanya dipakai sebagai faktor.</li>
+        <li>Pilih "Dipakai dua kali", lalu klik Backward ◂ tiga kali. Simpul tambah memberi a kontribusi 1; simpul kali lalu menambahkan 3 dan 3 (panel info menampilkan dua baris <code>+=</code> untuk a). Hasilnya grad a = 7 = 2a + 1, bukan 6 atau 1.</li>
+        <li>Pilih "MLP 2-2-1" dan "Jalankan semua": L = 0,081331 dan tabel parameter memuat grad V₁[2,2] = −1,107264. Klik "Cek numerik": selisih maksimum dengan beda-tengah 5,5·10⁻¹⁰, jauh di bawah ambang lulus 10⁻⁸.</li>
+        <li>Ubah daun lalu ulangi: setiap perubahan nilai menjalankan forward ulang, karena backward bergantung pada nilai yang tersimpan.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>MLP dua layer dalam bentuk matriks</h3>
+  <p>Graf skalar cocok untuk memahami aturan. Model sungguhan bekerja dengan matriks, dan backprop-nya bisa ditulis dalam beberapa baris aljabar linear. Konvensinya mengikuti <code>nn.Linear</code> (<a href="../m04-neuron-mlp/index.html#s-fc-layer">M04</a>): bobot \(W\) ber-shape [out, in] dan \(y = Wx + b\). Forward untuk satu contoh dengan dua masukan, dua unit tersembunyi tanh, dan dua kelas:</p>
+  $$a_1 = W_1x + b_1,\qquad h = \tanh(a_1),\qquad z = W_2h + b_2,\qquad p = \mathrm{softmax}(z),\qquad L = -\ln p_y$$
+  <p>Backward berjalan dari kanan ke kiri. Notasi \(\delta_v\) adalah singkatan untuk \(\partial L/\partial v\), gradien loss terhadap vektor \(v\). Setiap baris memakai salah satu dari tiga pola gerbang, dan shape-nya bisa dicek di setiap langkah:</p>
+  <div class="table-wrap">
+    <table class="m05-num">
+      <thead><tr><th>#</th><th>Rumus</th><th>Shape</th><th>Alasan</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>\(\delta_z = p - y\)</td><td>(2,)</td><td>gradien softmax + cross-entropy (diturunkan di bawah)</td></tr>
+        <tr><td>2</td><td>\(\partial L/\partial W_2 = \delta_z\,h^\top\)</td><td>(2, 2)</td><td>\(z_i = \sum_j W_{2,ij}h_j\), jadi \(\partial z_i/\partial W_{2,ij} = h_j\)</td></tr>
+        <tr><td>3</td><td>\(\partial L/\partial b_2 = \delta_z\)</td><td>(2,)</td><td>turunan lokal bias adalah 1</td></tr>
+        <tr><td>4</td><td>\(\delta_h = W_2^\top\delta_z\)</td><td>(2,)</td><td>\(h_j\) memengaruhi semua \(z_i\): percabangan, jadi dijumlahkan</td></tr>
+        <tr><td>5</td><td>\(\delta_{a_1} = \delta_h \odot (1 - h^2)\)</td><td>(2,)</td><td>tanh per elemen, memakai \(h\) yang disimpan</td></tr>
+        <tr><td>6</td><td>\(\partial L/\partial W_1 = \delta_{a_1}x^\top\)</td><td>(2, 2)</td><td>sama dengan langkah 2</td></tr>
+        <tr><td>7</td><td>\(\partial L/\partial b_1 = \delta_{a_1}\)</td><td>(2,)</td><td>sama dengan langkah 3</td></tr>
+        <tr><td>8</td><td>\(\delta_x = W_1^\top\delta_{a_1}\)</td><td>(2,)</td><td>hanya perlu bila ada layer sebelumnya</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Aturan praktisnya: <b>gradien sebuah parameter selalu ber-shape sama dengan parameternya</b>. Bila kamu ragu antara \(\delta h^\top\) dan \(h\,\delta^\top\), atau antara \(W\) dan \(W^\top\), pilih susunan yang membuat shape-nya cocok. Simbol \(\odot\) berarti perkalian per elemen.</p>
+  <p><b>Contoh angka 2-2-2.</b> x = [0,5; −1], \(W_1\) = [[0,1; 0,4]; [−0,3; 0,2]], \(b_1\) = [0; 0,1], \(W_2\) = [[0,7; −0,5]; [0,2; 0,6]], \(b_2\) = 0, target kelas 0. Forward: \(a_1\) = [−0,35; −0,25], h = [−0,336376; −0,244919], z = [−0,113004; −0,214226], p = [0,525284; 0,474716], L = 0,643816. Loss sedikit di bawah \(\ln 2\) = 0,6931 karena model menebak kelas 0 sedikit lebih tinggi daripada tebakan acak.</p>
+  <p>Backward: \(\delta_z\) = [−0,474716; 0,474716]; \(\partial L/\partial W_2\) = [[0,159683; 0,116267]; [−0,159683; −0,116267]]; \(\delta_h\) = [−0,237358; 0,522187]; \(1 - h^2\) = [0,886851; 0,940015]; \(\delta_{a_1}\) = [−0,210501; 0,490864]; \(\partial L/\partial W_1\) = [[−0,105251; 0,210501]; [0,245432; −0,490864]]; \(\delta_x\) = [−0,168309; 0,013972]. Satu langkah gradient descent dengan learning rate 0,5 menurunkan loss ke 0,252930. Skrip berikut mengecek semuanya dengan dua cara independen.</p>
+
+  <div class="code" data-lang="python" data-file="code/backprop_matriks.py" data-verif="dijalankan">
+<script type="text/plain">
+# ---------- forward (nilai disimpan untuk backward) ----------
+a1 = W1 @ x + b1                 # (2,)
+h = torch.tanh(a1)               # (2,)
+z = W2 @ h + b2                  # (2,)
+p = torch.softmax(z, dim=0)      # (2,)
+L = -torch.log(p[0])
+
+# ---------- backward manual, shape di setiap langkah ----------
+dz = p - y                       # (2,)   gradien softmax + cross-entropy
+dW2 = torch.outer(dz, h)         # (2, 2) = dz h^T
+db2 = dz                         # (2,)
+dh = W2.T @ dz                   # (2,)   percabangan: h_j memengaruhi semua z_i
+da1 = dh * (1 - h ** 2)          # (2,)   tanh' memakai h yang disimpan forward
+dW1 = torch.outer(da1, x)        # (2, 2) = da1 x^T
+db1 = da1                        # (2,)
+dx = W1.T @ da1                  # (2,)
+
+# ---------- cek 1: autograd PyTorch; cek 2: beda-tengah h = 1e-6 ----------
+P = [t.clone().requires_grad_(True) for t in (W1, b1, W2, b2)]
+loss_fn(*P).backward()
+manual = [dW1, db1, dW2, db2]
+print("autograd sama dengan manual:", all(torch.allclose(m, q.grad, atol=1e-12) for m, q in zip(manual, P)))
+</script>
+    <ol class="ann">
+      <li data-lines="2-6">Forward biasa, tetapi setiap hasil antara (<code>a1</code>, <code>h</code>, <code>p</code>) tetap disimpan. Backward membutuhkannya.</li>
+      <li data-lines="9">Baris terpenting modul ini: gradien terhadap logit cukup \(p - y\).</li>
+      <li data-lines="10,14">Gradien bobot = gradien keluaran layer dikali masukan layer, ditranspos supaya shape-nya [out, in].</li>
+      <li data-lines="12-13">Dua pola gerbang: transpos bobot mengumpulkan percabangan, lalu perkalian per elemen dengan turunan tanh.</li>
+      <li data-lines="19-23">Pemeriksa independen: autograd PyTorch harus memberi angka yang sama sampai 10⁻¹².</li>
+    </ol>
+  </div>
+  <pre class="code-out">forward  a1 = [-0.35, -0.25] | h = [-0.336376, -0.244919] | z = [-0.113004, -0.214226] | p = [0.525284, 0.474716] | L = 0.643816
+backward dz = [-0.474716, 0.474716] | dW2 = [0.159683, 0.116267, -0.159683, -0.116267] | dh = [-0.237358, 0.522187]
+         da1 = [-0.210501, 0.490864] | dW1 = [-0.105251, 0.210501, 0.245432, -0.490864] | dx = [-0.168309, 0.013972]
+autograd sama dengan manual: True
+selisih maks backprop vs beda-tengah: 1.07e-10
+loss sebelum/sesudah satu langkah GD lr 0.5: 0.643816 -&gt; 0.25293
+batch B=2: L = 0.704983 | dW1 = [0.012524, 0.23555, -0.160177, -0.811218] | sama dengan autograd: True
+softmax z=[2, 1, 0.1]: p = [0.659001, 0.242433, 0.098566] | L = 0.41703 | dL/dz = [-0.340999, 0.242433, 0.098566]
+Jacobian diag(p) - p p^T = [0.224719, -0.159764, -0.064955, -0.159764, 0.183659, -0.023896, -0.064955, -0.023896, 0.088851] | sama dengan autograd: True
+MLP 2-2-1: u = [1.2, 0.3] | h = [0.833655, 0.291313] | o = [0.596686] | L = 0.081331
+          dV1 = [-0.123019, 0.246038, 0.553632, -1.107264] | dc1 = [-0.123019, 0.553632] | dV2 = [-0.336225, -0.117491] | dc2 = [-0.403314]</pre>
+
+  <p><b>Versi batch.</b> Training memproses B contoh sekaligus. Dengan \(X \in \mathbb{R}^{B\times 2}\) dan loss rata-rata: \(H = \tanh(XW_1^\top + b_1)\), \(Z = HW_2^\top + b_2\), \(\delta_Z = (P - Y)/B\), \(\partial L/\partial W_2 = \delta_Z^\top H\), \(\partial L/\partial b_2 = \sum_{\text{baris}}\delta_Z\), \(\delta_H = \delta_Z W_2\), \(\delta_A = \delta_H \odot (1 - H^2)\), dan \(\partial L/\partial W_1 = \delta_A^\top X\). Dengan contoh kedua x = [1; 2] berkelas 1, L = 0,704983 dan \(\partial L/\partial W_1\) = [[0,012524; 0,235550]; [−0,160177; −0,811218]], sama dengan autograd. Pembagian dengan B berasal dari <code>reduction='mean'</code>. Lupa membaginya membuat gradien B kali lebih besar, sama saja dengan diam-diam mengalikan learning rate dengan B.</p>
+
+  <h3>Gradien softmax + cross-entropy adalah \(p - y\)</h3>
+  <p>Baris pertama tabel di atas pantas diturunkan dengan teliti, karena ia muncul di setiap language model. Softmax dan cross-entropy dari <a href="../m03-probabilitas-ngram/index.html#s-softmax">M03</a>: \(p_i = e^{z_i}/\sum_k e^{z_k}\) dan \(L = -\sum_i y_i \ln p_i\) dengan \(y\) one-hot.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Kotak penurunan gradien softmax dan cross-entropy dengan contoh angka">
+      <defs><marker id="g3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <rect class="box violet" x="20" y="20" width="520" height="190" rx="12"/>
+      <text class="t" x="40" y="48">1. Jacobian softmax</text><text class="s m lg" x="230" y="48">∂pᵢ/∂zⱼ = pᵢ(δᵢⱼ − pⱼ) = diag(p) − ppᵀ</text>
+      <text class="t" x="40" y="94">2. Turunan cross-entropy</text><text class="s m lg" x="230" y="94">L = −Σᵢ yᵢ ln pᵢ → ∂L/∂pᵢ = −yᵢ/pᵢ</text>
+      <text class="t" x="40" y="140">3. Rantai, lalu Σᵢ yᵢ = 1</text><text class="s m lg" x="230" y="140">∂L/∂zⱼ = Σᵢ (−yᵢ/pᵢ)·pᵢ(δᵢⱼ − pⱼ)</text>
+      <text class="s m lg" x="230" y="162">       = −yⱼ + pⱼ Σᵢ yᵢ = pⱼ − yⱼ</text>
+      <text class="s" x="40" y="194">pᵢ dari Jacobian menghapus pᵢ di penyebut: hasilnya tanpa pembagian.</text>
+      <path class="ln" d="M540 115 H588" marker-end="url(#g3-a)"/>
+      <rect class="box acc" x="592" y="82" width="140" height="66" rx="12"/><text class="t big" x="662" y="122" text-anchor="middle">p − y</text>
+      <text class="t sm" x="20" y="242">Contoh: z = [2; 1; 0,1], target indeks 0</text>
+      <text class="s m" x="20" y="262">p = [0,659; 0,242; 0,099] · L = 0,417 · ∂L/∂z = [−0,341; 0,242; 0,099]</text>
+      <g transform="translate(760 40)">
+        <text class="s" x="0" y="-30">p (batang) vs y (garis)</text>
+        <line class="axis" x1="0" y1="190" x2="180" y2="190"/>
+        <rect class="f-violet" x="12" y="58.2" width="36" height="131.8" opacity=".75"/><rect class="f-violet" x="72" y="141.5" width="36" height="48.5" opacity=".75"/><rect class="f-violet" x="132" y="170.3" width="36" height="19.7" opacity=".75"/>
+        <path class="ln acc thick" d="M8 -10 H52"/><path class="ln acc thick" d="M68 190 H112"/><path class="ln acc thick" d="M128 190 H172"/>
+        <text class="s m" x="30" y="210" text-anchor="middle">z₀</text><text class="s m" x="90" y="210" text-anchor="middle">z₁</text><text class="s m" x="150" y="210" text-anchor="middle">z₂</text>
+        <text class="s m f-red" x="30" y="228" text-anchor="middle">−0,341</text><text class="s m f-red" x="90" y="228" text-anchor="middle">0,242</text><text class="s m f-red" x="150" y="228" text-anchor="middle">0,099</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 5.3.</b> Penurunan gradien softmax + cross-entropy dalam tiga baris. Di kanan, batang adalah peluang \(p\), garis aksen adalah target one-hot \(y\) (1 di z₀, 0 di lainnya); angka merah adalah gradien \(p - y\): logit benar didorong naik sebesar kekurangan peluangnya, logit lain didorong turun sebesar peluang yang salah alamat.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li><b>Jacobian softmax</b> (matriks berisi semua turunan parsial \(\partial p_i/\partial z_j\)). Turunan \(p_i = e^{z_i}/S\) dengan \(S = \sum_k e^{z_k}\): untuk \(i = j\), aturan hasil bagi memberi \(p_i - p_i^2\); untuk \(i \ne j\), hanya \(S\) yang bergantung pada \(z_j\), jadi \(-p_ip_j\). Gabungannya \(\partial p_i/\partial z_j = p_i(\delta_{ij} - p_j)\), dengan \(\delta_{ij}\) = 1 bila \(i = j\) dan 0 bila tidak (delta Kronecker, bukan \(\delta_z\) di tabel atas), atau dalam bentuk matriks \(J = \mathrm{diag}(p) - pp^\top\).</li>
+    <li><b>Turunan cross-entropy terhadap peluang.</b> \(\partial L/\partial p_i = -y_i/p_i\).</li>
+    <li><b>Rantai.</b> \(\partial L/\partial z_j = \sum_i (-y_i/p_i)\,p_i(\delta_{ij} - p_j) = -y_j + p_j\sum_i y_i = p_j - y_j\), karena \(\sum_i y_i = 1\).</li>
+  </ol>
+  <p><b>Cek angka.</b> Logit z = [2; 1; 0,1] dengan target indeks 0: p = [0,659001; 0,242433; 0,098566], L = 0,417030, dan gradien = [−0,340999; 0,242433; 0,098566]. Jacobian-nya [[0,224719; −0,159764; −0,064955]; [−0,159764; 0,183659; −0,023896]; [−0,064955; −0,023896; 0,088851]], persis \(\mathrm{diag}(p) - pp^\top\) dan sama dengan Jacobian dari autograd.</p>
+  <p>Hasil ini menjelaskan dua kebiasaan PyTorch. Pertama, setiap komponen gradien terbatas di [−1, 1] dan jumlahnya nol, jadi sinyal pembelajaran di lapisan akhir tidak pernah meledak. Kedua, <code>F.cross_entropy</code> menerima <b>logit</b>, bukan peluang: softmax dan log digabung di dalamnya supaya stabil secara numerik dan supaya backward-nya cukup \(p - y\).</p>
+
+  <h3>Reverse mode vs forward mode, dan harganya</h3>
+  <p>Ada dua cara menerapkan chain rule secara otomatis, disebut <span data-g="Reverse mode">reverse mode dan forward mode</span>. Forward mode membawa turunan terhadap satu arah masukan bersama perhitungan maju; untuk Jacobian penuh fungsi \(f: \mathbb{R}^n \to \mathbb{R}^m\) ia butuh \(n\) lintasan. Reverse mode menyimpan nilai forward lalu menyapu mundur sekali per keluaran; ia butuh \(m\) lintasan. Survei Baydin dkk. (2018), mengutip Griewank &amp; Walther (2008), memberi biaya waktu \(n\,c\,\mathrm{ops}(f)\) untuk forward mode dan \(m\,c\,\mathrm{ops}(f)\) untuk reverse mode, dengan \(c &lt; 6\) dan biasanya \(c \in [2, 3]\).</p>
+  <p>Neural network punya \(n\) = jutaan sampai triliunan parameter dan \(m = 1\) (loss skalar). Reverse mode menang mutlak: satu backward ≈ beberapa kali biaya satu forward, berapa pun jumlah parameternya. Harganya memori. Semua nilai antara forward harus disimpan sampai backward selesai, dan untuk LLM aktivasi inilah yang sering menghabiskan memori GPU. Teknik menukar memori dengan komputasi ulang (gradient checkpointing) dibahas di <a href="../m16-training-skala/index.html#s-memori">M16</a>.</p>
+  <p>Sejarah singkatnya: backprop untuk neural network dipopulerkan oleh Rumelhart, Hinton &amp; Williams (1986, Nature 323:533–536). Gagasan reverse-mode automatic differentiation sendiri lebih tua; survei Baydin dkk. merangkum riwayatnya bagi yang ingin menelusuri.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "backprop adalah gradient descent".</b> Backprop hanya <b>menghitung</b> \(\nabla L\). Gradient descent, momentum, Adam, AdamW, dan Muon adalah aturan berbeda untuk <b>memakai</b> gradien itu. Di kode, keduanya dua baris terpisah: <code>loss.backward()</code> lalu <code>opt.step()</code>. Kamu bisa mengganti optimizer tanpa menyentuh satu baris pun dari backward.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     3 · s-autograd
+     ===================================================================== -->
+<section class="sec" id="s-autograd" data-title="Autograd">
+  <h2>Autograd dari nol dan di PyTorch</h2>
+  <p><span data-g="Autograd">Autograd</span> adalah sistem yang merekam graf komputasi selama forward, lalu menjalankan backprop otomatis. Cara terbaik memahaminya adalah menulis satu. Mesin skalar berikut mengikuti struktur micrograd karya Andrej Karpathy: sekitar 60 baris, dan hasilnya identik dengan PyTorch.</p>
+
+  <h3>Kelas <code>Value</code>: angka yang mengingat asal-usulnya</h3>
+  <p>Setiap <code>Value</code> menyimpan empat hal: nilai <code>data</code>, gradien <code>grad</code>, himpunan anak (masukan operasi yang membuatnya), dan sebuah closure kecil <code>_backward</code> yang tahu cara mendorong gradien ke anak-anaknya. Operasi seperti <code>+</code> dan <code>*</code> membuat <code>Value</code> baru dan memasang closure itu. Tidak ada yang dihitung mundur sampai <code>backward()</code> dipanggil.</p>
+
+  <div class="code" data-lang="python" data-file="code/micrograd_id.py (inti)" data-verif="dijalankan">
+<script type="text/plain">
+class Value:
+    def __init__(self, data, _anak=(), _op=""):
+        self.data, self.grad = float(data), 0.0
+        self._backward = lambda: None
+        self._prev, self._op = set(_anak), _op
+
+    def __add__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data + other.data, (self, other), "+")
+        def _backward():
+            self.grad += out.grad        # "+=" bukan "=": simpul bisa dipakai berkali-kali
+            other.grad += out.grad
+        out._backward = _backward
+        return out
+
+    def __mul__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data * other.data, (self, other), "*")
+        def _backward():
+            self.grad += other.data * out.grad   # kali = penukar
+            other.grad += self.data * out.grad
+        out._backward = _backward
+        return out
+
+    def tanh(self):
+        t = math.tanh(self.data)
+        out = Value(t, (self,), "tanh")
+        def _backward():
+            self.grad += (1 - t * t) * out.grad   # memakai t yang disimpan forward
+        out._backward = _backward
+        return out
+
+    def backward(self):
+        urut, dikunjungi = [], set()
+        def bangun(v):                   # DFS: anak masuk daftar sebelum induknya
+            if v not in dikunjungi:
+                dikunjungi.add(v)
+                for a in v._prev:
+                    bangun(a)
+                urut.append(v)
+        bangun(self)
+        self.grad = 1.0                  # dL/dL = 1
+        for v in reversed(urut):
+            v._backward()
+</script>
+    <ol class="ann">
+      <li data-lines="3-5">Empat isi sebuah simpul. <code>_backward</code> awalnya tidak melakukan apa pun (untuk daun).</li>
+      <li data-lines="10-12">Closure menangkap <code>self</code>, <code>other</code>, dan <code>out</code>. Saat dipanggil nanti, ia membaca <code>out.grad</code> yang sudah lengkap.</li>
+      <li data-lines="11">Tanda <code>+=</code> menangani simpul yang dipakai lebih dari sekali. Dengan <code>=</code>, <code>a*a + a</code> memberi gradien yang salah.</li>
+      <li data-lines="20-21">Pola penukar: gradien untuk <code>self</code> dikali <code>other.data</code>, nilai yang disimpan saat forward.</li>
+      <li data-lines="35-41">Urutan topologis lewat DFS: sebuah simpul baru masuk daftar sesudah semua anaknya.</li>
+      <li data-lines="43-44">Sapu dalam urutan terbalik: saat <code>v._backward()</code> dipanggil, semua pemakai <code>v</code> di hilir sudah menyumbang ke <code>v.grad</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">a*b + c                      = 4.000000 | grad: a=-3.000000, b=2.000000, c=1.000000 | cocok PyTorch: True
+(a*b + c) * f                = -8.000000 | grad: a=6.000000, b=-4.000000, c=-2.000000, f=4.000000 | cocok PyTorch: True
+tanh(x1*w1 + x2*w2 + b)      = 0.707107 | grad: x1=-1.500000, x2=0.500000, w1=1.000000, w2=0.000000, b=0.500000 | cocok PyTorch: True
+a*a + a                      = 12.000000 | grad: a=7.000000 | cocok PyTorch: True
+exp(a) / (exp(a) + exp(b))   = 0.268941 | grad: a=0.196612, b=-0.196612 | cocok PyTorch: True
+relu(a*b) + a**2             = 4.000000 | grad: a=-4.000000, b=0.000000 | cocok PyTorch: True
+log(a) * b - c / a           = -1.653426 | grad: a=1.250000, b=0.693147, c=-0.500000 | cocok PyTorch: True
+SEMUA COCOK: True</pre>
+  <p>Versi lengkap di <code>code/micrograd_id.py</code> menambah <code>exp</code>, <code>log</code>, <code>relu</code>, pangkat, pengurangan, dan pembagian; tujuh ekspresi uji di atas dibandingkan dengan PyTorch float64 sampai toleransi 10⁻¹². Pengurangan dan pembagian disusun dari operasi yang sudah ada (\(a - b = a + (-1)\cdot b\), \(a/b = a\cdot b^{-1}\)), sehingga tidak butuh aturan backward baru.</p>
+  <p>Mengapa urutan topologis wajib? Gradien sebuah simpul baru lengkap setelah <b>semua</b> jalur dari simpul itu ke loss menyumbang. Kalau simpul diproses terlalu awal, ia meneruskan gradien yang setengah jadi. Kasus <code>a*a + a</code> dengan a = 3 menguji kedua hal sekaligus: simpul a menerima 3 + 3 dari perkalian (penukar dengan dirinya sendiri) dan 1 dari penjumlahan, total 7 = 2a + 1. Di video micrograd, Karpathy membahas bug ini di bab "fixing a backprop bug when one node is used multiple times" (01:22:28).</p>
+
+  <div class="lab" id="lab-micrograd" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Autograd Mini</h3></div>
+    <p class="lab-goal">Yang harus disadari: mesin autograd sependek ini menghasilkan gradien yang sama persis dengan PyTorch. Ketik ekspresi sendiri; lab membangun graf, menjalankan backward, lalu mencocokkannya dengan nilai PyTorch tersimpan atau dengan beda-tengah.</p>
+    <div class="lab-body m05-split">
+      <div class="lab-stage">
+        <canvas data-role="graf" aria-label="Graf ekspresi: daun di kiri, operasi di kanan, dengan data dan gradien setiap simpul"></canvas>
+        <p class="stage-cap">Kotak biru = variabel, kotak abu = konstanta, kotak ungu bulat = operasi, bingkai aksen = keluaran. Baris atas data (forward), baris bawah grad (backward).</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Contoh tersimpan</span><select data-c="ex"><option value="0">a*b + c</option><option value="1">(a*b + c) * f</option><option value="2">tanh(x1*w1 + x2*w2 + b)</option><option value="3">a*a + a</option><option value="4">exp(a) / (exp(a) + exp(b))</option><option value="5">relu(a*b) + a**2</option><option value="6">log(a) * b - c / a</option></select></label>
+        <label class="ctrl"><span>Ekspresi</span><input type="text" data-c="expr" value="(a*b + c) * f" maxlength="120" spellcheck="false" aria-label="Ekspresi" data-qa-skip></label>
+        <small class="muted">Operator + − * / ** dan fungsi tanh, exp, log, relu. Enter = bangun + backward.</small>
+        <div class="m05-vars" data-role="vars"></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="build">Bangun graf</button><button class="btn primary sm" type="button" data-c="bwd">Backward</button></div>
+      </div>
+      <div class="m05-under"><div class="info-panel" data-role="info"></div></div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Contoh awal (a*b + c) * f menampilkan badge "cocok PyTorch" dengan grad a = 6, b = −4, c = −2, f = 4: angka yang sama dengan Gambar 5.1.</li>
+        <li>Pilih contoh "a*a + a": hanya ada satu kotak a, tetapi dua garis keluar darinya ke simpul ×. grad a = 7.</li>
+        <li>Pilih "relu(a*b) + a**2" (a = −2): gradien b tepat 0 karena a·b = −6 &lt; 0 membuat relu mati. Ubah a menjadi 2: badge berganti "cocok beda-tengah" karena nilainya tidak lagi sama dengan contoh tersimpan, dan grad b menjadi 2.</li>
+        <li>Ketik <code>log(a - 3)</code> dengan a = 1: muncul peringatan NaN, tanpa crash. PyTorch juga memberi NaN untuk log bilangan negatif.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Padanannya di PyTorch</h3>
+  <p>PyTorch melakukan hal yang sama untuk tensor, dengan jauh lebih banyak jenis operasi dan kernel yang cepat. Tabel ini memetakan setiap bagian micrograd ke API yang akan kamu pakai sehari-hari (torch 2.16.0):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>micrograd</th><th>PyTorch</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td><code>Value(x)</code></td><td><code>torch.tensor(x, requires_grad=True)</code></td><td>hanya <b>leaf</b> yang <code>.grad</code>-nya diisi; tensor antara butuh <code>.retain_grad()</code></td></tr>
+        <tr><td><code>v.grad</code></td><td><code>t.grad</code></td><td>awalnya <code>None</code>; diisi dengan <b>penjumlahan</b></td></tr>
+        <tr><td><code>v.backward()</code></td><td><code>loss.backward()</code></td><td>keluaran non-skalar butuh argumen <code>gradient</code></td></tr>
+        <tr><td>set ulang <code>grad = 0</code></td><td><code>opt.zero_grad()</code></td><td>default <code>set_to_none=True</code>: <code>.grad</code> menjadi <code>None</code></td></tr>
+        <tr><td>(tidak ada)</td><td><code>with torch.no_grad():</code></td><td>tidak membangun graf; untuk update manual dan evaluasi</td></tr>
+        <tr><td>(tidak ada)</td><td><code>t.detach()</code></td><td>tensor baru berbagi storage, tanpa riwayat</td></tr>
+        <tr><td>—</td><td><code>torch.autograd.grad(out, inputs)</code></td><td>mengembalikan gradien tanpa menyentuh <code>.grad</code></td></tr>
+        <tr><td>—</td><td><code>torch.autograd.gradcheck(f, inputs)</code></td><td>cek beda hingga; pakai input float64</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>Graf yang direkam PyTorch</h3>
+  <p>PyTorch membangun graf yang sama dengan micrograd, secara dinamis: setiap operasi pada tensor ber-<code>requires_grad=True</code> langsung mencatat simpul backward-nya di atribut <code>grad_fn</code> (gaya ini disebut <i>define-by-run</i>). Graf bisa ditelusuri mundur lewat <code>next_functions</code>:</p>
+  <div class="code" data-lang="python" data-file="code/graf_pytorch.py" data-verif="dijalankan">
+<script type="text/plain">
+e = a * b
+d = e + c
+L = d * f                        # graf dibangun saat baris ini dieksekusi (define-by-run)
+print("L =", L.item(), "| L.grad_fn =", type(L.grad_fn).__name__)
+
+def tampil(fn, depth=1):
+    """Telusuri graf mundur lewat next_functions, seperti urutan backward."""
+    for nxt, _ in fn.next_functions:
+        if nxt is None:
+            continue
+        nama = type(nxt).__name__
+        info = f" -> daun bernilai {nxt.variable.item()}" if nama == "AccumulateGrad" else ""
+        print("  " * depth + nama + info)
+        tampil(nxt, depth + 1)
+
+tampil(L.grad_fn)
+
+x = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
+y = x ** 2                       # Jacobian = diag(2x)
+y.backward(gradient=torch.tensor([1.0, 0.1, 0.01]))
+</script>
+    <ol class="ann">
+      <li data-lines="1-3">Graf untuk \(L = (a\cdot b + c)\cdot f\) yang sama dengan Gambar 5.1 dan contoh micrograd.</li>
+      <li data-lines="8-14"><code>next_functions</code> menunjuk ke simpul backward masukan. Daun berakhir di <code>AccumulateGrad</code>, simpul yang menjalankan <code>leaf.grad += …</code>.</li>
+      <li data-lines="18-20">Keluaran vektor: backward butuh vektor \(v\) dari hilir dan mengembalikan \(v^\top J\).</li>
+    </ol>
+  </div>
+  <pre class="code-out">L = -8.0 | L.grad_fn = MulBackward0
+  AddBackward0
+    MulBackward0
+      AccumulateGrad -> daun bernilai 2.0
+      AccumulateGrad -> daun bernilai -3.0
+    AccumulateGrad -> daun bernilai 10.0
+  AccumulateGrad -> daun bernilai -2.0
+e.is_leaf: False | e.requires_grad: True | a.is_leaf: True
+v = [1, 0.1, 0.01], J = diag(2x) -> x.grad = v^T J = [2.0, 0.4, 0.06]
+backward() pada keluaran non-skalar tanpa gradient -> grad can be implicitly created only for scalar outpu...</pre>
+  <p>Struktur cetakannya persis graf di Gambar 5.1: <code>MulBackward0</code> untuk \(L = d\cdot f\), lalu <code>AddBackward0</code> untuk \(d = e + c\), lalu <code>MulBackward0</code> untuk \(e = a\cdot b\), dan empat daun. Nama <code>AccumulateGrad</code> sekaligus menjelaskan mengapa <code>.grad</code> dijumlahkan: simpul itulah yang menulis ke daun, dan ia menambah, bukan menimpa.</p>
+  <p>Untuk tensor, aturan "gradien hilir × gradien lokal" menjadi <b>vector-Jacobian product</b>. Setiap operasi menerima vektor gradien \(v\) dari hilir dan mengembalikan \(v^\top J\) tanpa pernah membentuk Jacobian \(J\) yang bisa berukuran jutaan × jutaan. Untuk \(y = x^2\) per elemen, \(J = \mathrm{diag}(2x)\), jadi \(v^\top J = v \odot 2x\) = [1·2; 0,1·4; 0,01·6] = [2; 0,4; 0,06], sesuai keluaran. Itulah sebabnya <code>backward()</code> pada keluaran non-skalar menuntut argumen <code>gradient</code>: PyTorch butuh \(v\). Untuk loss skalar, \(v = 1\) diisi otomatis.</p>
+
+  <p>Skrip berikut mengukur perilaku yang paling sering menjebak, satu per satu. Potongan di bawah memuat butir 2–6; berkas lengkap juga menguji <code>retain_grad</code>, <code>gradcheck</code>, operasi in-place, backward kedua, dan flag akumulasi. Keluaran di bawahnya adalah keluaran nyata berkas lengkap.</p>
+
+  <div class="code" data-lang="python" data-file="code/autograd_pytorch.py" data-verif="dijalankan">
+<script type="text/plain">
+w = torch.tensor([1.0, -2.0, 0.5], requires_grad=True)
+x = torch.tensor([0.3, 0.1, -0.7])
+(w * x).sum().backward()
+g1 = w.grad.norm().item()
+(w * x).sum().backward()         # lupa zero_grad
+print(f"2) norma grad: {g1:.5f} -> {w.grad.norm().item():.5f} (rasio {w.grad.norm().item() / g1:.3f})")
+
+opt = torch.optim.SGD([w], lr=0.1)
+opt.zero_grad()
+print("3) sesudah opt.zero_grad():", w.grad)
+
+(w * x).sum().backward()
+with torch.no_grad():
+    w -= 0.1 * w.grad            # update manual wajib di dalam no_grad
+    y = w * 2
+print("4) di dalam no_grad: y.requires_grad =", y.requires_grad, "| w masih leaf:", w.is_leaf)
+
+d = w.detach()
+d[0] = 100.0
+print("5) w[0] sesudah d[0] = 100 ->", w[0].item(), "| salinan aman: w.detach().clone()")
+
+p = torch.tensor(3.0, requires_grad=True)
+(gp,) = torch.autograd.grad(p * p + p, p)
+print("6) autograd.grad(a*a + a) =", gp.item(), "| p.grad tetap", p.grad)
+</script>
+    <ol class="ann">
+      <li data-lines="3-6">Dua <code>backward()</code> tanpa <code>zero_grad()</code> menjumlahkan dua gradien: norma tepat dua kali lipat.</li>
+      <li data-lines="9-10"><code>zero_grad()</code> default menyetel <code>.grad = None</code>, bukan tensor nol.</li>
+      <li data-lines="13-15">Update manual harus di dalam <code>no_grad</code>; hasil operasi di dalamnya tidak punya graf.</li>
+      <li data-lines="18-19"><code>detach()</code> berbagi storage: menulis ke <code>d</code> menulis ke <code>w</code>.</li>
+      <li data-lines="22-23"><code>autograd.grad</code> mengembalikan 2a + 1 = 7 dan membiarkan <code>p.grad</code> kosong.</li>
+    </ol>
+  </div>
+  <pre class="code-out">1) sebelum backward: a.grad = None
+   sesudah backward: a.grad = 6.0 b.grad = -4.0 e.grad (retain_grad) = -2.0
+2) norma grad: 0.76811 -> 1.53623 (rasio 2.000)
+3) sesudah opt.zero_grad(): None
+4) di dalam no_grad: y.requires_grad = False | w masih leaf: True
+5) w[0] sesudah d[0] = 100 -> 100.0 | salinan aman: w.detach().clone()
+6) autograd.grad(a*a + a) = 7.0 | p.grad tetap None
+7) gradcheck(sin, float64): True
+   gradcheck(sin, float32): False | peringatan: True
+8) in-place -> one of the variables needed for gradient computation has been modified by an inplace operation
+9) backward kedua -> Trying to backward through the graph a second time (or direc...
+10) a*a + a dengan flag -> Gradients would be summed implicitly into a leaf tensor ...
+    dua backward terpisah dengan flag: m.grad = 4.0
+torch 2.16.0+cpu</pre>
+
+  <h3>Jebakan autograd yang paling sering</h3>
+  <ol>
+    <li><b>Lupa <code>zero_grad()</code>.</b> Gradien langkah sebelumnya ikut terjumlah. Rasio norma terukur 2,000 sesudah dua backward.</li>
+    <li><b>Operasi in-place pada tensor yang dibutuhkan backward.</b> Backward <code>exp</code> memakai hasilnya sendiri; menambah 1 secara in-place ke hasil itu merusak nilai tersimpan dan memicu <code>RuntimeError</code> (baris 8 keluaran).</li>
+    <li><b><code>loss.item()</code> atau <code>float(loss)</code> memutus graf.</b> Pakai hanya untuk logging.</li>
+    <li><b><code>total_loss += loss</code> tanpa <code>.item()</code></b> menahan seluruh graf setiap langkah di memori sampai variabel itu dibuang.</li>
+    <li><b>Backward kedua pada graf yang sama</b> memicu error, karena graf dibebaskan sesudah backward pertama, kecuali <code>retain_graph=True</code>.</li>
+    <li><b><code>disallow_implicit_grad_accumulation</code></b> (ada di torch 2.16 terpasang; sejak versi berapa belum dicek). Bila <code>True</code>, tensor yang menerima kontribusi dari lebih dari satu pemakaian di <b>satu graf</b> memicu error. Diukur: <code>a*a + a</code> ditolak, tetapi dua panggilan backward terpisah tetap dijumlahkan (grad 2 → 4).</li>
+  </ol>
+
+  <div class="callout industry">
+    <p><b>Akumulasi itu fitur.</b> Sifat <code>.grad +=</code> yang menjebak di atas dipakai sengaja di industri: beberapa micro-batch dijalankan forward-backward berturut-turut tanpa <code>zero_grad()</code> di antaranya, lalu satu <code>opt.step()</code>. Hasilnya setara satu batch besar yang tidak muat di memori (dengan loss tiap micro-batch dibagi jumlah micro-batch). Rincian training skala besar ada di <a href="../m16-training-skala/index.html#s-memori">M16</a>.</p>
+  </div>
+
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.Tensor.backward,torch.autograd.grad,torch.no_grad,torch.Tensor.detach,torch.Tensor.retain_grad,torch.autograd.gradcheck,torch.optim.Optimizer.zero_grad"></div>
+</section>
+
+<!-- =====================================================================
+     4 · s-optimizer
+     ===================================================================== -->
+<section class="sec" id="s-optimizer" data-title="Optimizer">
+  <h2>Optimizer: SGD, momentum, Adam, AdamW, dan Muon</h2>
+  <p>Sesudah <code>loss.backward()</code>, setiap parameter punya <code>.grad</code>. Optimizer adalah aturan yang membaca angka itu dan memutuskan langkah. Optimizer tidak tahu apa-apa tentang arsitektur model; ia hanya melihat parameter dan gradiennya. Semua rumus di bagian ini dicocokkan dengan source <code>torch/optim/{sgd,adam,adamw,_muon}.py</code> torch 2.16.0 dan diuji tiga langkah terhadap implementasi manual.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 1000 270" role="img" aria-label="Silsilah optimizer dari SGD ke AdamW dengan cabang Muon">
+      <defs><marker id="g4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>SGD</b><br>Gradient descent dengan gradien dari mini-batch acak."><rect class="box" x="10" y="30" width="170" height="96" rx="12"/><text class="t" x="95" y="56" text-anchor="middle">SGD</text><text class="s m lg" x="95" y="84" text-anchor="middle">θ −= η g</text><text class="s" x="95" y="110" text-anchor="middle">g dari mini-batch acak</text></g>
+      <g data-tip="<b>Momentum (bentuk PyTorch)</b><br>Buffer langkah pertama = g; langkah efektif ≈ η/(1 − μ)."><rect class="box cyan" x="210" y="30" width="170" height="96" rx="12"/><text class="t" x="295" y="56" text-anchor="middle">Momentum</text><text class="s m lg" x="295" y="80" text-anchor="middle">b = μb + g</text><text class="s m lg" x="295" y="98" text-anchor="middle">θ −= η b</text></g>
+      <g data-tip="<b>RMSProp</b><br>Membagi gradien per koordinat dengan akar rata-rata kuadratnya."><rect class="box violet" x="410" y="30" width="170" height="96" rx="12"/><text class="t" x="495" y="56" text-anchor="middle">RMSProp</text><text class="s m lg" x="495" y="80" text-anchor="middle">v = αv + (1−α)g²</text><text class="s m lg" x="495" y="98" text-anchor="middle">θ −= ηg/(√v + ε)</text><text class="s" x="495" y="116" text-anchor="middle">(kuliah 2012)</text></g>
+      <g data-tip="<b>Adam</b><br>Momentum + RMSProp + koreksi bias. arXiv 1412.6980 (2014), ICLR 2015."><rect class="box orange" x="610" y="30" width="170" height="96" rx="12"/><text class="t" x="695" y="56" text-anchor="middle">Adam</text><text class="s m lg" x="695" y="84" text-anchor="middle">θ −= η m̂/(√v̂ + ε)</text><text class="s" x="695" y="110" text-anchor="middle">2014 (arXiv)</text></g>
+      <g data-tip="<b>AdamW</b><br>Weight decay terpisah dari gradien. arXiv 1711.05101 (2017), ICLR 2019."><rect class="box green" x="810" y="30" width="180" height="96" rx="12"/><text class="t" x="900" y="56" text-anchor="middle">AdamW</text><text class="s m lg" x="900" y="80" text-anchor="middle">θ ← θ(1 − ηλ)</text><text class="s m lg" x="900" y="98" text-anchor="middle">lalu langkah Adam</text><text class="s" x="900" y="116" text-anchor="middle">2017 (arXiv), ICLR 2019</text></g>
+      <path class="ln" d="M180 78 H206" marker-end="url(#g4-a)"/><path class="ln" d="M380 78 H406" marker-end="url(#g4-a)"/><path class="ln" d="M580 78 H606" marker-end="url(#g4-a)"/><path class="ln" d="M780 78 H806" marker-end="url(#g4-a)"/>
+      <path class="ln dash" d="M295 126 V176" marker-end="url(#g4-a)"/>
+      <g data-tip="<b>Muon</b><br>Blog Keller Jordan, 8 Des 2024. Bawaan torch.optim sejak torch 2.9.0 (15 Okt 2025)."><rect class="box yellow" x="200" y="180" width="380" height="70" rx="12"/><text class="t" x="390" y="204" text-anchor="middle">Muon (Des 2024): momentum → Newton–Schulz</text><text class="s m lg" x="390" y="228" text-anchor="middle">hanya matriks 2D · torch.optim.Muon ≥ 2.9</text></g>
+      <text class="s" x="610" y="200">Adam = momen pertama (seperti momentum)</text><text class="s" x="610" y="218">+ momen kedua (seperti RMSProp)</text><text class="s" x="610" y="236">+ koreksi bias.</text>
+    </svg>
+    <figcaption><b>Gambar 5.4.</b> Silsilah optimizer, satu baris rumus masing-masing. Tahun Adam dan AdamW adalah tahun arXiv; Muon adalah cabang dari momentum yang mengortogonalkan update untuk matriks bobot 2D.</figcaption>
+  </figure>
+
+  <h3>SGD dan mini-batch</h3>
+  <p><span data-g="SGD">SGD</span> (stochastic gradient descent) adalah gradient descent dengan gradien yang ditaksir dari sebagian kecil data. Satu <span data-g="Mini-batch">mini-batch</span> berisi B contoh acak, dan gradiennya adalah penaksir tak bias dari gradien seluruh data, dengan varians yang mengecil sebanding \(1/B\). Langkahnya tetap \(\theta \leftarrow \theta - \eta g\). Derau dari pengambilan acak ini murah, dan karena arahnya sedikit berubah-ubah, ia dapat membantu lolos dari titik pelana, tempat gradien penuh nyaris nol.</p>
+  <p>Satu detail PyTorch: argumen <code>weight_decay</code> pada <code>SGD</code> <b>ditambahkan ke gradien</b>, \(g \leftarrow g + \lambda\theta\). Itu persis turunan penalti L2 \(\tfrac{\lambda}{2}\lVert\theta\rVert^2\). Untuk SGD, penalti L2 dan weight decay (menyusutkan bobot langsung) setara bila \(\lambda\) diskalakan dengan learning rate (Loshchilov &amp; Hutter). Kesetaraan ini akan pecah di Adam.</p>
+
+  <h3>Momentum dan Nesterov</h3>
+  <p><span data-g="Momentum">Momentum</span> menyimpan buffer kecepatan yang menumpuk gradien-gradien sebelumnya. Bentuk di PyTorch:</p>
+  $$b_1 = g_1,\qquad b_t = \mu\, b_{t-1} + (1-\text{dampening})\,g_t,\qquad \theta \leftarrow \theta - \eta\, b_t$$
+  <dl class="eq-explain">
+    <dt>\(\mu\)</dt><dd>koefisien momentum, biasanya 0,9</dd>
+    <dt>\(b_1 = g_1\)</dt><dd>pada langkah pertama buffer adalah salinan gradien, bukan \((1-\text{dampening})g\)</dd>
+    <dt>dampening</dt><dd>peredam kontribusi gradien baru; default 0</dd>
+  </dl>
+  <p>Banyak buku menulis bentuk rata-rata bergerak eksponensial (EMA) \(m_t = \mu m_{t-1} + (1-\mu)g_t\) dengan learning rate \(\eta'\). Keduanya setara bila \(\eta' = \eta/(1-\mu)\). Akibatnya penting: dengan \(\mu = 0{,}9\) dan gradien konstan, buffer PyTorch konvergen ke \(g/(1-0{,}9) = 10g\), jadi <b>langkah efektif 10 kali learning rate</b>. Karena itu learning rate harus diturunkan saat momentum dinaikkan. <span data-g="Nesterov momentum">Nesterov momentum</span> melangkah dengan \(g_t + \mu b_t\), seakan melihat satu langkah ke depan.</p>
+  <p><b>Vektor uji.</b> Pada \(f = \tfrac12(\theta_1^2 + 10\,\theta_2^2)\) dari [1; −2] dengan learning rate 0,1, SGD memberi [0,9; 0], [0,81; 0], [0,729; 0]. Koordinat kedua tepat berhenti di 0 karena \(\eta\cdot 10 = 1\). Momentum 0,9 memberi [0,9; 0], [0,72; 1,8], [0,486; 1,62]: koordinat kedua melewati 0 dan terus melaju ke 1,8, karena buffer masih membawa kecepatan −18 dari langkah pertama. Momentum menebus kelambanan di arah landai dengan risiko <i>overshoot</i> di arah curam.</p>
+
+  <h3>RMSProp</h3>
+  <p><span data-g="RMSProp">RMSProp</span> (atribusi umum: Tieleman &amp; Hinton, kuliah Coursera 2012) menyimpan rata-rata bergerak kuadrat gradien per koordinat, \(v_t = \alpha v_{t-1} + (1-\alpha)g_t^2\), lalu melangkah \(\theta \leftarrow \theta - \eta\,g_t/(\sqrt{v_t}+\epsilon)\). Koordinat yang gradiennya selalu besar dibagi angka besar dan melangkah kecil; koordinat bergradien kecil melangkah relatif lebih jauh. Inilah ide normalisasi per koordinat yang diwarisi Adam.</p>
+
+  <h3>Adam dan koreksi bias</h3>
+  <p><span data-g="Adam">Adam</span> (Kingma &amp; Ba 2014) menggabungkan momen pertama (seperti momentum) dan momen kedua (seperti RMSProp):</p>
+  $$m_t = \beta_1 m_{t-1} + (1-\beta_1)\,g_t,\qquad v_t = \beta_2 v_{t-1} + (1-\beta_2)\,g_t^2$$
+  $$\hat m_t = \frac{m_t}{1-\beta_1^t},\qquad \hat v_t = \frac{v_t}{1-\beta_2^t},\qquad \theta_t = \theta_{t-1} - \eta\,\frac{\hat m_t}{\sqrt{\hat v_t}+\epsilon}$$
+  <dl class="eq-explain">
+    <dt>\(\beta_1, \beta_2\)</dt><dd>laju lupa rata-rata bergerak; default makalah dan PyTorch 0,9 dan 0,999</dd>
+    <dt>\(m_0 = v_0 = 0\)</dt><dd>keduanya mulai dari nol, sumber bias yang dikoreksi</dd>
+    <dt>\(\hat m_t, \hat v_t\)</dt><dd>versi terkoreksi bias</dd>
+    <dt>\(\epsilon\)</dt><dd>10⁻⁸; mencegah pembagian dengan nol</dd>
+  </dl>
+  <p><b>Penurunan <span data-g="Koreksi bias">koreksi bias</span>.</b> Buka rekursi \(m_t\) dari \(m_0 = 0\): \(m_t = (1-\beta_1)\sum_{i=1}^{t}\beta_1^{t-i}g_i\). Bila gradien punya rata-rata konstan \(\mathbb{E}[g]\):</p>
+  $$\mathbb{E}[m_t] = \mathbb{E}[g]\,(1-\beta_1)\sum_{i=1}^{t}\beta_1^{t-i} = \mathbb{E}[g]\,(1-\beta_1)\,\frac{1-\beta_1^t}{1-\beta_1} = \mathbb{E}[g]\,(1-\beta_1^t)$$
+  <p>Jadi \(m_t\) bias ke arah nol dengan faktor \((1-\beta_1^t)\), dan membaginya dengan faktor itu menghapus bias. Hal yang sama berlaku untuk \(v_t\) dengan \(g^2\) dan \(\beta_2\). Faktor \(1-\beta_1^t\) = 0,1 / 0,19 / 0,651 / ≈ 1 pada t = 1 / 2 / 10 / 100, sedangkan \(1-\beta_2^t\) = 0,001 / 0,00996 / 0,0952 / 0,632 / 0,993 pada t = 1 / 10 / 100 / 1.000 / 5.000. Koreksi untuk \(v\) masih bekerja ribuan langkah.</p>
+  <p><b>Mengapa langkah pertama ≈ lr.</b> Pada t = 1: \(m_1 = (1-\beta_1)g_1\) dan \(v_1 = (1-\beta_2)g_1^2\), sehingga \(\hat m_1 = g_1\) dan \(\hat v_1 = g_1^2\). Langkahnya \(\Delta\theta_1 = -\eta\,g_1/(|g_1|+\epsilon) \approx -\eta\,\mathrm{sign}(g_1)\). Terukur: g = 0,05 → langkah/lr = 1,000000; g = 3 → 1,000000; g = −10⁻⁴ → −0,999900 (ε mulai terasa); g = 10⁻⁹ → 0,090909 (ε mendominasi). Tanpa koreksi, langkah pertama \(= \eta(1-\beta_1)/\sqrt{1-\beta_2} = \eta\cdot 0{,}1/0{,}0316 = 3{,}16\,\eta\). Justru terlalu <b>besar</b>, bukan kecil, karena \(v\) lebih bias ke nol daripada \(m\). Kingma &amp; Ba §3 menyebut langkah awal tanpa koreksi "much larger".</p>
+  <p><b>Letak ε di PyTorch.</b> Source menghitung <code>denom = sqrt(v) / sqrt(1 - β₂ᵗ) + eps</code> dan <code>step_size = lr / (1 - β₁ᵗ)</code>. Jadi ε ditambahkan pada \(\sqrt{\hat v}\) yang sudah dikoreksi, sesuai Algoritma 1 makalah. Makalah §2 juga memberi bentuk "lebih efisien" dengan ε di luar koreksi; kedua bentuk hanya berbeda dalam arti ε.</p>
+  <p><b>Ukuran langkah efektif.</b> Kingma &amp; Ba §2.1 (dengan ε = 0) menunjukkan \(|\Delta_t| \le \eta(1-\beta_1)/\sqrt{1-\beta_2}\) hanya pada kasus paling jarang (gradien nol di semua langkah kecuali sekarang), dan \(|\Delta_t| \le \eta\) pada kasus lain. Artinya learning rate Adam kira-kira adalah <b>jarak maksimum per langkah per koordinat</b>, tidak bergantung pada skala gradien. Lab berikut memperlihatkannya.</p>
+
+  <div class="lab" id="lab-adam-anatomi" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Anatomi Adam</h3></div>
+    <p class="lab-goal">Yang harus disadari: Adam menormalkan skala gradien, jadi ukuran langkahnya mendekati lr berapa pun besar gradiennya. Derau dan kejarangan membuat langkahnya lebih kecil dari lr.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="panel" aria-label="Empat panel bertumpuk: gradien, momen pertama, akar momen kedua, dan langkah dibagi learning rate"></canvas>
+        <p class="stage-cap">60 langkah. Garis putus-putus di panel bawah: acuan 1 (langkah = lr) dan batas \((1-\beta_1)/\sqrt{1-\beta_2}\), yaitu langkah pertama tanpa koreksi bias.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Deret gradien</span><select data-c="ser"><option value="konstan">konstan g = 0,5</option><option value="besar">konstan besar g = 50</option><option value="berderau">berderau 0,1 + N(0,1)</option><option value="jarang">jarang: 2 tiap 10 langkah</option></select></label>
+        <label class="ctrl"><span>Skala gradien ×</span><output></output><input type="range" data-c="skala" min="-3" max="3" step="1" value="0" data-fmt="exp10"></label>
+        <label class="ctrl"><span>Learning rate</span><output></output><input type="range" data-c="lr" min="-4" max="-1" step="0.25" value="-2" data-fmt="exp10"></label>
+        <label class="ctrl"><span>β₁</span><output></output><input type="range" data-c="b1" min="0" max="0.999" step="0.001" value="0.9"></label>
+        <label class="ctrl"><span>β₂</span><output></output><input type="range" data-c="b2" min="0.9" max="0.9999" step="0.0001" value="0.999"></label>
+        <label class="ctrl"><span>ε</span><output></output><input type="range" data-c="eps" min="-12" max="-2" step="1" value="-8" data-fmt="exp10"></label>
+        <label class="toggle"><input type="checkbox" data-c="bc" checked> Koreksi bias</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Deret "konstan g = 0,5": setiap langkah/lr tepat 1. Pilih "konstan besar g = 50" atau geser skala gradien ke 10³: langkah/lr tetap 1, walaupun gradien 100 kali lebih besar.</li>
+        <li>Pilih "berderau": langkah₁/lr = 1, langkah₂/lr = 0,8708, rata-rata |langkah|/lr = 0,2661. Rata-rata gradien hanya 0,1 sedangkan simpangannya 1, jadi \(\hat m\) kecil relatif terhadap \(\sqrt{\hat v}\).</li>
+        <li>Pilih "jarang": langkah₂/lr = 0,6701, rata-rata 0,3202. Matikan koreksi bias: langkah₁/lr melonjak ke 3,1623, menyentuh garis batas merah.</li>
+        <li>Kembali ke "konstan", skala 10⁻³, lalu naikkan ε ke 10⁻²: langkah/lr turun ke ±0,05. Dengan ε besar, Adam untuk gradien kecil berperilaku seperti SGD ber-lr lr/ε.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p><span data-g="AMSGrad">AMSGrad</span> (Reddi dkk. 2018, opsi <code>amsgrad=True</code>) memakai maksimum historis \(v\) yang <b>belum</b> dikoreksi sebagai penyebut, lalu membaginya dengan \(\sqrt{1-\beta_2^t}\), sehingga penyebut tidak pernah mengecil. Pada uji tiga langkah fungsi kuadrat hasilnya sama dengan Adam, karena \(v\) masih naik.</p>
+
+  <h3>Adam + L2 bukan AdamW</h3>
+  <p><span data-g="Weight decay">Weight decay</span> menyusutkan bobot ke nol setiap langkah. Ada dua cara memasukkannya ke Adam, dan hasilnya berbeda:</p>
+  <ul>
+    <li><b>Adam + L2</b> (<code>Adam(weight_decay=λ)</code>): \(g \leftarrow g + \lambda\theta\) <b>sebelum</b> momen dihitung. Penalti ikut dinormalkan oleh \(\sqrt{\hat v}\): parameter yang riwayat gradiennya besar hampir tidak ter-decay.</li>
+    <li><b><span data-g="AdamW">AdamW</span></b> (<code>AdamW</code>, atau <code>Adam(decoupled_weight_decay=True)</code>): \(\theta \leftarrow \theta(1-\eta\lambda)\) lebih dulu, lalu update Adam dengan gradien murni. Decay sama untuk semua parameter, tidak bergantung pada \(\hat v\).</li>
+  </ul>
+  <p>Satu langkah dari θ₀ = 2 dengan η = 0,1 dan λ = 0,1, dihitung dengan torch 2.16:</p>
+  <div class="table-wrap">
+    <table class="m05-num">
+      <thead><tr><th>g</th><th>Adam + L2</th><th>AdamW</th><th>Penjelasan</th></tr></thead>
+      <tbody>
+        <tr><td>0,5</td><td>1,9</td><td>1,88</td><td>L2: g' = 0,5 + 0,2 = 0,7, dinormalkan menjadi langkah penuh 0,1. AdamW: 2 × 0,99 = 1,98, lalu −0,1</td></tr>
+        <tr><td>−0,5</td><td>2,1</td><td>2,08</td><td>L2: g' = −0,3 → naik penuh 0,1; decay tidak terlihat sama sekali</td></tr>
+        <tr><td>0</td><td>1,9</td><td>1,98</td><td>L2: penalti sendirian dinormalkan menjadi langkah penuh η; AdamW: decay ηλθ = 0,02</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Baris terakhir paling mengejutkan: tanpa gradien loss sama sekali, Adam + L2 menyusutkan bobot lima kali lebih jauh daripada AdamW, karena penalti kecil 0,2 dinormalkan menjadi satu langkah penuh. Sebaliknya, untuk parameter yang gradien loss-nya besar, penalti yang sama tenggelam. Pada uji tiga langkah, <code>Adam(weight_decay=0.1)</code> nyaris identik dengan Adam tanpa decay (selisih sekitar 10⁻¹⁰), sedangkan AdamW jelas berbeda. Loshchilov &amp; Hutter (arXiv 1711.05101, ICLR 2019) merumuskannya: L2 dan weight decay setara untuk SGD tetapi tidak untuk Adam; dengan L2, bobot yang riwayat gradiennya besar "regularized less". Ingat juga beda default-nya: <code>Adam</code> weight_decay = 0, <code>AdamW</code> weight_decay = 0,01.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "weight decay di Adam sama dengan regularisasi L2".</b> Setara hanya untuk SGD. Pada Adam, penalti L2 ikut dibagi \(\sqrt{\hat v}\): θ₀ = 2 dengan g = 0 menjadi 1,9 (Adam + L2) versus 1,98 (AdamW). Bila resep sebuah paper menulis "AdamW, weight decay 0,1", memakai <code>Adam(weight_decay=0.1)</code> bukan perbedaan kecil; itu optimizer lain.</p>
+  </div>
+
+  <p>Skrip pendamping menulis ulang semua aturan ini dari source dan membandingkannya dengan <code>torch.optim</code> dalam float64.</p>
+  <div class="code" data-lang="python" data-file="code/optimizer_dari_nol.py" data-verif="dijalankan">
+<script type="text/plain">
+def sgd_step(th, g, buf, lr, momentum=0.0, dampening=0.0, weight_decay=0.0, nesterov=False):
+    if weight_decay:
+        g = g + weight_decay * th                     # SGD: weight_decay = L2 di gradien
+    if momentum:
+        buf = g.clone() if buf is None else momentum * buf + (1 - dampening) * g
+        g = g + momentum * buf if nesterov else buf
+    return th - lr * g, buf
+
+def adam_step(th, g, m, v, t, lr, b1=0.9, b2=0.999, eps=1e-8, weight_decay=0.0, decoupled=False):
+    if weight_decay:
+        if decoupled:
+            th = th * (1 - lr * weight_decay)         # AdamW: decay terpisah, sebelum update
+        else:
+            g = g + weight_decay * th                 # Adam: L2 masuk gradien, ikut dinormalkan
+    m = b1 * m + (1 - b1) * g
+    v = b2 * v + (1 - b2) * g * g
+    denom = v.sqrt() / math.sqrt(1 - b2 ** t) + eps   # eps SESUDAH koreksi bias
+    return th - (lr / (1 - b1 ** t)) * m / denom, m, v
+</script>
+    <ol class="ann">
+      <li data-lines="5">Langkah pertama: buffer = salinan gradien. Sesudahnya rekursi momentum.</li>
+      <li data-lines="6">Nesterov memakai gradien sekarang ditambah μ kali buffer yang baru.</li>
+      <li data-lines="10-14">Satu-satunya beda Adam dan AdamW: decay diterapkan ke parameter (AdamW) atau ke gradien (Adam + L2).</li>
+      <li data-lines="17-18">Bentuk persis torch: ε ditambahkan pada \(\sqrt{v}/\sqrt{1-\beta_2^t}\), dan koreksi \(m\) dilipat ke step size.</li>
+    </ol>
+  </div>
+  <pre class="code-out">== tiga langkah, float64: torch.optim vs manual
+SGD lr=0.1: [[0.9, 0.0], [0.81, -0.0], [0.729, 0.0]] | manual cocok=True
+SGD lr=0.1 momentum=0.9: [[0.9, 0.0], [0.72, 1.8], [0.486, 1.62]] | manual cocok=True
+SGD lr=0.1 momentum=0.9 nesterov: [[0.81, 1.8], [0.5751, -0.0], [0.327321, 0.0]] | manual cocok=True
+SGD lr=0.1 weight_decay=0.1: [[0.89, 0.02], [0.7921, -0.0002], [0.704969, 2e-06]] | manual cocok=True
+Adam lr=0.1: [[0.900000001, -1.9], [0.8004122297, -1.8001664857], [0.7015862745, -1.7006233914]] | manual cocok=True
+Adam lr=0.1 weight_decay=0.1 (L2): [[0.9000000009, -1.9], [0.8004122295, -1.8001664857], [0.7015862742, -1.7006233914]] | manual cocok=True
+AdamW lr=0.1 weight_decay=0.1: [[0.890000001, -1.88], [0.781571857, -1.7614089502], [0.6751012232, -1.644368683]] | manual cocok=True
+Adam(decoupled_weight_decay=True): [[0.890000001, -1.88], [0.781571857, -1.7614089502], [0.6751012232, -1.644368683]] | manual cocok=True
+== satu langkah dari theta=2, lr=0.1, lambda=0.1: Adam + L2 vs AdamW
+g=+0.5: Adam+L2 -> 1.9000 | AdamW -> 1.8800
+g=-0.5: Adam+L2 -> 2.1000 | AdamW -> 2.0800
+g=+0.0: Adam+L2 -> 1.9000 | AdamW -> 1.9800
+== langkah pertama Adam dibagi lr (koreksi bias aktif)
+g=0.05: langkah/lr = 1.000000
+g=3: langkah/lr = 1.000000
+g=-0.0001: langkah/lr = -0.999900
+g=1e-09: langkah/lr = 0.090909
+tanpa koreksi bias: (1-b1)/sqrt(1-b2) = 3.1623
+== Muon: manual (addmm bf16) vs torch.optim.Muon, f(W) = 0.5*||W||^2
+2x3 langkah 1: [[0.98175, 0.490055, -0.490641], [0.197286, -0.981828, 0.294283]]
+2x3: selisih maks manual vs torch selama 3 langkah = 0.000e+00
+3x2: selisih maks manual vs torch selama 3 langkah = 0.000e+00
+Muon parameter 1D -> Muon only supports 2D parameters whereas we ...
+== peta skalar Newton-Schulz phi(s) = a s + b s^3 + c s^5
+phi(1) = 0.7010
+s0=0.1: [0.3397, 0.9921, 0.7071, 1.1066, 0.7121]
+s0=0.001: [0.0034, 0.0119, 0.0409, 0.1404, 0.4705]</pre>
+
+  <h3>Melihat optimizer bekerja di permukaan loss</h3>
+  <p>Rumus lebih mudah dipercaya setelah lintasannya terlihat. Lab 3D berikut menjalankan empat optimizer dengan aturan update persis seperti di atas pada empat permukaan dua parameter. Minimum semua permukaan sengaja <b>digeser dari titik asal</b> ke (1; 0,5). Bila minimum berada di titik asal, weight decay AdamW yang menarik bobot ke nol akan tampak sebagai keunggulan palsu.</p>
+  <ul>
+    <li><b>mangkuk</b> \(f = (x-1)^2 + (y-0{,}5)^2\): kelengkungan 2 di semua arah.</li>
+    <li><b>lembah</b> \(f = 0{,}05(x-1)^2 + 5(y-0{,}5)^2\): rasio kelengkungan 100, sejajar sumbu.</li>
+    <li><b>lembah-rotasi</b>: lembah yang sama diputar 45° di sekitar (1; 0,5).</li>
+    <li><b>pelana</b> \(f = x^2 - y^2 + 0{,}25y^4\): titik pelana di (0; 0), minimum di (0; ±√2) dengan f = −1.</li>
+  </ul>
+
+  <div class="lab" id="lab-lanskap-loss-3d" data-tags="3D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Lanskap Loss &amp; Lintasan Optimizer</h3></div>
+    <p class="lab-goal">Yang harus disadari: learning rate terlalu besar membuat loss meledak, dan momentum serta Adam mengatasi lembah sempit dengan cara berbeda. Momentum menumpuk kecepatan di sepanjang lembah; Adam menormalkan per koordinat, sehingga ia kesulitan bila lembahnya miring terhadap sumbu.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="loss" aria-label="Loss dikurangi minimum terhadap langkah untuk setiap optimizer, sumbu logaritmik"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Permukaan</span><select data-c="surf"><option value="mangkuk">mangkuk</option><option value="lembah">lembah sempit</option><option value="lembah-rotasi">lembah diputar 45°</option><option value="pelana">pelana</option></select></label>
+        <div><label class="toggle"><input type="checkbox" data-c="o-sgd" checked> SGD (abu)</label><label class="toggle"><input type="checkbox" data-c="o-momentum" checked> Momentum 0,9 (biru)</label><label class="toggle"><input type="checkbox" data-c="o-adam" checked> Adam (jingga)</label><label class="toggle"><input type="checkbox" data-c="o-adamw" checked> AdamW (hijau)</label></div>
+        <div class="ctrl"><span>Ubah lr untuk</span><div class="seg" data-c="target"><button type="button" data-value="sgd" class="on">SGD</button><button type="button" data-value="momentum">Mom.</button><button type="button" data-value="adam">Adam</button><button type="button" data-value="adamw">AdamW</button></div></div>
+        <label class="ctrl"><span>Learning rate</span><output></output><input type="range" data-c="lr" min="0" max="19" step="1" value="5"></label>
+        <label class="ctrl"><span>Weight decay AdamW λ</span><output></output><input type="range" data-c="wd" min="0" max="0.5" step="0.01" value="0.1"></label>
+        <label class="ctrl"><span>Jumlah langkah</span><output></output><input type="range" data-c="steps" min="1" max="500" step="1" value="300"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="reset">Reset lr &amp; titik awal</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Mangkuk, 300 langkah: SGD, momentum, dan Adam tiba di (1; 0,5) dengan loss praktis nol (readout di bawah 10⁻¹²). AdamW berhenti di (0,962; 0,491) dengan loss 0,001492: weight decay terus menarik ke titik asal, dan keseimbangannya sedikit di luar minimum.</li>
+        <li>Lembah sempit: SGD (lr 0,05) baru sampai x = 0,111 sesudah 300 langkah (loss 0,039531), karena arah landai berkelengkungan 0,1. Momentum dan Adam sampai di minimum. Naikkan lr SGD ke 0,2: ia berayun selamanya (loss tetap 5). Di 0,21 readout menandai "meledak" (batas 2/10 = 0,2).</li>
+        <li>Lembah diputar 45°: Adam kini terburuk (loss 0,087777; posisi (0,063; −0,437)), sedangkan momentum tetap ke minimum dan SGD mencapai 0,011118. Normalisasi per koordinat tidak membantu bila arah curam tidak sejajar sumbu.</li>
+        <li>Mangkuk dengan lr SGD 1,05: loss naik 1,21× per langkah dan readout menandai "meledak". Adam dengan lr 1 atau 2 tidak meledak: lintasannya berayun lebar di langkah-langkah awal, lalu tetap mendarat di minimum. Klik permukaan untuk memilih titik awal lain.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Muon: momentum yang diortogonalkan</h3>
+  <p><span data-g="Muon">Muon</span> (Keller Jordan dkk., blog 8 Des 2024) adalah optimizer untuk matriks bobot 2D, dan sejak torch 2.9.0 (15 Okt 2025) menjadi bawaan <code>torch.optim</code>. Untuk matriks \(W \in \mathbb{R}^{A\times B}\) dengan gradien \(G_t\), source <code>_muon.py</code> torch 2.16.0 melakukan:</p>
+  <ol class="steps">
+    <li><b>Momentum EMA:</b> \(B_t = \mu B_{t-1} + (1-\mu)G_t\) (kode <code>buf.lerp_(grad, 1 - momentum)</code>).</li>
+    <li><b>Nesterov</b> (default): \(U_t = (1-\mu)G_t + \mu B_t\) (kode <code>grad.lerp(buf, momentum)</code>); tanpa Nesterov \(U_t = B_t\).</li>
+    <li><b>Normalisasi dalam bfloat16:</b> \(X_0 = \mathrm{bf16}(U_t)\), ditranspos bila A &gt; B, lalu dibagi \(\max(\lVert X_0\rVert_F, \epsilon)\) dengan ε = 10⁻⁷. Norma Frobenius ≥ norma spektral, jadi semua nilai singular kini ≤ 1.</li>
+    <li><b>5 iterasi <span data-g="Iterasi Newton–Schulz">Newton–Schulz</span>:</b> \(S = XX^\top\), lalu \(X \leftarrow aX + (bS + cS^2)X\) dengan (a, b, c) = (3,4445; −4,7750; 2,0315), memakai dua panggilan <code>torch.addmm</code>.</li>
+    <li><b>Transpos kembali</b> menjadi \(O_t\).</li>
+    <li><b>Weight decay terpisah:</b> \(W \leftarrow W(1-\eta\lambda)\), memakai η sebelum penyesuaian.</li>
+    <li><b>Langkah:</b> \(W \leftarrow W - \eta\,r\,O_t\) dengan \(r = \sqrt{\max(1, A/B)}\) (default, gaya Keller Jordan), \(r = 0{,}2\sqrt{\max(A,B)}\) untuk <code>"match_rms_adamw"</code> (gaya Moonshot, supaya lr dan weight decay AdamW bisa dipakai ulang), atau \(r = \sqrt{A/B}\) untuk <code>"spectral_unclamped"</code>.</li>
+  </ol>
+  <p><b>Apa yang dilakukan Newton–Schulz?</b> Tulis \(U = Q\Sigma R^\top\) (SVD, <a href="../m02-vektor-ruang/index.html#s-svd">M02</a>). Iterasi polinom ganjil bekerja per nilai singular, \(s \mapsto \varphi(s) = as + bs^3 + cs^5\), sambil mempertahankan \(Q\) dan \(R\). Tujuannya membawa semua \(s\) ke sekitar 1, sehingga \(O \approx QR^\top\): matriks semi-ortogonal terdekat. Koefisiennya dipilih untuk memaksimalkan kemiringan di nol (\(\varphi'(0) = 3{,}4445\)), dengan konsekuensi tidak konvergen tepat ke 1: \(\varphi(1) = 0{,}701\). Dari \(s_0\) = 0,1 lintasannya 0,340; 0,992; 0,707; 1,107; 0,712, sedangkan dari \(s_0\) = 0,001 hanya sampai 0,4705 sesudah 5 langkah. Untuk matriks Gauss acak 64×32, nilai singular keluaran berada di [0,681; 1,061] (bf16), dan kemiripan kosinus dengan \(QR^\top\) = 0,986. Docstring torch menyebut hasilnya \(US'V^\top\) dengan \(S'_{ii}\) kira-kira Uniform(0,5; 1,5) dan menyatakan hal ini tidak merugikan performa dibanding \(UV^\top\).</p>
+  <p><b>Intuisi penulisnya</b> (motivasi, bukan teorema): blog Keller Jordan menjelaskan bahwa update momentum untuk matriks cenderung didominasi sedikit arah; ortogonalisasi menyamakan besar semua arah sehingga arah yang "langka" ikut bergerak.</p>
+  <p><b>Batasan, dicek di source.</b> Konstruktor melempar <code>ValueError("Muon only supports 2D parameters …")</code> bila ada parameter dengan <code>ndim != 2</code>; gradien sparse dan parameter kompleks ditolak; <code>foreach=True</code> belum didukung. Embedding, bias, bobot normalisasi, dan biasanya lapisan output dilatih dengan AdamW di grup terpisah. Docstring menulis \(B_t = \mu B_{t-1} + g_t\), sedangkan kode memakai EMA; keduanya berbeda faktor konstan \((1-\mu)\) yang dihapus normalisasi Frobenius, jadi hasilnya sama. Implementasi manual dengan <code>torch.addmm</code> bf16 identik bit per bit dengan torch (keluaran skrip di atas); tanpa <code>addmm</code>, pembulatan bf16 berbeda dan selisihnya sampai 9,6·10⁻⁴.</p>
+
+  <div class="code" data-lang="python" data-file="code/grup_parameter.py" data-verif="dijalankan">
+<script type="text/plain">
+muon_p, adamw_decay, adamw_nodecay = [], [], []
+for name, p in model.named_parameters():
+    if p.ndim == 2 and not name.startswith(("emb", "head")):
+        muon_p.append(p)                 # matriks tersembunyi -> Muon
+    elif p.ndim == 2:
+        adamw_decay.append(p)            # embedding dan head: matriks, tetapi tetap AdamW
+    else:
+        adamw_nodecay.append(p)          # bias dan bobot norm: tanpa weight decay
+
+opt_muon = torch.optim.Muon(muon_p, lr=0.02, weight_decay=0.1, adjust_lr_fn="match_rms_adamw")
+opt_adamw = torch.optim.AdamW([{"params": adamw_decay, "weight_decay": 0.1},
+                               {"params": adamw_nodecay, "weight_decay": 0.0}], lr=3e-3, betas=(0.9, 0.95))
+for o in (opt_muon, opt_adamw):
+    o.zero_grad(set_to_none=True)
+loss.backward()
+for o in (opt_muon, opt_adamw):
+    o.step()
+</script>
+    <ol class="ann">
+      <li data-lines="3-4">Hanya matriks di layer tersembunyi yang masuk Muon.</li>
+      <li data-lines="5-8">Embedding dan head memang 2D, tetapi praktik yang terdokumentasi melatihnya dengan AdamW; vektor 1D tidak boleh masuk Muon sama sekali.</li>
+      <li data-lines="10">"match_rms_adamw" menskalakan update supaya besarnya mirip AdamW.</li>
+      <li data-lines="13-17">Dua optimizer berbagi satu backward: <code>zero_grad</code> dan <code>step</code> dipanggil untuk keduanya.</li>
+    </ol>
+  </div>
+  <pre class="code-out">Muon: [(64, 16), (16, 64)]
+AdamW (decay 0.1): [(50, 16), (50, 16)]
+AdamW (decay 0): [(64,), (16,), (16,)]
+satu langkah dua optimizer: loss sebelum = 4.1376
+Muon(model.parameters()) -> Muon only supports 2D parameters whereas we found a paramete...</pre>
+
+  <p><b>Klaim dan bantahannya, berdampingan.</b> Besarnya keuntungan Muon diperdebatkan. Angka kedua pihak ditulis dengan kondisinya:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sumber</th><th>Klaim</th><th>Kondisi</th></tr></thead>
+      <tbody>
+        <tr><td>Blog Keller Jordan, 8 Des 2024</td><td>NanoGPT speedrun (3,28 val loss, FineWeb) 1,35× lebih cepat; CIFAR-10 94% dari 3,3 ke 2,6 A100-detik</td><td>rekor speedrun skala kecil</td></tr>
+        <tr><td>Liu dkk. 2025, arXiv 2502.16982 (Moonshot)</td><td>"~2× computational efficiency compared to AdamW with compute optimal training"</td><td>dengan weight decay dan penskalaan update per parameter; eksperimen scaling law; Moonlight MoE 3B aktif / 16B total, 5,7T token</td></tr>
+        <tr><td>Wen, Hall, Ma, Liang 2025, arXiv 2509.02046 (v3 25 Okt 2026)</td><td>dengan tuning adil, speedup optimizer berbasis matriks (Muon, Soap) turun dari 1,4× (0,1B) ke 1,1× (1,2B)</td><td>10 optimizer, 4 skala 0,1B–1,2B, rasio data 1–8× optimum Chinchilla, dibandingkan di akhir training</td></tr>
+        <tr><td>Magakyan, Parrilo, Ozdaglar 2026, arXiv 2606.04058</td><td>Newton–Schulz 5 langkah tetap cukup untuk sebagian besar layer, tetapi beberapa layer akhir akan masuk rezim gagal pada skala frontier</td><td>77M–2,8B parameter, kuantil nilai singular buffer momentum</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="abstrak arXiv 2502.16982, 2509.02046, 2606.04058; blog kellerjordan.github.io/posts/muon/ (riset R05)" data-tanggal="dibuka 24 Des 2026"></p>
+  <p><b>Fakta adopsi</b> <span class="claim" data-claim="resmi"></span>: laporan Kimi K2 (arXiv 2507.20534) menyatakan pemakaian MuonClip (Muon + QK-clip) dan pretraining 15,5T token "with zero loss spike". Laporan DeepSeek-V4 (arXiv 2606.19348; halaman arXiv menulis v1 dikirim 26 Apr 2026, walaupun awalan ID 2606 biasanya berarti Juni, anomali yang belum terjelaskan) menyatakan Muon dipakai untuk sebagian besar modul, dengan weight decay, trik Nesterov, dan penskalaan RMS update mengikuti Liu dkk. 2025, serta Newton–Schulz hibrida: 8 iterasi dengan koefisien (3,4445; −4,7750; 2,0315) untuk konvergensi cepat, lalu 2 iterasi dengan (2; −1,5; 0,5) yang menstabilkan nilai singular tepat di 1. Itu jawaban langsung atas \(\varphi(1) = 0{,}701\) di atas. AdamW dipertahankan untuk embedding, prediction head, bias statis dan faktor gating modul mHC, serta bobot RMSNorm. Tidak ada vendor model tertutup yang menyatakan optimizer model 2026-nya di sumber yang dibuka riset ini; jangan menulis optimizer model tertutup sebagai fakta.</p>
+  <p class="src-date" data-sumber="arXiv 2507.20534 (Kimi K2), arXiv 2606.19348 §2.4 (DeepSeek-V4)" data-tanggal="dibaca 24 Des 2026"></p>
+
+  <div class="callout warn">
+    <p><b>"Muon menggantikan AdamW sepenuhnya" itu keliru.</b> Muon hanya untuk matriks 2D. Embedding, head, bias, dan bobot normalisasi tetap AdamW, seperti tertulis di laporan DeepSeek-V4. Memasukkan bias (64,) ke <code>torch.optim.Muon</code> langsung memicu <code>ValueError</code>.</p>
+  </div>
+
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.optim.SGD,torch.optim.Adam,torch.optim.AdamW,torch.optim.Muon,torch.addmm"></div>
+</section>
+
+<!-- =====================================================================
+     5 · s-schedule
+     ===================================================================== -->
+<section class="sec" id="s-schedule" data-title="LR schedule & clipping">
+  <h2>Learning-rate schedule dan gradient clipping</h2>
+  <p>Learning rate jarang dibiarkan konstan. Sebuah <span data-g="Learning-rate schedule">learning-rate schedule</span> mengubahnya terhadap langkah: kecil di awal, besar di tengah, mengecil lagi di akhir. Dua alasan praktisnya sederhana. Di awal training, keadaan model dan statistik optimizer belum stabil. Di akhir, langkah besar membuat parameter berayun di sekitar minimum alih-alih mendarat.</p>
+
+  <h3>Warmup</h3>
+  <p><span data-g="Warmup">Warmup</span> menaikkan learning rate dari kecil ke nilai puncak selama W langkah pertama. Alasannya: di langkah-langkah awal, \(\hat v\) Adam ditaksir dari segelintir sampel dan kelengkungan loss bisa besar; langkah penuh berisiko meledak. Goyal dkk. (2017) memakai warmup bertahap untuk SGD dengan minibatch besar. Resep pretraining LLM yang dipublikasikan juga memakainya; Llama 2, misalnya, memakai warmup 2.000 langkah (rinciannya di akhir bagian ini).</p>
+
+  <h3>Bentuk schedule yang umum</h3>
+  <p>Dengan T langkah total, W langkah warmup, lr puncak \(\eta_{\max}\), dan lr akhir \(\eta_{\min}\), untuk \(t \ge W\):</p>
+  $$\text{cosine: }\; \eta_t = \eta_{\min} + \tfrac12(\eta_{\max}-\eta_{\min})\left(1+\cos\!\left(\pi\,\frac{t-W}{T-W}\right)\right) \qquad \text{linear: }\; \eta_t = \eta_{\max}\left(1-\frac{t-W}{T-W}\right)$$
+  <dl class="eq-explain">
+    <dt>cosine</dt><dd>setengah gelombang cosine dari puncak ke \(\eta_{\min}\), rumus SGDR (Loshchilov &amp; Hutter) tanpa restart</dd>
+    <dt>linear</dt><dd>turun lurus ke nol (atau ke \(\eta_{\min}\)); default <code>TrainingArguments</code> transformers 5.27.1 adalah <code>'linear'</code></dd>
+    <dt>OneCycle</dt><dd>(Smith &amp; Topin) naik dari \(\eta_{\max}/25\) ke \(\eta_{\max}\) selama 30% langkah, lalu turun (cosine) ke \(\eta_{\max}/(25\cdot 10^4)\); momentum bergerak berlawanan 0,95 → 0,85 → 0,95 (default <code>OneCycleLR</code>)</dd>
+    <dt>WSD</dt><dd>warmup–stable–decay (Hu dkk. 2024, MiniCPM): lr konstan lama lalu turun cepat di akhir; checkpoint fase "stable" bisa dilanjutkan training-nya. Rincian resep dan seberapa luas dipakai: <a href="../m16-training-skala/index.html#s-resep-optimisasi">M16</a></dd>
+  </dl>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 900 190" role="img" aria-label="Lima bentuk schedule learning rate dengan luas di bawah kurva">
+      <g><rect class="box" x="8" y="30" width="172" height="112" rx="8"/><text class="t sm" x="14" y="22">konstan</text><polyline class="ln acc thick" points="14,40 174,40"/><text class="s m" x="14" y="160">luas 1,000</text></g>
+      <g><rect class="box" x="186" y="30" width="172" height="112" rx="8"/><text class="t sm" x="192" y="22">warmup 100 + cosine</text><polyline class="ln acc thick" points="192.0,132.0 193.6,122.8 195.2,113.6 196.8,104.4 198.4,95.2 200.0,86.0 201.6,76.8 203.2,67.6 204.8,58.4 206.4,49.2 208.0,40.0 209.6,40.0 211.2,40.1 212.8,40.2 214.4,40.4 216.0,40.6 217.6,40.9 219.2,41.2 220.8,41.6 222.4,42.0 224.0,42.5 225.6,43.0 227.2,43.6 228.8,44.2 230.4,44.8 232.0,45.5 233.6,46.3 235.2,47.1 236.8,47.9 238.4,48.8 240.0,49.7 241.6,50.6 243.3,51.6 244.9,52.6 246.5,53.7 248.1,54.8 249.7,55.9 251.3,57.1 252.9,58.2 254.5,59.5 256.1,60.7 257.7,62.0 259.3,63.3 260.9,64.6 262.5,65.9 264.1,67.2 265.7,68.6 267.3,70.0 268.9,71.4 270.5,72.8 272.1,74.2 273.7,75.6 275.3,77.1 276.9,78.5 278.5,80.0 280.1,81.4 281.7,82.8 283.3,84.3 284.9,85.7 286.5,87.2 288.1,88.6 289.7,90.0 291.3,91.4 292.9,92.8 294.5,94.2 296.1,95.6 297.7,96.9 299.3,98.2 300.9,99.5 302.5,100.8 304.1,102.1 305.7,103.3 307.3,104.6 308.9,105.7 310.5,106.9 312.1,108.0 313.7,109.1 315.3,110.2 316.9,111.2 318.5,112.2 320.1,113.1 321.7,114.0 323.3,114.9 324.9,115.7 326.5,116.5 328.1,117.3 329.7,118.0 331.3,118.6 332.9,119.2 334.5,119.8 336.1,120.3 337.7,120.8 339.3,121.2 340.9,121.6 342.6,121.9 344.2,122.2 345.8,122.4 347.4,122.6 349.0,122.7 350.6,122.8 352.0,122.8"/><text class="s m" x="192" y="160">luas 0,545 (ke 10⁻⁴)</text></g>
+      <g><rect class="box" x="364" y="30" width="172" height="112" rx="8"/><text class="t sm" x="370" y="22">warmup 100 + linear</text><polyline class="ln acc thick" points="370.0,132.0 386.0,40.0 530.0,131.9"/><text class="s m" x="370" y="160">luas 0,500</text></g>
+      <g><rect class="box" x="542" y="30" width="172" height="112" rx="8"/><text class="t sm" x="548" y="22">OneCycle</text><polyline class="ln acc thick" points="548.0,128.3 549.6,128.1 551.2,127.3 552.8,126.1 554.4,124.5 556.0,122.4 557.6,119.8 559.2,116.9 560.8,113.6 562.4,110.0 564.0,106.1 565.6,102.0 567.2,97.6 568.8,93.1 570.4,88.6 572.0,83.9 573.6,79.3 575.2,74.7 576.8,70.2 578.4,65.9 580.0,61.8 581.6,57.9 583.2,54.4 584.8,51.1 586.4,48.2 588.0,45.7 589.6,43.7 591.2,42.0 592.8,40.9 594.4,40.2 596.0,40.0 597.6,40.1 599.3,40.2 600.9,40.4 602.5,40.8 604.1,41.2 605.7,41.7 607.3,42.3 608.9,43.0 610.5,43.8 612.1,44.6 613.7,45.6 615.3,46.6 616.9,47.7 618.5,48.9 620.1,50.2 621.7,51.5 623.3,52.9 624.9,54.4 626.5,55.9 628.1,57.5 629.7,59.1 631.3,60.8 632.9,62.6 634.5,64.4 636.1,66.2 637.7,68.1 639.3,70.0 640.9,72.0 642.5,74.0 644.1,76.0 645.7,78.0 647.3,80.0 648.9,82.1 650.5,84.1 652.1,86.2 653.7,88.3 655.3,90.3 656.9,92.4 658.5,94.4 660.1,96.4 661.7,98.4 663.3,100.4 664.9,102.4 666.5,104.3 668.1,106.1 669.7,108.0 671.3,109.8 672.9,111.5 674.5,113.2 676.1,114.8 677.7,116.4 679.3,117.9 680.9,119.4 682.5,120.8 684.1,122.1 685.7,123.3 687.3,124.5 688.9,125.6 690.5,126.6 692.1,127.5 693.7,128.4 695.3,129.1 696.9,129.8 698.6,130.4 700.2,130.9 701.8,131.3 703.4,131.6 705.0,131.8 706.6,132.0 708.0,132.0"/><text class="s m" x="548" y="160">luas 0,506</text></g>
+      <g><rect class="box red" x="720" y="30" width="172" height="112" rx="8"/><text class="t sm f-red" x="726" y="22">jebakan: T_max = T/2</text><polyline class="ln red thick" points="726.0,40.0 727.6,40.1 729.2,40.4 730.8,40.8 732.4,41.4 734.0,42.3 735.6,43.2 737.2,44.4 738.8,45.7 740.4,47.2 742.0,48.8 743.6,50.6 745.2,52.5 746.8,54.5 748.4,56.7 750.0,59.0 751.6,61.4 753.2,63.8 754.8,66.4 756.4,69.1 758.0,71.8 759.6,74.6 761.2,77.4 762.8,80.2 764.4,83.1 766.0,86.0 767.6,88.9 769.2,91.8 770.8,94.6 772.4,97.4 774.0,100.2 775.6,102.9 777.3,105.6 778.9,108.2 780.5,110.6 782.1,113.0 783.7,115.3 785.3,117.5 786.9,119.5 788.5,121.4 790.1,123.2 791.7,124.8 793.3,126.3 794.9,127.6 796.5,128.8 798.1,129.7 799.7,130.6 801.3,131.2 802.9,131.6 804.5,131.9 806.1,132.0 807.7,131.9 809.3,131.6 810.9,131.2 812.5,130.6 814.1,129.7 815.7,128.8 817.3,127.6 818.9,126.3 820.5,124.8 822.1,123.2 823.7,121.4 825.3,119.5 826.9,117.5 828.5,115.3 830.1,113.0 831.7,110.6 833.3,108.2 834.9,105.6 836.5,102.9 838.1,100.2 839.7,97.4 841.3,94.6 842.9,91.8 844.5,88.9 846.1,86.0 847.7,83.1 849.3,80.2 850.9,77.4 852.5,74.6 854.1,71.8 855.7,69.1 857.3,66.4 858.9,63.8 860.5,61.4 862.1,59.0 863.7,56.7 865.3,54.5 866.9,52.5 868.5,50.6 870.1,48.8 871.7,47.2 873.3,45.7 874.9,44.4 876.6,43.2 878.2,42.3 879.8,41.4 881.4,40.8 883.0,40.4 884.6,40.1 886.0,40.0"/><text class="s m f-red" x="726" y="160">naik lagi sesudah T_max</text></g>
+      <text class="s" x="8" y="182">T = 1.000 langkah, lr puncak 10⁻³; luas = Σ lr(t), sama dengan luas relatif terhadap konstan karena T·lr_maks = 1.</text>
+    </svg>
+    <figcaption><b>Gambar 5.5.</b> Bentuk schedule yang umum, dihitung dengan rumus yang sama dengan lab di bawah (T = 1.000, lr puncak 10⁻³). Panel merah: <code>CosineAnnealingLR</code> dengan <code>T_max</code> setengah dari jumlah langkah tidak berhenti di dasar; ia naik lagi ke puncak.</figcaption>
+  </figure>
+
+  <p><b>Angka.</b> Untuk T = 1.000, W = 100, \(\eta_{\max}\) = 10⁻³, dan \(\eta_{\min}\) = 10⁻⁴: η₀ = 0, η₅₀ = 5·10⁻⁴, η₁₀₀ = 10⁻³, η₅₅₀ = 5,5·10⁻⁴, η₉₉₉ = 1,000027·10⁻⁴. Jumlah semua lr (luas di bawah kurva) 0,54495, dibanding 1,0 untuk lr konstan dan 0,5005 untuk turun linear ke nol tanpa warmup. Warmup 100 langkah yang disusul decay linear ke nol menyumbang 0,0495 dari fase warmup dan 0,4505 dari fase decay, total 0,500.</p>
+  <p>Mengapa luas penting? Untuk Adam, setiap langkah per koordinat berukuran ≲ lr (bagian optimizer), jadi luas di bawah kurva kira-kira "anggaran jarak" total yang boleh ditempuh tiap koordinat sepanjang training. Dengan lr konstan 10⁻³ selama 1.000 langkah, sebuah bobot bisa bergeser paling jauh sekitar 1,0; dengan warmup + cosine ke 10⁻⁴, sekitar 0,545. Dua schedule dengan lr puncak sama bisa memberi model akhir yang berbeda jauh karena anggarannya berbeda dan karena kapan langkah besar itu dipakai. Langkah besar di awal memindahkan bobot jauh dari inisialisasi; langkah kecil di akhir membiarkan bobot mengendap di dasar lembah alih-alih berayun di dindingnya.</p>
+  <p>Di PyTorch, warmup + cosine bisa ditulis dengan satu <code>LambdaLR</code> atau dengan <code>SequentialLR</code> yang merangkai <code>LinearLR</code> dan <code>CosineAnnealingLR</code>. Keduanya identik sesudah warmup, tetapi berbeda di langkah pertama:</p>
+  <div class="code" data-lang="python" data-file="code/schedule_cek.py" data-verif="dijalankan">
+<script type="text/plain">
+T, W, lr_max, lr_min = 1000, 100, 1e-3, 1e-4
+
+def lam(t):                                   # faktor pengali lr awal
+    if t < W:
+        return t / W                          # lam(0) = 0 -> langkah pertama ber-lr 0
+    return (lr_min + 0.5 * (lr_max - lr_min) * (1 + math.cos(math.pi * (t - W) / (T - W)))) / lr_max
+
+A, _ = lr_seq(lambda o: LambdaLR(o, lam), T)
+with warnings.catch_warnings(record=True) as ws:
+    warnings.simplefilter("always")
+    B, _ = lr_seq(lambda o: SequentialLR(o, [LinearLR(o, start_factor=0.01, total_iters=W),
+                                             CosineAnnealingLR(o, T_max=T - W, eta_min=lr_min)], milestones=[W]), T)
+
+try:                                          # jebakan 1: LinearLR menolak start_factor=0
+    LinearLR(torch.optim.SGD([torch.zeros(1, requires_grad=True)], lr=1.0), start_factor=0.0)
+except ValueError as e:
+    print("LinearLR(start_factor=0) ->", e)
+
+C, _ = lr_seq(lambda o: CosineAnnealingLR(o, T_max=10), 25, lr=1.0)   # jebakan 2: naik lagi sesudah T_max
+</script>
+    <ol class="ann">
+      <li data-lines="5">Konvensi \(t/W\) (juga dipakai <code>get_cosine_schedule_with_warmup</code> transformers) membuat langkah optimizer pertama ber-lr tepat 0.</li>
+      <li data-lines="8-12"><code>lr_seq</code> (di berkas lengkap) membaca lr lalu memanggil <code>opt.step()</code> kemudian <code>sched.step()</code>, urutan yang benar. Peringatan yang muncul dari <code>SequentialLR</code> ikut dihitung (hasilnya 0).</li>
+      <li data-lines="14-17"><code>LinearLR</code> tidak bisa mulai dari 0; mulailah dari 0,01.</li>
+      <li data-lines="19"><code>CosineAnnealingLR</code> dijalankan 25 langkah dengan <code>T_max=10</code> untuk melihat apa yang terjadi sesudah T_max.</li>
+    </ol>
+  </div>
+  <pre class="code-out">t=0: LambdaLR=0.000000e+00  SequentialLR=1.000000e-05
+t=50: LambdaLR=5.000000e-04  SequentialLR=5.050000e-04
+t=100: LambdaLR=1.000000e-03  SequentialLR=1.000000e-03
+t=101: LambdaLR=9.999973e-04  SequentialLR=9.999973e-04
+t=550: LambdaLR=5.500000e-04  SequentialLR=5.500000e-04
+t=999: LambdaLR=1.000027e-04  SequentialLR=1.000027e-04
+luas (jumlah lr): warmup+cosine=0.54495 | konstan=1.0 | linear ke 0=0.5005 | peringatan SequentialLR: 0
+LinearLR(start_factor=0) -> Starting multiplicative factor expected to be greater than 0 and less or equal to 1.
+CosineAnnealingLR T_max=10, t=0..24: 1.0000 0.9755 0.9045 0.7939 0.6545 0.5000 0.3455 0.2061 0.0955 0.0245 0.0000 0.0245 0.0955 0.2061 0.3455 0.5000 0.6545 0.7939 0.9045 0.9755 1.0000 0.9755 0.9045 0.7939 0.6545
+OneCycleLR max_lr=1e-2, 100 langkah: lr t0/t29/t30/t50/t99 = 4.000000e-04 1.000000e-02 9.994965e-03 7.938935e-03 4.000000e-08 | momentum t0/t30/t99 = 0.9500 0.8501 0.9500 | luas = 0.501001</pre>
+
+  <div class="callout warn">
+    <p><b>Tiga jebakan scheduler, semuanya terukur di atas.</b> (1) \(\lambda(0) = 0\) di <code>LambdaLR</code> atau <code>get_cosine_schedule_with_warmup</code> membuat langkah pertama ber-lr 0; tidak fatal, tetapi satu langkah terbuang dan membingungkan saat debugging. (2) <code>CosineAnnealingLR</code> dengan <code>T_max</code> lebih kecil dari jumlah langkah tidak berhenti di dasar: lr turun ke 0 di t = 10 lalu naik lagi ke 1,0 di t = 20. (3) <code>sched.step()</code> harus dipanggil <b>sesudah</b> <code>opt.step()</code>.</p>
+  </div>
+
+  <div class="lab" id="lab-lr-schedule" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Learning-Rate Schedule</h3></div>
+    <p class="lab-goal">Yang harus disadari: schedule menentukan berapa banyak "jarak" yang boleh ditempuh (luas di bawah kurva) dan kapan langkah dikecilkan.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="kurva" aria-label="Kurva learning rate terhadap langkah dengan area di bawah kurva diarsir"></canvas>
+        <p class="stage-cap">Area diarsir = Σ lr(t). Garis biru putus-putus = akhir warmup W; garis merah = T_max pada mode jebakan.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Bentuk</span><select data-c="bentuk"><option value="cosine">warmup + cosine</option><option value="linear">warmup + linear</option><option value="onecycle">OneCycle</option><option value="wsd">WSD (decay linear di akhir)</option><option value="konstan">konstan</option></select></label>
+        <label class="ctrl"><span>Langkah total T</span><output></output><input type="range" data-c="T" min="0" max="9" step="1" value="3"></label>
+        <label class="ctrl"><span>Warmup W</span><output></output><input type="range" data-c="W" min="0" max="50" step="1" value="10"></label>
+        <label class="ctrl"><span>lr maks</span><output></output><input type="range" data-c="lrmax" min="-5" max="0" step="0.5" value="-3" data-fmt="exp10"></label>
+        <label class="ctrl"><span>lr min</span><output></output><input type="range" data-c="lrmin" min="0" max="100" step="1" value="10" data-suffix="% dari maks"></label>
+        <label class="ctrl"><span>Fraksi decay WSD</span><output></output><input type="range" data-c="wsd" min="0.05" max="0.5" step="0.05" value="0.2"></label>
+        <label class="ctrl"><span>pct_start OneCycle</span><output></output><input type="range" data-c="pct" min="0.1" max="0.5" step="0.05" value="0.3"></label>
+        <label class="toggle"><input type="checkbox" data-c="noclamp"> Jebakan: T_max = setengah fase decay</label>
+        <label class="toggle"><input type="checkbox" data-c="konv" checked> Warmup t/W (lr₀ = 0, seperti LambdaLR)</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Setelan awal (T = 1.000, W 10% = 100, lr maks 10⁻³, lr min 10%): luas 0,54495, dan readout "langkah ber-lr 0" bernilai 1 karena konvensi t/W. Matikan toggle konvensi: lr₀ menjadi 10⁻⁵ dan peringatan itu hilang.</li>
+        <li>Pilih "warmup + linear", geser W ke 0 dan lr min ke 0%: luas 0,5005, separuh dari lr konstan.</li>
+        <li>Pilih OneCycle dan T = 100, lr maks 10⁻²: lr₀ = 4·10⁻⁴, luas 0,501, dan panel kedua memperlihatkan momentum turun ke 0,85 lalu naik lagi ke 0,95.</li>
+        <li>Kembali ke cosine dan nyalakan "Jebakan": lr turun ke lr min di tengah fase decay lalu naik lagi ke puncak di langkah terakhir. Luasnya nyaris tidak berubah (0,54450 vs 0,54495), karena satu gelombang cosine penuh punya rata-rata yang sama dengan setengah gelombang. Yang rusak adalah waktunya: langkah terbesar jatuh di akhir training, saat bobot seharusnya mengendap. Inilah yang terjadi bila <code>T_max</code> diisi terlalu kecil.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Gradient clipping</h3>
+  <p><span data-g="Gradient clipping">Gradient clipping</span> membatasi panjang gradien tanpa mengubah arahnya:</p>
+  $$g \;\leftarrow\; g\cdot\min\!\left(1,\; \frac{c}{\lVert g\rVert_2 + 10^{-6}}\right)$$
+  <dl class="eq-explain">
+    <dt>\(\lVert g\rVert_2\)</dt><dd>norma gabungan <b>semua</b> gradien parameter sekaligus, bukan per tensor</dd>
+    <dt>\(c\)</dt><dd><code>max_norm</code>; nilai umum 1,0</dd>
+  </dl>
+  <p>Di PyTorch: <code>torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)</code>, dipanggil sesudah <code>backward()</code> dan sebelum <code>opt.step()</code>. Nilai kembaliannya adalah norma <b>sebelum</b> dipotong, angka paling berguna untuk dicatat saat debugging. Clipping dipopulerkan untuk RNN oleh Pascanu dkk. (2013), tempat gradien bisa meledak sepanjang urutan, dan juga tercantum di resep pretraining LLM seperti Llama 2 (clipping 1,0). Hubungannya dengan Adam: Adam sudah menormalkan skala gradien per koordinat, tetapi satu batch aneh tetap bisa menggeser \(m\) dan \(v\) jauh; clipping meredam lonjakan itu sebelum masuk ke statistik optimizer.</p>
+
+  <div class="callout industry">
+    <p><b>Resep pretraining Llama 2</b> <span class="claim" data-claim="resmi"></span>: AdamW dengan β₁ = 0,9, β₂ = 0,95, eps = 10⁻⁵; schedule cosine dengan warmup 2.000 langkah dan lr akhir 10% dari puncak; weight decay 0,1; gradient clipping 1,0. Bandingkan dengan default PyTorch: β₂ 0,999 dan eps 10⁻⁸. β₂ yang lebih kecil membuat \(v\) lebih cepat beradaptasi bila skala gradien berubah selama training panjang.</p>
+    <p class="src-date" data-sumber="Touvron dkk., arXiv 2307.09288 §2.2 (Jul 2023)" data-tanggal="dibaca 24 Des 2026"></p>
+  </div>
+
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.optim.lr_scheduler.LambdaLR,torch.optim.lr_scheduler.CosineAnnealingLR,torch.optim.lr_scheduler.SequentialLR,torch.optim.lr_scheduler.LinearLR,torch.optim.lr_scheduler.OneCycleLR,torch.nn.utils.clip_grad_norm_"></div>
+</section>
+
+<!-- =====================================================================
+     6 · s-inisialisasi
+     ===================================================================== -->
+<section class="sec" id="s-inisialisasi" data-title="Inisialisasi">
+  <h2>Inisialisasi, vanishing dan exploding gradient</h2>
+  <p>Sebelum langkah pertama, bobot harus diisi angka acak. Skala angka itu ternyata menentukan apakah jaringan dalam bisa dilatih sama sekali. Sinyal forward dikalikan matriks bobot di setiap layer, dan gradien backward dikalikan transposnya. Dikali 50 kali, faktor 1,1 per layer menjadi 117, faktor 0,9 menjadi 0,005. Tujuan inisialisasi adalah membuat faktor per layer itu sedekat mungkin dengan 1.</p>
+
+  <h3>Penurunan varians maju</h3>
+  <p>Ambil satu pre-activation \(z_j = \sum_{i=1}^{n_{in}} w_{ji}x_i\) tanpa bias. Asumsikan semua \(w_{ji}\) dan \(x_i\) independen, rata-ratanya nol, dengan varians \(\mathrm{Var}(w)\) dan \(\mathrm{Var}(x)\).</p>
+  <ol class="steps">
+    <li>Varians jumlah variabel independen = jumlah variansnya: \(\mathrm{Var}(z_j) = \sum_i \mathrm{Var}(w_{ji}x_i)\).</li>
+    <li>Untuk dua variabel independen berrata-rata nol, \(\mathrm{Var}(wx) = \mathbb{E}[w^2]\,\mathbb{E}[x^2] = \mathrm{Var}(w)\,\mathrm{Var}(x)\).</li>
+    <li>Ada \(n_{in}\) suku yang identik, jadi:</li>
+  </ol>
+  $$\mathrm{Var}(z) \;=\; n_{in}\,\mathrm{Var}(w)\,\mathrm{Var}(x)$$
+  <dl class="eq-explain">
+    <dt>\(n_{in}\)</dt><dd>jumlah masukan layer (fan_in); untuk <code>nn.Linear(in, out)</code> sama dengan <code>in</code></dd>
+    <dt>\(n_{out}\)</dt><dd>jumlah keluaran (fan_out), muncul di penurunan mundur</dd>
+  </dl>
+  <p>Agar varians tidak berubah antar layer dengan aktivasi yang hampir linear di sekitar nol (tanh, karena \(\tanh z \approx z\)), kita butuh \(n_{in}\mathrm{Var}(w) = 1\). Penurunan yang sama untuk backward, \(\delta x_i = \sum_j w_{ji}\delta z_j\), memberi \(\mathrm{Var}(\delta x) = n_{out}\mathrm{Var}(w)\mathrm{Var}(\delta z)\), jadi gradien butuh \(n_{out}\mathrm{Var}(w) = 1\). Dua syarat ini hanya bisa dipenuhi bersamaan bila \(n_{in} = n_{out}\).</p>
+  <ul>
+    <li><b><span data-g="Inisialisasi Xavier">Inisialisasi Xavier</span></b> (Glorot &amp; Bengio 2010) berkompromi: \(\mathrm{Var}(w) = 2/(n_{in}+n_{out})\). Versi uniform \(U(-a, a)\) punya varians \(a^2/3\), jadi \(a = \sqrt{6/(n_{in}+n_{out})}\): persis persamaan (16) "normalized initialization" di makalah. Untuk \(n_{in}\) = 64 dan \(n_{out}\) = 32, \(a = \sqrt{6/96} = 0{,}25\).</li>
+    <li><b><span data-g="Inisialisasi He">Inisialisasi He</span></b> (He dkk. 2015) untuk ReLU: bila \(z\) simetris di sekitar nol, ReLU membuang separuhnya, sehingga \(\mathbb{E}[\mathrm{relu}(z)^2] = \mathrm{Var}(z)/2\). Agar \(\mathbb{E}[x^2]\) tetap dari layer ke layer, \(n_{in}\mathrm{Var}(w)\cdot\tfrac12 = 1\), jadi \(\mathrm{Var}(w) = 2/n_{in}\).</li>
+  </ul>
+  <p>Skrip berikut mengecek rumus-rumus itu dengan sampel, lalu memeriksa fungsi inisialisasi PyTorch:</p>
+  <div class="code" data-lang="python" data-file="code/inisialisasi_varians.py" data-verif="dijalankan">
+<script type="text/plain">
+z = torch.randn(1_000_000)
+print(f"E[relu(z)^2] untuk z ~ N(0,1), 10^6 sampel = {torch.relu(z).pow(2).mean().item():.4f} (teori 0,5)")
+
+n = 512
+x = torch.randn(2048, n)                                  # 2048 contoh, Var(x) = 1
+for nama, std in (("std 1", 1.0), ("Xavier", math.sqrt(2 / (n + n))), ("He", math.sqrt(2 / n)), ("std 0,01", 0.01)):
+    W = torch.randn(n, n) * std                           # [out, in]
+    zz = x @ W.T
+    extra = f" | sesudah ReLU E[a^2] = {torch.relu(zz).pow(2).mean().item():.4f}" if nama == "He" else ""
+    print(f"{nama:8s}: Var(z) = {zz.var().item():.4f} (teori {n * std ** 2:.4f}){extra}")
+
+m = 256
+w = torch.empty(m, m)
+nn.init.xavier_uniform_(w)
+print(f"xavier_uniform_  n=256: var = {w.var().item():.4e} (teori 2/(n+n) = {2 / (2 * m):.4e})")
+nn.init.kaiming_normal_(w, nonlinearity="relu")
+print(f"kaiming_normal_  n=256: var = {w.var().item():.4e} (teori 2/n = {2 / m:.4e})")
+lin = nn.Linear(m, m)
+print(f"nn.Linear default n=256: var = {lin.weight.var().item():.4e} (teori 1/(3n) = {1 / (3 * m):.4e})")
+src = inspect.getsource(nn.Linear.reset_parameters)
+print("nn.Linear.reset_parameters memanggil kaiming_uniform_(a=sqrt(5)):", "kaiming_uniform_(self.weight, a=math.sqrt(5))" in src)
+</script>
+    <ol class="ann">
+      <li data-lines="1-2">Cek \(\mathbb{E}[\mathrm{relu}(z)^2] = \mathrm{Var}(z)/2\), inti penurunan He.</li>
+      <li data-lines="6-10">Empat skala bobot pada layer 512 masukan; teori \(n\,\sigma^2\) dibandingkan dengan varians terukur.</li>
+      <li data-lines="14-19">Tiga cara mengisi bobot: Xavier, He, dan default <code>nn.Linear</code>, masing-masing dengan variansnya.</li>
+      <li data-lines="20-21">Membaca source <code>nn.Linear</code> terpasang untuk memastikan inisialisasi default-nya.</li>
+    </ol>
+  </div>
+  <pre class="code-out">E[relu(z)^2] untuk z ~ N(0,1), 10^6 sampel = 0.4982 (teori 0,5)
+std 1   : Var(z) = 512.3557 (teori 512.0000)
+Xavier  : Var(z) = 1.0008 (teori 1.0000)
+He      : Var(z) = 1.9999 (teori 2.0000) | sesudah ReLU E[a^2] = 0.9993
+std 0,01: Var(z) = 0.0509 (teori 0.0512)
+xavier_uniform_  n=256: var = 3.9070e-03 (teori 2/(n+n) = 3.9062e-03)
+kaiming_normal_  n=256: var = 7.7794e-03 (teori 2/n = 7.8125e-03)
+nn.Linear default n=256: var = 1.3055e-03 (teori 1/(3n) = 1.3021e-03)
+nn.Linear.reset_parameters memanggil kaiming_uniform_(a=sqrt(5)): True
+calculate_gain: relu 1.4142 | tanh 1.6667 | linear 1 | leaky_relu(0) 1.4142
+batas Xavier uniform n_in=64, n_out=32: a = sqrt(6/96) = 0.2500</pre>
+  <p>Semua cocok dengan teori dalam derau sampling. Perhatikan baris He: varians pre-activation 2, tetapi sesudah ReLU \(\mathbb{E}[a^2]\) kembali ke 1. Faktor 2 di rumus He tepat mengganti separuh yang dibuang ReLU.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "<code>nn.Linear</code> memakai He atau Xavier".</b> Default-nya <code>kaiming_uniform_(weight, a=math.sqrt(5))</code>, setara \(U(-1/\sqrt{n_{in}}, 1/\sqrt{n_{in}})\) dengan varians \(1/(3n_{in})\). Itu sepertiga dari Xavier (untuk layer persegi) dan seperenam dari He. Aman untuk jaringan dangkal, tetapi sinyal mengecil pada jaringan dalam tanpa normalisasi.</p>
+  </div>
+
+  <h3>Vanishing dan exploding gradient, disimulasikan</h3>
+  <p>Penurunan di atas berlaku untuk satu layer. Bagaimana dengan 50 layer? Tabel berikut adalah simulasi nyata: 50 layer <code>Linear(64→64)</code> tanpa bias, batch 32, satu batch acak dengan seed 7, dihitung dalam float64 oleh lab di bawah. Loss-nya \(L = \sum(G \odot h_L)/B\) dengan \(G\) matriks acak, cukup untuk mengalirkan gradien. Kolom: simpangan baku aktivasi dan norma gradien \(\lVert\partial L/\partial W_l\rVert_F\) di layer 1, 10, dan 50.</p>
+  <div class="table-wrap">
+    <table class="m05-num">
+      <thead><tr><th>Konfigurasi</th><th>std aktivasi (1 / 10 / 50)</th><th>norma gradien (1 / 10 / 50)</th><th>Diagnosis</th></tr></thead>
+      <tbody>
+        <tr><td>N(0,1) + tanh</td><td>0,95 / 0,95 / 0,95</td><td>~10¹⁵ / ~10¹³ / 2,9</td><td>tanh jenuh di ±1; gradien meledak ke arah input (angka persis bergantung implementasi, lihat catatan di bawah)</td></tr>
+        <tr><td>std 0,01 + tanh</td><td>0,080 / 1,3·10⁻¹¹ / 1,4·10⁻⁵⁵</td><td>~2·10⁻⁵³ di semua layer</td><td>sinyal mati</td></tr>
+        <tr><td>Xavier + tanh</td><td>0,63 / 0,25 / 0,082</td><td>1,09 / 1,47 / 1,00</td><td>menyusut pelan (alasan gain 5/3 untuk tanh)</td></tr>
+        <tr><td>He + tanh</td><td>0,72 / 0,57 / 0,55</td><td>58 / 33 / 4,6</td><td>stabil maju, gradien tumbuh ke arah input</td></tr>
+        <tr><td>N(0,1) + ReLU</td><td>4,7 / 2,5·10⁷ / 3,4·10³⁷</td><td>~10³⁸</td><td>meledak ×5,7 per layer (\(\sqrt{64/2}\))</td></tr>
+        <tr><td>Xavier + ReLU</td><td>0,59 / 0,023 / 2,4·10⁻⁸</td><td>~4·10⁻⁷</td><td>varians terbelah dua tiap layer</td></tr>
+        <tr><td>He + ReLU</td><td>0,84 / 0,75 / 0,81</td><td>8,7 / 13,9 / 11,2</td><td>stabil</td></tr>
+        <tr><td>Xavier + linear</td><td>1,01 / 1,18 / 1,02</td><td>9,9 / 14,4 / 12,1</td><td>stabil</td></tr>
+        <tr><td>He + ReLU + residual</td><td>1,30 / 90,6 / 2,6·10¹¹</td><td>7·10¹¹ / 4·10¹¹ / 2·10¹²</td><td>residual tanpa normalisasi menggandakan varians tiap blok</td></tr>
+        <tr><td>He + ReLU + residual + RMSNorm</td><td>1,29 / 2,94 / 5,09</td><td>16,3 / 8,8 / 8,3</td><td>tumbuh ≈ √L, gradien sehat</td></tr>
+        <tr><td>std 0,01 + ReLU + RMSNorm</td><td>0,047 / 0,034 / 0,039</td><td>4,44 / 3,90 / 9,59</td><td>normalisasi membuat skala bobot nyaris tak berpengaruh pada gradien</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Polanya jelas. Faktor per layer sedikit di atas 1 meledak (N(0,1) + ReLU: \(\sqrt{64 \cdot 1/2} \approx 5{,}7\) per layer, sampai 3,4·10³⁷ di layer 50, nyaris batas float32 3,4·10³⁸). Faktor sedikit di bawah 1 mati (Xavier + ReLU: varians terbelah dua tiap layer, karena Xavier tidak memperhitungkan ReLU). He + ReLU dan Xavier + linear tetap datar. Inilah <span data-g="Vanishing gradient">vanishing gradient</span> dan <span data-g="Exploding gradient">exploding gradient</span>: bukan masalah satu layer, melainkan hasil kali puluhan faktor kecil yang sedikit menyimpang dari 1.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 900 330" role="img" aria-label="Simpangan baku aktivasi terhadap kedalaman, sumbu logaritmik, untuk lima konfigurasi inisialisasi">
+      <rect class="band" x="70" y="239.3" width="570" height="11"/>
+      <line class="grid" x1="70" y1="24" x2="640" y2="24"/><line class="grid" x1="70" y1="79.2" x2="640" y2="79.2"/><line class="grid" x1="70" y1="134.4" x2="640" y2="134.4"/><line class="grid" x1="70" y1="189.6" x2="640" y2="189.6"/><line class="grid" x1="70" y1="244.8" x2="640" y2="244.8"/>
+      <polyline class="axis" points="70,20 70,300 640,300"/>
+      <text class="s m" x="62" y="28" text-anchor="end">10⁴⁰</text><text class="s m" x="62" y="83" text-anchor="end">10³⁰</text><text class="s m" x="62" y="138" text-anchor="end">10²⁰</text><text class="s m" x="62" y="193" text-anchor="end">10¹⁰</text><text class="s m" x="62" y="248" text-anchor="end">1</text><text class="s m" x="62" y="303" text-anchor="end">10⁻¹⁰</text>
+      <text class="s m" x="70" y="318" text-anchor="middle">1</text><text class="s m" x="174.7" y="318" text-anchor="middle">10</text><text class="s m" x="291" y="318" text-anchor="middle">20</text><text class="s m" x="407.3" y="318" text-anchor="middle">30</text><text class="s m" x="523.7" y="318" text-anchor="middle">40</text><text class="s m" x="640" y="318" text-anchor="middle">50 layer</text>
+      <polyline class="ln red thick" points="70.0,241.1 81.6,236.9 93.3,232.8 104.9,228.4 116.5,224.4 128.2,220.2 139.8,216.1 151.4,211.9 163.1,207.4 174.7,204.0 186.3,199.6 198.0,195.6 209.6,191.6 221.2,187.5 232.9,183.7 244.5,179.8 256.1,175.4 267.8,171.2 279.4,167.4 291.0,163.3 302.7,159.2 314.3,155.2 325.9,151.1 337.6,146.6 349.2,142.4 360.8,137.8 372.4,133.6 384.1,129.4 395.7,124.9 407.3,121.2 419.0,117.3 430.6,113.5 442.2,109.3 453.9,104.7 465.5,100.5 477.1,96.7 488.8,92.7 500.4,88.1 512.0,83.7 523.7,79.0 535.3,75.2 546.9,70.9 558.6,66.9 570.2,62.3 581.8,58.1 593.5,53.5 605.1,49.4 616.7,45.4 628.4,41.3 640.0,37.6"/>
+      <polyline class="ln violet thick" points="70.0,246.1 81.6,246.9 93.3,247.7 104.9,248.4 116.5,249.3 128.2,250.1 139.8,251.0 151.4,251.8 163.1,252.3 174.7,253.8 186.3,254.5 198.0,255.4 209.6,256.4 221.2,257.3 232.9,258.4 244.5,259.5 256.1,260.1 267.8,261.0 279.4,262.1 291.0,263.0 302.7,263.9 314.3,264.9 325.9,265.8 337.6,266.2 349.2,267.1 360.8,267.4 372.4,268.2 384.1,268.9 395.7,269.5 407.3,270.8 419.0,271.8 430.6,273.0 442.2,273.8 453.9,274.2 465.5,275.0 477.1,276.2 488.8,277.2 500.4,277.5 512.0,278.1 523.7,278.4 535.3,279.6 546.9,280.3 558.6,281.3 570.2,281.6 581.8,282.4 593.5,282.8 605.1,283.7 616.7,284.7 628.4,285.6 640.0,286.9"/>
+      <polyline class="ln green thick" points="70.0,245.2 81.6,245.2 93.3,245.3 104.9,245.0 116.5,245.1 128.2,245.1 139.8,245.2 151.4,245.2 163.1,244.8 174.7,245.5 186.3,245.3 198.0,245.4 209.6,245.6 221.2,245.7 232.9,246.0 244.5,246.2 256.1,246.0 267.8,246.0 279.4,246.4 291.0,246.4 302.7,246.5 314.3,246.6 325.9,246.7 337.6,246.3 349.2,246.3 360.8,245.8 372.4,245.7 384.1,245.7 395.7,245.4 407.3,245.9 419.0,246.1 430.6,246.4 442.2,246.4 453.9,246.0 465.5,245.9 477.1,246.3 488.8,246.4 500.4,245.9 512.0,245.7 523.7,245.1 535.3,245.6 546.9,245.4 558.6,245.6 570.2,245.0 581.8,245.0 593.5,244.6 605.1,244.6 616.7,244.8 628.4,244.9 640.0,245.3"/>
+      <polyline class="ln acc thick" points="70.0,244.2 81.6,243.5 93.3,242.6 104.9,241.4 116.5,240.3 128.2,239.0 139.8,237.8 151.4,236.3 163.1,235.0 174.7,234.0 186.3,232.5 198.0,231.2 209.6,230.0 221.2,229.0 232.9,227.9 244.5,226.7 256.1,225.2 267.8,224.1 279.4,223.4 291.0,222.1 302.7,220.8 314.3,219.2 325.9,217.8 337.6,216.2 349.2,215.0 360.8,213.2 372.4,211.8 384.1,210.4 395.7,208.6 407.3,207.8 419.0,206.2 430.6,205.0 442.2,203.9 453.9,202.0 465.5,200.9 477.1,199.8 488.8,198.6 500.4,196.8 512.0,195.8 523.7,194.5 535.3,193.4 546.9,192.3 558.6,191.2 570.2,189.7 581.8,188.1 593.5,186.7 605.1,185.6 616.7,184.4 628.4,183.3 640.0,181.8"/>
+      <polyline class="ln cyan thick" points="70.0,244.2 81.6,243.8 93.3,243.5 104.9,243.2 116.5,243.0 128.2,242.9 139.8,242.7 151.4,242.5 163.1,242.3 174.7,242.2 186.3,242.1 198.0,242.0 209.6,241.9 221.2,241.9 232.9,241.7 244.5,241.6 256.1,241.6 267.8,241.6 279.4,241.5 291.0,241.5 302.7,241.3 314.3,241.3 325.9,241.3 337.6,241.2 349.2,241.3 360.8,241.1 372.4,241.1 384.1,241.1 395.7,241.0 407.3,241.0 419.0,241.0 430.6,241.0 442.2,241.0 453.9,241.0 465.5,241.0 477.1,241.0 488.8,241.1 500.4,241.1 512.0,241.0 523.7,240.9 535.3,241.0 546.9,240.9 558.6,241.0 570.2,241.0 581.8,240.9 593.5,241.0 605.1,240.9 616.7,240.9 628.4,240.9 640.0,240.9"/>
+      <text class="s lg f-red" x="650" y="41">N(0,1) + ReLU: 3,4·10³⁷</text>
+      <text class="s lg f-acc" x="650" y="186">residual tanpa norm: 2,6·10¹¹</text>
+      <text class="s lg f-cyan" x="650" y="228">residual + RMSNorm: 5,1 (≈ √L)</text>
+      <text class="s lg f-green" x="650" y="262">He + ReLU: 0,81</text>
+      <text class="s lg f-violet" x="650" y="291">Xavier + ReLU: 2,4·10⁻⁸</text>
+      <text class="s f-green" x="76" y="236">pita sehat 0,1–10</text>
+    </svg>
+    <figcaption><b>Gambar 5.6.</b> Simpangan baku aktivasi terhadap kedalaman (sumbu log), dihitung dengan simulasi yang sama dengan lab di bawah (50 × Linear(64→64), batch 32, seed 7, float64). Garis lurus miring di sumbu log berarti pertumbuhan eksponensial. Residual tanpa normalisasi meledak; residual + RMSNorm tumbuh hanya ≈ √L.</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-inisialisasi-gradien" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Inisialisasi &amp; Aliran Gradien</h3></div>
+    <p class="lab-goal">Yang harus disadari: tanpa inisialisasi yang tepat, sinyal mati atau meledak secara eksponensial terhadap kedalaman. Residual saja tidak cukup; residual + normalisasi tumbuh hanya ≈ √L.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="std" aria-label="Simpangan baku aktivasi per layer, sumbu logaritmik"></canvas><canvas data-role="grad" aria-label="Norma gradien bobot per layer, sumbu logaritmik"></canvas></div>
+        <canvas data-role="hist" aria-label="Histogram aktivasi pada layer terpilih"></canvas>
+        <p class="stage-cap">Satu batch acak (B = 32, lebar 64) dihitung sungguhan di browser dalam float64 (<code>Float64Array</code>), karena N(0,1) + ReLU mendekati batas float32. Klik grafik atas untuk memilih layer histogram.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Inisialisasi</span><select data-c="init"><option value="he">He: std √(2/64) = 0,1768</option><option value="xavier">Xavier: std √(2/128) = 0,125</option><option value="normal1">N(0, 1)</option><option value="kecil">kecil: std 0,01</option></select></label>
+        <div class="ctrl"><span>Aktivasi</span><div class="seg" data-c="act"><button type="button" data-value="linear">linear</button><button type="button" data-value="tanh">tanh</button><button type="button" data-value="relu" class="on">ReLU</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="res"> Residual connection</label>
+        <label class="toggle"><input type="checkbox" data-c="norm"> RMSNorm sebelum tiap layer</label>
+        <label class="ctrl"><span>Kedalaman</span><output></output><input type="range" data-c="L" min="10" max="50" step="1" value="50"></label>
+        <label class="ctrl"><span>Seed</span><output></output><input type="range" data-c="seed" min="1" max="20" step="1" value="7"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Setelan awal He + ReLU: std 0,836 / 0,745 / 0,808 di layer 1 / 10 / 50, semuanya di pita sehat. Ganti inisialisasi ke Xavier: std layer 50 jatuh ke 2,41·10⁻⁸, dan histogram didominasi nilai tepat nol.</li>
+        <li>Ganti ke N(0, 1) dengan ReLU: std layer 50 = 3,44·10³⁷ dan faktor per layer ≈ ×5,7. Garis di sumbu log lurus miring: pertumbuhan eksponensial.</li>
+        <li>Kembali ke He + ReLU, nyalakan Residual: std layer 50 = 2,64·10¹¹. Nyalakan juga RMSNorm: 5,089, dan norma gradien 16,321 / 8,783 / 8,349.</li>
+        <li>N(0, 1) + tanh: std tetap ±0,95, tetapi histogram menumpuk di −1 dan +1 (jenuh), dan norma gradien layer 1 berorde 10¹⁵. Angka persisnya bergantung pada mesin JavaScript browsermu; baca catatan presisi di bawah lab.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p><b>Catatan presisi yang jujur.</b> Konfigurasi N(0, 1) + tanh berada di rezim kacau: perbedaan kecil dilipatgandakan di setiap layer. Dengan kode dan seed yang sama, norma gradien layer 1 bernilai 7,7·10¹⁵ di Node.js (mesin pembuat), 1,9·10¹⁵ di Chrome yang dipakai QA, dan 3,98·10¹⁵ di simulasi numpy riset R05. Penyebabnya pembulatan di digit terakhir (berorde 10⁻¹⁶): angka acak yang dihasilkan kedua mesin JavaScript berbeda di digit ke-16. Di Node.js, membalik urutan penjumlahan perkalian matriks saja mengubah angka itu menjadi 9,8·10¹⁵, dan aktivasi di layer 50 berbeda sampai 2,0, padahal std-nya tetap ±0,95. Konfigurasi stabil seperti He + ReLU tetap identik sampai 10⁻¹⁴ di semua implementasi itu. Pelajarannya: jaringan di rezim meledak sulit dilatih, dan hasilnya bahkan tidak bisa direproduksi lintas perangkat lunak.</p>
+
+  <h3>Pratinjau obatnya: normalisasi dan residual</h3>
+  <p>Inisialisasi yang tepat menjaga faktor per layer mendekati 1 di awal training, tetapi bobot berubah selama training. Dua komponen arsitektur menjaga aliran sinyal sepanjang waktu. Normalisasi (LayerNorm, RMSNorm) mengembalikan skala aktivasi di setiap layer. Residual connection memberi jalur identitas \(h_l = h_{l-1} + F(h_{l-1})\) yang dilewati gradien tanpa dikalikan bobot. Simulasi di atas menunjukkan keduanya perlu bersama: residual saja meledak (2,6·10¹¹), residual + RMSNorm tumbuh hanya ≈ √L (5,1 di layer 50). Bahkan bobot dengan skala 0,01 yang biasanya mematikan sinyal menghasilkan gradien sehat bila ada RMSNorm. Rincian keduanya ada di <a href="../m12-blok-transformer/index.html#s-normalisasi">M12 · normalisasi</a> dan <a href="../m12-blok-transformer/index.html#s-residual-stream">M12 · residual stream</a>.</p>
+
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.nn.init.xavier_uniform_,torch.nn.init.kaiming_normal_,torch.nn.init.calculate_gain"></div>
+</section>
+
+<!-- =====================================================================
+     7 · s-generalisasi
+     ===================================================================== -->
+<section class="sec" id="s-generalisasi" data-title="Generalisasi">
+  <h2>Generalisasi dan regularisasi</h2>
+  <p>Optimizer meminimalkan loss pada data latih. Yang kita inginkan adalah model yang bagus pada data yang belum pernah dilihatnya. Dua tujuan itu berbeda, dan selisihnya adalah inti bagian ini.</p>
+
+  <h3>Train, validation, test</h3>
+  <p>Data dibagi tiga. Data <b>latih</b> dipakai untuk memperbarui bobot. Data <b>validasi</b> dipakai untuk memilih hyperparameter (learning rate, weight decay, jumlah langkah) dan titik berhenti; ia tidak pernah masuk ke gradien. Data <b>test</b> disentuh sekali di akhir, untuk melaporkan angka yang jujur. Bila hyperparameter dipilih berdasarkan data test, data test diam-diam berubah fungsi menjadi data validasi, dan angkanya terlalu optimis.</p>
+
+  <h3>Overfitting</h3>
+  <p><span data-g="Overfitting">Overfitting</span> terjadi saat model makin cocok dengan data latih tetapi memburuk pada data validasi: celah keduanya melebar. Rekaman berikut berasal dari smoke test PyTorch di riset R05: MLP 1-32-32-1 tanh (1.153 parameter), AdamW lr 10⁻², full batch, 3.000 langkah, pada \(y = \sin 3x + 0{,}3\varepsilon\). Lantai validasi = varians noise 0,09, karena noise itu memang tidak bisa diprediksi.</p>
+  <div class="table-wrap">
+    <table class="m05-num">
+      <thead><tr><th>Data latih</th><th>Regularisasi</th><th>train MSE akhir</th><th>val MSE akhir</th><th>val minimum @ langkah</th></tr></thead>
+      <tbody>
+        <tr><td>12</td><td>—</td><td>0,0000</td><td>0,2266</td><td>0,1448 @ 600</td></tr>
+        <tr><td>12</td><td>dropout 0,2</td><td>0,0126</td><td>0,1673</td><td>0,1338 @ 1.550</td></tr>
+        <tr><td>12</td><td>weight decay 0,3 (AdamW)</td><td>0,0047</td><td>0,1624</td><td>0,1410 @ 350</td></tr>
+        <tr><td>48</td><td>—</td><td>0,0387</td><td>0,2388</td><td>0,0863 @ 150</td></tr>
+        <tr><td>48</td><td>dropout 0,2</td><td>0,0755</td><td>0,0896</td><td>0,0889 @ 2.500</td></tr>
+        <tr><td>48</td><td>weight decay 0,3 (AdamW)</td><td>0,0558</td><td>0,1279</td><td>0,0871 @ 200</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="rekaman [smoke] R05 (model mainan; pola, bukan angka untuk dikutip)" data-tanggal="24 Des 2026"></p>
+  <p>Ini angka model mainan, bukan hasil untuk dikutip. Yang diajarkan adalah polanya. Tanpa regularisasi, loss validasi mencapai minimum lalu naik lagi; titik minimum itulah kandidat early stopping. Dropout dan data yang lebih banyak menahan kenaikan itu: 48 titik + dropout 0,2 berakhir di 0,0896, nyaris di lantai noise.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "loss training turun berarti model makin pintar".</b> Baris pertama tabel: train MSE turun sampai 0,0000 (model menghafal 12 titik, termasuk noise-nya), sementara val MSE memburuk dari 0,145 di langkah 600 ke 0,227 di akhir. Loss latih yang terus turun hanya berarti model makin cocok dengan data latih.</p>
+  </div>
+
+  <div class="lab" id="lab-overfit" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Overfitting &amp; Regularisasi</h3></div>
+    <p class="lab-goal">Yang harus disadari: loss latih yang terus turun tidak menjamin model membaik. Loss validasi punya minimum (titik early stopping), dan weight decay, dropout, serta data yang lebih banyak menahan overfitting. MLP 1-32-32-1 (1.153 parameter) dilatih di browsermu dengan AdamW.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="fit" aria-label="Titik latih, titik validasi, kurva model, dan kurva sin 3x"></canvas><canvas data-role="kurva" aria-label="MSE latih dan validasi terhadap langkah, sumbu logaritmik"></canvas></div>
+        <p class="stage-cap">Training tidak mulai sendiri. Klik Mulai; 3.000 langkah selesai dalam beberapa detik dan berhenti saat lab keluar layar. Data: latih seed 5, validasi 200 titik seed 999.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Jumlah data latih</span><output></output><input type="range" data-c="n" min="6" max="96" step="6" value="12"></label>
+        <label class="ctrl"><span>Weight decay (AdamW)</span><output></output><input type="range" data-c="wd" min="0" max="1" step="0.05" value="0"></label>
+        <label class="ctrl"><span>Dropout</span><output></output><input type="range" data-c="drop" min="0" max="0.5" step="0.05" value="0"></label>
+        <label class="ctrl"><span>Learning rate</span><select data-c="lr"><option value="0.01">0,01</option><option value="0.003">0,003</option><option value="0.03">0,03</option></select></label>
+        <label class="toggle"><input type="checkbox" data-c="stop"> Early stopping (patience 300 langkah)</label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Mulai</button><button class="btn sm" type="button" data-c="reset">Reset</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Setelan awal (12 titik, tanpa regularisasi), klik Mulai: train MSE turun ke 0,0000, val minimum 0,1419 di langkah 560, lalu val naik ke 0,2131 di langkah 3.000. Kurva model melengkung-lengkung melewati setiap titik biru.</li>
+        <li>Reset, geser dropout ke 0,2, Mulai: val akhir 0,1799 dan kurva latih berderau karena setiap langkah memakai mask acak.</li>
+        <li>Reset dengan weight decay 0,3: val akhir 0,1633. Coba weight decay 1: val akhir 0,1452, terbaik di antara setelan 12 titik. Pada model sekecil ini, decay terbesar di slider pun belum membuatnya underfit dalam 3.000 langkah (train MSE masih 0,0071).</li>
+        <li>Naikkan data ke 48 tanpa regularisasi: val minimum 0,0867 sudah di langkah 150, dekat lantai 0,09. Nyalakan early stopping lalu jalankan ulang: training berhenti 300 langkah sesudah minimum dan bobot dikembalikan ke checkpoint terbaik.</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="dihitung di browser: NN.mlp float32, init gaya nn.Linear (seed 0), AdamW lr 10⁻²; pola sama dengan rekaman PyTorch R05, angka tidak identik" data-tanggal="24 Des 2026"></p>
+  </div>
+
+  <h3>Empat alat regularisasi</h3>
+  <p><span data-g="Regularisasi">Regularisasi</span> adalah semua teknik yang menahan overfitting. Empat yang paling sering dipakai:</p>
+  <ul>
+    <li><b>Weight decay.</b> Menarik bobot ke nol setiap langkah, \(\theta \leftarrow \theta(1-\eta\lambda)\). Bobot kecil membuat fungsi yang dipelajari lebih halus. Untuk Adam pakai AdamW (bagian optimizer).</li>
+    <li><b><span data-g="Dropout">Dropout</span></b> (Srivastava dkk. 2014). Saat training, setiap aktivasi dinolkan dengan peluang \(p\) dan sisanya dikali \(1/(1-p)\) (<i>inverted dropout</i>), supaya rata-ratanya tetap. Saat evaluasi, dropout menjadi identitas. Terukur di R05: <code>Dropout(0.5)</code> pada vektor satu dengan seed 0 memberi [0, 0, 2, 0, 0, 0, 2, 2], dan dalam mode <code>eval()</code> memberi [1, 1, 1]. Lupa <code>model.eval()</code> saat validasi berarti validasi berderau dan terlalu pesimis.</li>
+    <li><b><span data-g="Early stopping">Early stopping</span>.</b> Simpan checkpoint dengan loss validasi terbaik; berhenti bila tidak membaik selama k evaluasi.</li>
+    <li><b><span data-g="Label smoothing">Label smoothing</span></b> (Szegedy dkk. 2016). Target one-hot dicampur distribusi seragam: \(y^{LS} = (1-\varepsilon)\,y + \varepsilon/K\). Di PyTorch, <code>F.cross_entropy(…, label_smoothing=ε)</code>. Loss minimum tidak lagi 0, melainkan entropi \(y^{LS}\), jadi model tidak didorong membuat logit benar tak terhingga.</li>
+  </ul>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 250" role="img" aria-label="Empat pola kurva train dan validation beserta diagnosisnya">
+      <g transform="translate(10 20)"><rect class="box" x="0" y="0" width="225" height="150" rx="10"/><polyline class="axis" points="16,12 16,130 212,130"/>
+        <path class="ln cyan thick" d="M18 22 C60 70, 110 100, 210 110"/><path class="ln acc thick" d="M18 26 C60 76, 110 104, 210 114"/>
+        <text class="t sm" x="0" y="172">1 · keduanya turun</text><text class="s" x="0" y="190">belum konvergen:</text><text class="s" x="0" y="206">lanjutkan training</text></g>
+      <g transform="translate(250 20)"><rect class="box" x="0" y="0" width="225" height="150" rx="10"/><polyline class="axis" points="16,12 16,130 212,130"/>
+        <path class="ln cyan thick" d="M18 22 C50 90, 100 118, 210 126"/><path class="ln acc thick" d="M18 26 C40 76, 60 92, 80 92 C110 92, 160 66, 210 52"/><path class="f-yellow" d="M80 86 l-6 -10 h12z"/>
+        <text class="t sm" x="0" y="172">2 · train turun, val naik</text><text class="s" x="0" y="190">overfitting: regularisasi, data,</text><text class="s" x="0" y="206">early stopping di minimum ▼</text></g>
+      <g transform="translate(490 20)"><rect class="box" x="0" y="0" width="225" height="150" rx="10"/><polyline class="axis" points="16,12 16,130 212,130"/>
+        <path class="ln cyan thick" d="M18 34 C60 40, 120 42, 210 43"/><path class="ln acc thick" d="M18 38 C60 44, 120 46, 210 47"/>
+        <text class="t sm" x="0" y="172">3 · keduanya tinggi, datar</text><text class="s" x="0" y="190">underfitting atau lr terlalu kecil:</text><text class="s" x="0" y="206">model lebih besar, lr lebih besar</text></g>
+      <g transform="translate(730 20)"><rect class="box red" x="0" y="0" width="225" height="150" rx="10"/><polyline class="axis" points="16,12 16,130 212,130"/>
+        <path class="ln cyan thick" d="M18 30 C50 80, 90 96, 120 98 L132 20 L140 96 C160 100, 180 101, 196 102"/><text class="s m f-red" x="150" y="40">NaN</text>
+        <text class="t sm f-red" x="0" y="172">4 · lonjakan atau NaN</text><text class="s" x="0" y="190">lr terlalu besar, init buruk,</text><text class="s" x="0" y="206">atau bug numerik (log 0, exp)</text></g>
+      <text class="s" x="10" y="244">Skematik. Biru = loss latih, aksen = loss validasi, sumbu x = langkah. Panel 2 mengikuti bentuk rekaman n = 12 di atas.</text>
+    </svg>
+    <figcaption><b>Gambar 5.7.</b> Empat pola kurva train/validation dan diagnosisnya (skematik). Panel 2 adalah bentuk yang baru saja kamu lihat di lab.</figcaption>
+  </figure>
+
+  <h3>Double descent dan grokking: dua fenomena yang terdokumentasi</h3>
+  <p>Cerita klasik "model besar overfit" ternyata tidak lengkap. <span data-g="Double descent">Double descent</span> (Nakkiran dkk. 2019, arXiv 1912.02292; istilah dari Belkin dkk. 2019) adalah kurva test error yang turun, naik ke puncak, lalu turun lagi saat ukuran model bertambah. Kondisi Gambar 1 makalah itu: ResNet18 dengan lebar k (lebar layer [k, 2k, 4k, 8k]; k = 64 adalah ResNet18 standar), CIFAR-10 dengan 15% label noise, data augmentation, Adam selama 4K epoch. Puncaknya, menurut makalah, "systematically occurs at the interpolation threshold": <span data-g="Ambang interpolasi">ambang interpolasi</span>, ukuran model saat ia baru saja mampu mencapai train error ≈ 0. Makalah itu juga melaporkan rezim di mana menambah data (bahkan empat kali) memperburuk test, dan fenomena serupa terhadap jumlah epoch (<i>epoch-wise</i>). Angka per titik hanya ada di gambar, jadi tidak disalin di sini.</p>
+  <p><span data-g="Grokking">Grokking</span> (Power dkk. 2022, arXiv 2201.02177) adalah generalisasi yang muncul jauh sesudah model menghafal data latih. Kondisinya: persamaan a∘b = c sebagai token, contoh utama pembagian mod 97 dengan 50% pasangan sebagai data latih; transformer 2 layer, lebar 128, 4 head, ±4·10⁵ parameter non-embedding; AdamW lr 10⁻³, weight decay 1, β₁ = 0,9, β₂ = 0,98, warmup linear 10 update, minibatch 512 atau setengah data latih (mana yang lebih kecil), dan anggaran 10⁵ update untuk sebagian besar eksperimen. Pada Gambar 1, akurasi latih mendekati sempurna dalam kurang dari 10³ langkah, hampir tidak ada generalisasi sampai 10⁵ langkah, lalu akurasi validasi mencapai level latih mendekati 10⁶ langkah. Makalah itu melaporkan bahwa waktu menuju 99% validasi naik cepat saat fraksi data latih turun, dan bahwa weight decay paling efektif meningkatkan generalisasi.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 266" role="img" aria-label="Kurva skematik double descent dan grokking">
+      <g transform="translate(20 16)"><text class="t sm" x="0" y="0">Double descent (skematik)</text>
+        <polyline class="axis" points="30,14 30,184 420,184"/><text class="s" x="225" y="212" text-anchor="middle">ukuran model (mis. lebar k) →</text><text class="s" x="-4" y="99" transform="rotate(-90 -4 99)" text-anchor="middle">error</text>
+        <path class="ln acc thick" d="M34 70 C70 110, 100 120, 130 112 C160 102, 175 40, 190 36 C210 40, 230 96, 270 118 C320 138, 370 146, 416 150"/>
+        <path class="ln cyan thick" d="M34 60 C80 110, 130 160, 190 178 L416 180"/>
+        <line class="ln dash" x1="190" y1="20" x2="190" y2="184"/><text class="s" x="196" y="28">ambang interpolasi</text>
+        <text class="s f-acc" x="300" y="112">test error</text><text class="s f-cyan" x="300" y="172">train error ≈ 0</text></g>
+      <g transform="translate(500 16)"><text class="t sm" x="0" y="0">Grokking (skematik)</text>
+        <polyline class="axis" points="30,14 30,184 420,184"/><text class="s" x="225" y="218" text-anchor="middle">langkah optimisasi (log): 10¹ … 10⁶</text><text class="s" x="-4" y="99" transform="rotate(-90 -4 99)" text-anchor="middle">akurasi</text>
+        <path class="ln cyan thick" d="M34 176 C80 172, 120 120, 160 40 L416 34"/>
+        <path class="ln acc thick" d="M34 178 C150 176, 300 174, 340 150 C365 120, 380 60, 416 38"/>
+        <line class="ln dash" x1="160" y1="20" x2="160" y2="184"/><text class="s" x="140" y="196" text-anchor="middle">~10³</text>
+        <line class="ln dash" x1="350" y1="20" x2="350" y2="184"/><text class="s" x="350" y="196" text-anchor="middle">~10⁵</text>
+        <text class="s f-cyan" x="190" y="30">latih ≈ sempurna</text><text class="s f-acc" x="200" y="166">validasi masih rendah</text></g>
+      <text class="s" x="20" y="258">Skematik, diadaptasi dari Nakkiran dkk. 2019 Gbr. 1 (kiri) dan Power dkk. 2022 Gbr. 1 (kanan). Bentuk saja; tidak ada titik data yang disalin.</text>
+    </svg>
+    <figcaption><b>Gambar 5.8.</b> Dua fenomena yang membuat cerita "makin besar makin overfit" dan "berhenti saat validasi naik" tidak selalu benar. Keduanya terdokumentasi pada kondisi spesifik yang disebut di teks; jangan digeneralisasi menjadi "model lebih besar selalu lebih baik" atau "training lebih lama selalu menolong".</figcaption>
+  </figure>
+
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.nn.Dropout"></div>
+</section>
+
+<!-- =====================================================================
+     8 · s-debug-training
+     ===================================================================== -->
+<section class="sec" id="s-debug-training" data-title="Debugging training">
+  <h2>Mendiagnosis training yang gagal</h2>
+  <p>Training yang gagal jarang memunculkan error. Biasanya ia hanya menghasilkan loss yang aneh. Daftar periksa berikut diadaptasi dari tulisan Karpathy <i>A Recipe for Training Neural Networks</i> (2019): "verify loss @ init", "init well", "input-independent baseline", "overfit one batch". Setiap butir divalidasi dengan <code>code/training_loop_minimal.py</code> pada data spiral 4 kelas (MLP 2-64-64-4, 4.612 parameter).</p>
+  <ol>
+    <li><b>Loss awal ≈ ln K.</b> Model yang baru diinisialisasi seharusnya menebak hampir seragam, jadi cross-entropy awal ≈ \(-\ln(1/K) = \ln K\). Terukur: 1,3790 vs ln 4 = 1,3863. Lapisan akhir dinolkan → tepat 1,3863; dikali 10 → 1,5400; dikali 100 → 8,0145. Untuk language model K = V: \(\ln 512\) = 6,24 untuk model 260K, \(\ln 50.257\) = 10,82 untuk GPT-2 (angka dari M03). Loss awal jauh di atas ln K berarti lapisan akhir terlalu besar.</li>
+    <li><b>Overfit satu batch.</b> Latih berulang pada 16 contoh yang sama (AdamW 10⁻², tanpa decay): 1,41298 → 0,15321 (50 langkah) → 0,00484 (100) → 0,00042 (300). Bila loss tidak bisa mendekati nol pada data sekecil ini, ada bug di model, loss, atau label.</li>
+    <li><b>Pantau norma gradien</b> (nilai kembalian <code>clip_grad_norm_</code>). Pada training sehat 600 langkah nilainya ±0,34–0,45. Lonjakan berarti lr terlalu besar atau ada batch aneh.</li>
+    <li><b>NaN/Inf.</b> Cek <code>torch.isfinite(loss)</code> sebelum backward. SGD dengan lr 50 membuat loss 1,379 → 6,871 → 7.796 dalam dua langkah.</li>
+    <li><b>Reproduksibilitas.</b> <code>torch.manual_seed(0)</code> sebelum membuat model, plus generator dengan seed untuk urutan batch, memberi urutan loss yang identik bit per bit di CPU. Seed berbeda: loss akhir 0,1952 vs 0,2224. Selisih sebesar itu adalah derau antar seed, bukan efek perubahan kodemu.</li>
+    <li><b>Lupa <code>zero_grad</code></b>: norma gradien tepat 2× sesudah backward kedua (0,12535 → 0,25070).</li>
+    <li><b>Presisi float</b> (<code>torch.finfo</code>, diukur): float32 punya eps 1,19·10⁻⁷ dan maksimum 3,40·10³⁸, sehingga <code>1e8 + 1 == 1e8</code> bernilai <code>True</code>. bfloat16 punya eps 0,0078125 (256 + 1 = 256 dalam bf16) dengan maksimum ±3,39·10³⁸; float16 maksimum 65.504. Rincian mixed precision ada di <a href="../m16-training-skala/index.html#s-presisi">M16</a>.</li>
+  </ol>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 1000 300" role="img" aria-label="Daftar periksa debugging training sebagai diagram alir">
+      <defs><marker id="g8-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="g8-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker></defs>
+      <g><rect class="box cyan" x="10" y="20" width="170" height="70" rx="12"/><text class="t sm" x="95" y="48" text-anchor="middle">Loss awal ≈ ln K?</text><text class="s m" x="95" y="70" text-anchor="middle">1,379 vs 1,386</text></g>
+      <g><rect class="box cyan" x="210" y="20" width="170" height="70" rx="12"/><text class="t sm" x="295" y="48" text-anchor="middle">Bisa overfit 1 batch?</text><text class="s m" x="295" y="70" text-anchor="middle">1,41 → 0,0048 / 100</text></g>
+      <g><rect class="box cyan" x="410" y="20" width="170" height="70" rx="12"/><text class="t sm" x="495" y="44" text-anchor="middle">Norma gradien wajar,</text><text class="t sm" x="495" y="60" text-anchor="middle">tidak NaN?</text><text class="s m" x="495" y="78" text-anchor="middle">sehat ±0,34–0,45</text></g>
+      <g><rect class="box cyan" x="610" y="20" width="170" height="70" rx="12"/><text class="t sm" x="695" y="48" text-anchor="middle">Val mengikuti train?</text><text class="s m" x="695" y="70" text-anchor="middle">lihat Gambar 5.7</text></g>
+      <g><rect class="box cyan" x="810" y="20" width="180" height="70" rx="12"/><text class="t sm" x="900" y="48" text-anchor="middle">Seed sama, hasil sama?</text><text class="s m" x="900" y="70" text-anchor="middle">identik bit per bit</text></g>
+      <path class="ln" d="M180 55 H206" marker-end="url(#g8-a)"/><path class="ln" d="M380 55 H406" marker-end="url(#g8-a)"/><path class="ln" d="M580 55 H606" marker-end="url(#g8-a)"/><path class="ln" d="M780 55 H806" marker-end="url(#g8-a)"/>
+      <text class="s" x="184" y="48">ya</text><text class="s" x="384" y="48">ya</text><text class="s" x="584" y="48">ya</text><text class="s" x="784" y="48">ya</text>
+      <path class="ln red" d="M95 90 V146" marker-end="url(#g8-r)"/><path class="ln red" d="M295 90 V146" marker-end="url(#g8-r)"/><path class="ln red" d="M495 90 V146" marker-end="url(#g8-r)"/><path class="ln red" d="M695 90 V146" marker-end="url(#g8-r)"/><path class="ln red" d="M900 90 V146" marker-end="url(#g8-r)"/>
+      <text class="s f-red" x="101" y="122">tidak</text><text class="s f-red" x="301" y="122">tidak</text><text class="s f-red" x="501" y="122">tidak</text><text class="s f-red" x="701" y="122">tidak</text><text class="s f-red" x="906" y="122">tidak</text>
+      <g><rect class="box red" x="10" y="150" width="170" height="80" rx="12"/><text class="s lg" x="95" y="176" text-anchor="middle">cek init lapisan akhir</text><text class="s lg" x="95" y="194" text-anchor="middle">dan label</text><text class="s m" x="95" y="216" text-anchor="middle">×100 → 8,01</text></g>
+      <g><rect class="box red" x="210" y="150" width="170" height="80" rx="12"/><text class="s lg" x="295" y="176" text-anchor="middle">bug di model, loss,</text><text class="s lg" x="295" y="194" text-anchor="middle">atau label</text><text class="s m" x="295" y="216" text-anchor="middle">uji bagian per bagian</text></g>
+      <g><rect class="box red" x="410" y="150" width="170" height="80" rx="12"/><text class="s lg" x="495" y="176" text-anchor="middle">turunkan lr, clipping,</text><text class="s lg" x="495" y="194" text-anchor="middle">cek presisi</text><text class="s m" x="495" y="216" text-anchor="middle">lr 50 → 7.796</text></g>
+      <g><rect class="box red" x="610" y="150" width="170" height="80" rx="12"/><text class="s lg" x="695" y="176" text-anchor="middle">regularisasi, data,</text><text class="s lg" x="695" y="194" text-anchor="middle">early stopping</text><text class="s m" x="695" y="216" text-anchor="middle">val min @ 560</text></g>
+      <g><rect class="box red" x="810" y="150" width="180" height="80" rx="12"/><text class="s lg" x="900" y="176" text-anchor="middle">seed data/loader,</text><text class="s lg" x="900" y="194" text-anchor="middle">kernel non-deterministik</text><text class="s m" x="900" y="216" text-anchor="middle">0,1952 vs 0,2224</text></g>
+      <text class="s" x="10" y="270">Angka di kotak berasal dari smoke test code/training_loop_minimal.py (spiral 4 kelas, MLP 2-64-64-4) dan lab overfitting di atas.</text>
+    </svg>
+    <figcaption><b>Gambar 5.9.</b> Daftar periksa debugging sebagai diagram alir. Kerjakan dari kiri: setiap pemeriksaan murah dan menyingkirkan satu kelas bug sebelum kamu menghabiskan waktu menyetel hyperparameter.</figcaption>
+  </figure>
+
+  <p>Loop berikut adalah kerangka training lengkap dengan semua kebiasaan baik di modul ini. Ia dijalankan sebagai smoke test (11–14 detik termasuk semua pemeriksaan; satu mesin, beban paralel), bukan training sungguhan: tujuannya membuktikan kodenya benar.</p>
+  <div class="code" data-lang="python" data-file="code/training_loop_minimal.py" data-verif="smoke" data-verif-note="model mainan 4.612 parameter, < 60 detik di CPU">
+<script type="text/plain">
+def train(seed=0, steps=600, lr=3e-3, wd=0.01, warm=30, clip=1.0, bs=64, log=True, data=None):
+    Xtr, Ytr, Xva, Yva = data or spiral()
+    model = make_model(seed)                     # torch.manual_seed(seed) di dalamnya
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=wd)
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda t: min(1.0, (t + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(t, steps) / steps)))
+    g = torch.Generator().manual_seed(seed)      # urutan mini-batch juga diseed
+    for it in range(steps):
+        model.train()
+        idx = torch.randint(0, len(Ytr), (bs,), generator=g)
+        loss = F.cross_entropy(model(Xtr[idx]), Ytr[idx])
+        if not torch.isfinite(loss):             # cek NaN/Inf SEBELUM backward
+            raise RuntimeError(f"loss tidak finite di langkah {it}")
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        gn = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)   # norma SEBELUM dipotong
+        opt.step()
+        sched.step()                             # sesudah opt.step()
+</script>
+    <ol class="ann">
+      <li data-lines="3,7">Dua seed: satu untuk inisialisasi bobot, satu untuk urutan batch. Keduanya perlu supaya run bisa diulang bit per bit.</li>
+      <li data-lines="5-6">Warmup (t+1)/30 lalu cosine; konvensi (t+1) menghindari langkah pertama ber-lr 0.</li>
+      <li data-lines="12-13">Pemeriksaan NaN murah dan menghentikan run sebelum NaN menyebar ke semua bobot.</li>
+      <li data-lines="14-18">Urutan baku: zero_grad → backward → clip → step → sched.step.</li>
+    </ol>
+  </div>
+  <pre class="code-out">parameter=4612 | loss awal=1.3790 vs ln K=1.3863
+3) training 600 langkah (AdamW 3e-3, warmup 30 + cosine, clip 1.0, batch 64):
+   it=  0: loss=1.3599 grad_norm=0.419 lr=1.00e-04 val_acc=0.250
+   it=150: loss=0.6426 grad_norm=0.342 lr=2.56e-03 val_acc=0.850
+   it=300: loss=0.3104 grad_norm=0.447 lr=1.50e-03 val_acc=0.900
+   it=450: loss=0.2015 grad_norm=0.435 lr=4.39e-04 val_acc=0.938
+   akhir: loss=0.2224 val_acc=0.938
+1) loss awal vs ln K = 1.3863 | last_scale=1.0: 1.3790 | last_scale=0.0: 1.3863 | last_scale=10.0: 1.5400 | last_scale=100.0: 8.0145 |
+2) overfit satu batch: it=0 1.41298 | it=50 0.15321 | it=100 0.00484 | it=300 0.00042
+4) seed sama -> identik bit-per-bit = True | loss akhir seed 0 = 0.2224, seed 1 = 0.1952
+5) SGD lr=50: it=0 1.379 | it=1 6.871 | it=2 7796
+6) lupa zero_grad: norma grad 0.12535 -> 0.25070 (rasio 2.000)
+SMOKE LOLOS dalam 13.3 s (termasuk semua pemeriksaan yang diminta)</pre>
+
+  <h3>Dua kebiasaan pelengkap</h3>
+  <p><b>Baseline tanpa masukan.</b> Karpathy juga menyarankan baseline yang tidak bergantung pada masukan, misalnya melatih model sekali dengan semua masukan diganti nol. Model seperti itu hanya bisa mempelajari distribusi label (untuk LM: frekuensi token). Bila model sungguhan tidak jauh lebih baik dari baseline ini, informasi dari masukan tidak sampai ke loss: ada bug di pipeline data atau model. Pemeriksaan ini murah karena memakai loop yang sama.</p>
+  <p><b>Uji komponen dengan gradien numerik.</b> Saat menulis layer atau loss sendiri, uji backward-nya sebelum dipakai di training: <code>torch.autograd.gradcheck</code> dengan input float64 kecil, atau beda-tengah seperti di bagian pertama modul ini. Bug backward yang halus (transpos yang salah, lupa membagi B) tidak memunculkan error; ia hanya membuat training lebih buruk dengan cara yang sulit ditebak dari kurva loss.</p>
+
+  <h3>Membaca kurva loss</h3>
+  <p>Empat pola di Gambar 5.7 mencakup sebagian besar kasus. Train dan validasi turun bersama: belum konvergen, lanjutkan. Train turun sementara validasi naik: overfitting. Keduanya tinggi dan datar: underfitting atau learning rate terlalu kecil. Loss naik tajam atau NaN: learning rate terlalu besar, inisialisasi buruk, atau bug numerik seperti <code>log</code> dari nol atau <code>exp</code> yang meluap. Untuk yang terakhir, pakai <code>F.cross_entropy</code> pada logit, bukan softmax manual lalu log.</p>
+  <p>Saat membandingkan dua run, ingat derau antar seed. Di loop di atas, mengganti seed saja menggeser loss akhir dari 0,2224 ke 0,1952. Perubahan kode yang "memperbaiki" loss sebesar itu belum tentu memperbaiki apa pun; ulangi dengan beberapa seed sebelum menyimpulkan.</p>
+
+  <div class="callout industry">
+    <p><b>Catat dua angka setiap langkah: norma gradien dan learning rate.</b> Keduanya menjelaskan sebagian besar kurva loss yang aneh. Lonjakan norma gradien biasanya mendahului ledakan loss beberapa langkah. Learning rate yang tercatat menangkap bug scheduler (lr 0 di langkah pertama, cosine yang naik lagi) yang tidak terlihat dari loss saja. Aturan praktis yang aman untuk memulai: AdamW + warmup + cosine atau linear decay + clipping 1,0, lalu ubah satu kenop sekali waktu.</p>
+  </div>
+
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.manual_seed,torch.randint,torch.isfinite"></div>
+  <p class="small muted">Fungsi milik modul lain yang muncul di kode modul ini: <code>F.cross_entropy</code> (<a href="../m03-probabilitas-ngram/index.html#s-softmax">M03</a>), <code>nn.Linear</code>, <code>nn.Sequential</code>, <code>nn.ReLU</code> (<a href="../m04-neuron-mlp/index.html#s-fc-layer">M04</a>), <code>torch.tensor</code> (<a href="../m02-vektor-ruang/index.html#s-vektor">M02</a>), <code>nn.RMSNorm</code> (<a href="../m12-blok-transformer/index.html#s-normalisasi">M12</a>).</p>
+</section>
+
+<!-- =====================================================================
+     Latihan, ringkasan, dan bagian penutup
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 5.1 — Backprop tangan dengan ReLU</h3>
+    <div class="meta">±25 menit · kertas, lalu Python</div>
+    <p>Ulangi MLP 2-2-2 di bagian backprop, tetapi ganti tanh dengan ReLU (x, bobot, dan target sama). Hitung \(\delta_{a_1}\) dan \(\partial L/\partial W_1\) dengan tangan, lalu cek dengan <code>torch.autograd.grad</code> dan dengan beda-tengah. Pertanyaan pemantik: unit mana yang gradiennya nol, dan mengapa?</p>
+    <div class="accept"><b>Kriteria selesai:</b> kamu menemukan bahwa kedua pre-activation negatif (−0,35 dan −0,25), sehingga dengan ReLU <b>semua</b> gradien \(W_1\) nol, dan ketiga cara (tangan, autograd, beda-tengah) sepakat. Ini contoh dead ReLU dari <a href="../m04-neuron-mlp/index.html#s-aktivasi">M04</a>.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 5.2 — Tambah operasi ke micrograd</h3>
+    <div class="meta">±40 menit · Python · <code>code/micrograd_id.py</code></div>
+    <p>Tambahkan <code>sigmoid</code> dan <code>max(a, b)</code> ke kelas <code>Value</code>, tulis aturan <code>_backward</code>-nya, dan uji terhadap PyTorch pada tiga ekspresi buatan sendiri. Tantangan: buat MLP 2-4-1 dari <code>Value</code> dan latih pada 4 titik XOR selama paling banyak 200 langkah.</p>
+    <div class="accept"><b>Kriteria selesai:</b> ketiga ekspresi cocok dengan PyTorch float64 sampai 10⁻¹²; untuk tantangan, loss XOR turun jauh di bawah nilai awalnya. Jalankan sebagai smoke test di bawah 60 detik.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 5.3 — Detektif optimizer</h3>
+    <div class="meta">±30 menit · Python · <code>code/optimizer_dari_nol.py</code></div>
+    <p>Jalankan <code>optimizer_dari_nol.py</code>, lalu ubah konfigurasi AdamW menjadi <code>Adam(weight_decay=0.1)</code> dan jelaskan mengapa lintasannya hampir tidak berubah dibanding Adam tanpa decay. Lalu ganti <code>adjust_lr_fn</code> Muon menjadi <code>"match_rms_adamw"</code> dan amati lintasan matriks 2×3 dan 3×2.</p>
+    <div class="accept"><b>Kriteria selesai:</b> penjelasanmu menyebut normalisasi oleh \(\sqrt{\hat v}\), dan kamu menunjukkan bahwa dengan <code>"match_rms_adamw"</code> lintasan 2×3 dan 3×2 menjadi transpos satu sama lain, karena faktor \(0{,}2\sqrt{\max(A,B)}\) sama untuk keduanya.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Training meminimalkan loss sebagai fungsi parameter. Gradien ber-shape sama dengan parameter dan menunjuk ke tanjakan tercuram; gradient descent melangkah sebaliknya.</li>
+      <li>Learning rate punya batas keras: untuk kuadrat, \(\eta &lt; 2/\lambda_{\max}\). Lewat dari itu loss meledak secara eksponensial.</li>
+      <li><b>Backprop menghitung, optimizer melangkah.</b> Backward hanya mengalikan gradien lokal dengan gradien dari hilir dan menjumlahkan kontribusi (+=), memakai nilai yang disimpan forward.</li>
+      <li>Untuk softmax + cross-entropy, \(\partial L/\partial z = p - y\). Gradien parameter = gradien keluaran layer dikali masukannya, ditranspos supaya shape cocok.</li>
+      <li>Reverse mode murah dalam waktu (satu backward ≈ beberapa forward) tetapi mahal dalam memori: semua aktivasi disimpan.</li>
+      <li>PyTorch menjumlahkan <code>.grad</code>: panggil <code>zero_grad()</code>, update manual di dalam <code>no_grad</code>, dan pakai <code>.item()</code> hanya untuk logging.</li>
+      <li>Adam melangkah ≈ lr per koordinat berapa pun skala gradiennya; koreksi bias mencegah langkah pertama 3,16× lr. AdamW ≠ Adam + L2.</li>
+      <li>Muon mengortogonalkan update matriks 2D dengan Newton–Schulz; klaim percepatannya diperdebatkan (2× vs 1,1× dengan tuning adil), dan embedding, head, bias, serta norm tetap AdamW.</li>
+      <li>Warmup + cosine dengan clipping 1,0 adalah titik awal yang aman; awasi jebakan scheduler.</li>
+      <li>Inisialisasi He (ReLU) atau Xavier (simetris) menjaga faktor per layer ≈ 1; normalisasi + residual menjaga aliran sinyal sepanjang training.</li>
+      <li>Loss latih yang turun bukan bukti generalisasi. Baca kurva validasi, pakai regularisasi, dan mulai debugging dari loss awal ≈ ln K dan overfit satu batch.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, dan durasi sudah dicek dengan <code>tools/yt-verify.mjs</code> (24 Des 2026). Tidak ditemukan video berbahasa Indonesia yang terverifikasi untuk topik ini.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Lima catatan "cara membaca" ada pada Kingma &amp; Ba, Loshchilov &amp; Hutter, Glorot &amp; Bengio, Nakkiran dkk., serta pasangan Liu dkk. dan Wen dkk.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/nn.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

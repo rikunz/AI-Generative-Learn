@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<!-- v-attention-jarang (M18): dari attention penuh ke indexer + blok terpilih. 90 detik, tanpa suara.
+     Storyboard: research/R18-attention-sejuta-token.md §8, dengan koreksi pada adegan 6: storyboard menulis "488× (teori)
+     → 28× (dengan indexer)", padahal 488× adalah rasio per query di posisi 10⁶ sedangkan 28,3× adalah rata-rata atas
+     seluruh prefill. Video memakai pasangan yang sebanding: per query 488× → 30,0×; rata-rata prefill 244× → 28,3×
+     (2²⁰: 28,4×, sama dengan klaim paper MSA, indikatif).
+     Rumus jumlah pasangan (PAIRS) dan tugas jarum (makeTask, attend, runIndexer) disalin dari
+     modules/m18-attention-sejuta-token/labs.js (Lab 18.1 dan 18.2), dengan VEC.rng library kursus, jadi angkanya identik
+     dengan lab. CEK di bawah melempar error bila hasil menyimpang dari vektor uji R18 §7.1–7.2 dan §2.2. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Dari attention penuh ke indexer dan blok terpilih</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; } .eq { font-size: 40px; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-attention-jarang" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M18</b><span>Attention untuk Konteks Sejuta Token</span></div>
+  <div class="foot clip" data-start="0" data-duration="90">angka dihitung dengan kode Lab 18.1 dan 18.2</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/vec.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, ribu, seg } = K;
+
+/* ---------- rumus dari modules/m18-attention-sejuta-token/labs.js ---------- */
+const sumMinW = (T, W) => (T <= W ? T * (T + 1) / 2 : W * (W + 1) / 2 + (T - W) * W);
+const PAIRS = { penuh: (T) => T * (T + 1) / 2, jendela: (T, p) => sumMinW(T, p.W) };
+const D = 32, DV = 8, DIMAX = 32;
+const makeTask = (seed, T) => {
+  const r = VEC.rng(seed), q = new Float64Array(D), K = new Float64Array(T * D), V = new Float64Array(T * DV), P = new Float64Array(DIMAX * D);
+  let n = 0; for (let d = 0; d < D; d++) { q[d] = r.normal(); n += q[d] * q[d]; } n = Math.sqrt(n); for (let d = 0; d < D; d++) q[d] /= n;
+  for (let j = 0; j < T; j++) { let s = 0; for (let d = 0; d < D; d++) { const x = r.normal(); K[j * D + d] = x; s += x * x; } s = Math.sqrt(s); for (let d = 0; d < D; d++) K[j * D + d] /= s; for (let d = 0; d < DV; d++) V[j * DV + d] = r.normal(); }
+  const p = Math.floor(0.3 * T), z = new Float64Array(D); for (let d = 0; d < D; d++) z[d] = r.normal();
+  let s = 0; const kp = new Float64Array(D); for (let d = 0; d < D; d++) { kp[d] = q[d] + 0.35 * z[d] / Math.sqrt(D); s += kp[d] * kp[d]; } s = Math.sqrt(s); for (let d = 0; d < D; d++) K[p * D + d] = kp[d] / s;
+  for (let d = 0; d < DV; d++) V[p * DV + d] = d === 0 ? 3 : 0;
+  for (let i = 0; i < DIMAX * D; i++) P[i] = r.normal() / Math.sqrt(D);
+  return { q, K, V, p, P, T };
+};
+const attend = (tk, idx, s = 16) => { const { q, K, V } = tk, n = idx.length, sc = new Float64Array(n); let mx = -Infinity; for (let a = 0; a < n; a++) { const j = idx[a]; let dot = 0; for (let d = 0; d < D; d++) dot += K[j * D + d] * q[d]; sc[a] = s * dot; if (sc[a] > mx) mx = sc[a]; } let Z = 0; for (let a = 0; a < n; a++) { sc[a] = Math.exp(sc[a] - mx); Z += sc[a]; } const o = new Float64Array(DV); for (let a = 0; a < n; a++) { const w = sc[a] / Z, j = idx[a]; for (let d = 0; d < DV; d++) o[d] += w * V[j * DV + d]; sc[a] = w; } return { o, w: sc }; };
+const runIndexer = (tk, B = 64, k = 4, dI = 4, pool = 'max', local = true) => {
+  const { q, K, P, p, T } = tk, all = Array.from({ length: T }, (_, j) => j), full = attend(tk, all);
+  const Pq = new Float64Array(dI); for (let a = 0; a < dI; a++) { let s = 0; for (let d = 0; d < D; d++) s += P[a * D + d] * q[d]; Pq[a] = s; }
+  const sc = new Float64Array(T); for (let j = 0; j < T; j++) { let s = 0; for (let a = 0; a < dI; a++) { let pk = 0; for (let d = 0; d < D; d++) pk += K[j * D + d] * P[a * D + d]; s += pk * Pq[a]; } sc[j] = s; }
+  const nb = Math.ceil(T / B), bs = new Float64Array(nb);
+  for (let b = 0; b < nb; b++) { const j0 = b * B, j1 = Math.min(T, (b + 1) * B); let m = pool === 'max' ? -Infinity : 0; for (let j = j0; j < j1; j++) m = pool === 'max' ? Math.max(m, sc[j]) : m + sc[j]; bs[b] = pool === 'max' ? m : m / (j1 - j0); }
+  const raw = Float64Array.from(bs); if (local) bs[nb - 1] = Infinity;
+  const order = Array.from({ length: nb }, (_, b) => b).sort((a, b2) => (bs[a] === bs[b2] ? a - b2 : bs[b2] > bs[a] ? 1 : -1));
+  const sel = order.slice(0, Math.min(k, nb)).sort((a, b2) => a - b2), idx = [];
+  sel.forEach((b) => { for (let j = b * B; j < Math.min(T, (b + 1) * B); j++) idx.push(j); });
+  const sp = attend(tk, idx); let num = 0, den = 0; for (let d = 0; d < DV; d++) { num += (sp.o[d] - full.o[d]) ** 2; den += full.o[d] ** 2; }
+  return { needleBlock: Math.floor(p / B), selected: sel, hit: sel.includes(Math.floor(p / B)), relErr: Math.sqrt(num / den), wNeedle: full.w[p], keys: idx.length, frac: idx.length / T, oFull: full.o, oSparse: sp.o, blockScore: raw, nb };
+};
+
+/* ---------- angka ---------- */
+const TASK = makeTask(7, 4096), RB = 64, RK = 4;
+const R16 = runIndexer(TASK, RB, RK, 16, 'max'), R4 = runIndexer(TASK, RB, RK, 4, 'max');
+const rank = (R) => Array.from(R.blockScore).slice(0, R.nb - 1).filter((v) => v > R.blockScore[R.needleBlock]).length + 1;
+// FLOPs per query, dimensi MiniMax-M3 (R18 §2.2): 64 head × 128; indexer 4 head × 128; 2.048 kunci
+const NH = 64, DH = 128, HI = 4, DI = 128, KB = 2048;
+const perQ = (t) => ({ full: 4 * NH * DH * t, main: 4 * NH * DH * Math.min(t, KB), idx: 2 * HI * DI * t });
+const avg = (Tt) => { const St = Tt * (Tt + 1) / 2, Sm = KB * (KB + 1) / 2 + (Tt - KB) * KB; return { noIdx: St / Sm, withIdx: (4 * NH * DH * St) / (4 * NH * DH * Sm + 2 * HI * DI * St) }; };
+const Q6 = perQ(1e6), RATIO_NOIDX = Q6.full / Q6.main, RATIO_IDX = Q6.full / (Q6.main + Q6.idx), SHARE_IDX = Q6.idx / (Q6.main + Q6.idx);
+const A6 = avg(1e6), A20 = avg(2 ** 20);
+const near = (a, b, e) => Math.abs(a - b) < e, same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const CEK = PAIRS.penuh(64) === 2080 && PAIRS.jendela(64, { W: 8 }) === 484
+  && near(TASK.q[0], 0.427028, 1e-6) && near(TASK.q[1], 0.175180, 1e-6) && near(TASK.q[2], -0.010531, 1e-6)
+  && near(TASK.K[0], 0.156251, 1e-6) && near(TASK.P[0], -0.174379, 1e-6) && TASK.p === 1228
+  && same(R16.selected, [19, 23, 30, 63]) && R16.hit && near(R16.relErr, 0.036203, 1e-6) && near(R16.oFull[0], 2.888639, 1e-6) && near(R16.oSparse[0], 2.993062, 1e-6) && near(R16.wNeedle, 0.962, 5e-4)
+  && same(R4.selected, [29, 31, 44, 63]) && !R4.hit && near(R4.relErr, 1.302099, 1e-6) && R16.needleBlock === 19 && rank(R16) === 2 && rank(R4) === 34
+  && near(Q6.full, 3.28e10, 0.01e10) && near(Q6.main, 6.71e7, 0.01e7) && near(Q6.idx, 1.02e9, 0.01e9)
+  && near(RATIO_IDX, 30.0, 0.05) && Math.floor(RATIO_NOIDX) === 488 && near(A6.withIdx, 28.3, 0.05) && near(A20.withIdx, 28.4, 0.05) && near(SHARE_IDX, 0.94, 0.005);
+if (!CEK) throw new Error('angka tidak cocok dengan Lab 18.1/18.2 atau R18');
+
+const SUP = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+const sci = (v, d = 2) => { let e = Math.floor(Math.log10(Math.abs(v))), m = v / 10 ** e; if (+m.toFixed(d) >= 10) { m /= 10; e += 1; } return `${fx(m, d)}·10${String(e).split('').map((c) => SUP[c]).join('')}`; };
+const bytes = (b) => { const U = [['TB', 1e12], ['GB', 1e9], ['MB', 1e6], ['KB', 1e3]]; for (const [u, s] of U) if (b >= s) return `${fx(b / s, 1)} ${u}`; return `${Math.round(b)} B`; };
+const big = (v) => (v < 1e6 ? ribu(Math.round(v)) : sci(v, 1));
+
+/* ---------- teks layar ---------- */
+Kit.title('Sejuta token, 10¹² pasangan', 0.2, 11.6);
+Kit.sub('Setiap token dibandingkan dengan semua token sebelumnya. Pada sejuta token, matriks skornya 10⁶ × 10⁶: dalam fp16 saja 2 TB, untuk satu head di satu layer.', 0.9, 11.6);
+Kit.title('Jendela geser: murah, tetapi buta jarak jauh', 12.1, 24.6);
+Kit.sub('Jendela W = 8: setiap query hanya melihat 8 token terakhir. Pasangan turun dari 2.080 ke 484, tetapi token di posisi 20 tidak terlihat dari query 64.', 12.6, 24.6);
+Kit.title('Indexer: skor murah untuk setiap blok', 25.1, 41.6);
+Kit.sub(`Query dan key diproyeksikan ke dimensi kecil d<sub>I</sub>. Skor blok = skor token tertinggi di blok itu. Yang lolos hanya k = ${RK} blok, termasuk blok lokal yang selalu dipilih.`, 25.6, 41.6);
+Kit.title('Attention penuh hanya di blok terpilih', 42.1, 57.6);
+Kit.sub(`Attention utama dihitung atas ${RK} × ${RB} = ${R16.keys} dari ${ribu(TASK.T)} kunci. Blok jarum ikut terpilih, jadi keluarannya hampir sama dengan attention penuh: galat relatif ${fx(R16.relErr, 3)}.`, 42.6, 57.6);
+Kit.title('Bila indexer meleset, informasinya hilang', 58.1, 71.6);
+Kit.sub(`Dengan d<sub>I</sub> = 4, blok jarum jatuh ke peringkat ${rank(R4)} dan tidak terpilih. Bagi layer ini jarum tidak ada: galat relatif ${fx(R4.relErr, 2)}, bukan sedikit lebih buruk.`, 58.6, 71.6);
+Kit.title(`Hemat ${fx(RATIO_IDX, 0)}×, bukan ${Math.floor(RATIO_NOIDX)}×`, 72.1, 90);
+Kit.sub(`Indexer tetap menilai sejuta token untuk setiap query dan memakan ${fx(100 * SHARE_IDX, 0)}% FLOPs attention. Penghematan nyata sekitar ${fx(RATIO_IDX, 0)}×. Coba sendiri di Lab 18.2.`, 72.6, 90);
+
+/* ---------- adegan 1–2: grid causal 64 × 64 ---------- */
+const GN = 64, GX = 230, GY = 300, GS = 512, CELL = GS / GN;
+function grid(t) {
+  const A1 = fade(t, 0.5, 12.0, 0.5, 0.5), A2 = fade(t, 12.3, 25.0, 0.5, 0.5); if (A1 <= 0 && A2 <= 0) return;
+  // adegan 1: zoom keluar 5,5–9,5 dtk; adegan 2: jendela W = 8
+  const zoom = A1 > 0 ? seg(t, 5.5, 9.5) : 0, sc = lerp(1, 0.035, zoom), cs = CELL * sc;
+  const win = A2 > 0 ? seg(t, 13.6, 15.6) : 0, W = 8;
+  alpha(Math.max(A1, A2), () => {
+    // persegi besar 10⁶ × 10⁶ (muncul saat zoom)
+    alpha(zoom, () => {
+      g.save(); g.beginPath(); g.moveTo(GX, GY); g.lineTo(GX, GY + GS); g.lineTo(GX + GS, GY + GS); g.closePath(); g.fillStyle = 'rgba(62,199,233,.22)'; g.fill(); g.restore();
+      box(GX, GY, GS, GS, 4, null, C.line2, 2);
+      T('1.000.000 key →', GX + GS / 2, GY + GS + 34, { size: 20, w: 700, color: C.ink2, align: 'center' });
+      g.save(); g.translate(GX - 30, GY + GS / 2); g.rotate(-PI / 2); T('1.000.000 query →', 0, 0, { size: 20, w: 700, color: C.ink2, align: 'center' }); g.restore();
+    });
+    for (let i = 0; i < GN; i++) for (let j = 0; j <= i; j++) {
+      const inWin = j >= i - W + 1; let a = 1;
+      if (win > 0 && !inWin) a = lerp(1, 0.12, win);
+      box(GX + j * cs, GY + i * cs, Math.max(0.6, cs - (cs > 3 ? 1 : 0)), Math.max(0.6, cs - (cs > 3 ? 1 : 0)), cs > 3 ? 1.5 : 0, `rgba(62,199,233,${0.85 * a})`, null);
+    }
+    if (zoom < 0.05) {
+      T('key j →', GX + GS / 2, GY + GS + 34, { size: 20, w: 700, color: C.ink2, align: 'center' });
+      g.save(); g.translate(GX - 30, GY + GS / 2); g.rotate(-PI / 2); T('query i →', 0, 0, { size: 20, w: 700, color: C.ink2, align: 'center' }); g.restore();
+      T('masa depan (mask)', GX + GS * 0.7, GY + GS * 0.22, { size: 20, w: 650, color: C.mut, align: 'center' });
+    }
+    alpha(seg(t, 8.8, 9.6) * A1, () => { arrow(GX + 120, GY - 40, GX + 6, GY + 2, C.yel, 3, 14); T('64 × 64 tadi: sebesar ini', GX + 130, GY - 46, { size: 20, w: 750, color: C.yel }); });
+    // adegan 2: baris query 64 + jarum di posisi 20
+    if (A2 > 0) alpha(seg(t, 16.5, 17.3), () => {
+      const yq = GY + 63 * CELL; box(GX - 4, yq - 2, GS + 8, CELL + 4, 3, null, C.yel, 2.5);
+      T('query 64', GX + GS + 18, yq + CELL / 2, { size: 20, w: 750, color: C.yel });
+      const xs = GX + 19 * CELL + CELL / 2; star(xs, yq + CELL / 2, 13, C.red);
+      alpha(seg(t, 18.0, 18.8), () => { box(xs + 10, yq - 86, 372, 42, 8, 'rgba(11,13,18,.92)', C.red, 1.5); T('posisi 20: di luar jendela W = 8', xs + 26, yq - 64, { size: 20, w: 750, color: C.red }); arrow(xs + 30, yq - 42, xs + 6, yq - 6, C.red, 2.5, 12); });
+    });
+  });
+  // angka di kanan
+  const RX = 920;
+  alpha(A1, () => {
+    const Tt = Math.exp(lerp(Math.log(64), Math.log(1e6), zoom)), rows = [
+      ['panjang konteks T', ribu(Math.round(Tt)), C.acc],
+      ['entri matriks skor T²', big(Tt * Tt), C.ink],
+      ['dihitung (causal) T(T+1)/2', big(Tt * (Tt + 1) / 2), C.cyan],
+      ['matriks fp16 = 2T² byte', bytes(2 * Tt * Tt), C.yel],
+    ];
+    rows.forEach(([lab, v, col], i) => { const a = seg(t, 1.6 + 0.7 * i, 2.2 + 0.7 * i), y = GY + 30 + i * 120; alpha(a, () => { T(lab, RX, y, { size: 22, w: 650, color: C.mut }); T(v, RX, y + 50, { mono: true, size: 46, w: 800, color: col }); }); });
+    alpha(seg(t, 9.8, 10.4), () => T('per head, per layer', RX, GY + 30 + 4 * 120 - 10, { size: 22, w: 700, color: C.ink2 }));
+  });
+  alpha(A2, () => {
+    const full = PAIRS.penuh(64), jw = PAIRS.jendela(64, { W: 8 }), cur = Math.round(lerp(full, jw, win));
+    T('pasangan dihitung (T = 64)', RX, GY + 30, { size: 22, w: 650, color: C.mut });
+    seq([[ribu(cur), C.cyan], [` dari ${ribu(full)}`, C.ink2]], RX, GY + 82, { size: 46 });
+    alpha(win, () => T(`${fx(100 * jw / full, 1)}% · W = 8 kunci per query`, RX, GY + 140, { size: 24, w: 700, color: C.ink2 }));
+    alpha(seg(t, 19.5, 20.3), () => { T('Murah dan rapi, tetapi', RX, GY + 250, { size: 26, w: 700, color: C.ink }); T('polanya ditentukan POSISI,', RX, GY + 292, { size: 26, w: 700, color: C.ink }); T('bukan isi token.', RX, GY + 334, { size: 26, w: 700, color: C.ink }); });
+  });
+}
+function star(x, y, r, col) { g.save(); g.beginPath(); for (let k = 0; k < 10; k++) { const a = -PI / 2 + k * PI / 5, rr = k % 2 ? r * 0.45 : r; g.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a)); } g.closePath(); g.fillStyle = col; g.fill(); g.restore(); }
+
+/* ---------- adegan 3–5: pita 64 blok ---------- */
+const BX = 160, BW = 25, BY = 610, BH = 190, YLAB = BY - BH - 42;
+function band(t) {
+  const A = fade(t, 25.4, 72.0, 0.5, 0.5); if (A <= 0) return;
+  const R = t < 59.0 ? R16 : R4, toR4 = seg(t, 59.0, 60.6), grow = seg(t, 26.0, 29.5), pick = seg(t, 31.0, 32.2);
+  // tinggi batang: rentang [min, maks] skor blok tiap setelan (sumbu tidak mulai dari 0; yang penting peringkatnya); transisi halus 16 → 4
+  const hOf = (Rr, b) => { const s = Array.from(Rr.blockScore), mn = Math.min(...s), mx = Math.max(...s); return 18 + (BH - 18) * (Rr.blockScore[b] - mn) / (mx - mn); };
+  alpha(A, () => {
+    const dI = t < 59.0 ? 16 : 4;
+    seq([['T ', C.mut], [ribu(TASK.T), C.ink], [' token · blok ', C.mut], [String(RB), C.ink], [' token · ', C.mut], [String(R.nb), C.ink], [' blok · k = ', C.mut], [String(RK), C.ink], [' · d_I = ', C.mut], [String(dI), dI === 16 ? C.gre : C.ora]], BX, 290, { size: 24, w: 700 });
+    T('skor indexer per blok (maksimum skor tokennya; sumbu dari skor terendah)', BX, 326, { size: 19, w: 650, color: C.mut });
+    line(BX - 6, BY, BX + 64 * BW, BY, C.line2, 2);
+    for (let b = 0; b < 64; b++) {
+      const h = lerp(hOf(R16, b), hOf(R4, b), toR4) * grow, x = BX + b * BW, isSel = R.selected.includes(b);
+      const selA = t < 59.0 ? pick : seg(t, 61.0, 62.2), col = b === 63 ? C.vio : isSel ? C.gre : '#4a5368';
+      const fill = isSel || b === 63 ? (selA > 0 ? col : '#4a5368') : '#4a5368';
+      box(x + 2, BY - h, BW - 5, h, 3, fill, null);
+      if ((isSel || b === 63) && selA > 0) alpha(selA, () => box(x + 2, BY - h, BW - 5, h, 3, null, '#fff', 1.5));
+    }
+    // label sumbu blok
+    [0, 8, 16, 24, 32, 40, 48, 56].forEach((b) => T(String(b), BX + b * BW + BW / 2, BY + 22, { mono: true, size: 15, w: 650, color: C.mut, align: 'center' }));
+    T('63', BX + 63 * BW + BW / 2, BY + 22, { mono: true, size: 15, w: 750, color: C.vio, align: 'center' });
+    // jarum di blok 19: bintang di atas batangnya, label di baris tetap di atas semua batang
+    const xs = BX + 19 * BW + BW / 2, hN = lerp(hOf(R16, 19), hOf(R4, 19), toR4) * grow, ys = BY - hN - 18;
+    alpha(seg(t, 29.0, 29.8), () => {
+      star(xs, ys, 13, C.red);
+      if (ys - 16 > YLAB + 16) line(xs, YLAB + 14, xs, ys - 16, 'rgba(255,107,107,.75)', 2, [4, 4]);
+    });
+    const selA = t < 59.0 ? seg(t, 32.2, 33.0) : seg(t, 62.2, 63.0), miss = t >= 59.0;
+    alpha(seg(t, 29.0, 29.8), () => seq([['jarum (blok 19)', C.red], ...(selA > 0 ? [[' · peringkat ' + (miss ? rank(R4) : rank(R16)) + ': ', C.ink2, selA], [miss ? 'tidak terpilih' : 'terpilih', miss ? C.red : C.gre, selA]] : [])], xs - 14, YLAB, { size: 19, w: 750, sans: true }));
+    if (miss) alpha(selA, () => { line(xs - 15, ys - 15, xs + 15, ys + 15, '#fff', 3.5); line(xs - 15, ys + 15, xs + 15, ys - 15, '#fff', 3.5); });
+    alpha(seg(t, 31.6, 32.4), () => T('lokal: selalu dipilih', BX + 64 * BW, YLAB, { size: 19, w: 750, color: C.vio, align: 'right' }));
+    // label blok terpilih
+    alpha(selA, () => {
+      const lab = R.selected.filter((b) => b !== 63).join(', ');
+      seq([['terpilih: ', C.mut], [lab, C.gre], [' + 63 (lokal)', C.vio]], BX + 64 * BW, 290, { size: 24, w: 750, align: 'right' });
+    });
+  });
+}
+
+/* ---------- adegan 3: rumus indexer ---------- */
+Kit.eq('I_{t,s}=\\sum_{j=1}^{H^I} w^I_{t,j}\\,\\mathrm{ReLU}\\!\\left(q^I_{t,j}\\cdot k^I_s\\right)', 34.0, 41.6, { left: '160px', top: '660px' });
+function eqNote(t) {
+  const A = fade(t, 34.6, 41.6, 0.6, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    T('DSA (DeepSeek-V3.2): 64 head indexer × 128, ReLU, top-2.048 token', 1000, 690, { size: 21, w: 700, color: C.ink2 });
+    T('di lab: skor_j = (P k_j)·(P q), P berukuran d_I × 32', 1000, 730, { size: 21, w: 700, color: C.ink2 });
+    T('indexer dilatih meniru attention utama (KL), bukan dari loss bahasa', 1000, 770, { size: 21, w: 700, color: C.mut });
+  });
+}
+
+/* ---------- adegan 4–5: keluaran 8 dimensi ---------- */
+function outputs(t) {
+  const A = fade(t, 43.0, 72.0, 0.6, 0.5); if (A <= 0) return;
+  const R = t < 59.0 ? R16 : R4, mix = seg(t, 63.4, 64.8), sp = t < 59.0 ? R16.oSparse : Array.from(R16.oSparse, (v, d) => lerp(v, R4.oSparse[d], mix));
+  const y0 = 822, sc = 30, x1 = 200, x2 = 840, bw = 46;
+  alpha(A, () => {
+    const grp = (x, o, lab, col, sub) => {
+      T(lab, x, 676, { size: 22, w: 750, color: col }); T(sub, x, 704, { size: 18, w: 650, color: C.mut });
+      line(x - 10, y0, x + 8 * (bw + 10), y0, C.line2, 2);
+      for (let d = 0; d < 8; d++) { const v = o[d], h = v * sc, x0 = x + d * (bw + 10); box(x0, Math.min(y0, y0 - h), bw, Math.max(2, Math.abs(h)), 4, col, null); }
+      T('keluaran o, 8 dimensi', x + 8 * (bw + 10) + 14, y0 + 2, { size: 16, w: 650, color: C.mut });
+      T(`dim 0 = ${fx(o[0], 2)}`, x + 8 * (bw + 10) + 14, y0 - 30, { mono: true, size: 20, w: 800, color: col });
+    };
+    grp(x1, R16.oFull, `attention penuh (${ribu(TASK.T)} kunci)`, C.cyan, `bobot pada jarum ${fx(R16.wNeedle, 3)}; isi jarum v = [3, 0, …, 0]`);
+    const bad = t >= 59.0 ? mix : 0, col2 = bad > 0.5 ? C.red : C.gre;
+    grp(x2, sp, `jarang (${R.keys} kunci = ${fx(100 * R.frac, 2)}%)`, col2, bad > 0.5 ? `d_I = 4: jarum tidak terpilih` : `d_I = 16: jarum ikut terpilih`);
+    const err = t < 59.0 ? R16.relErr : lerp(R16.relErr, R4.relErr, mix);
+    T('galat relatif', 1540, 676, { size: 22, w: 750, color: C.mut });
+    T(fx(err, 3), 1540, 742, { mono: true, size: 64, w: 800, color: bad > 0.5 ? C.red : C.gre });
+    T('‖o_jarang − o_penuh‖ / ‖o_penuh‖', 1540, 802, { size: 16, w: 650, color: C.mut });
+  });
+}
+
+/* ---------- adegan 6: FLOPs per query di posisi 10⁶ ---------- */
+function flops(t) {
+  const A = seg(t, 72.4, 73.2); if (A <= 0) return;
+  alpha(A, () => {
+    const x0 = 520, Wf = 1110, y = [330, 430, 530], sc = Wf / Q6.full;
+    T('FLOPs attention satu query di posisi 10⁶, satu layer (dimensi MiniMax-M3: 64 head × 128; indexer 4 × 128; 2.048 kunci)', 160, 268, { size: 21, w: 700, color: C.mut });
+    const rows = [
+      ['attention penuh', Q6.full, [[Q6.full, '#8b95a9']], '', 73.0],
+      ['jarang, indexer gratis', Q6.main, [[Q6.main, C.gre]], `${Math.floor(RATIO_NOIDX)}× lebih kecil`, 75.0],
+      ['jarang + indexer', Q6.main + Q6.idx, [[Q6.main, C.gre], [Q6.idx, C.ora]], `${fx(RATIO_IDX, 1)}× lebih kecil`, 77.4],
+    ];
+    rows.forEach(([lab, tot, parts, ratio, t0], i) => {
+      const a = seg(t, t0, t0 + 0.7); alpha(a, () => {
+        T(lab, x0 - 20, y[i], { size: 23, w: 750, color: C.ink, align: 'right' });
+        let xx = x0; parts.forEach(([v, col]) => { const w = Math.max(3, v * sc * seg(t, t0, t0 + 1.4)); box(xx, y[i] - 24, w, 48, 4, col, null); xx += w; });
+        seq([[sci(tot, 2), C.ink], ...(ratio ? [['  ·  ' + ratio, i === 2 ? C.ora : C.gre]] : [])], xx + 16, y[i], { size: 22, w: 800 });
+      });
+    });
+    // perbesaran batang ketiga: 6% utama + 94% indexer
+    alpha(seg(t, 79.6, 80.4), () => {
+      const zx = x0, zw = 1000, zy = 650, wm = zw * (1 - SHARE_IDX);
+      line(x0, y[2] + 26, zx, zy - 30, 'rgba(255,138,76,.5)', 1.5, [5, 5]); line(x0 + (Q6.main + Q6.idx) * sc, y[2] + 26, zx + zw, zy - 30, 'rgba(255,138,76,.5)', 1.5, [5, 5]);
+      box(zx, zy - 30, wm, 60, 4, C.gre, null); box(zx + wm, zy - 30, zw - wm, 60, 4, C.ora, null);
+      T(`utama ${sci(Q6.main, 2)}`, zx, zy + 58, { size: 20, w: 750, color: C.gre });
+      T(`indexer atas semua 10⁶ token: ${sci(Q6.idx, 2)} = ${fx(100 * SHARE_IDX, 0)}%`, zx + zw, zy + 58, { size: 20, w: 750, color: C.ora, align: 'right' });
+      T('diperbesar', zx - 20, zy, { size: 19, w: 700, color: C.mut, align: 'right' });
+    });
+    alpha(seg(t, 82.5, 83.3), () => {
+      T(`Rata-rata seluruh prefill 1M: ${fx(A6.noIdx, 0)}× tanpa indexer → ${fx(A6.withIdx, 1)}× dengan indexer (2²⁰ token: ${fx(A20.withIdx, 1)}×).`, 160, 792, { size: 22, w: 700, color: C.ink2 });
+      T('Klaim paper MSA "28.4x at 1M context" (model 109B, konfigurasinya tidak kami cek: kecocokan indikatif).', 160, 830, { size: 20, w: 650, color: C.mut });
+    });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); grid(t); band(t); eqNote(t); outputs(t); flops(t); });
+Kit.done();
+</script>
+</body>
+</html>

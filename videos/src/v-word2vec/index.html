@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<!-- v-word2vec (M07): word2vec skip-gram + negative sampling belajar di depan mata. 75 detik, tanpa suara.
+     Storyboard: research/R07-embedding-kata.md §8, dengan koreksi dari pengukuran ulang:
+     K = 0 tidak membuat semua titik searah. Kata cerita dan kata hitungan berbaris di dua arah yang terpisah
+     (pada seed 42 hampir berlawanan; seed lain memberi sudut lain), karena keduanya tidak pernah berbagi jendela.
+     Rekaman dihitung di halaman ini dengan VEC.sgns (port persis sgns_mini.py R07 §7.4) dan konfigurasi lab-word2vec-live:
+     Bahasa Mini corpus(2000, 1), d = 2, jendela dinamis 1..2, K = 5, lr0 0,05 menurun linear, 5 epoch, seed 42.
+     Model mainan 304 parameter, ±0,1 detik per run (jauh di bawah batas uji 60 detik), sama seperti lab di browser pembaca. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>word2vec belajar di depan mata</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; } .eq { font-size: 31px; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-word2vec" data-width="1920" data-height="1080" data-duration="75">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="75"></canvas>
+  <div class="kick clip" data-start="0" data-duration="75"><b>M07</b><span>Word Embedding Klasik &amp; Geometri Ruang Vektor</span></div>
+  <div class="foot clip" data-start="0" data-duration="75">dihitung ulang · Bahasa Mini · seed 42</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/txt.js"></script>
+<script src="../../../assets/js/lib/vec.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, seg, ribu } = K;
+const M = TXT.mini, DROP = ['.', '</s>', '<s>'];
+
+/* ---------- kategori & warna: sama dengan lab M07 (BM_CATS; palet --k tema gelap) ---------- */
+const PAL = { '--k1': '#3ec7e9', '--k2': '#a68cff', '--k3': '#3fd093', '--k4': '#ff8a4c', '--k5': '#f6c445', '--k6': '#ff6552', '--k8': '#9aa6bd', '--k9': '#c084fc', '--k10': '#2dd4bf', '--k12': '#fb7185' };
+const CATS = [['nama', 'NAMA', '--k1'], ['hewan', 'HEWAN', '--k3'], ['benda', 'BENDA', '--k8'], ['makanan', 'MAKANAN', '--k4'], ['tempat', 'TEMPAT', '--k10'], ['sifat', 'SIFAT', '--k9'], ['angka', 'ANGKA', '--k6'], ['kerja-transitif', 'VT', '--k2'], ['kerja-intransitif', 'VI', '--k12'], ['suara', 'SUARA', '--k5']];
+const CAT = {}; CATS.forEach(([nm, key]) => { const L = key === 'SUARA' ? Object.values(M.SUARA) : M[key]; L.forEach((w) => { if (!(w in CAT)) CAT[w] = nm; }); });
+const COL = Object.fromEntries(CATS.map(([nm, , c]) => [nm, PAL[c]])), FUNGSI = '#6b7488', colOf = (w) => (CAT[w] ? COL[CAT[w]] : FUNGSI);
+
+/* ---------- rekaman SGNS ---------- */
+const SENTS = M.corpus(2000, 1), OPT = { vocab: M.VOCAB, dim: 2, window: 2, negatives: 5, lr0: 0.05, epochs: 5, seed: 42 };
+const SG = VEC.sgns(SENTS, OPT), VOC = SG.vocab, NW = VOC.length, NT = OPT.epochs * SG.total, CNT = SG.counts;
+const posOf = (m) => m.V.map((v) => [v[0], v[1]]);
+const S1 = SENTS[0].filter((t) => !DROP.includes(t)), REC1 = [], SNAP = [posOf(SG)], SNAPP = [0], SNAPN = [0], NSNAP = 280;
+let pairs = 0;
+{ let s, next = 1 / NSNAP; while ((s = SG.step())) { pairs++; const i = Math.round(s.progress * NT) - 1; if (i < S1.length) REC1.push({ i, c: s.center, o: s.context, negs: s.negs.map((n) => VOC[n]), loss: s.loss }); if (s.progress >= next - 1e-12) { SNAP.push(posOf(SG)); SNAPP.push(s.progress); SNAPN.push(pairs); next += 1 / NSNAP; } } SNAP.push(posOf(SG)); SNAPP.push(1); SNAPN.push(pairs); }
+const FIN = SNAP[SNAP.length - 1], CURVE = [[0, 6 * Math.log(2)], ...SG.curve], LAST = SG.curve[SG.curve.length - 1][1], PUR5 = SG.purity(CAT);
+const SG0 = VEC.sgns(SENTS, Object.assign({}, OPT, { negatives: 0 })).runAll(), P0 = posOf(SG0), LOSS0 = SG0.curve[SG0.curve.length - 1][1], PUR0 = SG0.purity(CAT);
+const catW = VOC.filter((w) => CAT[w]), nCat = {}; catW.forEach((w) => (nCat[CAT[w]] = (nCat[CAT[w]] || 0) + 1));
+const ACAK = Object.values(nCat).reduce((a, n) => a + n * (n - 1), 0) / (catW.length * (catW.length - 1)); // kemurnian kNN bila tetangga diacak
+const ARITH = new Set([...M.ANGKA, 'tambah', 'sama', 'dengan']), NPAR = 2 * NW * OPT.dim;
+// jendela tiap kata tengah di kalimat pertama, dibaca ulang dari rekaman (lebar efektif diacak 1..2)
+const BYC = S1.map((w, i) => { const ctx = REC1.filter((r) => r.i === i).map((r) => r.o); const span = (we) => { const p = []; for (let j = Math.max(0, i - we); j < Math.min(S1.length, i + we + 1); j++) if (j !== i) p.push(j); return p; }; const we = [1, 2].find((q) => span(q).map((j) => S1[j]).join(' ') === ctx.join(' ')) || 2; return { w, ctx, we, pos: span(we) }; });
+const STEP = REC1.find((r) => r.negs.length === OPT.negatives); // pasangan pertama yang memakai 5 negatif penuh
+
+/* ---------- bidang 2D dan kamera ---------- */
+const BOX = { x0: 110, y0: 250, x1: 990, y1: 860 }, BW = BOX.x1 - BOX.x0, BH = BOX.y1 - BOX.y0, PX = (BOX.x0 + BOX.x1) / 2, PY = (BOX.y0 + BOX.y1) / 2;
+const viewOf = (pts, pad = 1.15, minHalf = 0.12) => { const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); const hx = Math.max(minHalf, (x1 - x0) / 2) * pad, hy = Math.max(minHalf, (y1 - y0) / 2) * pad, s = Math.min((BW / 2 - 60) / hx, (BH / 2 - 34) / hy); return { cx: (x0 + x1) / 2 + 45 / s, cy: (y0 + y1) / 2 - 8 / s, s }; };
+const ptsOf = (P, set) => VOC.map((w, i) => (set.has(w) ? P[i] : null)).filter(Boolean);
+const SET_A = ARITH, SET_B = new Set([...M.TEMPAT, 'di', 'ke', 'tinggal']), SET_C = new Set([...M.HEWAN, ...M.MAKANAN, ...M.NAMA, ...M.SIFAT]), O = [[0, 0]];
+const V_INIT = viewOf([...SNAP[0], ...O], 1.08), V_FULL = viewOf([...FIN, ...O], 1.04), V_A = viewOf(ptsOf(FIN, SET_A), 1.2, 0.3), V_B = viewOf(ptsOf(FIN, SET_B), 1.45, 0.2), V_C = viewOf(ptsOf(FIN, SET_C), 1.3, 0.2), V_K0 = viewOf([...P0, ...O], 1.06);
+const mixV = (A, B, u) => ({ cx: lerp(A.cx, B.cx, u), cy: lerp(A.cy, B.cy, u), s: Math.exp(lerp(Math.log(A.s), Math.log(B.s), u)) });
+const CAM = [[0, V_INIT], [32.4, V_INIT], [34.0, V_FULL], [50.4, V_FULL], [51.6, V_A], [54.6, V_A], [55.8, V_B], [58.4, V_B], [59.6, V_C], [75, V_C]];
+const camAt = (t) => { for (let k = 0; k < CAM.length - 1; k++) { const [ta, A] = CAM[k], [tb, B] = CAM[k + 1]; if (t <= tb) return mixV(A, B, seg(t, ta, tb)); } return CAM[CAM.length - 1][1]; };
+const toS = (p, v) => [PX + (p[0] - v.cx) * v.s, PY - (p[1] - v.cy) * v.s];
+const snapAt = (u) => { if (u >= 1) return { P: FIN, n: pairs }; let k = 1; while (k < SNAPP.length - 1 && SNAPP[k] < u) k++; const a = clamp((u - SNAPP[k - 1]) / Math.max(1e-9, SNAPP[k] - SNAPP[k - 1])), A = SNAP[k - 1], B = SNAP[k]; return { P: A.map((p, i) => [lerp(p[0], B[i][0], a), lerp(p[1], B[i][1], a)]), n: Math.round(lerp(SNAPN[k - 1], SNAPN[k], a)) }; };
+const nice = (x) => { const e = Math.pow(10, Math.floor(Math.log10(x))), f = x / e; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * e; };
+function grid(v) {
+  const step = nice(95 / v.s), dec = Math.max(0, -Math.floor(Math.log10(step) + 1e-9)), hx = BW / 2 / v.s, hy = BH / 2 / v.s;
+  for (let k = Math.ceil((v.cx - hx) / step); k * step <= v.cx + hx; k++) { const X = PX + (k * step - v.cx) * v.s; line(X, BOX.y0, X, BOX.y1, k === 0 ? '#3a4358' : 'rgba(139,149,169,.10)', k === 0 ? 2 : 1); if (X > BOX.x0 + 50 && X < BOX.x1 - 30) T(nf(k * step, dec), X, BOX.y1 - 15, { mono: true, size: 14, w: 600, color: C.mut, align: 'center' }); }
+  for (let k = Math.ceil((v.cy - hy) / step); k * step <= v.cy + hy; k++) { const Y = PY - (k * step - v.cy) * v.s; line(BOX.x0, Y, BOX.x1, Y, k === 0 ? '#3a4358' : 'rgba(139,149,169,.10)', k === 0 ? 2 : 1); if (Y > BOX.y0 + 20 && Y < BOX.y1 - 34) T(nf(k * step, dec), BOX.x0 + 10, Y, { mono: true, size: 14, w: 600, color: C.mut }); }
+}
+const LW = {}, tw = (s, size, w = 650) => { const k = `${w}|${size}|${s}`; if (!(k in LW)) { g.save(); g.font = `${w} ${size}px ${MONO}`; LW[k] = g.measureText(s).width; g.restore(); } return LW[k]; };
+/** titik + label yang tidak saling tumpuk (prioritas: sorotan, cincin, lalu kata paling sering) */
+function points(P, v, o = {}) {
+  const S = P.map((p) => toS(p, v)), hl = o.hl, ring = o.ring || {}, isOn = (w) => !hl || hl.has(w);
+  VOC.forEach((w, i) => { const [x, y] = S[i]; alpha(isOn(w) ? 1 : 0.26, () => dot(x, y, hl && isOn(w) ? 7 : 5.5, colOf(w))); if (ring[w]) dot(x, y, 12.5, null, ring[w], 3); });
+  const la = o.labels || 0; if (la <= 0) return S;
+  const base = o.size || 15, placed = [];
+  const order = VOC.map((w, i) => i).sort((a, b) => (isOn(VOC[b]) - isOn(VOC[a])) || (!!ring[VOC[b]] - !!ring[VOC[a]]) || (CNT.get(VOC[b]) - CNT.get(VOC[a])));
+  for (const i of order) {
+    const w = VOC[i], on = isOn(w), big = (hl && on) || ring[w], sz = big ? base + 3 : base, W = tw(w, sz), [x, y] = S[i];
+    for (const [lx, ly] of [[x + 11, y - sz * 0.85], [x + 11, y + sz * 0.85], [x - 11 - W, y - sz * 0.85], [x - 11 - W, y + sz * 0.85]]) {
+      const r = [lx - 2, ly - sz / 2 - 2, lx + W + 2, ly + sz / 2 + 2];
+      if (r[0] < BOX.x0 + 4 || r[2] > BOX.x1 - 4 || r[1] < BOX.y0 + 4 || r[3] > BOX.y1 - 28) continue;
+      if (placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) continue;
+      placed.push(r); alpha(la * (on ? 1 : 0.5), () => T(w, lx, ly, { mono: true, size: sz, w: big ? 750 : 600, color: big ? C.ink : C.ink2 })); break;
+    }
+  }
+  return S;
+}
+const clipBox = (f) => { g.save(); g.beginPath(); g.roundRect(BOX.x0, BOX.y0, BW, BH, 18); g.clip(); f(); g.restore(); };
+const lebar = (s, size) => { g.save(); g.font = `750 ${size}px ${K.SANS}`; const w = g.measureText(s).width; g.restore(); return w; };
+const pill = (s, x, y, col, size = 22, W = tw(s, size, 750) * 0.86 + 28) => { box(x, y - size * 0.8, W, size * 1.6, 10, 'rgba(11,13,18,.88)', col, 2); T(s, x + 14, y, { size, w: 750, color: col }); };
+function legend(x, y, a) { alpha(a, () => { T('warna kategori (tidak dipakai model)', x, y - 34, { size: 18, w: 650, color: C.mut }); CATS.forEach(([nm], i) => { const cx = x + (i % 2) * 260, cy = y + Math.floor(i / 2) * 30; dot(cx, cy, 6.5, COL[nm]); T(nm, cx + 15, cy, { size: 19, w: 600, color: C.ink2 }); }); dot(x + 260, y + 150, 6.5, FUNGSI); T('kata fungsi', x + 275, y + 150, { size: 19, w: 600, color: C.ink2 }); }); }
+
+/* ---------- teks layar ---------- */
+Kit.title('Setiap kata mulai sebagai titik acak', 0.2, 7.6);
+Kit.sub(`${NW} kata Bahasa Mini, masing-masing satu titik 2D yang diacak di antara −0,25 dan 0,25. Warna kategori hanya untuk kita; model tidak pernah melihatnya.`, 0.9, 7.6);
+Kit.title('Kata yang berdekatan jadi pasangan positif', 8.1, 19.6);
+Kit.sub('Jendela berjalan di setiap kalimat. Kata tengah dipasangkan dengan kata di kiri-kanannya, sejauh 1 atau 2 kata (lebarnya diacak setiap kali).', 8.6, 19.6);
+Kit.title('Tarik yang benar, tolak 5 kata acak', 20.1, 31.6);
+Kit.sub('Skor pasangan = u·v. Skor pasangan positif dinaikkan; skor 5 kata acak, yang diambil sebanding frekuensi<sup>0,75</sup>, diturunkan.', 20.6, 31.6);
+Kit.title('Diulang lebih dari 100 ribu kali', 32.1, 49.6);
+Kit.sub(`Setiap kalimat dibaca 5 kali: ${ribu(pairs)} pasangan. Loss turun dari 4,16 ke ≈ ${nf(LAST, 2)}, dan titik-titik mulai mengelompok.`, 32.6, 49.6);
+Kit.title('Kelompok muncul tanpa diberi tahu artinya', 50.1, 61.6);
+Kit.sub('Angka berkumpul bersama tambah, sama, dengan; tempat dekat di, ke, tinggal. Hewan, makanan, nama, dan sifat masih bertumpuk: 2 dimensi terlalu sempit.', 50.6, 61.6);
+Kit.title('Tanpa contoh negatif, loss rendah menipu', 62.1, 75);
+Kit.sub('Dengan K = 0, cara termudah menaikkan skor adalah memanjangkan vektor dan menyejajarkannya. Loss nyaris 0, tetapi tetangga terdekat makin jarang sekategori.', 62.6, 75);
+Kit.eq('\\mathcal{L} = -\\ln\\sigma(u_{o}^{\\top} v_{c}) - \\sum_{k=1}^{5} \\ln\\sigma(-u_{k}^{\\top} v_{c})', 25.4, 31.6, { left: '1090px', top: '588px' });
+
+/* ---------- adegan 1–5: satu bidang dengan kamera ---------- */
+const centerAt = (t) => (t < 9.4 ? -1 : clamp(Math.floor((t - 9.4) / 1.43), 0, S1.length - 1));
+function plane(t) {
+  const A = Math.min(seg(t, 0.3, 0.9), 1 - seg(t, 61.6, 62.3)); if (A <= 0) return;
+  alpha(A, () => {
+    const v = camAt(t); let P = SNAP[0], hl = null, ring = {}, labels = t < 32.4 ? seg(t, 1.6, 2.4) : 0, size = 15, nNow = 0;
+    if (t >= 9.4 && t < 19.9) { const b = BYC[centerAt(t)]; b.pos.forEach((j) => (ring[S1[j]] = C.gre)); ring[b.w] = C.acc; hl = new Set(Object.keys(ring)); }
+    if (t >= 20.3 && t < 32.4) { STEP.negs.forEach((n) => (ring[n] = C.red)); ring[STEP.o] = C.gre; ring[STEP.c] = C.acc; hl = new Set(Object.keys(ring)); }
+    if (t >= 34) { const r = snapAt(clamp((t - 34) / 14)); P = r.P; nNow = r.n; labels = seg(t, 48.4, 49.2); }
+    if (t >= 50.4) { hl = t < 55.2 ? SET_A : t < 59.0 ? SET_B : SET_C; size = 17; }
+    box(BOX.x0, BOX.y0, BW, BH, 18, 'rgba(20,24,33,.72)', C.line);
+    clipBox(() => {
+      grid(v); points(P, v, { hl, ring, labels, size });
+      const ia = t > 32 && t < 38 ? fade(t, 32.6, 38, 0.5, 0.9) : 0; // tampilan awal mengecil saat kamera mundur
+      if (ia > 0) { const hx = BW / 2 / V_INIT.s, hy = BH / 2 / V_INIT.s, [x0, y0] = toS([V_INIT.cx - hx, V_INIT.cy + hy], v), [x1, y1] = toS([V_INIT.cx + hx, V_INIT.cy - hy], v); alpha(ia, () => { g.strokeStyle = C.yel; g.lineWidth = 2; g.setLineDash([7, 6]); g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.setLineDash([]); T('tampilan awal', Math.min(x1 + 12, BOX.x1 - 130), clamp((y0 + y1) / 2, BOX.y0 + 20, BOX.y1 - 40), { size: 18, w: 700, color: C.yel }); }); }
+    });
+    // label adegan di atas bidang, supaya tidak menutupi titik data
+    const PY0 = BOX.y0 - 30;
+    if (t >= 34 && t < 50.2) alpha(fade(t, 34, 50.2, 0.4, 0.5), () => pill(`pasangan ${ribu(nNow)} / ${ribu(pairs)} · epoch ${Math.min(OPT.epochs, 1 + Math.floor(clamp((t - 34) / 14) * OPT.epochs - 1e-9))} dari ${OPT.epochs}`, BOX.x0, PY0, C.ink2, 19));
+    if (t >= 50.6) { const lab = t < 55.2 ? ['angka + tambah, sama, dengan', COL.angka] : t < 59.0 ? ['tempat + di, ke, tinggal', COL.tempat] : ['hewan · makanan · nama · sifat bertumpuk', C.yel], a = t < 55.2 ? fade(t, 51.0, 55.2) : t < 59.0 ? fade(t, 55.4, 59.0) : seg(t, 59.4, 60.0); alpha(a, () => pill(lab[0], BOX.x0, PY0, lab[1], 22, lebar(lab[0], 22) + 28)); }
+    if (t > 1.8 && t < 7.8) alpha(fade(t, 2.2, 7.8), () => pill('diperbesar: semua titik masih di dekat (0, 0)', BOX.x0, PY0, C.yel, 19));
+  });
+}
+/* adegan 1: satu kata = dua angka (nilai awal asli dari rekaman) */
+function card1(t) {
+  const A = fade(t, 2.6, 7.8, 0.5, 0.4); if (A <= 0) return;
+  const ib = VOC.indexOf('budi'), vb = SNAP[0][ib];
+  alpha(A, () => {
+    box(1060, 250, 760, 290, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('satu kata = satu vektor berisi 2 angka', 1090, 292, { size: 22, w: 700, color: C.ink2 });
+    seq([['v(budi) = (', C.ink2], [nf(vb[0], 3), C.cyan], ['; ', C.ink2], [nf(vb[1], 3), C.cyan], [')', C.ink2]], 1090, 360, { size: 30 });
+    T(`${NW} kata × 2 angka untuk v, ditambah tabel u yang sama besar:`, 1090, 430, { size: 19, w: 600, color: C.mut });
+    T(`${ribu(NPAR)} parameter. Semua akan disetel oleh training.`, 1090, 462, { size: 19, w: 600, color: C.mut });
+    T('Tabel u dimulai dari nol.', 1090, 494, { size: 19, w: 600, color: C.mut });
+  });
+}
+function lossPanel(t) {
+  const A = Math.min(seg(t, 33.0, 33.8), 1 - seg(t, 61.6, 62.3)); if (A > 0) {
+  const u = clamp((t - 34) / 14);
+  alpha(A, () => {
+    const x0 = 1130, x1 = 1780, y0 = 560, y1 = 300, hi = 5, sx = (p) => x0 + p * (x1 - x0), sy = (v) => y0 - (v / hi) * (y0 - y1);
+    box(1060, 250, 760, 370, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('loss rata-rata per pasangan (per 5% training)', 1090, 280, { size: 20, w: 650, color: C.mut });
+    [0, 1, 2, 3, 4, 5].forEach((v) => { line(x0, sy(v), x1, sy(v), 'rgba(139,149,169,.12)', 1); T(String(v), x0 - 14, sy(v), { mono: true, size: 15, w: 600, color: C.mut, align: 'right' }); });
+    [0, 0.5, 1].forEach((p) => T(`${Math.round(p * 100)}%`, sx(p), y0 + 24, { mono: true, size: 15, w: 600, color: C.mut, align: 'center' }));
+    const shown = CURVE.filter(([p]) => p <= u + 1e-9);
+    g.strokeStyle = C.gre; g.lineWidth = 3.5; g.beginPath(); shown.forEach(([p, v], i) => (i ? g.lineTo(sx(p), sy(v)) : g.moveTo(sx(p), sy(v)))); g.stroke();
+    dot(sx(0), sy(CURVE[0][1]), 6, C.gre); T('4,16 = 6 × ln 2 (semua skor 0)', sx(0) + 14, sy(CURVE[0][1]) - 16, { size: 17, w: 650, color: C.ink2 });
+    if (shown.length > 1) { const [p, v] = shown[shown.length - 1]; dot(sx(p), sy(v), 6, C.gre); T(nf(v, 2), sx(p) + 10, sy(v) - 18, { mono: true, size: 19, w: 800, color: C.gre }); }
+  }); }
+  legend(1120, 700, Math.max(fade(t, 0.9, 8.0, 0.5, 0.4), Math.min(seg(t, 33.4, 34.2), 1 - seg(t, 61.6, 62.3))));
+}
+
+/* ---------- adegan 2: jendela pada kalimat pertama ---------- */
+function scene2(t) {
+  const A = fade(t, 8.2, 20.0, 0.5, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    box(1060, 250, 760, 600, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('kalimat pertama korpus', 1090, 290, { size: 20, w: 650, color: C.mut });
+    seq(SENTS[0].map((w) => [w + ' ', DROP.includes(w) ? '#566075' : C.ink2]), 1090, 332, { size: 22 });
+    T('token "." dibuang sebelum training', 1090, 372, { size: 18, w: 600, color: C.mut });
+    const Y = 446, ci = centerAt(t), b = ci >= 0 ? BYC[ci] : null; let x = 1090;
+    S1.forEach((w, i) => { const wd = tw(w, 22, 700) + 22, ctr = b && i === ci, ctx = b && b.pos.includes(i); box(x, Y - 25, wd, 50, 10, ctr ? 'rgba(242,95,180,.25)' : ctx ? 'rgba(63,208,147,.18)' : C.panel2, ctr ? C.acc : ctx ? C.gre : C.line2, 2); T(w, x + wd / 2, Y + 1, { mono: true, size: 22, w: 700, color: C.ink, align: 'center' }); x += wd + 10; });
+    if (!b) return;
+    seq([['lebar jendela kali ini: ', C.ink2], [String(b.we), C.yel]], 1090, Y + 62, { size: 21, sans: true, w: 650 });
+    T('pasangan positif (tengah, konteks)', 1090, Y + 112, { size: 20, w: 650, color: C.mut });
+    b.ctx.forEach((o, k) => T(`(${b.w}, ${o})`, 1090 + (k % 2) * 340, Y + 156 + 40 * Math.floor(k / 2), { mono: true, size: 23, w: 700, color: C.gre }));
+    T(`pasangan dari kalimat ini: ${REC1.filter((r) => r.i <= ci).length} dari ${REC1.length}`, 1090, 812, { size: 18, w: 600, color: C.mut });
+  });
+}
+
+/* ---------- adegan 3: satu langkah SGNS ---------- */
+function scene3(t) {
+  const A = fade(t, 20.2, 32.0, 0.5, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    box(1060, 250, 760, 600, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T(`satu langkah: pasangan (${STEP.c}, ${STEP.o})`, 1090, 290, { size: 22, w: 700, color: C.ink2 });
+    const cx = 1430, cy = 468;
+    alpha(seg(t, 21.0, 21.8), () => { const ox = cx + 230, oy = cy - 92, mx = (ox + cx) / 2, my = (oy + cy) / 2; dot(ox, oy, 11, colOf(STEP.o), C.gre, 3); T(`u(${STEP.o})`, ox - 4, oy - 30, { mono: true, size: 20, w: 750, color: C.gre, align: 'center' }); arrow(ox - 14, oy + 6, mx + 12, my - 4, C.gre, 4, 16); arrow(cx + 18, cy - 8, mx - 12, my + 4, C.gre, 4, 16); T('tarik: skor naik', mx + 30, my + 34, { size: 19, w: 700, color: C.gre }); });
+    dot(cx, cy, 14, colOf(STEP.c), C.acc, 3); T(`v(${STEP.c})`, cx, cy + 36, { mono: true, size: 20, w: 750, color: C.ink, align: 'center' });
+    STEP.negs.forEach((n, k) => { const an = PI * (0.66 + 0.17 * k), r0 = 112, r1 = 172, x0 = cx + r0 * Math.cos(an), y0 = cy + r0 * Math.sin(an), x1 = cx + r1 * Math.cos(an), y1 = cy + r1 * Math.sin(an), left = Math.cos(an) < -0.3; alpha(seg(t, 22.4 + 0.45 * k, 22.9 + 0.45 * k), () => { dot(x0, y0, 9, colOf(n), C.red, 2.5); arrow(x0 + 14 * Math.cos(an), y0 + 14 * Math.sin(an), x1, y1, C.red, 3, 14); T(`u(${n})`, x1 + (left ? -10 : 0), y1 + (left ? 0 : Math.sin(an) > 0 ? 20 : -20), { mono: true, size: 18, w: 700, color: C.red, align: left ? 'right' : 'center' }); }); });
+    alpha(seg(t, 24.8, 25.4), () => T('tolak: skor turun', 1090, 584, { size: 19, w: 700, color: C.red }));
+    alpha(seg(t, 26.6, 27.2), () => seq([['skor awal semua 0 → σ = 0,5 → loss = 6 × ln 2 = ', C.ink2], [nf(STEP.loss, 3), C.yel]], 1090, 778, { size: 20, sans: true, w: 650 }));
+    alpha(seg(t, 27.6, 28.2), () => T('Dua tabel: v untuk kata tengah (titik di peta), u untuk kata konteks.', 1090, 820, { size: 18, w: 600, color: C.mut }));
+  });
+}
+
+/* ---------- adegan 6: K = 0 ---------- */
+function scene6(t) {
+  const A = seg(t, 62.2, 62.9); if (A <= 0) return;
+  alpha(A, () => {
+    const v = V_K0, u = seg(t, 63.0, 67.0), P = P0.map((p, i) => [lerp(SNAP[0][i][0], p[0], u), lerp(SNAP[0][i][1], p[1], u)]);
+    box(BOX.x0, BOX.y0, BW, BH, 18, 'rgba(20,24,33,.72)', C.line);
+    clipBox(() => {
+      grid(v);
+      const ra = seg(t, 67.2, 68.0); if (ra > 0) { const o = toS([0, 0], v); VOC.forEach((w, i) => { const s = toS(P[i], v); alpha(0.33 * ra, () => line(o[0], o[1], s[0], s[1], colOf(w), 1.5)); }); }
+      points(P, v, { labels: seg(t, 67.6, 68.4), size: 14 });
+      alpha(seg(t, 68.6, 69.2), () => { [[false, 'kata cerita'], [true, 'kata hitungan']].forEach(([ar, nm]) => { const idx = VOC.map((w, i) => i).filter((i) => ARITH.has(VOC[i]) === ar), m = idx.reduce((a, i) => [a[0] + P[i][0] / idx.length, a[1] + P[i][1] / idx.length], [0, 0]), [x, y] = toS(m, v); T(`${nm} (${idx.length})`, clamp(x, BOX.x0 + 130, BOX.x1 - 130), clamp(y - 92, BOX.y0 + 80, BOX.y1 - 60), { size: 24, w: 800, color: C.yel, align: 'center' }); }); });
+    });
+    pill('K = 0: tanpa contoh negatif', BOX.x0, BOX.y0 - 30, C.red);
+    alpha(seg(t, 66.2, 66.8), () => {
+      box(1060, 290, 760, 290, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+      T(`akhir training (${OPT.epochs} epoch, model yang sama)`, 1090, 330, { size: 20, w: 650, color: C.mut });
+      seq([['K = 5', C.gre], [`   loss ≈ ${nf(LAST, 2)}   kemurnian ${nf(PUR5, 2)}`, C.ink2]], 1090, 392, { size: 26 });
+      seq([['K = 0', C.red], [`   loss ≈ ${nf(LOSS0, 3)}  kemurnian ${nf(PUR0, 2)}`, C.ink2]], 1090, 446, { size: 26 });
+      T('kemurnian = porsi 3 tetangga terdekat (cosine) yang', 1090, 518, { size: 18, w: 600, color: C.mut });
+      T(`sekategori; bila tetangga diacak ≈ ${nf(ACAK, 2)}`, 1090, 546, { size: 18, w: 600, color: C.mut });
+    });
+    alpha(seg(t, 69.6, 70.2), () => { T('Kata hitungan tidak pernah satu jendela dengan kata', 1090, 680, { size: 20, w: 650, color: C.ink2 }); T('cerita, jadi kelompok itu bebas memilih arah sendiri.', 1090, 712, { size: 20, w: 650, color: C.ink2 }); });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); plane(t); card1(t); lossPanel(t); scene2(t); scene3(t); scene6(t); });
+Kit.done();
+</script>
+</body>
+</html>

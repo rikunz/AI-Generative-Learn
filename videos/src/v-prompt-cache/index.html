@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Prompt caching: satu karakter yang membatalkan semuanya</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-prompt-cache" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M27</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="data.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, lebar, kotak, garis, bulat, alur, panah, kurung, pil, campur, penutup, seg, lerp, clamp, id } = Papan;
+/* Warna tetap: biru muda = awalan, ungu = tanya jawab, koin kuning = harga biasa, koin merah muda = menyimpan (lebih mahal), koin hijau = membaca simpanan (murah), merah = yang berubah dan kerugiannya. Satu koin = satu sen. */
+const AWAL = C.cyan, TANYA = C.vio, BIASA = C.yel, SIMPAN = C.acc, BACA = C.gre, RUSAK = C.red;
+
+/* ---------- hitungan: contoh Claude Opus 5.6 di bagian "Penurunan biaya: kapan cache untung?" M27 (harga per 24 Des 2026) ---------- */
+const P0 = 50000, Q0 = 500, O0 = 800, N = 20, HM = 4, HK = 20, W5 = 1.25, CB = 0.05, SEN = 100 / 1e6, bulat4 = (v) => Math.round(v * 1e4) / 1e4;
+const awalan = bulat4(P0 * HM * SEN), tulis = bulat4(W5 * awalan), baca = bulat4(CB * awalan), tanya = bulat4(N * Q0 * HM * SEN), jawab = bulat4(N * O0 * HK * SEN), TJ = tanya + jawab, tanpa = N * awalan, dengan = tulis + (N - 1) * baca, rusak = N * tulis, impas = (W5 - CB) / (1 - CB), GiB = (P0 * 2 * 32 * 8 * 128 * 2) / 2 ** 30;
+const T = window.DATA, nA = T.awal[0].length;
+window.UJI = { senAwalan: awalan, senMenyimpan: tulis, senMembaca: baca, tanyaJawab: [tanya, jawab, TJ], duaPuluh: { tanpa, dengan, rusak }, total: { tanpa: tanpa + TJ, dengan: dengan + TJ, rusak: rusak + TJ }, hematPersen: 100 * (1 - (dengan + TJ) / (tanpa + TJ)), lebihMahalPersen: 100 * ((rusak + TJ) / (tanpa + TJ) - 1), impas, impasSen: 1 + (tulis - awalan) / (awalan - baca), token: { semua: nA, samaDepan: T.samaAwal, samaBelakang: T.samaAkhir, bedaKarakter: T.bedaKarakter, disimpanUlang: P0 - T.samaAwal }, llama31_8B_GiB: GiB };
+
+/* ---------- alat gambar ---------- */
+const ribu = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'), dolar = (sen, d = 2) => '$' + id(sen / 100, d), campurB = (a, b, u) => Object.fromEntries(Object.keys(a).map((k) => [k, lerp(a[k], b[k], u)]));
+const koin = (x, y, r, col) => { if (r < 0.4) return; g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); if (r > 6) { g.strokeStyle = 'rgba(11,13,18,.38)'; g.lineWidth = Math.max(1.4, r * 0.17); g.beginPath(); g.arc(x, y, r * 0.64, 0, 7); g.stroke(); } };
+/** koin ke dari..n pada baris k papan B = { x, y, P: jarak koin, R: jarak baris }; n boleh pecahan selama bergerak */
+const baris = (B, k, n, col, dari = 0) => { for (let i = dari; i < n; i++) koin(B.x + (i + 0.5) * B.P, B.y + k * B.R, 0.42 * B.P * clamp(n - i), col); };
+const centang = (x, y, k = 1, col = BACA, al = 1) => alur([[x - 15 * k, y], [x - 4 * k, y + 12 * k], [x + 17 * k, y - 14 * k]], { col, lw: Math.max(3, 7 * k), al }), silang = (x, y, k = 1, col = RUSAK, al = 1) => redup(al, () => { const lw = Math.max(3, 7 * k); garis(x - 12 * k, y - 12 * k, x + 12 * k, y + 12 * k, { col, lw }); garis(x + 12 * k, y - 12 * k, x - 12 * k, y + 12 * k, { col, lw }); });
+/** satu angka yang berganti: s1 naik keluar, s2 masuk dari bawah */
+const ganti = (s1, s2, x, y, u, o) => { const h = o.sz * 0.75; txt(s1, x, y - h * u, { ...o, al: 1 - clamp(1.6 * u) }); txt(s2, x, y + h * (1 - u), { ...o, al: clamp(1.6 * u - 0.6) }); };
+
+/* ---------- 0–2 dua tagihan ---------- */
+judul('Pekerjaan sama, tagihan beda', 0, 2);
+lapis(0, 2, (t) => {
+  const turun = 96 * (1 - seg(t, S(1) - 0.45, S(1) + 0.25)), struk = (x, total, u, col) => { redup(seg(t, 0.25, 0.8), () => { const y = 226 + turun, w = 620, h = 330; g.fillStyle = '#eef0f5'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y); g.lineTo(x + w, y + h); for (let k = 0; k < 20; k++) { g.lineTo(x + w - (k + 0.5) * (w / 20), y + h + 14); g.lineTo(x + w - (k + 1) * (w / 20), y + h); } g.closePath(); g.fill();
+    txt('TAGIHAN', x + 40, y + 58, { sz: 34, w: 800, col: '#141821' }); txt('20 pertanyaan', x + 40, y + 116, { sz: 32, col: '#3a4357' }); txt('dokumen yang sama, 50.000 token', x + 40, y + 160, { sz: 32, col: '#3a4357' }); garis(x + 40, y + 190, x + w - 40, y + 190, { col: '#9aa3b5', lw: 3, putus: true }); txt('TOTAL', x + 40, y + 280, { sz: 36, w: 800, col: '#141821' }); txt('?', x + w - 60, y + 288, { sz: 92, w: 800, a: 'right', col: '#9aa3b5', al: 1 - clamp(u * 2.5) }); txt(dolar(total), x + w - 40, y + 292, { sz: 104, w: 800, a: 'right', col, al: u }); }); };
+  struk(200, dengan + TJ, pada(0, 'delapan', 0.5), '#11794c'); struk(1100, rusak + TJ, pada(0, 'lima', 0.5), '#c42338');
+  // karakter yang jadi biang keroknya: menit di baris paling depan
+  const hilang = 1 - seg(t, S(2) - 0.4, S(2)), k1 = pada(1, 'karakter', 0.4); redup(hilang * p(1, 0, 0.12), () => { kotak(330, 650, 1260, 112, { isi: '#10141d', tepi: C.line, r: 18, lw: 3 }); txt('baris paling depan', 360, 636, { sz: 26, col: C.mut, al: pada(1, 'baris', 0.4) }); const s = 'Waktu sekarang: 2026-12-24 10:1', z = 52, w = lebar(s, z, 600, 1), x = 960 - (w + lebar('5.', z, 600, 1)) / 2; txt(s, x, 724, { sz: z, w: 600, mono: 1, col: C.ink2 });
+    const u = Math.max(0, t - saat(1, 'karakter')) / 0.75, m = Math.min(4, Math.floor(u)); redup(k1, () => kotak(x + w - 3, 674, 38, 64, { isi: '#3a1520', tepi: RUSAK, lw: 4, r: 8 })); panah(x + w + 16, 666, x + w + 16, 588, { col: RUSAK, lw: 6, u: pada(1, 'angka', 0.5) }); ganti(String(5 + Math.min(4, m)), String(5 + Math.min(4, m + 1)), x + w, 724, k1 && m < 4 ? clamp((u - m) * 4 - 1.5) : 0, { sz: z, w: 800, mono: 1, col: k1 > 0.5 ? '#ffd5da' : C.ink2 }); txt('.', x + w + 32, 724, { sz: z, w: 600, mono: 1, col: C.ink2 }); });
+  // tiap sen satu koin
+  const c = seg(t, saat(2, 'Yuk') - 0.2, saat(2, 'demi') + 0.5); redup(Math.min(1, 4 * c), () => { [[210, dengan + TJ, BACA], [1110, rusak + TJ, RUSAK]].forEach(([x, n, col]) => { for (let i = 0; i < n * c; i++) koin(x + (i % 40 + 0.5) * 15, 606 + Math.floor(i / 40) * 15, 6.2, col); }); txt(`${dengan + TJ} koin`, 210, 676, { sz: 34, w: 700, col: BACA }); txt(`${rusak + TJ} koin`, 1100 - 20, 700, { sz: 34, w: 700, col: RUSAK, a: 'right' }); koin(504, 748, 15, BIASA); txt('= 1 sen ($0,01)', 532, 759, { sz: 32, col: C.ink2 }); });
+});
+
+/* ---------- 3–5 awalan dan pertanyaan, sesuai skala ---------- */
+judul('Yang terkirim bukan cuma pertanyaan', 3, 5);
+lapis(3, 5, (t) => {
+  const X0 = 96, WB = 1728, px = WB / (P0 + Q0), xq = X0 + P0 * px, banyak = seg(t, S(5) - 0.3, S(5) + 0.6), atas = 1 - seg(t, S(4) - 0.35, S(4) + 0.1), y = lerp(546, 236, banyak), h = lerp(104, 58, banyak);
+  redup(atas, () => { panah(812, 340, 1180, 340, { u: pada(3, 'model', 0.6), lw: 7 }); kotak(1200, 270, 420, 140, { isi: C.panel, tepi: C.ink2, r: 22, lw: 3 }); txt('model bahasa', 1410, 354, { sz: 42, w: 750, a: 'center' }); });
+  redup(1 - banyak, () => { const v = seg(t, S(4) - 0.3, S(4) + 0.7), x = lerp(150, 1290, v), y1 = lerp(282, 262, v), w = lerp(640, 534, v), h1 = lerp(116, 92, v); kotak(x, y1, w, h1, { isi: campur('#141821', TANYA, 0.35), tepi: TANYA, r: 30, lw: 3 }); txt('Bukunya rusak, bisa ditukar?', x + w / 2, y1 + h1 / 2 + 12, { sz: lerp(38, 32, v), w: 650, a: 'center' }); txt('pertanyaanmu', x + w / 2, y1 - 18, { sz: 28, a: 'center', col: TANYA });
+    panah(xq + 8, 362, xq + 8, y - 10, { u: seg(t, S(4) + 0.5, S(4) + 1.1), col: TANYA, lw: 5 }); txt('500 token', xq - 14, 430, { sz: 34, w: 700, a: 'right', col: TANYA, al: seg(t, S(4) + 0.7, S(4) + 1.1) });
+    const besar = pada(4, 'lima', 0.5); redup(besar, () => { txt('50.000', 96, 372, { sz: 140, w: 800, col: AWAL }); txt('token', 96 + lebar('50.000', 140, 800) + 24, 372, { sz: 52, w: 700, col: C.ink2 }); }); redup(pada(4, 'alias', 0.4), () => { txt('pengembalian = ', 96, 448, { sz: 32, col: C.ink2 }); let q = 96 + lebar('pengembalian = ', 32) + 6; ['peng', 'emb', 'alian'].forEach((s) => { const n = lebar(s, 30, 650, 1) + 24; kotak(q, 416, n, 46, { isi: campur('#141821', AWAL, 0.3), tepi: AWAL, r: 8 }); txt(s, q + 12, 449, { sz: 30, w: 650, mono: 1 }); q += n + 6; }); }); });
+  
+  // isi satu kiriman
+  redup(1 - banyak, () => { const s = pada(3, 'terkirim', 0.5); kotak(X0, y, P0 * px - 3, h, { isi: '#10141d', tepi: C.line, r: 12, putus: true, lw: 3, al: Math.max(0.5, s) }); txt('?', X0 + (P0 * px) / 2, y + 74, { sz: 64, w: 800, a: 'center', col: C.mut, al: pada(3, 'bukan', 0.4) * (1 - pada(4, 'awalan', 0.3)) }); txt('yang terkirim', X0, y - 24, { sz: 30, col: C.ink2, al: 1 - seg(t, S(4) - 0.3, S(4)) }); });
+  const bagian = [['aturan', 0, 0.16, 'aturan', C.ink], ['daftar alat', 0.16, 0.42, 'daftar', C.ink], ['dokumen', 0.42, 1, 'dokumen', C.ink]];
+  redup(1 - banyak, () => bagian.forEach(([s, a, b, kata], k) => { const u = pada(4, kata, 0.5); if (u <= 0) return; const x1 = X0 + a * P0 * px, w = (b - a) * P0 * px - 3; kotak(x1, y, w * u, h, { isi: campur('#141821', AWAL, 0.34 + 0.08 * k), tepi: AWAL, lw: 3, r: 10 }); txt(s, x1 + w / 2, y + 66, { sz: 38, w: 700, a: 'center', al: u }); }));
+  redup(1 - banyak, () => { kotak(xq, y, Q0 * px, h, { isi: TANYA, r: 4 }); redup(pada(4, 'lima', 0.5), () => { kurung(X0, xq - 4, 690, 'selalu ikut terkirim', { col: AWAL, sz: 36 }); }); redup(pada(4, 'awalan', 0.5), () => txt('awalan', X0, y - 22, { sz: 38, w: 750, col: AWAL })); txt('lebar kotaknya sesuai banyaknya token; pembagian di dalam awalan hanya skema', X0, 798, { sz: 23, col: C.mut, al: pada(4, 'token', 0.5) }); });
+  // tiap pertanyaan membawa awalan yang sama
+  redup(banyak, () => { for (let k = 0; k < 6; k++) { const Y = 236 + k * 84, a = S(5) + 0.15 + k * 0.42, u = seg(t, a, a + 0.35), sapu = seg(t, a + 0.2, a + 1.15), XB = 330, w = 1270; redup(Math.max(0.4, u), () => { txt(`pertanyaan ${k + 1}`, 96, Y + 39, { sz: 30, w: 650, col: C.ink2 }); kotak(XB, Y, w, 58, { isi: '#121d29', tepi: C.line, r: 8 }); kotak(XB, Y, w * sapu, 58, { isi: campur('#141821', AWAL, 0.42), r: 8 }); if (sapu > 0.01 && sapu < 0.99) garis(XB + w * sapu, Y - 4, XB + w * sapu, Y + 62, { col: C.ink, lw: 5 }); txt('awalan yang sama', XB + w / 2, Y + 39, { sz: 28, a: 'center', col: C.ink, al: 0.85 }); kotak(XB + w + 4, Y, 13, 58, { isi: TANYA, r: 4 }); const b = pada(5, 'dibayar', 0.22 + 0.05 * k); if (b > 0) { koin(1700, Y + 29, 26 * b, BIASA); txt('$', 1700, Y + 40, { sz: 32, w: 800, a: 'center', col: '#3a2c05', al: b }); } }); }
+    txt('… dan seterusnya, sampai 20 pertanyaan', 330, 778, { sz: 30, col: C.mut, al: pada(5, 'nol', 0.5) }); });
+});
+
+/* ---------- 6–16 papan sen: tiap baris satu pertanyaan, tiap koin satu sen ---------- */
+judul('Satu awalan, dua puluh sen', 6, 7);
+judul('Simpan hitungannya, pakai ulang', 8, 10);
+judul('Kapan mulai untung?', 11, 13);
+judul('Sesudah dua puluh pertanyaan', 14, 16);
+const PA = { x: 96, y: 668, P: 70, R: 70 }, KB = { x: 130, y: 300, P: 26, R: 26 }, KC = { x: 112, y: 372, P: 33, R: 188 }, RC = { x: 978, y: 372, P: 33, R: 188 }, RD = { x: 960, y: 300, P: 26, R: 26 };
+const harga = (i, j) => lapis(i, j, () => { txt('Claude Opus 5.6, harga per 24 Des 2026', 1824, 140, { sz: 25, col: C.mut, a: 'right' }); txt('= 1 sen ($0,01)', 1824, 181, { sz: 27, col: C.ink2, a: 'right' }); koin(1824 - lebar('= 1 sen ($0,01)', 27) - 24, 171, 13, BIASA); });
+harga(6, 16); harga(22, 23);
+const kepala = (B, s, col, al = 1) => txt(s, B.x + 2, B.y - lerp(34, 86, clamp((B.R - 26) / 162)), { sz: 32, w: 700, col, al });
+const total = (x, sen, u1, u2, col, colT = C.ink) => { txt(`${sen} sen`, x, 338, { sz: 44, w: 800, col, al: u1 }); redup(u2, () => { txt(`+ ${TJ} sen`, x, 390, { sz: 36, w: 700, col: TANYA }); txt('tanya jawab', x, 422, { sz: 25, col: TANYA }); garis(x, 444, x + 180, 444, { col: C.mut, lw: 3 }); txt(dolar(sen + TJ), x, 508, { sz: 62, w: 800, col: colT }); }); };
+lapis(6, 16, (t) => {
+  const a = seg(t, S(7) - 0.3, S(7) + 0.7), b = seg(t, S(9) - 0.6, S(9) + 0.3), c = seg(t, S(14) - 0.6, S(14) + 0.5), B = campurB(campurB(campurB(PA, KB, a), KC, b), KB, c), R = campurB(RC, RD, c), zoom = b * (1 - c), tulisan = b * (1 - clamp(c * 5));
+  // 6: sejuta token dibagi dua puluh bagian; satu bagian = satu awalan
+  redup(1 - a, () => { const samar = 0.4 * p(6, 0, 0.12), u = pada(6, 'sejuta', 0.9), v = pada(6, 'empat', 0.4), w = pada(6, 'awalan', 0.5), d = pada(6, 'dua', 0.4), X = 96, L = 1728 / 20; txt2([['1.000.000 token masuk', C.ink]], 96, 300, { sz: 52, w: 750, al: Math.max(samar, u) }); txt('= $4 = 400 sen', 96 + lebar('1.000.000 token masuk ', 52, 750), 300, { sz: 52, w: 800, col: BIASA, al: v });
+    for (let k = 0; k < 20; k++) { const m = Math.max(samar, clamp(u * 22 - k)); redup(m, () => { kotak(X + k * L + 2, 344, L - 4, 96, { isi: '#1a2130', tepi: '#39445c', r: 8 }); }); } redup(w, () => { kotak(X + 2, 344, L - 4, 96, { isi: campur('#141821', AWAL, 0.5), tepi: AWAL, r: 8, lw: 4 }); panah(X + L / 2, 520, X + L / 2, 452, { col: AWAL, lw: 5 }); txt('awalan kita: 50.000 token, seperdua puluhnya', X, 562, { sz: 38, w: 700, col: AWAL }); });
+    redup(Math.max(samar * 0.8, 0), () => { for (let k = 0; k < awalan; k++) bulat(PA.x + (k + 0.5) * PA.P, PA.y, 0.4 * PA.P, { isi: null, tepi: '#39445c', lw: 3 }); }); txt2([[`400 ÷ 20 = ${awalan} sen`, BIASA]], 96, 776, { sz: 48, w: 800, al: d }); });
+  // papan kiri: tanpa simpanan
+  const isiK = pada(6, 'dua', 0.9) * awalan, banyak = seg(t, saat(7, 'dua') - 0.1, saat(7, 'empat') + 0.2), pudar = lerp(1, 0.45, (t > S(8) ? pada(8, 'prompt', 0.5) * (1 - seg(t, S(11) - 0.3, S(11))) : 0));
+  redup(pudar, () => { if (a > 0) kepala(B, 'tanpa simpanan', BIASA, a); for (let k = 0; k < N; k++) { const al = k < 2 ? 1 : c > 0 ? clamp((c - 0.75) * 4) : 1 - clamp(b * 5); redup(al, () => baris(B, k, k ? awalan * clamp(banyak * N - k + 0.4) : isiK, BIASA)); if (a > 0.9 && (k === 0 || k % 5 === 4) && (b < 0.1 || c > 0.9)) txt(String(k + 1), B.x - 12, B.y + k * B.R + 8, { sz: 22, col: C.mut, a: 'right', al: clamp(banyak * N - k) }); } });
+  redup(pada(7, 'empat', 0.5) * (1 - seg(t, S(8) - 0.4, S(8))), () => { txt('20 pertanyaan', 760, 410, { sz: 40, col: C.ink2, w: 650 }); txt2([[`20 × ${awalan} = ${tanpa} sen`, BIASA]], 760, 480, { sz: 56, w: 750 }); txt('= $4,00', 760, 588, { sz: 104, w: 800 }); txt('hanya untuk membaca awalan yang sama', 760, 648, { sz: 34, col: AWAL, w: 650, al: pada(7, 'itu', 0.4) }); });
+  // 8: hasil hitungan disimpan
+  redup(p(8, 0, 0.15) * (1 - seg(t, S(9) - 0.5, S(9) - 0.1)), () => { const u = pada(8, 'hitungan', 0.6), v = pada(8, 'disimpan', 0.7), w = pada(8, 'dipakai', 0.6), kotakX = 1110; txt('awalan dihitung sekali', 860, 300, { sz: 32, w: 650, col: AWAL }); kotak(860, 322, 480, 62, { isi: '#121d29', tepi: C.line, r: 10 }); kotak(860, 322, 480 * u, 62, { isi: campur('#141821', AWAL, 0.45), tepi: AWAL, r: 10 }); panah(1100, 400, 1100, 480, { u: v, col: AWAL, lw: 7 });
+    kotak(860, 494, 480, 150, { isi: campur('#141821', BACA, 0.14 + 0.12 * v), tepi: BACA, r: 24, lw: 4, al: Math.max(0.35, v) }); txt('simpanan', 1100, 552, { sz: 40, w: 750, a: 'center', col: BACA, al: Math.max(0.35, v) }); txt('hasil hitungannya, bukan teksnya', 1100, 602, { sz: 27, a: 'center', col: C.ink2, al: v }); [2, 3, 4].forEach((k, i) => { const Y = 460 + i * 84; panah(1350, 568, 1478, Y + 36, { u: clamp(w * 1.6 - 0.2 * i), col: BACA, lw: 5 }); redup(Math.max(0.5, clamp(w * 1.6 - 0.2 * i)), () => { kotak(1490, Y, 330, 68, { isi: C.panel, tepi: BACA, r: 16 }); txt(`pertanyaan ${k}`, 1655, Y + 44, { sz: 30, w: 650, a: 'center' }); }); }); });
+  // papan kanan: dengan simpanan
+  redup(b, () => { const s = seg(t, saat(9, 'satu') - 0.1, saat(9, 'dua', 2) + 0.2), r1 = pada(10, 'Satu', 0.4), isi = c >= 1 ? seg(t, saat(14, 'sembilan') - 0.1, saat(14, 'Empat') + 0.1) : 0; kepala(R, 'dengan simpanan', BACA); baris(R, 0, tulis * s, SIMPAN); baris(R, 1, baca * r1, BACA); for (let k = 2; k < N; k++) baris(R, k, baca * clamp(isi * N - k), BACA);
+    // dua baris yang diperbesar, dengan hitungannya
+    redup(tulisan, () => { [1, 2].forEach((k) => [B, R].forEach((q) => txt(`pertanyaan ${k}`, q.x + 2, q.y + (k - 1) * q.R - 34, { sz: 27, col: C.mut }))); [[B, 0, `${awalan} sen`, BIASA, 1], [B, 1, `${awalan} sen`, BIASA, 1]].forEach(([q, k, s2, col]) => txt(s2, q.x + 2, q.y + k * q.R + 58, { sz: 34, w: 750, col }));
+      redup(pada(9, 'satu', 0.4), () => { txt2([['menyimpan: ', C.ink2], [`1,25 × ${awalan} = `, C.ink]], R.x + 2, R.y + 58, { sz: 34, w: 700 }); }); txt(`${tulis} sen`, R.x + 2 + lebar(`menyimpan: 1,25 × ${awalan} = `, 34, 700), R.y + 58, { sz: 34, w: 800, col: SIMPAN, al: pada(9, 'dua', 0.4, 2) });
+      redup(pada(10, 'seperdua', 0.4), () => { txt2([['membaca: ', C.ink2], [`0,05 × ${awalan} = `, C.ink]], R.x + 2, R.y + R.R + 58, { sz: 34, w: 700 }); }); txt(`${baca} sen`, R.x + 2 + lebar(`membaca: 0,05 × ${awalan} = `, 34, 700), R.y + R.R + 58, { sz: 34, w: 800, col: BACA, al: r1 });
+      const rugi = pada(11, 'rugi', 0.5), hemat = pada(12, 'Hemat', 0.5), pas = pada(12, 'satu', 0.6); if (rugi > 0) { kotak(R.x + 20 * R.P - 3, R.y - 21, 5 * R.P + 6, 42, { tepi: RUSAK, lw: 5, r: 12, al: rugi }); txt('rugi 5', R.x + 25 * R.P, R.y + 58, { sz: 38, w: 800, a: 'right', col: RUSAK, al: rugi }); }
+      if (pas > 0) for (let i = 1; i < awalan; i++) bulat(R.x + (i + 0.5) * R.P, R.y + R.R, 0.4 * R.P, { isi: null, tepi: BACA, lw: 2.5, al: 0.75 * clamp(pas * 25 - i) }); txt('hemat 19', R.x + 20 * R.P, R.y + R.R + 58, { sz: 38, w: 800, a: 'right', col: BACA, al: hemat }); });
+    redup(tulisan * pada(9, 'dua', 0.4, 2), () => { const dua = pada(12, 'satu', 0.5), ganda = (s1, s2, x, col) => { ganti('sesudah 1 pertanyaan', 'sesudah 2 pertanyaan', x, 722, dua, { sz: 27, w: 600, col: C.ink2 }); ganti(`${s1} sen`, `${s2} sen`, x, 782, dua, { sz: 56, w: 800, col }); }; [KC.x, RC.x].forEach((x) => garis(x, 690, x + (x < 500 ? 660 : 270), 690, { col: C.line, lw: 3 })); ganda(awalan, 2 * awalan, KC.x + 2, BIASA); ganda(tulis, tulis + baca, RC.x + 2, dua > 0.5 ? BACA : SIMPAN); });
+    redup(tulisan * pada(13, 'Rugi', 0.4), () => { kotak(1286, 676, 538, 122, { isi: '#0f2a20', tepi: BACA, r: 20, lw: 4 }); txt2([['rugi 5', RUSAK], [', ', C.ink2], ['hemat 19', BACA]], 1310, 726, { sz: 34, w: 750, al: 1 - pada(13, 'baru', 0.4) }); txt('untung sejak pertanyaan ke-2', 1310, 726, { sz: 33, w: 750, col: BACA, al: pada(13, 'baru', 0.4) }); txt(`titik impas: 1 + 5 ÷ 19 = ${id(impas, 2)}`, 1310, 774, { sz: 30, col: C.ink2, al: pada(13, 'baru', 0.4) }); }); });
+  // 14–16: jumlah dua puluh pertanyaan
+  redup(c, () => { const u = pada(15, 'tiga', 0.5), j = pada(16, 'empat', 0.5); total(676, tanpa, clamp((c - 0.75) * 4), j, BIASA); total(1640, dengan, pada(15, 'Tanya', 0.5), pada(15, 'totalnya', 0.5), BACA); redup(pada(14, 'Empat', 0.5) * (1 - seg(t, S(15) - 0.3, S(15))), () => { txt(`${dengan} sen`, 1030, 640, { sz: 170, w: 800, col: BACA }); txt(`tanpa simpanan ${tanpa} sen`, 1038, 712, { sz: 38, w: 650, col: BIASA }); }); redup(pada(14, 'dua', 0.4, 2), () => { txt2([[`${tulis}`, SIMPAN], [' + ', C.mut], [`19 × ${baca}`, BACA], [' = ', C.mut], [`${dengan} sen`, C.ink]], 1030, 400, { sz: 46, w: 800, mono: 1 }); });
+    redup(Math.max(pada(15, 'Tanya', 0.4) * 0.35, u), () => { txt('tanya jawab, 20 kali', 1030, 486, { sz: 30, w: 650, col: TANYA }); for (let i = 0; i < TJ; i++) koin(1043 + (i % 18) * 26, 520 + Math.floor(i / 18) * 26, 11 * clamp(u * 40 - i), TANYA); txt(`pertanyaan ${tanya} sen + jawaban ${jawab} sen`, 1030, 592, { sz: 27, col: C.ink2 }); }); redup(pada(16, 'Hemat', 0.5), () => { txt(`hemat ${id(UJI.hematPersen, 0)}%`, 1030, 740, { sz: 112, w: 800, col: BACA }); }); });
+});
+
+/* ---------- 17–21 dan 24–25: token awalan yang sungguhan ---------- */
+judul('Satu karakter di baris paling depan', 17, 18);
+judul('Satu token berubah, sisanya ikut', 19, 21);
+const Z = 30, tampil = (s) => s.replace(/ /g, '·').replace(/\n/g, '↵'), susun = (L, y0) => { const o = []; let x = 96, y = y0; L.forEach((s) => { const w = lebar(tampil(s), Z, 600, 1) + 17; if (x + w > 1824) { x = 96; y += 62; } o.push({ x, y, w, s }); x += w + 5; }); return o; };
+const nJam = 16, YT = 262, POS = { inti: susun(T.awal[0].slice(nJam), YT), awal: susun(T.awal[0], YT), akhir: susun(T.akhir[0], YT) }, tokenDi = (i, u1, u2) => { const A = POS.awal[i], I = i >= nJam ? POS.inti[i - nJam] : { ...A, x: A.x, y: A.y - 70 }, K = i >= nJam ? POS.akhir[i - nJam] : POS.akhir[nA - nJam + i], q = campurB({ x: I.x, y: I.y, w: I.w }, { x: A.x, y: A.y, w: A.w }, u1); return { ...campurB(q, { x: K.x, y: K.y, w: K.w }, u2), s: u2 > 0.5 ? K.s : A.s }; };
+/** gambar semua token; warna(i) = [warna, kuat 0..1]; f = kemajuan ganti 5 menjadi 6 */
+const gambarToken = (u1, u2, f, warna, al = () => 1) => { for (let i = 0; i < nA; i++) { const q = tokenDi(i, u1, u2), [col, k] = warna(i), a = (i < nJam ? clamp(u1 * 2.5 - 1.5) : 1 - 0.85 * Math.sin(Math.PI * u1)) * (1 - 0.85 * Math.sin(Math.PI * u2)) * al(i); redup(a, () => { const busur = u2 > 0 && u2 < 1 && i < nJam ? -34 * Math.sin(Math.PI * u2) : 0, y = q.y + busur; kotak(q.x, y, q.w, 52, { isi: campur('#18202e', col, 0.42 * k), tepi: k > 0.05 ? col : '#2f3a50', lw: 2.5, r: 8 }); const s = tampil(q.s), o = { sz: Z, w: 600, mono: 1 }; if (i === 14) { txt('1', q.x + 8, y + 37, o); ganti('5', '6', q.x + 8 + lebar('1', Z, 600, 1), y + 37, f, { ...o, w: 800 }); } else { const awal = s[0] === '·' ? '·' : ''; if (awal) txt('·', q.x + 8, y + 37, { ...o, col: '#66728a' }); txt(s.slice(awal.length), q.x + 8 + (awal ? lebar('·', Z, 600, 1) : 0), y + 37, { ...o, col: s === '↵' ? '#66728a' : C.ink }); } }); } };
+const yBawah = Math.max(...POS.awal.map((q) => q.y)) + 52;
+lapis(17, 21, (t) => {
+  const u1 = seg(t, saat(17, 'baris') - 0.1, saat(17, 'ditulis') + 0.5), f = seg(t, saat(18, 'enam') - 0.15, saat(18, 'enam') + 0.35), lihat = Math.min(p(19, 0.12, 0.2), 1 - seg(t, S(20) - 0.2, S(20) + 0.1)), kur = Math.round(lerp(18, 73, p(19, 0.18, 0.92))), merah15 = pada(20, 'satu', 0.4), sampai = lerp(15, nA + 4, seg(t, saat(20, 'semua') - 0.1, saat(20, 'ikut') + 0.4)), hijau = pada(21, 'empat', 0.5);
+  gambarToken(u1, 0, f, (i) => { if (i < 14 && hijau > 0) return [BACA, hijau]; if (i === 14 && (f > 0.3 || merah15 > 0)) return [RUSAK, 1]; if (i > 14 && i < sampai && t > S(20)) return [RUSAK, 0.62 * clamp(sampai - i)]; if (lihat > 0 && i < kur) return [AWAL, 0.8 * lihat]; return [C.ink2, i < nJam ? 0.25 * u1 : 0]; });
+  txt2([['·', '#66728a'], [' = spasi    ', C.mut], ['↵', '#66728a'], [' = baris baru    potongannya dari tokenizer o200k_base', C.mut]], 96, yBawah + 36, { sz: 23, w: 600 });
+  if (lihat > 0) { const q = POS.awal[kur]; kotak(q.x - 4, q.y - 4, q.w + 8, 60, { tepi: C.ink, lw: 5, r: 11, al: lihat }); redup(lihat, () => { bulat(760, 690, 15, { isi: null, tepi: C.ink, lw: 5 }); txt('dihitung dari', 790, 702, { sz: 36, w: 700 }); kotak(1040, 672, 52, 38, { isi: campur('#18202e', AWAL, 0.36), tepi: AWAL, r: 8 }); txt('semua token sebelumnya', 1108, 702, { sz: 36, w: 700, col: AWAL }); }); }
+  // jam besar
+  const jam = Math.min(pada(17, 'jam', 0.5), 1 - seg(t, S(19) - 0.4, S(19))); redup(Math.max(jam, 0), () => { const w = lebar('10:1', 150, 800, 1), x = 960 - (w + lebar('5', 150, 800, 1)) / 2; txt('10:1', x, 748, { sz: 150, w: 800, mono: 1 }); ganti('5', '6', x + w, 748, f, { sz: 150, w: 800, mono: 1, col: f > 0.3 ? RUSAK : C.ink }); const s = pada(18, 'satu', 0.5); if (s > 0) { kotak(x + w - 4, 626, 98, 144, { tepi: RUSAK, lw: 6, r: 14, al: s }); txt('1 karakter berubah', x + w + 124, 712, { sz: 38, w: 750, col: RUSAK, al: s }); } });
+  // 21: seluruh awalan, sesuai skala
+  redup(pada(20, 'sesudahnya', 0.5), () => { const X = 96, w = 1728, Y = 632, h = 74, u = pada(21, 'Sisanya', 0.5); kotak(X, Y, w, h, { isi: campur('#18202e', RUSAK, 0.36), tepi: RUSAK, lw: 3, r: 8 }); g.fillStyle = BACA; g.fillRect(X, Y - 6, 5, h + 12); txt('seluruh awalan: 50.000 token', 1824, Y - 16, { sz: 27, a: 'right', col: C.mut }); redup(hijau, () => { panah(X + 60, Y + 132, X + 6, Y + h + 14, { col: BACA, lw: 5 }); txt('14 token masih sama', X + 74, Y + 146, { sz: 34, w: 750, col: BACA }); }); txt(`${ribu(P0 - T.samaAwal)} token disimpan ulang`, 960, Y + 50, { sz: 40, w: 800, a: 'center', al: u }); });
+});
+
+/* ---------- 22–23 papan sen lagi: tiap baris menyimpan ulang ---------- */
+judul('Simpanan yang selalu ditulis ulang', 22, 23);
+lapis(22, 23, (t) => {
+  const isi = seg(t, S(22) - 0.1, saat(22, 'lima', 2) + 0.2), beda = pada(23, 'mahal', 0.6); kepala(KB, 'tanpa simpanan', BIASA); kepala(RD, 'jam di baris paling depan', RUSAK); for (let k = 0; k < N; k++) { baris(KB, k, awalan, BIASA); const u = k ? clamp(isi * (N + 1) - k) : 1; if (u < 0.5 && k) baris(RD, k, baca, BACA); baris(RD, k, tulis * u, SIMPAN); if (k === 0 || k % 5 === 4) [KB, RD].forEach((B) => txt(String(k + 1), B.x - 12, B.y + k * B.R + 8, { sz: 22, col: C.mut, a: 'right' })); if (beda > 0) kotak(RD.x + 20 * RD.P - 2, RD.y - 13, 5 * RD.P + 4, 19 * RD.R + 26, { tepi: RUSAK, lw: 1, r: 10, al: 0 }); }
+  if (beda > 0) kotak(RD.x + 20 * RD.P - 3, RD.y - 16, 5 * RD.P + 6, 19 * RD.R + 32, { tepi: RUSAK, lw: 6, r: 12, al: beda });
+  total(676, tanpa, 1, 1, BIASA); total(1640, rusak, pada(22, 'dolar', 0.4), pada(22, 'Ditambah', 0.5), SIMPAN, RUSAK); redup(beda, () => { txt('+$1,00', 1640, 612, { sz: 52, w: 800, col: RUSAK }); txt(`${id(UJI.lebihMahalPersen, 0)}% lebih`, 1640, 654, { sz: 32, w: 700, col: RUSAK }); txt('mahal', 1640, 690, { sz: 32, w: 700, col: RUSAK }); }); txt(`20 × ${tulis}`, 1640, 284, { sz: 30, w: 700, mono: 1, col: C.ink2, al: pada(22, 'dolar', 0.4) }); txt('tiap pertanyaan', 676, 640, { sz: 27, col: C.mut }); txt('datang di menit', 676, 674, { sz: 27, col: C.mut }); txt('yang berbeda', 676, 708, { sz: 27, col: C.mut });
+});
+
+/* ---------- 24–25 jamnya dipindah ke belakang ---------- */
+judul('Obatnya: yang berubah di belakang', 24, 25);
+lapis(24, 25, (t) => {
+  const u2 = seg(t, saat(24, 'pindahkan') - 0.1, saat(24, 'pindahkan') + 1.5), hij = pada(24, 'tetap', 0.6), mer = pada(24, 'berubah', 0.5); gambarToken(1, u2, 1, (i) => { const j = i >= nJam ? i - nJam : nA - nJam + i; if (u2 > 0.98 && j < T.samaAkhir && hij > 0) return [BACA, 0.8 * hij]; if (u2 > 0.98 && j >= T.samaAkhir && mer > 0) return [RUSAK, mer]; if (i < 14 && u2 < 0.4) return [BACA, 0.8 * (1 - 2.5 * u2)]; return [RUSAK, i === 14 ? 1 : 0.55 * (1 - u2)]; });
+  redup(mer, () => { const q = POS.akhir[nA - 1]; txt('hanya 2 token terakhir yang berubah', Math.min(q.x + q.w + 26, 1180), q.y + 37, { sz: 30, w: 700, col: RUSAK }); });
+  const M = rusak + TJ, X = 470, w = 1120, u = [p(24, 0, 0.18), p(24, 0.04, 0.22), pada(25, 'Awalannya', 1.2)]; txt('tagihan 20 pertanyaan', 96, 616, { sz: 27, col: C.mut, al: u[0] }); [['tanpa simpanan', tanpa + TJ, BIASA], ['jam di depan', rusak + TJ, RUSAK], ['jam di belakang', dengan + TJ, BACA]].forEach(([s, v, col], k) => redup(k === 2 ? Math.max(0.35 * u[0], Math.min(1, 4 * u[2])) : u[k], () => { const y = 640 + k * 56; txt(s, X - 24, y + 31, { sz: 31, w: 650, a: 'right', col }); kotak(X, y, w, 42, { isi: '#141a26', r: 8 }); kotak(X, y, Math.max(2, (w * v * u[k]) / M), 42, { isi: col, r: 8 }); txt(dolar(v), 1824, y + 35, { sz: 42, w: 800, a: 'right', col, al: k === 2 ? pada(25, 'delapan', 0.4) : 1 }); }));
+});
+
+/* ---------- 26–27 umur dan ukuran simpanan ---------- */
+judul('Simpanannya punya umur', 26, 27);
+lapis(26, 27, (t) => {
+  const X = (m) => 250 + m * 138, Y = 300, a = pada(26, 'lima', 0.6), jalan = lerp(0, 10, p(26, 0.12, 1.02)); garis(X(0) - 30, Y, X(11) + 20, Y, { col: C.mut, lw: 4 }); for (let m = 0; m <= 11; m++) { garis(X(m), Y - 7, X(m), Y + 7, { col: C.mut, lw: 3 }); txt(String(m), X(m), Y - 46, { sz: 24, a: 'center', col: C.mut }); } txt('menit', 96, Y - 46, { sz: 26, col: C.mut }); txt('dipakai', 96, Y + 10, { sz: 28, w: 650, col: C.ink2 }); txt('umurnya', 96, Y + 92, { sz: 28, w: 650, col: BACA });
+  [0, 2, 4].forEach((m, k) => { const u = clamp((jalan - m) * 1.6); redup(Math.max(0.2, u), () => { bulat(X(m), Y, 17, { isi: TANYA, tepi: '#0b0d12', lw: 4 }); }); if (u > 0) { kotak(X(m), Y + 50 + k * 34, 5 * 138 * u, 24, { isi: campur('#141821', BACA, 0.6), tepi: BACA, lw: 2, r: 6 }); } }); const mati = clamp((jalan - 9) * 2), lagi = clamp((jalan - 9.6) * 2.5);
+  redup(a, () => kurung(X(4), X(9), Y + 168, '5 menit sejak terakhir dipakai', { col: BACA, sz: 28 })); redup(mati, () => silang(X(9) + 34, Y + 130, 1)); redup(Math.max(0.2, lagi), () => bulat(X(10), Y, 17, { isi: lagi > 0.4 ? RUSAK : TANYA, tepi: '#0b0d12', lw: 4 })); redup(lagi, () => { txt('terlambat:', X(10) + 6, Y + 62, { sz: 27, w: 700, a: 'center', col: RUSAK }); txt('simpan ulang', X(10) + 6, Y + 96, { sz: 27, w: 700, a: 'center', col: RUSAK }); });
+  // ukuran: 6,10 GiB
+  redup(Math.max(0.45 * p(26, 0.1, 0.4), p(27, 0, 0.15)), () => { kotak(96, 552, 1728, 236, { isi: C.panel, tepi: C.line, r: 22 }); txt('Llama 3.1 8B, model terbuka', 136, 612, { sz: 32, w: 700 }); txt('50.000 token, 128 KiB per token', 136, 660, { sz: 30, col: C.ink2 }); txt(`${id(GiB, 2)} GiB`, 136, 758, { sz: 84, w: 800, col: SIMPAN, al: pada(27, 'enam', 0.5) }); const u = seg(t, saat(27, 'awalan') - 0.1, saat(27, 'gigabyte') + 0.3); for (let k = 0; k < 7; k++) { const isi = clamp(Math.min(GiB, u * 6.3) - k); kotak(860 + k * 132, 604, 116, 116, { tepi: k < 6 ? C.line : 'rgba(42,49,66,.0)', r: 12, lw: 3 }); if (isi > 0.01) kotak(860 + k * 132, 604, 116 * isi, 116, { isi: campur('#141821', SIMPAN, 0.65), tepi: SIMPAN, lw: 3, r: 12 }); } txt('satu kotak = 1 GiB memori', 860, 762, { sz: 27, col: C.mut }); });
+});
+
+penutup(28, [[28, 'Awalan yang sama cukup dihitung sekali', 'Awalan'], [28, 'Dua kali pakai, sudah untung', 'Dua'], [28, 'Yang berubah, taruh di belakang', 'Yang']], 'Coba di M27: Kalkulator Prompt Caching');
+lapis(29, 30, (t) => { const m = lerp(2, 6, seg(t, saat(29, 'dua') + 0.1, saat(29, 'enam') + 0.4)), X = (v) => 850 + v * 48; redup(pada(29, 'geser', 0.5), () => { txt('Jeda antar permintaan', 816, 800, { sz: 30, a: 'right', col: C.ink2 }); garis(X(0), 790, X(10), 790, { col: C.line, lw: 10 }); garis(X(0), 790, X(m), 790, { col: m > 5 ? RUSAK : BACA, lw: 10 }); garis(X(5), 772, X(5), 808, { col: C.ink2, lw: 4 }); bulat(X(m), 790, 14, { isi: m > 5 ? RUSAK : BACA, tepi: '#0b0d12', lw: 4 }); txt(`${id(m, 0)} menit`, 1370, 801, { sz: 34, w: 800, col: m > 5 ? RUSAK : BACA }); }); });
+Kit.done();
+</script>
+</body>
+</html>

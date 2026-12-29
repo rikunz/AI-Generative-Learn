@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TEMPLATE · M04 Neuron, Fully Connected Layer &amp; MLP — Generative AI Engineering</title>
+<meta name="description" content="Template referensi builder: semua komponen halaman modul (hero, peta anatomi, prosa, rumus, kode berlabel verifikasi, kartu fungsi, lab 2D/3D/model nyata/training live, kuis, video, referensi).">
+<!-- TEMPLATE: path aset di sini memakai ../../../ karena file berada di _swarm/templates/module-template/.
+     Di modules/mNN-*/index.html GANTI SEMUA "../../../" menjadi "../../" (termasuk data-root di <body>). -->
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../../assets/css/course.css">
+</head>
+<body class="course" data-module="m04" data-root="../../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<!-- =====================================================================
+     HERO — kicker, judul, lede (memuat Pertanyaan pemandu), chip prasyarat (otomatis), aksi, visual,
+     tujuan belajar, penanda peta anatomi (data-anatomy = id segmen yang disorot), peta bagian (otomatis)
+     ===================================================================== -->
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M04</span><span data-mod-part></span><span class="badge yellow">TEMPLATE</span></div>
+      <h1>Template modul: dari neuron ke token berikutnya</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> bagaimana tumpukan perkalian dan penjumlahan sederhana bisa memilih kata berikutnya? Satu <span data-g="neuron">neuron</span> menghitung jumlah berbobot. Puluhan neuron berjajar membentuk <span data-g="fully connected layer">fully connected layer</span>, dan layer terakhir mengeluarkan <span data-g="logit">logit</span> yang diubah <span data-g="softmax">softmax</span> menjadi peluang.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-gambaran">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-softmax">Langsung ke lab</a>
+      </div>
+    </div>
+    <!-- data-default = animasi bawaan "token berikutnya" (Bahasa Mini, peluang eksak). Visual khusus yang relevan lebih disukai:
+         <div class="hero-viz" id="hero-x"></div> + VAI.lab('hero-x', fn, {eager:true}) -->
+    <div class="hero-viz" data-default></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>4 tujuan</small></h3>
+          <ol>
+            <li>Menghitung keluaran satu neuron dan satu fully connected layer dengan tangan.</li>
+            <li>Menghitung jumlah parameter <code>nn.Linear</code> dari ukuran masukan dan keluaran.</li>
+            <li>Mengubah logit menjadi peluang dan membaca efek temperature.</li>
+            <li>Melatih MLP kecil dan mengenali tanda overfitting.</li>
+          </ol>
+        </div>
+        <!-- Penanda peta anatomi: id segmen dari VAI.ANATOMY_SEGMENTS (AUTHORING-GUIDE §6). -->
+        <div data-anatomy="seg-ffn seg-logit seg-sampling"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     SECTION 1 — prosa + glosarium + callout + diagram SVG interaktif + steps + sumber·tanggal + label klaim
+     ===================================================================== -->
+<section class="sec" id="s-gambaran" data-title="Gambaran besar">
+  <h2>Gambaran besar: perkalian kecil yang diulang jutaan kali</h2>
+  <p>Model bahasa sebesar apa pun tersusun dari operasi yang sama: kalikan masukan dengan bobot, jumlahkan, tambahkan bias, lalu lewatkan ke fungsi aktivasi. GPT-2 small punya 124.439.808 parameter, dan sebagian besar ada di fully connected layer: di dalam blok FFN dan di proyeksi Q, K, V attention.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan satu neuron sebagai juri yang memberi nilai. Tiap masukan punya bobot kepentingan, dan juri menjumlahkan semuanya. Fungsi aktivasi lalu memutuskan apakah total nilai itu cukup untuk "menyala".</p>
+  </div>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 160" role="img" aria-label="Alur dari vektor masukan ke peluang token">
+      <defs><marker id="ah-s1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Vektor masukan</b><br>Misalnya embedding satu token, bentuk <code>(B, T, d)</code>."><rect class="box cyan" x="4" y="34" width="170" height="60" rx="10"/><text class="t" x="89" y="61" text-anchor="middle">Vektor x</text><text class="s m" x="89" y="80" text-anchor="middle">d = 4</text></g>
+      <g data-tip="<b>Fully connected layer</b><br><code>z = W x + b</code>; W berbentuk (3, 4) → 12 bobot + 3 bias = 15 parameter."><rect class="box green" x="262" y="34" width="170" height="60" rx="10"/><text class="t" x="347" y="61" text-anchor="middle">nn.Linear(4, 3)</text><text class="s m" x="347" y="80" text-anchor="middle">15 parameter</text></g>
+      <g data-tip="<b>Logit</b><br>Skor mentah, boleh negatif, belum berjumlah 1."><rect class="box orange" x="520" y="34" width="170" height="60" rx="10"/><text class="t" x="605" y="61" text-anchor="middle">Logit z</text><text class="s m" x="605" y="80" text-anchor="middle">3 skor</text></g>
+      <g data-tip="<b>Softmax</b><br>Eksponensial lalu normalisasi: hasilnya positif dan berjumlah 1."><rect class="box violet" x="778" y="34" width="178" height="60" rx="10"/><text class="t" x="867" y="61" text-anchor="middle">Peluang p</text><text class="s m" x="867" y="80" text-anchor="middle">Σ p = 1</text></g>
+      <path class="ln" d="M174 64H260" marker-end="url(#ah-s1)"/><path class="ln" d="M432 64H518" marker-end="url(#ah-s1)"/><path class="ln" d="M690 64H776" marker-end="url(#ah-s1)"/>
+      <text class="s" x="4" y="134">Arahkan kursor (atau ketuk) ke tiap kotak untuk penjelasan singkat.</text>
+    </svg>
+    <figcaption><b>Gambar 4.1.</b> Dari vektor masukan ke peluang. Angka parameter dihitung dengan rumus di bagian berikut.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li><b>Kalikan</b> setiap masukan dengan bobotnya.</li>
+    <li><b>Jumlahkan</b> semuanya lalu tambahkan bias.</li>
+    <li><b>Aktifkan</b>: lewatkan ke fungsi nonlinier (ReLU, SiLU, GELU, …).</li>
+  </ol>
+
+  <p>Data bertanggal selalu diberi kotak sumber dan tanggal, dan klaim tentang model tertutup diberi label tingkat kepastian. Contoh: GPT-2 small memakai d = 768 dan 12 layer <span class="claim" data-claim="resmi"></span>; ukuran model frontier yang tidak dipublikasikan hanya bisa <span class="claim" data-claim="spekulasi"></span>.</p>
+  <p class="src-date" data-sumber="config.json openai-community/gpt2 (Hugging Face)" data-tanggal="24 Des 2026"></p>
+</section>
+
+<!-- =====================================================================
+     SECTION 2 — rumus KaTeX + penjelasan simbol + tabel + tabs + deep-dive + callout jebakan
+     ===================================================================== -->
+<section class="sec" id="s-rumus" data-title="Matematika neuron dan softmax">
+  <h2>Matematika neuron, layer, dan softmax</h2>
+  <p>Satu neuron dengan bobot \(w\), bias \(b\), dan aktivasi \(\varphi\):</p>
+  $$y \;=\; \varphi\!\left(\sum_{j=1}^{d} w_j x_j + b\right) \;=\; \varphi(\mathbf{w}^\top \mathbf{x} + b)$$
+  <p>Satu layer berisi \(m\) neuron sekaligus: \(\mathbf{z} = W\mathbf{x} + \mathbf{b}\) dengan \(W \in \mathbb{R}^{m \times d}\). Softmax dengan temperature \(T\) mengubah logit menjadi peluang:</p>
+  $$p_i \;=\; \frac{e^{z_i / T}}{\sum_{k} e^{z_k / T}}$$
+  <dl class="eq-explain">
+    <dt>\(d, m\)</dt><dd>jumlah masukan dan jumlah neuron; parameter layer \(= m\,d + m\)</dd>
+    <dt>\(T\)</dt><dd>temperature: \(T &lt; 1\) menajamkan distribusi, \(T &gt; 1\) meratakannya</dd>
+    <dt>\(z_i\)</dt><dd>logit token ke-\(i\); menambah konstanta yang sama ke semua logit tidak mengubah \(p\)</dd>
+  </dl>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Layer</th><th>Parameter</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td><code>nn.Linear(4, 3)</code></td><td>15</td><td>contoh di lab dan kode</td></tr>
+        <tr><td><code>nn.Linear(768, 3072)</code></td><td>2.362.368</td><td>lapis pertama FFN GPT-2 small</td></tr>
+        <tr><td><code>nn.Linear(3072, 768)</code></td><td>2.360.064</td><td>lapis kedua FFN GPT-2 small</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="tabs">
+    <div class="tab-panel" data-label="Tanpa aktivasi"><p>Dua layer linear berturut-turut setara satu layer linear: \(W_2(W_1x + b_1) + b_2 = (W_2W_1)x + (W_2b_1 + b_2)\).</p></div>
+    <div class="tab-panel" data-label="Dengan aktivasi"><p>Aktivasi nonlinier di antara layer membuat MLP bisa membentuk batas keputusan melengkung, seperti di lab training live.</p></div>
+  </div>
+  <details class="deep">
+    <summary>Pendalaman: softmax yang stabil secara numerik <span class="badge">opsional</span></summary>
+    <p>\(e^{1000}\) meluap menjadi tak hingga di float64. Implementasi nyata mengurangi logit terbesar lebih dulu: \(p_i = e^{z_i - \max z} / \sum_k e^{z_k - \max z}\). Hasilnya sama persis secara matematis, tetapi tidak pernah meluap.</p>
+  </details>
+  <div class="callout warn">
+    <p><b>Jangan memasang softmax sebelum <code>F.cross_entropy</code>.</b> Fungsi itu menerima logit dan sudah menghitung log-softmax di dalamnya. Softmax ganda tidak memicu error; training hanya menjadi lambat dan aneh.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     SECTION 3 — LAB 2D (canvas + kontrol + readout + catatan)
+     ===================================================================== -->
+<section class="sec" id="s-lab-softmax" data-title="Lab: logit ke peluang">
+  <h2>Lab: dari logit ke peluang</h2>
+  <p>Angka di lab ini dihitung di browser dengan rumus yang sama dengan <code>F.softmax</code>. Konteksnya kalimat Bahasa Mini "budi makan …": lima kandidat token berikutnya.</p>
+
+  <div class="lab" id="lab-softmax" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kalkulator softmax dan temperature</h3></div>
+    <p class="lab-goal">Tujuan: melihat bahwa softmax hanya peduli pada selisih logit, dan bahwa temperature mengatur seberapa yakin distribusinya.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="utama" aria-label="Batang logit dan batang peluang untuk lima token"></canvas>
+        <p class="stage-cap"><b>Kiri:</b> logit (boleh negatif). <b>Kanan:</b> peluang hasil softmax. Geser logit atau temperature.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Temperature T</span><output></output><input type="range" data-c="T" min="0.1" max="3" step="0.05" value="1"></label>
+        <label class="ctrl"><span>logit "nasi"</span><output></output><input type="range" data-c="z0" min="-5" max="5" step="0.1" value="2"></label>
+        <label class="ctrl"><span>logit "roti"</span><output></output><input type="range" data-c="z1" min="-5" max="5" step="0.1" value="1"></label>
+        <label class="ctrl"><span>logit "pisang"</span><output></output><input type="range" data-c="z2" min="-5" max="5" step="0.1" value="0"></label>
+        <label class="ctrl"><span>logit "sate"</span><output></output><input type="range" data-c="z3" min="-5" max="5" step="0.1" value="-1"></label>
+        <label class="ctrl"><span>logit "ikan"</span><output></output><input type="range" data-c="z4" min="-5" max="5" step="0.1" value="-2"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="shift">Tambah 3 ke semua logit</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Klik "Tambah 3 ke semua logit": batang kiri bergeser, batang kanan tidak berubah sedikit pun.</li>
+        <li>Turunkan T ke 0,1: hampir seluruh peluang pindah ke logit terbesar. Naikkan ke 3: distribusi mendekati rata dan entropi mendekati log₂ 5 ≈ 2,32 bit.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     SECTION 4 — kode berlabel verifikasi + anotasi + keluaran nyata + kartu fungsi
+     ===================================================================== -->
+<section class="sec" id="s-kode" data-title="Kode: layer dan softmax di PyTorch">
+  <h2>Kode: layer dan softmax di PyTorch</h2>
+  <p>Setiap blok kode memakai salah satu dari empat label tingkat verifikasi (<code>data-verif</code>):</p>
+  <div class="verif-legend">
+    <span class="verif v-dijalankan">dijalankan</span><span>kode dan keluaran nyata dari mesin pembuat kursus</span>
+    <span class="verif v-smoke">smoke ≤ 60 dtk</span><span>uji singkat pada model mainan, membuktikan kode tidak rusak</span>
+    <span class="verif v-introspeksi">introspeksi</span><span>impor dan signature dicek di venv, tidak dijalankan penuh</span>
+    <span class="verif v-tidak-dijalankan">tidak dijalankan</span><span>butuh GPU, bobot besar, atau API berbayar; alasannya disebut</span>
+  </div>
+  <p>Klik nama fungsi bergaris titik di dalam kode untuk membuka penjelasan parameternya.</p>
+  <div class="code" data-lang="python" data-file="neuron_softmax.py" data-verif="dijalankan">
+<script type="text/plain">
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+layer = nn.Linear(4, 3)                  # 4 masukan → 3 neuron
+print(sum(p.numel() for p in layer.parameters()))
+x = torch.tensor([[1.0, 0.5, -1.0, 2.0]])
+z = layer(x)                             # logit, bentuk (1, 3)
+p = F.softmax(z, dim=-1)
+print(z.shape, round(p.sum().item(), 6))
+print(F.softmax(torch.tensor([2.0, 1.0, 0.0]), dim=-1))
+</script>
+    <ol class="ann">
+      <li data-lines="6">Bobot berbentuk <code>(3, 4)</code> ditambah 3 bias: \(3 \cdot 4 + 3 = 15\) parameter.</li>
+      <li data-lines="9">Masukan berbentuk <code>(batch, d)</code>; <code>nn.Linear</code> bekerja pada dimensi terakhir, jadi <code>(B, T, d)</code> juga diterima.</li>
+      <li data-lines="12">Nilai yang sama dengan readout lab untuk logit [2, 1, 0] pada T = 1.</li>
+    </ol>
+  </div>
+  <pre class="code-out">15
+torch.Size([1, 3]) 1.0
+tensor([0.6652, 0.2447, 0.0900])</pre>
+
+  <div class="code" data-lang="python" data-file="introspeksi" data-verif="introspeksi">
+<script type="text/plain">
+import inspect, torch
+print(torch.__version__)
+print(inspect.signature(torch.nn.Linear.__init__))
+print(inspect.signature(torch.nn.functional.softmax))
+</script>
+  </div>
+  <pre class="code-out">2.16.0+cpu
+(self, in_features: int, out_features: int, bias: bool = True, device=None, dtype=None) -> None
+(input: torch.Tensor, dim: int | None = None, _stacklevel: int = 3, dtype: int | None = None) -> torch.Tensor</pre>
+
+  <div class="code" data-lang="python" data-file="latih_skala_besar.py" data-verif="tidak-dijalankan" data-verif-note="pola training skala besar; butuh GPU dan data nyata">
+<script type="text/plain">
+# [tidak dijalankan: pola training skala besar; butuh GPU dan data nyata]
+for step, (x, y) in enumerate(loader):
+    logits = model(x)                                    # (B, T, V)
+    loss = F.cross_entropy(logits.flatten(0, 1), y.flatten(), ignore_index=-100)
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+    optimizer.step(); optimizer.zero_grad(set_to_none=True)
+</script>
+  </div>
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.nn.Linear,torch.nn.functional.softmax"></div>
+</section>
+
+<!-- =====================================================================
+     SECTION 5 — LAB 3D (V3.arrows) + LAB model nyata 260K (LM) + LAB training live (NN)
+     ===================================================================== -->
+<section class="sec" id="s-3d" data-title="Visual 3D, model nyata, training live">
+  <h2>Visual 3D, model nyata, dan training live</h2>
+  <p>Tiga lab berikut adalah pola yang bisa disalin: panah vektor 3D, model 260 ribu parameter yang berjalan sungguhan di browser, dan training MLP kecil secara langsung.</p>
+
+  <div class="lab" id="lab-panah" data-tags="3D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Panah vektor kata dan analogi</h3></div>
+    <p class="lab-goal">Vektor mainan tiga dimensi (kerajaan, gender, usia), dirancang tangan untuk ilustrasi. Panah oranye adalah hasil \(b - a + c\); daftar kanan menunjukkan kata terdekat menurut cosine.</p>
+    <div class="lab-body">
+      <div class="lab-stage"><div class="v3-host"></div></div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Analogi</span><select data-c="an"><option value="0">pria : raja :: wanita : ?</option><option value="1">wanita : ratu :: pria : ?</option><option value="2">raja : pangeran :: ratu : ?</option><option value="3">pria : kakek :: wanita : ?</option></select></label>
+        <div><label class="toggle"><input type="checkbox" data-c="all" checked> Tampilkan semua kata</label></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-lm260k" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Model 260 ribu parameter: token berikutnya dan logit lens</h3></div>
+    <p class="lab-goal">Model stories260K (karpathy/tinyllamas, MIT) berjalan di browser dengan library <code>LM</code>. Ia dilatih pada cerita anak berbahasa Inggris, jadi prompt bahasa Inggris memberi hasil paling masuk akal.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="tok" aria-label="Token prompt dan token yang dibangkitkan"></canvas>
+        <canvas data-role="top" aria-label="Lima token berikutnya dengan peluang tertinggi"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Prompt</span><input type="text" data-c="prompt" value="Once upon a time" maxlength="120" aria-label="Prompt"></label>
+        <label class="ctrl"><span>Temperature (0 = greedy)</span><output></output><input type="range" data-c="T" min="0" max="1.5" step="0.1" value="0"></label>
+        <label class="ctrl"><span>Token baru</span><output></output><input type="range" data-c="n" min="8" max="64" step="8" value="24"></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="gen">Bangkitkan</button></div>
+        <div class="info-panel" data-role="lens"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="karpathy/tinyllamas stories260K, lisensi MIT (assets/models/stories260k.NOTICE.md)" data-tanggal="diunduh 24 Des 2026"></p>
+  </div>
+
+  <div class="lab" id="lab-mlp-live" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Training live: MLP memisahkan dua bulan sabit</h3></div>
+    <p class="lab-goal">MLP 2 → 16 → 16 → 2 dilatih di browser dengan Adam. Warna latar adalah peluang kelas yang diprediksi model; garis batas keputusan bergerak selama training.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="data" aria-label="Data dua bulan sabit dan batas keputusan model"></canvas><canvas data-role="loss" aria-label="Kurva loss training"></canvas></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Aktivasi</span><select data-c="act"><option value="lrelu">Leaky ReLU</option><option value="relu">ReLU</option><option value="tanh">tanh</option></select></label>
+        <label class="ctrl"><span>Slope leaky ReLU</span><output></output><input type="range" data-c="slope" min="0" max="0.3" step="0.01" value="0.01"></label>
+        <label class="ctrl"><span>Dropout</span><output></output><input type="range" data-c="drop" min="0" max="0.5" step="0.05" value="0"></label>
+        <label class="ctrl"><span>Learning rate</span><select data-c="lr"><option value="0.01">0,01</option><option value="0.003">0,003</option><option value="0.03">0,03</option></select></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Latih</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+  </div>
+
+  <div class="callout key">
+    <p>Lab model nyata dan lab training live memakai komputasi sungguhan. Selftest modul (<code>VAI.m04.selftest()</code>) memeriksa angkanya terhadap vektor uji riset.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     SECTION 6 — praktik industri (callout industry + grid kartu)
+     ===================================================================== -->
+<section class="sec" id="s-industri" data-title="Praktik industri">
+  <h2>Praktik industri</h2>
+  <div class="grid-3">
+    <div class="card"><h4>Hitung parameter dulu</h4><p>Ukuran memori bobot = parameter × byte per angka. 124 juta parameter float32 ≈ 498 MB.</p></div>
+    <div class="card"><h4>Logit, bukan peluang</h4><p>Model dan loss bekerja di ruang logit atau log-peluang agar stabil secara numerik.</p></div>
+    <div class="card"><h4>Uji paritas</h4><p>Bandingkan keluaran implementasi sendiri dengan library acuan pada masukan yang sama.</p></div>
+  </div>
+  <div class="callout industry">
+    <p>Bug bentuk tensor sering tidak memicu error karena broadcasting. Cetak <code>.shape</code> setiap langkah saat menulis layer baru.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     SECTION 7 — latihan
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 4.1 — Softmax dengan tangan</h3>
+    <div class="meta">±15 menit · kertas atau Python</div>
+    <p>Hitung softmax logit [2, 1, 0] pada T = 1 dan T = 0,5, lalu cocokkan dengan readout Lab 4.1.</p>
+    <div class="accept"><b>Kriteria selesai:</b> selisih dengan <code>F.softmax</code> di bawah 1e-6.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Neuron = jumlah berbobot + bias, lalu aktivasi. Layer = banyak neuron sekaligus: \(\mathbf{z} = W\mathbf{x} + \mathbf{b}\).</li>
+      <li>Parameter <code>nn.Linear(d, m)</code> \(= m\,d + m\), tidak bergantung pada panjang teks.</li>
+      <li>Softmax hanya melihat selisih logit; temperature mengatur ketajaman distribusi.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- =====================================================================
+     BAGIAN PENUTUP STANDAR — id wajib: quiz, videos, refs, glossary-list.
+     Section penutup memakai data-no-done (tidak dihitung sebagai bagian).
+     ===================================================================== -->
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, dan durasi sudah dicek dengan <code>tools/yt-verify.mjs</code>.</p>
+  <div id="videos"><p class="muted">Template: belum ada video. Modul sungguhan hanya memuat video yang lolos <code>yt-verify</code>.</p></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<!-- Urutan script WAJIB seperti ini. Muat hanya library dan aset yang dipakai modul (daftar lengkap: AUTHORING-GUIDE §7). -->
+<script src="../../../assets/data/curriculum.js"></script>
+<script src="../../../assets/data/glossary-all.js"></script>
+<script src="../../../assets/data/search-index.js"></script>
+<script src="../../../assets/js/core/course.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../../assets/vendor/three/three.min.js"></script>
+<script src="../../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../../assets/js/lib/plot2d.js"></script>
+<script src="../../../assets/js/lib/viz3d.js"></script>
+<script src="../../../assets/js/lib/nn.js"></script>
+<script src="../../../assets/js/lib/txt.js"></script>
+<script src="../../../assets/js/lib/vec.js"></script>
+<script src="../../../assets/js/lib/lm.js"></script>
+<script src="../../../assets/models/stories260k.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

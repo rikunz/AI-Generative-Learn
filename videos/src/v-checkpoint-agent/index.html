@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Checkpoint: seberapa sering agent harus menyimpan?</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-checkpoint-agent" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M33</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, kotak, garis, bulat, alur, panah, pil, campur, grafik, penutup, seg, lerp, clamp, id, lebar } = Papan;
+/* Warna tetap: biru muda = kerja, kuning = waktu menyimpan, merah = gangguan dan kerja yang hilang, hijau = kerja yang sudah aman, merah muda = jumlah yang terbuang dan titik terendahnya. */
+const KERJA = C.cyan, SIMPAN = C.yel, HILANG = C.red, AMAN = C.gre, PAS = C.acc;
+
+/* ---------- hitungan: rumus dan angka M33 "Penurunan 3" (C = 0,5 menit, M = 120 dan 30 menit, lalu C = 0,05), dilihat untuk 120 menit kerja ---------- */
+const W = 120, C1 = 0.5, C2 = 0.05, M1 = 120, M2 = 30, bSimpan = (D, c) => (W / D) * c, bHilang = (D, m) => ((W / m) * D) / 2, total = (D, c, m) => bSimpan(D, c) + bHilang(D, m), pas = (c, m) => Math.sqrt(2 * c * m), PAS1 = pas(C1, M1), PAS2 = pas(C1, M2), PAS3 = pas(C2, M1);
+const cari = (c, m) => { let b = 1; for (let D = 0.5; D < 100; D += 0.001) if (total(D, c, m) < total(b, c, m)) b = D; return b; }; // titik terendah dicari dengan mencoba semua jarak: harus sama dengan rumusnya
+const rinci = (D, c, m) => [bSimpan(D, c), bHilang(D, m), total(D, c, m)];
+/* gangguan acak: jarak antarnya eksponensial dengan rata-rata 120 menit (mulberry32, seed dipilih yang banyaknya sama dengan rata-rata: 600 / 120 = 5) */
+const ACAK = (() => { const acak = (s) => () => { s = (s + 0x6d2b79f5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; for (let s = 1; s < 500; s++) { const r = acak(s), L = []; let t = 0; for (;;) { t += -Math.log(1 - r()) * M1; if (t > 600) break; L.push(t); } if (L.length === 5 && L.every((v, k) => v - (L[k - 1] || 0) > 24) && L[4] < 580) return L; } })();
+window.UJI = { contohAcak: ACAK, tiap2: rinci(2, C1, M1), tiap60: rinci(60, C1, M1), tiap10: rinci(10, C1, M1), tiap12: rinci(12, C1, M1), titikPas: PAS1, dicoba: cari(C1, M1), diTitikPas: rinci(PAS1, C1, M1), gangguan30_tetap: rinci(PAS1, C1, M2), titikPas30: PAS2, dicoba30: cari(C1, M2), diTitikPas30: rinci(PAS2, C1, M2), separuh: PAS1 / PAS2, titikPas3detik: PAS3, dicoba3detik: cari(C2, M1), labHilang: 21 - Math.floor(21 / (32 / 4)) * (32 / 4) };
+
+/* ---------- alat gambar ---------- */
+const X0 = 140, SK1 = 13.3, SK2 = 10.6, halus = (u) => { u = clamp(u); return u * u * (3 - 2 * u); }, usai = (t, a, d = 0.3) => 1 - seg(t, a, a + d), mulai = (t, a, d = 0.3) => seg(t, a, a + d), antara = (t, a, b, d = 0.35) => Math.min(mulai(t, a, d), usai(t, b - d, d));
+const kartu = (x, y, w, h, col = C.line, al = 1, lw = 3) => kotak(x, y, w, h, { isi: '#10141d', tepi: col, r: 20, lw, al });
+/** petir: gangguan; ujung bawahnya di (x, y) */
+const petir = (x, y, k = 1, al = 1) => redup(al, () => { g.fillStyle = HILANG; g.beginPath(); [[9, -58], [-13, -24], [0, -24], [-7, 2], [15, -34], [3, -34], [17, -58]].forEach(([a, b], i) => (i ? g.lineTo(x + a * k, y + b * k) : g.moveTo(x + a * k, y + b * k))); g.closePath(); g.fill(); });
+const bendera = (x, y, al = 1, k = 1) => redup(al, () => { garis(x, y, x, y - 40 * k, { col: SIMPAN, lw: 4 }); g.fillStyle = SIMPAN; g.beginPath(); g.moveTo(x + 1, y - 40 * k); g.lineTo(x + 25 * k, y - 31 * k); g.lineTo(x + 1, y - 21 * k); g.closePath(); g.fill(); });
+/** pita waktu: W menit kerja, disimpan tiap D menit selama c menit. G = [[letak 0..1, menit yang hilang], …]; uS = irisan menyimpan yang sudah tampak.
+    Panjang pita = waktu yang benar-benar berjalan. Hasil: letak irisan kuning, merah, dan ujung pitanya */
+const pita = (y, h, SK, { D, c, uS = 1, G = [], al = 1, potong = 1 }) => { const n = W / D, kuning = [], merah = []; let x = X0; redup(al, () => { for (let k = 0; k < n - 1e-6; k++) { const b = Math.min(1, n - k);
+  G.forEach(([f, m]) => { if (m > 0.001 && Math.min(Math.ceil(n - 1e-6) - 1, Math.floor(f * n)) === k) { kotak(x, y, m * SK, h, { isi: campur('#141821', HILANG, 0.75), r: 3 }); x += m * SK; merah.push([x, m * SK]); } });
+  const w = D * b * SK, s = c * b * SK * uS; kotak(x, y, w, h, { isi: campur('#141821', KERJA, 0.55), r: 3 }); if (k && potong > 0) garis(x, y, x, y + h, { col: C.bg, lw: 2.5, al: potong * (1 - uS) }); x += w; if (uS > 0.01) kotak(x, y, Math.max(s, 2.2), h, { isi: SIMPAN, r: 1 }); kuning.push([x, s]); x += s; } }); return { kuning, merah, ujung: x }; };
+const angka = (v, d = 2) => id(v, Math.abs(v - Math.round(v)) < 1e-6 ? 0 : d);
+
+/* ---------- 0–3 terputus, lalu menyimpan terus-menerus ---------- */
+Kit.title('Satu jam bekerja, lalu putus', 0.5, S(2) - 0.1); Kit.title('Kalau disimpan terus-menerus?', S(2) - 0.05, S(4) - 0.45);
+const putus = saat(0, 'putus') - 0.05, hilang1 = saat(1, 'hilang') - 0.1, ulang = saat(1, 'diulang') - 0.05, lari2 = saat(2, 'simpan') - 0.05, PY = 300, PH = 108, QY = 526, isiKerja = campur('#141821', KERJA, 0.55), isiHilang = campur('#141821', HILANG, 0.75); // pita atas (sedang dikerjakan) dan pita bawah (tersimpan)
+lapis(0, 3, (t) => {
+  const SK = SK1, kepala = (x) => garis(x, PY - 6, x, PY + PH + 6, { col: C.ink, lw: 6 }), baris = (y, a, b, col) => { kotak(X0 - 6, y - 6, W * SK + 12, PH + 12, { tepi: C.line, putus: 1, r: 10, lw: 2.5 }); txt(a, X0, y - 24, { sz: 33, w: 750, col }); txt(b, X0 + lebar(a, 33, 750) + 20, y - 25, { sz: 28, col: C.mut }); };
+  baris(PY, 'sedang dikerjakan', 'hilang kalau putus', KERJA); baris(QY, 'tersimpan', 'aman walau putus', AMAN); for (let m = 0; m <= W; m += 20) txt(m ? String(m) : '0 menit', X0 + m * SK, PY + PH + 38, { sz: 25, col: C.mut, a: m ? 'center' : 'left', mono: 1 });
+  // percobaan pertama: 60 menit tanpa menyimpan
+  const e = 60 * clamp((t - S(0) - 0.1) / (putus - S(0) - 0.1)), luruh = seg(t, hilang1 + 0.35, hilang1 + 1.1), kedua = t >= lari2 - 0.2;
+  txt2([['agent', PAS], [' = program AI yang mengerjakan tugas panjang sendiri', C.ink2]], X0, 748, { sz: 38, w: 750, al: pada(0, 'agent', 0.4) * usai(t, S(2) - 0.5) });
+  if (!kedua) { redup(1 - luruh, () => { kotak(X0, PY, e * SK, PH, { isi: t < hilang1 ? isiKerja : isiHilang, r: 4 }); if (t < putus) kepala(X0 + e * SK); if (e > 14 && t < hilang1) txt(`${Math.round(e)} menit`, X0 + e * SK - 20, PY + 68, { sz: 42, w: 800, a: 'right' }); });
+    const f = clamp((t - putus) / 0.5); if (f > 0) { petir(X0 + 60 * SK, PY - 2, lerp(2.4, 1.5, halus(f)), Math.min(1, 6 * f)); if (f < 1) kotak(X0 - 6, PY - 6, W * SK + 12, PH + 12, { isi: '#ffffff', r: 10, al: 0.35 * (1 - f) }); } txt('putus!', X0 + 60 * SK + 42, PY - 24, { sz: 38, w: 800, col: HILANG, al: seg(f, 0.3, 0.8) }); txt('60 menit hilang', X0 + 30 * SK, PY + 68, { sz: 42, w: 800, a: 'center', al: mulai(t, hilang1 + 0.05) * usai(t, ulang - 0.35) });
+    const e1 = 17 * clamp((t - ulang) / (S(2) - ulang)); if (e1 > 0) { kotak(X0, PY, e1 * SK, PH, { isi: isiKerja, r: 4 }); kepala(X0 + e1 * SK); txt('mulai lagi dari nol', X0 + 22 * SK, PY + 68, { sz: 40, w: 750, col: KERJA, al: mulai(t, ulang) }); }
+    txt('kosong: belum pernah menyimpan', X0 + (W * SK) / 2, QY + 68, { sz: 40, w: 700, a: 'center', col: C.mut, al: pada(1, 'belum', 0.4) }); }
+  // percobaan kedua: menyimpan tiap 2 menit, masing-masing setengah menit
+  if (kedua) { const jalan = 60 * clamp((t - lari2) / 2.3), siklus = 2 + C1, n = Math.floor(jalan / siklus + 1e-9), boros = pada(2, 'boros', 0.4), redam = 1 - 0.45 * boros; for (let k = 0; k <= n; k++) { const a = k * siklus, w = Math.min(2, jalan - a), s = Math.min(C1, jalan - a - 2); if (w > 0) kotak(X0 + a * SK, PY, w * SK, PH, { isi: isiKerja, r: 3, al: redam }); if (s > 0) kotak(X0 + (a + 2) * SK, PY - 5 * boros, s * SK, PH + 10 * boros, { isi: SIMPAN, r: 1 }); } if (jalan > 0 && jalan < 60) kepala(X0 + jalan * SK);
+    kotak(X0, QY, n * 2 * SK, PH, { isi: campur('#141821', AMAN, 0.5), r: 4 }); redup(boros, () => { txt2([['12 dari 60 menit', SIMPAN], [' habis untuk menyimpan', C.ink2]], X0 + 63 * SK, PY + 66, { sz: 34, w: 750 }); txt('baru 48 menit kerja yang jadi', X0 + 50 * SK, QY + 68, { sz: 36, w: 750, col: AMAN }); }); }
+  // seberapa sering?
+  redup(Math.max(0.28 * mulai(t, S(2)), mulai(t, S(3) - 0.2)), () => { const Y = 758, a = X0 + 400, b = X0 + W * SK - 400, u = 0.5 + 0.46 * Math.sin(1.9 * (t - S(3)) - 1.2), x = lerp(a, b, u); garis(a, Y, b, Y, { col: '#3a4357', lw: 12 }); txt('terlalu sering', a - 34, Y + 12, { sz: 36, w: 700, a: 'right', col: SIMPAN }); txt('terlalu jarang', b + 34, Y + 12, { sz: 36, w: 700, col: HILANG }); bulat(x, Y, 24, { isi: PAS, tepi: C.bg, lw: 5 }); pil('tiap ? menit', x, Y - 60, { sz: 34, w: 800, col: PAS, tepi: PAS, isi: '#1c1220', pad: 24, al: mulai(t, S(3) - 0.1) }); });
+});
+
+/* ---------- 4–23 pita yang sama: potongannya, lamanya menyimpan, dan gangguannya berubah ---------- */
+judul('Dua angka yang perlu diketahui', 4, 7);
+judul('Terlalu sering: tiap 2 menit', 8, 10);
+judul('Terlalu jarang: tiap 60 menit', 11, 13);
+judul('Titik terendahnya di tengah', 14, 17);
+judul('Gangguannya empat kali lebih sering', 18, 21);
+judul('Menyimpannya lebih cepat', 22, 23);
+const naik = saat(18, 'empat') - 0.1, geser2 = saat(20, 'bergeser') - 0.3, murah = saat(22, 'tiga') - 0.1, jarang = saat(22, 'jarang') - 0.2, geser3 = saat(23, 'Titiknya') + 0.1, rendah = saat(16, 'titik') - 0.1;
+/** letak petir di dalam satu jarak simpan (0..1): dicoba di mana-mana dulu, lalu berhenti di tengah */
+const letak = (t, a, b) => { const x = clamp((t - a) / (b - a)), s = 0.5 + 0.5 * Math.sin(9.2 * x * (b - a) * 0.42 - 0.2); return t < a ? 0 : lerp(0.08 + 0.92 * s, 0.5, seg(t, b - 0.35, b + 0.25)); };
+const pos9 = (t) => letak(t, saat(9, 'putus'), saat(9, 'separuh')), pos12 = (t) => letak(t, saat(12, 'putus'), saat(12, 'separuh'));
+/** keadaan pita di detik t */
+const keadaan = (t) => {
+  if (t < S(8) - 0.05) return { D: 12, c: C1, uS: usai(t, S(8) - 0.4), G: [] };
+  if (t < S(11) - 0.05) return { D: 2, c: C1, uS: seg(t, saat(8, 'enam') - 0.1, saat(8, 'enam') + 1.5) * usai(t, S(11) - 0.35), G: [[0.6, 2 * pos9(t) * usai(t, S(11) - 0.35)]], potong: pada(8, 'dua', 0.4) };
+  if (t < S(14) - 0.05) return { D: 60, c: C1, uS: pada(11, 'dua', 0.7) * usai(t, S(14) - 0.35), G: [[0.6, 30 * pada(12, 'hilang', 0.9) * usai(t, S(14) - 0.35)]], potong: pada(11, 'enam', 0.4) };
+  if (t < S(15) - 0.05) return { D: 10, c: C1, uS: pada(14, 'enam', 0.6) * usai(t, S(15) - 0.3, 0.25), G: [[0.6, 5 * pada(14, 'lima', 0.5) * usai(t, S(15) - 0.3, 0.25)]], potong: pada(14, 'sepuluh', 0.4) };
+  const u4 = seg(t, naik, naik + 0.9) * usai(t, jarang, 0.8), D = t < rendah ? 12 : t < geser2 ? lerp(12, PAS1, seg(t, rendah, rendah + 1)) : t < geser3 ? lerp(PAS1, PAS2, seg(t, geser2, geser2 + 1.3)) : lerp(PAS2, PAS3, seg(t, geser3, geser3 + 1.2)), c = lerp(C1, C2, seg(t, murah, murah + 0.9)), kecil = pada(15, 'lima', 0.6), hl = pada(15, 'enam', 0.5);
+  return { D, c, uS: kecil, G: [[0.6, (D / 2) * hl], [0.12, (D / 2) * u4], [0.36, (D / 2) * u4], [0.86, (D / 2) * u4]] }; };
+const tempat = (t) => { const u = seg(t, S(8) - 0.5, S(8) + 0.2); return [lerp(294, 246, u), lerp(90, 62, u), lerp(SK1, SK2, u)]; };
+let IRIS = null; // letak irisan kuning terakhir, dipakai saat irisannya jatuh ke grafik
+lapis(4, 23, (t) => {
+  const [y, h, SK] = tempat(t), k = keadaan(t), q = pita(y, h, SK, k); IRIS = q.kuning;
+  // keterangan warna dan ujung pitanya
+  txt2([['■ kerja    ', KERJA], ['■ menyimpan    ', SIMPAN], ['■ kerja yang hilang', HILANG]], X0, y + h + 36, { sz: 27, w: 650, al: mulai(t, S(8) + 0.1) });
+  q.merah.forEach(([x]) => petir(x, y - 2, 0.74));
+  redup(mulai(t, S(8) - 0.2), () => { const xi = X0 + W * SK, m = (q.ujung - X0) / SK, lewat = q.ujung - xi; garis(xi, y - 8, xi, y + h + 18, { col: C.ink, lw: 4 }); txt('120 menit kerja', xi - 14, y + h + 34, { sz: 28, w: 650, a: 'right', col: C.ink2 }); redup(clamp((lewat - 14) / 12), () => { garis(xi, y + h + 14, q.ujung, y + h + 14, { col: PAS, lw: 6 }); garis(q.ujung, y - 8, q.ujung, y + h + 20, { col: PAS, lw: 4 }); txt(`+${id(m - W, 0)} menit`, lewat > 170 ? q.ujung : xi + 8, y + h + 50, { sz: 36, w: 800, a: lewat > 170 ? 'right' : 'left', col: PAS }); }); });
+});
+
+/* ---------- 4–7 dua angkanya ---------- */
+lapis(4, 7, (t) => {
+  const [y, h, SK] = tempat(t), bd = pada(4, 'titik', 0.6); for (let k = 1; k <= 10; k++) bendera(X0 + (k * 12 + (k - 0.5) * C1) * SK, y - 6, clamp(bd * 3 - 0.2 * k) * usai(t, S(8) - 0.5));
+  txt2([['tiap bendera = satu ', C.ink2], ['checkpoint', SIMPAN], [', titik simpan', C.ink2]], X0, y + h + 46, { sz: 34, w: 700, al: pada(4, 'checkpoint', 0.4) * usai(t, S(7) + 0.1) });
+  redup(mulai(t, S(7) + 0.45), () => txt2([['yang terbuang', PAS], ['  =  ', C.mut], ['waktu menyimpan', SIMPAN], ['  +  ', C.mut], ['kerja yang hilang', HILANG], ['  =  ', C.mut], ['?', PAS]], 960, y + h + 48, { sz: 42, w: 800, a: 'center' }));
+  // kiri: satu kali menyimpan, diperbesar
+  const a = pada(5, 'sekali', 0.5), b = pada(6, 'Gangguannya', 0.5), redam = (u) => Math.max(0.22 * mulai(t, S(4) - 0.2, 0.5), u); redup(redam(a), () => { kartu(96, 468, 840, 338, a > 0.5 ? SIMPAN : C.line); txt('sekali menyimpan', 130, 520, { sz: 34, w: 750, col: SIMPAN }); txt('0,5 menit', 900, 526, { sz: 52, w: 800, a: 'right', al: pada(5, 'setengah', 0.4) }); const x = 130, Y = 580, H = 92; kotak(x, Y, 290, H, { isi: campur('#141821', KERJA, 0.55), r: 6 }); kotak(x + 290, Y, 190, H, { isi: SIMPAN, r: 2 }); kotak(x + 480, Y, 290, H, { isi: campur('#141821', KERJA, 0.55), r: 6 }); txt('kerja', x + 145, Y + 58, { sz: 34, w: 700, a: 'center' }); txt('kerja', x + 625, Y + 58, { sz: 34, w: 700, a: 'center' }); txt('simpan', x + 385, Y + 58, { sz: 34, w: 800, a: 'center', col: C.bg }); txt('selama menyimpan, kerjanya berhenti dulu', 130, 736, { sz: 30, col: C.ink2, al: pada(5, 'berhenti', 0.4) }); txt('(diperbesar)', 130, 778, { sz: 25, col: C.mut }); });
+  // kanan: gangguan datang acak; satu contoh acak selama 600 menit dengan rata-rata 120 menit
+  redup(redam(b), () => { kartu(984, 468, 840, 338, b > 0.5 ? HILANG : C.line); txt('gangguan', 1018, 520, { sz: 34, w: 750, col: HILANG }); txt('± tiap 120 menit', 1788, 526, { sz: 52, w: 800, a: 'right', al: pada(6, 'seratus', 0.4) }); const x = 1018, w = 770, Y = 676, m = pada(6, 'acak', 1.4); garis(x, Y, x + w, Y, { col: '#3a4357', lw: 8 }); ACAK.forEach((v) => { if (m * 600 > v) petir(x + (v / 600) * w, Y - 6, 1.05); }); [0, 120, 240, 360, 480, 600].forEach((v) => { garis(x + (v / 600) * w, Y - 10, x + (v / 600) * w, Y + 10, { col: C.mut, lw: 3 }); txt(String(v), x + (v / 600) * w, Y + 42, { sz: 25, a: 'center', col: C.mut, mono: 1 }); }); txt(`satu contoh acak: ${ACAK.length} gangguan dalam 600 menit`, 1018, 778, { sz: 27, col: C.ink2, al: m }); });
+});
+/* ---------- 8–23 grafik: menit terbuang untuk tiap jarak simpan (sumbu mendatarnya logaritmik) ---------- */
+const GX = 184, GY = 404, GW = 872, GH = 330, ln = Math.log, YM = 36;
+lapis(8, 23, (t) => {
+  const u4 = seg(t, naik + 0.2, naik + 1.2) * usai(t, jarang, 0.8), kali = lerp(1, M1 / M2, u4), c = lerp(C1, C2, seg(t, murah, murah + 0.9)), hS = (v) => bSimpan(Math.exp(v), c), hH = (v) => bHilang(Math.exp(v), M1) * kali, tot = (v) => hS(v) + hH(v);
+  const G = grafik({ x: GX, y: GY, w: GW, h: GH, xr: [ln(1.55), ln(78)], yr: [0, YM], xt: [2, 5, 10, 20, 60].map((v) => [ln(v), String(v)]), yt: [[0, '0'], [10, '10'], [20, '20'], [30, '30']], xl: 'jarak simpan (menit, skala log)', yl: 'menit yang terbuang', sz: 25 });
+  // batang bertumpuk: kuning = menyimpan, merah = hilang
+  const pudarB = lerp(1, 0.42, seg(t, rendah, rendah + 0.6)) * usai(t, S(18) - 0.3), btg = (D, uy, um, us, w = 58) => redup(pudarB, () => { const x = G.X(ln(D)), a = bSimpan(D, C1), b = bHilang(D, M1), y0 = G.Y(0), y1 = G.Y(a * uy), y2 = G.Y(a * uy + b * um); kotak(x - w / 2, y1, w, y0 - y1, { isi: SIMPAN, r: 3 }); kotak(x - w / 2, y2, w, y1 - y2, { isi: HILANG, r: 3 }); txt(angka(a + b), x, y2 - 12, { sz: 36, w: 800, a: 'center', col: PAS, al: us }); });
+  const jatuh = saat(8, 'Habis') - 0.15, dua = seg(t, jatuh + 0.35, jatuh + 1.45); const tulis = usai(t, rendah - 0.2); btg(2, dua, pada(9, 'satu', 0.4), pada(10, 'tiga', 0.4) * tulis);
+  if (IRIS && t > jatuh && t < jatuh + 1.7) { const [yp, hp] = tempat(t); for (let k = 0; k < 60; k++) { const u = clamp((t - jatuh - 0.012 * k) / 0.75), e = halus(u); if (u <= 0 || u >= 1 || !IRIS[k]) continue; kotak(lerp(IRIS[k][0], G.X(ln(2)) - 29, e), lerp(yp, G.Y(0.5 * (k + 1)), e), lerp(5.3, 58, e), lerp(hp, 5, e), { isi: SIMPAN, r: 1 }); } }
+  btg(60, pada(11, 'satu', 0.5), pada(12, 'tiga', 0.5), pada(13, 'Tiga', 0.4) * tulis); btg(10, pada(14, 'enam', 0.5), pada(14, 'lima', 0.5), pada(14, 'sebelas', 0.4) * tulis, 34); btg(12, pada(15, 'lima', 0.5), pada(15, 'enam', 0.5), pada(15, 'Sebelas', 0.4) * tulis, 34);
+  const sama = pada(13, 'sama', 0.5) * usai(t, S(14) + 0.2); redup(sama, () => garis(G.X(ln(2)) + 34, G.Y(31), G.X(ln(60)) - 34, G.Y(31), { col: PAS, lw: 4, putus: true })); redup(pada(13, 'sama', 0.4) * usai(t, saat(14, 'tengah') - 0.3), () => pil('sama borosnya', G.X(ln(PAS1)), G.Y(31), { sz: 32, col: PAS, tepi: PAS, isi: '#1c1220', pad: 24 }));
+  redup(pada(14, 'tengah', 0.4) * usai(t, saat(14, 'enam') - 0.2), () => { kotak(G.X(ln(5)), GY + 4, G.X(ln(24)) - G.X(ln(5)), GH - 8, { isi: PAS, r: 6, al: 0.13 }); txt('?', G.X(ln(PAS1)), GY + 200, { sz: 120, w: 800, a: 'center', col: PAS }); });
+  // kurvanya: dua boros yang berlawanan, dan jumlahnya
+  const uk = seg(t, rendah, rendah + 1.4); if (uk > 0) { redup(u4 * 0.55, () => { G.kurva((v) => bSimpan(Math.exp(v), C1) + bHilang(Math.exp(v), M1), { col: PAS, lw: 3, putus: true }); }); redup(seg(t, murah, murah + 0.5) * 0.5, () => { G.kurva((v) => bSimpan(Math.exp(v), C1) + bHilang(Math.exp(v), M1), { col: PAS, lw: 3, putus: true }); }); G.kurva(hS, { col: SIMPAN, lw: 5, u: uk }); G.kurva(hH, { col: HILANG, lw: 5, u: uk }); G.kurva(tot, { col: PAS, lw: 8, u: uk }); }
+  // titik terendah: jatuh ke tempatnya, lalu bergeser
+  const ada = pada(16, 'terendah', 0.4), D = keadaan(t).D; redup(ada, () => { const v = ln(D), x = G.X(v), y = G.Y(Math.min(YM, tot(v))); garis(x, y, x, G.Y(0), { col: PAS, lw: 3.5, putus: true }); const e = 0.5 + 0.5 * Math.sin(4 * t); bulat(x, y, 15 + 5 * e, { isi: null, tepi: PAS, lw: 3, al: 0.6 }); bulat(x, y, 12, { isi: PAS, tepi: C.bg, lw: 4 });
+    const s = D > PAS1 - 0.01 ? id(PAS1, 2) : Math.abs(D - PAS2) < 0.01 ? id(PAS2, 2) : Math.abs(D - PAS3) < 0.01 ? id(PAS3, 2) : null, tetap = t > naik && t < geser2; if (s && t > saat(16, 'hampir') - 0.1) pil(tetap ? `${s} menit: ${id(tot(v), 1)}` : `${s} menit`, x + (D < 5 ? 90 : D < 8 ? 0 : 0), D < 5 ? y - 44 : tetap ? y - 42 : D < 8 ? y - 44 : y - 48, { sz: 32, w: 800, col: PAS, tepi: PAS, isi: '#1c1220', pad: 18 }); });
+  // di titik itu kedua boros sama besar: kedua kurvanya bersilangan
+  const silang = pada(16, 'kedua', 0.4) * usai(t, S(18) - 0.3); redup(silang, () => { const x = G.X(ln(PAS1)), y = G.Y(bSimpan(PAS1, C1)); bulat(x, y, 20, { isi: null, tepi: C.ink, lw: 5 }); });
+});
+
+/* ---------- 8–23 kartu hitungan ---------- */
+const HX = 1132, HW = 692, HY = 382, HH = 424, HL = HX + 30, HR = HX + HW - 30;
+/** satu baris: nama di kiri, hitungan di kanan */
+const brs = (y, nama, hitung, hasil, col, uH, uR, sz = 38) => { txt(nama, HL, y, { sz: 32, w: 700, col }); const n = lebar(hasil, sz + 4, 800); redup(uH, () => txt(hitung, HR - n - 12, y, { sz, w: 650, a: 'right', col: C.ink2 })); redup(uR, () => txt(hasil, HR, y, { sz: sz + 4, w: 800, a: 'right' })); };
+lapis(8, 23, (t) => {
+  kartu(HX, HY, HW, HH, C.line); const u30 = seg(t, saat(18, 'tiga') - 0.1, saat(18, 'tiga') + 0.4) * usai(t, jarang), u3 = seg(t, murah, murah + 0.4), kedip = (a) => clamp(1 - Math.abs(t - a - 0.5) / 0.9);
+  // dua angka yang diketahui, selalu terlihat
+  [[HL, 'menyimpan', u3 > 0.5 ? '3 detik' : '0,5 menit', SIMPAN, kedip(murah)], [HL + 322, 'gangguan', u30 > 0.5 ? 'tiap 30 menit' : 'tiap 120 menit', HILANG, Math.max(kedip(saat(18, 'tiga')), kedip(jarang))]].forEach(([x, a, b, col, k]) => { kotak(x, HY + 22, 310, 78, { isi: campur('#141821', col, 0.08 + 0.3 * k), tepi: col, r: 14, lw: 2.5 + 3 * k }); txt(a, x + 18, HY + 52, { sz: 25, col, w: 700 }); txt(b, x + 18, HY + 87, { sz: 32, w: 800 }); });
+  // empat percobaan dengan cara hitung yang sama
+  const coba = (D, a, b, { uJ, uN, uS, posisi, uL, uH, uT }) => redup(antara(t, a, b, 0.3), () => { const n = W / D, s = bSimpan(D, C1), h = bHilang(D, M1); redup(uJ, () => txt(`simpan tiap ${D} menit`, HL, HY + 150, { sz: 38, w: 800 })); brs(HY + 206, 'menyimpan', `${n} kali × 0,5 =`, angka(s), SIMPAN, uN, uS);
+    redup(uL, () => { const y = HY + 250, x = HL + 4, w = HR - HL - 8; kotak(x, y, w, 34, { isi: campur('#141821', KERJA, 0.3), r: 5 }); kotak(x, y, w * posisi, 34, { isi: isiHilang, r: 5 }); garis(x, y - 6, x, y + 40, { col: SIMPAN, lw: 7 }); garis(x + w, y - 6, x + w, y + 40, { col: SIMPAN, lw: 7 }); txt(`jarak simpan: ${D} menit`, x + w - 14, y + 26, { sz: 25, w: 650, a: 'right' }); petir(x + w * posisi, y + 6, 0.6); }); brs(HY + 330, 'hilang', `${D} ÷ 2 =`, angka(h), HILANG, uH, uH);
+    redup(uT, () => { garis(HL, HY + 348, HR, HY + 348, { col: C.line, lw: 3 }); brs(HY + 398, 'terbuang', `${angka(s)} + ${angka(h)} =`, `${angka(s + h)} menit`, PAS, 1, 1, 42); }); });
+  coba(2, S(8) - 0.2, S(11) - 0.1, { uJ: pada(8, 'dua', 0.4), uN: pada(8, 'enam', 0.4), uS: pada(8, 'tiga', 0.4), posisi: pos9(t), uL: pada(9, 'putus', 0.4), uH: pada(9, 'satu', 0.4), uT: pada(10, 'total', 0.4) });
+  coba(60, S(11) - 0.1, S(14) - 0.1, { uJ: pada(11, 'enam', 0.4), uN: pada(11, 'dua', 0.4), uS: pada(11, 'satu', 0.4), posisi: pos12(t), uL: pada(12, 'putus', 0.4), uH: pada(12, 'tiga', 0.4), uT: pada(13, 'Tiga', 0.4) });
+  coba(10, S(14) - 0.1, S(15) - 0.05, { uJ: pada(14, 'sepuluh', 0.4), uN: pada(14, 'enam', 0.3), uS: pada(14, 'enam', 0.4), posisi: 0.5, uL: pada(14, 'lima', 0.3), uH: pada(14, 'lima', 0.4), uT: pada(14, 'sebelas', 0.4) });
+  coba(12, S(15) - 0.05, S(16) - 0.05, { uJ: p(15, 0, 0.12), uN: pada(15, 'lima', 0.3), uS: pada(15, 'lima', 0.4), posisi: 0.5, uL: pada(15, 'enam', 0.3), uH: pada(15, 'enam', 0.4), uT: pada(15, 'Sebelas', 0.4) });
+  // titik terendah
+  redup(antara(t, S(16) - 0.05, S(17) - 0.05), () => { const a = pada(16, 'hampir', 0.4), b = pada(16, 'kedua', 0.4); redup(a, () => txt(`simpan tiap ${id(PAS1, 2)} menit`, HL, HY + 150, { sz: 38, w: 800, col: PAS })); redup(b, () => { [['menyimpan', bSimpan(PAS1, C1), SIMPAN, 190], ['hilang', bHilang(PAS1, M1), HILANG, 276]].forEach(([s, v, col, dy]) => { kotak(HL, HY + dy, (HR - HL) * 0.9, 66, { isi: campur('#141821', col, 0.5), tepi: col, r: 10, lw: 3 }); txt(s, HL + 20, HY + dy + 45, { sz: 32, w: 700 }); txt(`${id(v, 2)} menit`, HL + (HR - HL) * 0.9 - 20, HY + dy + 46, { sz: 38, w: 800, a: 'right' }); }); txt('sama besar', HL, HY + 392, { sz: 38, w: 800, col: PAS, al: pada(16, 'sama', 0.4) }); }); });
+  const rumusnya = (a, b, c, m, u, nyala, y = HY + 176) => { const V = [['√(', PAS, u[3]], ['2', C.ink, u[0]], [' × ', C.mut, u[1]], [c, SIMPAN, u[1]], [' × ', C.mut, u[2]], [m, HILANG, u[2]], [')', PAS, u[3]]]; redup(antara(t, a, b), () => { let x = HL; V.forEach(([s, col, al]) => { txt(s, x, y, { sz: 60, w: 800, col, al }); x += lebar(s, 60, 800); }); redup(nyala, () => { txt('=', HL, y + 88, { sz: 60, w: 800, col: C.mut }); txt(id(pas(c === '0,05' ? C2 : C1, m === '30' ? M2 : M1), 2), HL + 52, y + 92, { sz: 82, w: 800, col: PAS }); txt('menit', HL + 52 + lebar(id(pas(c === '0,05' ? C2 : C1, m === '30' ? M2 : M1), 2), 82, 800) + 18, y + 92, { sz: 38, w: 700, col: C.ink2 }); }); }); };
+  rumusnya(S(17) - 0.05, S(18) - 0.1, '0,5', '120', [pada(17, 'dua', 0.3), pada(17, 'menyimpan', 0.3), pada(17, 'gangguan', 0.3), pada(17, 'diakarkan', 0.3)], pada(17, 'diakarkan', 0.6)); redup(antara(t, S(17) - 0.05, S(18) - 0.1), () => { txt2([['lama menyimpan', SIMPAN], ['  dan  ', C.mut], ['jarak gangguan', HILANG]], HL, HY + 348, { sz: 31, w: 700, al: pada(17, 'gangguan', 0.4) }); txt('hitungan kira-kira, Young (1974)', HL, HY + 394, { sz: 27, col: C.mut, al: pada(17, 'diakarkan', 0.5) }); });
+  // gangguan lebih sering, jaraknya masih yang lama
+  redup(antara(t, S(18) - 0.1, geser2 - 0.05), () => { txt(`masih simpan tiap ${id(PAS1, 2)} menit`, HL, HY + 150, { sz: 36, w: 800 }); const a = pada(19, 'terbuang', 0.4); brs(HY + 214, 'menyimpan', '', id(bSimpan(PAS1, C1), 2), SIMPAN, 1, 1); brs(HY + 284, 'hilang', `4 × ${id(PAS1 / 2, 2)} =`, id(bHilang(PAS1, M2), 1), HILANG, pada(18, 'empat', 0.5), pada(18, 'empat', 0.7)); redup(a, () => { garis(HL, HY + 316, HR, HY + 316, { col: C.line, lw: 3 }); brs(HY + 378, 'terbuang', `${id(bSimpan(PAS1, C1), 2)} + ${id(bHilang(PAS1, M2), 1)} =`, `${id(total(PAS1, C1, M2), 1)}`, PAS, 1, pada(19, 'dua', 0.4), 42); }); });
+  rumusnya(geser2, murah + 0.1, '0,5', '30', [1, 1, 1, 1], pada(20, 'hampir', 0.4)); redup(antara(t, S(21) - 0.1, S(22) - 0.1), () => { txt2([['gangguan ', C.ink2], ['4 kali', HILANG], [' lebih sering', C.ink2]], HL, HY + 346, { sz: 33, w: 700, al: pada(21, 'empat', 0.4) }); txt2([['jarak simpan ', C.ink2], ['separuh', PAS], [`: ${id(PAS1, 2)} ÷ 2 = ${id(PAS2, 2)}`, C.ink2]], HL, HY + 394, { sz: 33, w: 700, al: pada(21, 'separuh', 0.4) }); });
+  rumusnya(jarang, E(23) + 3, '0,05', '120', [1, 1, 1, 1], pada(23, 'tiga', 0.4)); txt('3 detik = 0,05 menit', HL, HY + 346, { sz: 31, w: 700, col: SIMPAN, al: u3 * usai(t, E(23) + 2) }); txt('makin murah menyimpan, makin sering', HL, HY + 394, { sz: 31, w: 700, col: C.ink2, al: pada(23, 'murah', 0.4) });
+});
+
+/* ---------- 24–25 agent sungguhan ---------- */
+judul('Di agent sungguhan', 24, 25);
+lapis(24, 25, (t) => {
+  const a = pada(24, 'Catatan', 0.4), b = pada(25, 'Claude', 0.4), n = Math.floor(16 * seg(t, saat(24, 'menyimpan') - 0.1, saat(24, 'dua') + 0.2) + 1e-6); redup(Math.max(0.3, a), () => { kartu(96, 226, 1728, 262, a > 0.5 && b < 0.5 ? AMAN : C.line); txt('agent penulis catatan riset kursus ini', 132, 282, { sz: 36, w: 750 }); const w = 100, x0 = 132; for (let k = 0; k < 16; k++) { const x = x0 + k * 104; kotak(x, 312, w - 14, 76, { isi: k < n ? campur('#141821', AMAN, 0.5) : campur('#141821', KERJA, 0.14), tepi: k < n ? AMAN : C.line, r: 8, lw: 2.5 }); txt(String(k + 1), x + (w - 14) / 2, 362, { sz: 32, w: 700, a: 'center', col: k < n ? C.ink : C.mut }); if (k < n) kotak(x + w - 11, 306, 9, 88, { isi: SIMPAN, r: 2 }); }
+    txt2([['16 bagian dalam ± 30–40 menit', C.ink2]], 132, 448, { sz: 33, w: 650, al: pada(24, 'bagian', 0.4) }); txt2([['disimpan tiap ', C.ink2], ['2–3 menit', SIMPAN]], 1788, 448, { sz: 40, w: 800, a: 'right', al: pada(24, 'dua', 0.4) }); });
+  redup(Math.max(0.25, b), () => { kartu(96, 520, 1728, 286, b > 0.5 ? SIMPAN : C.line); txt('Claude Code', 132, 578, { sz: 36, w: 750 }); txt('agent untuk menulis kode', 132 + lebar('Claude Code', 36, 750) + 24, 577, { sz: 29, col: C.mut }); const m = pada(25, 'awal', 1.2); for (let k = 0; k < 4; k++) { const x = 132 + k * 236; kotak(x + 14, 618, 200, 70, { isi: campur('#141821', KERJA, 0.4), r: 8 }); txt(['giliran 1', 'giliran 2', 'giliran 3', '…'][k], x + 114, 663, { sz: 30, w: 700, a: 'center' }); bendera(x + 8, 690, clamp(4 * m - k), 1.9); } txt('disimpan dulu di awal tiap giliran', 132, 758, { sz: 33, w: 650, col: C.ink2, al: pada(25, 'awal', 0.4) });
+    const s = pada(25, 'seratus', 1); for (let k = 0; k < 100; k++) { const x = 1130 + (k % 20) * 21, y = 612 + Math.floor(k / 20) * 21; kotak(x, y, 15, 15, { isi: k < 100 * s ? SIMPAN : '#2a3142', r: 3 }); } txt2([['100', SIMPAN], [' titik simpan terakhir per sesi', C.ink2]], 1130, 758, { sz: 33, w: 750, al: pada(25, 'seratus', 0.4) }); });
+});
+
+penutup(26, [[26, 'Terlalu sering menyimpan: boros waktu', 'sering'], [26, 'Terlalu jarang menyimpan: banyak yang hilang', 'jarang'], [26, 'Yang pas: kedua borosnya sama besar', 'pas']], 'Coba di M33: Terputus di Tengah Jalan');
+lapis(27, 28, () => txt2([['titik simpan: ', C.mut], ['16 → 4', SIMPAN], ['      gangguan: ', C.mut], ['menit 21', HILANG], ['      hilang: ', C.mut], ['?', PAS]], 960, 802, { sz: 34, w: 750, a: 'center', al: pada(27, 'empat', 0.4) }));
+Kit.done();
+</script>
+</body>
+</html>

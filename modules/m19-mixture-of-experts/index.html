@@ -1,0 +1,1341 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M19 · Mixture of Experts — Generative AI Engineering</title>
+<meta name="description" content="Mixture of Experts dari gagasan 1991 sampai model terbuka triliunan parameter: router dan top-k, expert collapse dan penyeimbangan beban dengan dan tanpa auxiliary loss, shared expert, MoE sangat jarang, hitungan parameter total vs aktif yang cocok persis dengan metadata resmi, serta dampaknya pada training dan serving.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .dg .box.router { fill: color-mix(in srgb, var(--green) 26%, var(--panel)); stroke: color-mix(in srgb, var(--green) 62%, var(--ink)); }
+  .dg .box.idle { fill: var(--panel-3); stroke: var(--line-2); opacity: .75; }
+  .dg .box.on { fill: var(--green-soft); stroke: var(--green); stroke-width: 2; }
+  .dg .box.shared { fill: var(--green-soft); stroke: var(--green); stroke-width: 2.4; stroke-dasharray: 6 3; }
+  .dg .box.norm { fill: var(--panel-2); stroke: var(--muted); stroke-dasharray: 4 3; }
+  .dg .ln.red { stroke: var(--red); } .dg .ln.thick { stroke-width: 2.6; } .dg .ln.cyanthick { stroke: var(--cyan); stroke-width: 3; }
+  .dg .ah.cyan { fill: var(--cyan); } .dg .ah.green { fill: var(--green); } .dg .ah.red { fill: var(--red); }
+  .dg .t.sm { font-size: 12px; } .dg .s.ink { fill: var(--ink-2); } .dg .s.lg { font-size: 12.5px; } .dg .s.acc { fill: var(--accent); } .dg .s.grn { fill: var(--green); } .dg .s.red { fill: var(--red); }
+  .dg .bar { fill: var(--accent); opacity: .85; } .dg .bar.g { fill: var(--green); } .dg .bar.dim { fill: var(--line-2); } .dg .bar.org { fill: var(--orange); } .dg .bar.cy { fill: var(--cyan); }
+  .dg .cell { fill: var(--panel-3); stroke: var(--line-2); stroke-width: .6; } .dg .cell.on { fill: var(--green); stroke: var(--green); } .dg .cell.sh { fill: var(--green-soft); stroke: var(--green); stroke-width: 1.4; }
+  .dg .tick { stroke: var(--line-2); stroke-width: 1; }
+  .m19-num td, .m19-num th { font-variant-numeric: tabular-nums; }
+  .m19-num td.r, .m19-num th.r { text-align: right; }
+  .m19-num tr.hl td { background: var(--accent-soft); }
+  .lab .stage-cap { font-size: 13.5px; color: var(--muted); margin: 8px 0 0; }
+  .lab > .src-date { margin: 0 18px 14px; }
+  .lab .info-panel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .lab .info-panel td { padding: 2px 4px; vertical-align: top; }
+  .lab .info-panel code { font-size: 12px; overflow-wrap: anywhere; }
+  .lab-controls input[type=number] { width: 100%; min-width: 0; font: 500 13px var(--font-mono); padding: 5px 6px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); }
+  .m19-formula { font: 500 13px/1.75 var(--font-mono); color: var(--ink-2); border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 12px; margin: 10px 0 0; overflow-wrap: anywhere; }
+  .m19-formula .f { padding: 1px 4px; border-radius: 5px; background: var(--panel-2); color: var(--ink); white-space: nowrap; }
+  .m19-formula .eq { color: var(--accent); font-weight: 700; white-space: nowrap; }
+  .m19-formula .ok { color: var(--green); font-weight: 700; }
+  .m19-warn { margin: 8px 0 0; padding: 6px 10px; border-left: 3px solid var(--yellow); background: var(--yellow-soft); border-radius: 6px; font-size: 13px; color: var(--ink-2); }
+  .m19-warn:empty { display: none; }
+  .m19-honest { margin: 10px 18px 0; padding: 8px 12px; border-left: 3px solid var(--yellow); background: var(--yellow-soft); border-radius: 6px; font-size: 13.5px; color: var(--ink-2); }
+  .m19-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .m19-skala { border-top: 1px dashed var(--line-2); margin-top: 12px; padding-top: 10px; }
+  .m19-skala .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; font-size: 13.5px; color: var(--muted); }
+  .m19-skala select { font: 500 13px var(--font-ui); padding: 4px 6px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); max-width: 100%; }
+  #lab-router-3d .v3-host { height: 520px; }
+  @media (max-width: 760px) { #lab-router-3d .v3-host { height: 430px; } .m19-grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body class="course" data-module="m19" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M19</span><span data-mod-part></span></div>
+      <h1>Mixture of Experts</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> bagaimana model bisa punya dua triliun parameter tetapi hanya memakai beberapa persen di antaranya untuk setiap token? Kimi K3 menyimpan 2,8 triliun parameter, tetapi satu token hanya melewati 104 miliar. Caranya: FFN di setiap blok diganti puluhan sampai ratusan FFN kecil yang disebut <i>expert</i>, lalu sebuah router memilih beberapa saja untuk setiap token. Itulah layer <span data-g="Mixture of Experts">Mixture of Experts</span> (MoE). Modul ini membedah router, masalah keseimbangan beban, hitungan parameter total dan aktif sampai cocok persis dengan metadata resmi, serta akibatnya pada training dan serving.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-gagasan">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-router-3d">Langsung ke lab</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m19"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>7 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan gagasan MoE: banyak sub-jaringan, sebuah router memilih beberapa per token, dan FFN blok diganti layer MoE.</li>
+            <li>Menghitung keluaran layer MoE dengan tangan: skor router, top-k, normalisasi bobot, jumlah berbobot keluaran expert.</li>
+            <li>Menjelaskan expert collapse dan dua keluarga obatnya: auxiliary loss, dan penyeimbangan lewat bias dinamis tanpa loss tambahan.</li>
+            <li>Menjelaskan shared expert, expert kecil dalam jumlah banyak, dan pergeseran skor router dari softmax ke sigmoid.</li>
+            <li>Menghitung parameter total dan aktif dari <code>config.json</code>, serta membaca nama seperti <code>Qwen3-30B-A3B</code>.</li>
+            <li>Menjelaskan dampak pada training (keseimbangan, komunikasi antar-GPU, expert parallelism) dan serving (memori mengikuti total, compute mengikuti aktif, kuantisasi per jenis modul).</li>
+            <li>Menilai klaim "expert adalah spesialis" dengan data routing nyata.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-ffn ring-training ring-inferensi"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<section class="sec" id="s-gagasan" data-title="Gagasan MoE">
+  <h2>Gagasan: menghitung hanya sebagian jaringan</h2>
+  <p>Di model dense, setiap parameter dipakai untuk setiap token. Llama 3.1 8B menyimpan 8.030.261.248 parameter, dan setiap token melewati semuanya: kira-kira \(2 \times 8{,}03 \approx 16\) GFLOP per token untuk perkalian matriks. Ingin model yang menyimpan sepuluh kali lebih banyak pengetahuan? Pada model dense, compute per token ikut naik sepuluh kali.</p>
+  <p>Model Mixture of Experts memutus hubungan itu. Tiga angka dari kartu model, paper, dan metadata resmi (angka Mixtral dihitung dari <code>config.json</code>; paper menulis 47B dan 13B):</p>
+  <div class="table-wrap">
+    <table class="m19-num">
+      <thead><tr><th>Model</th><th class="r">Parameter tersimpan</th><th class="r">Parameter aktif per token</th><th class="r">Porsi aktif</th></tr></thead>
+      <tbody>
+        <tr><td>Mixtral 8x7B (Des 2023)</td><td class="r">46.702.792.704</td><td class="r">12,9 miliar</td><td class="r">27,6%</td></tr>
+        <tr><td>DeepSeek-V3 (Des 2024)</td><td class="r">671 miliar</td><td class="r">37 miliar</td><td class="r">5,5%</td></tr>
+        <tr><td>Kimi K3 (Jun 2026)</td><td class="r">2,8 triliun</td><td class="r">104 miliar</td><td class="r">3,7%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="paper Mixtral (arXiv 2401.04088) dan safetensors.total; README + paper DeepSeek-V3 (2412.19437); kartu model + paper Kimi K3 (2607.24653); Llama 3.1 8B dari metadata safetensors (aset konfig-model)" data-tanggal="dibaca 24 Des 2026"></p>
+  <p>Kimi K3 menyimpan ±27 kali lebih banyak parameter daripada yang dipakainya untuk satu token (2.800/104 = 26,9). Memori harus memuat semuanya, tetapi compute per token hanya mengikuti bagian yang aktif. Modul ini menjelaskan bagaimana itu bisa terjadi, dan apa harganya.</p>
+
+  <h3>Conditional computation</h3>
+  <p>Gagasan umumnya disebut <span data-g="Conditional computation">conditional computation</span>: bagian jaringan yang dihitung bergantung pada masukan. Paper GShard (2020) memakai frasa ini di judulnya. Pada LLM modern, bentuknya hampir selalu sama. FFN di dalam blok Transformer (lihat <a href="../m12-blok-transformer/index.html#s-ffn">M12</a>) diganti oleh E sub-jaringan yang disebut <span data-g="Expert">expert</span>, dan sebuah <span data-g="Router">router</span> kecil memilih k di antaranya untuk setiap token. Expert yang tidak dipilih tidak dihitung sama sekali.</p>
+  <div class="callout intuition">
+    <p>Satu <span data-g="Feed-forward network">FFN</span> dense adalah satu fungsi besar \(x \mapsto W_2\,\sigma(W_1 x)\) yang dijalankan untuk semua token. MoE memotong fungsi itu menjadi banyak fungsi kecil dan menambahkan "pemilah" di depannya. Token tentang kode dan token tentang angka boleh melewati potongan yang berbeda. Jumlah potongan boleh terus ditambah, sementara setiap token tetap hanya melewati beberapa.</p>
+  </div>
+
+  <h3>Definisi formal</h3>
+  <p>Untuk hidden state satu token \(x \in \mathbb{R}^d\), E expert \(E_1, \dots, E_E\) (masing-masing FFN), dan router \(W_r \in \mathbb{R}^{E \times d}\), satu layer MoE menghitung:</p>
+  $$ s = \phi(W_r\, x), \qquad \mathcal{T} = \mathrm{TopK}(s + b,\; k), \qquad g_i = \frac{s_i}{\sum_{j \in \mathcal{T}} s_j}\ \ (i \in \mathcal{T}), \qquad y = \sum_{i \in \mathcal{T}} g_i\, E_i(x) \;+\; \sum_{j=1}^{N_s} E^{\text{shared}}_j(x) $$
+  <dl class="eq-explain">
+    <dt>\(s\)</dt><dd>skor router, satu angka per expert (vektor berpanjang E)</dd>
+    <dt>\(\phi\)</dt><dd>fungsi skor: <span data-g="Softmax">softmax</span> (Mixtral, Qwen, OLMoE), sigmoid (DeepSeek-V3, Kimi), atau \(\sqrt{\mathrm{softplus}}\) (DeepSeek-V4)</dd>
+    <dt>\(\mathcal{T}\)</dt><dd>himpunan k expert terpilih: indeks k skor tertinggi</dd>
+    <dt>\(b\)</dt><dd>bias penyeimbang per expert; 0 pada model yang menyeimbangkan beban dengan loss tambahan (bagian 3)</dd>
+    <dt>\(g_i\)</dt><dd>bobot gating: skor expert terpilih, dinormalisasi berjumlah 1</dd>
+    <dt>\(E^{\text{shared}}_j\)</dt><dd><span data-g="Shared expert">shared expert</span> yang selalu aktif; ada pada keluarga DeepSeek, Kimi, dan Qwen terbaru, tidak ada pada Mixtral (bagian 4)</dd>
+  </dl>
+  <p>Dengan \(\phi\) = softmax, \(b = 0\), dan tanpa shared expert, rumus ini menjadi bentuk yang ditulis paper Mixtral: \(y = \sum_i \mathrm{Softmax}(\mathrm{Top2}(x W_g))_i \cdot \mathrm{SwiGLU}_i(x)\), dengan Top2 memberi \(-\infty\) pada logit di luar dua terbesar. Seluruh modul ini adalah variasi dari empat baris rumus di atas.</p>
+
+  <h3>Dari 1991 ke 2026</h3>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 980 300" role="img" aria-label="Garis waktu Mixture of Experts dari 1991 sampai 2026">
+      <text class="s" x="20" y="22">Sumbu waktu tidak linear. "E pilih k" = expert routed per layer, expert aktif per token (+ shared expert).</text>
+      <path class="ln" d="M20 160H140"/><path class="ln" d="M140 160l6 -8l6 16l6 -8"/><path class="ln" d="M158 160H960"/>
+      <g data-tip="<b>1991 · Jacobs, Jordan, Nowlan &amp; Hinton</b><br>Adaptive Mixtures of Local Experts. Jaringan gating membagi kasus ke expert yang bersaing. Expert adalah jaringan utuh dan semua expert dievaluasi (belum jarang).">
+        <circle class="f-muted" cx="50" cy="160" r="5"/><text class="t sm" x="50" y="112" text-anchor="middle">Jacobs dkk.</text><text class="s" x="50" y="128" text-anchor="middle">gating + expert</text><text class="s m" x="50" y="146" text-anchor="middle">1991</text></g>
+      <g data-tip="<b>1994 · Jordan &amp; Jacobs</b><br>Hierarchical Mixtures of Experts, dilatih dengan algoritma EM.">
+        <circle class="f-muted" cx="112" cy="160" r="5"/><text class="s m" x="112" y="180" text-anchor="middle">1994</text><text class="t sm" x="112" y="198" text-anchor="middle">HME</text><text class="s" x="112" y="214" text-anchor="middle">bertingkat</text></g>
+      <g data-tip="<b>Jan 2017 · Shazeer dkk.</b><br>Sparsely-gated MoE: noisy top-k gating, layer MoE di antara layer LSTM. Pertama kali expert benar-benar jarang dalam skala besar.">
+        <circle class="f-violet" cx="200" cy="160" r="5"/><text class="t sm" x="200" y="112" text-anchor="middle">Shazeer dkk.</text><text class="s" x="200" y="128" text-anchor="middle">noisy top-k</text><text class="s m" x="200" y="146" text-anchor="middle">2017</text></g>
+      <g data-tip="<b>Jun 2020 · GShard</b><br>MoE menggantikan setiap FFN kedua Transformer encoder–decoder; top-2, kapasitas expert, aux loss.">
+        <circle class="f-violet" cx="275" cy="160" r="5"/><text class="s m" x="275" y="180" text-anchor="middle">2020</text><text class="t sm" x="275" y="198" text-anchor="middle">GShard</text><text class="s" x="275" y="214" text-anchor="middle">top-2, FFN kedua</text></g>
+      <g data-tip="<b>Jan 2021 · Switch Transformer</b><br>Routing top-1, kapasitas expert, aux loss sederhana α·N·Σ fᵢPᵢ.">
+        <circle class="f-violet" cx="345" cy="160" r="5"/><text class="t sm" x="345" y="112" text-anchor="middle">Switch</text><text class="s" x="345" y="128" text-anchor="middle">top-1, aux loss</text><text class="s m" x="345" y="146" text-anchor="middle">2021</text></g>
+      <g data-tip="<b>Feb 2022 · ST-MoE</b><br>Resep stabilitas, termasuk router z-loss.">
+        <circle class="f-violet" cx="410" cy="160" r="5"/><text class="s m" x="410" y="180" text-anchor="middle">2022</text><text class="t sm" x="410" y="198" text-anchor="middle">ST-MoE</text><text class="s" x="410" y="214" text-anchor="middle">router z-loss</text></g>
+      <g data-tip="<b>Des 2023 · Mixtral 8x7B</b><br>MoE open-weight populer pertama: 8 expert SwiGLU, top-2 (repo HF 1 Des 2023; paper 8 Jan 2024).">
+        <circle class="f-green" cx="485" cy="160" r="6"/><text class="t sm" x="485" y="112" text-anchor="middle">Mixtral 8x7B</text><text class="s grn m" x="485" y="128" text-anchor="middle">8 pilih 2</text><text class="s m" x="485" y="146" text-anchor="middle">Des 2023</text></g>
+      <g data-tip="<b>Jan 2024 · DeepSeekMoE</b><br>Expert kecil dalam jumlah banyak + shared expert. DeepSeekMoE 16B: 64 expert, 6 aktif, 2 shared.">
+        <circle class="f-green" cx="550" cy="160" r="6"/><text class="s m" x="550" y="180" text-anchor="middle">Jan 2024</text><text class="t sm" x="550" y="198" text-anchor="middle">DeepSeekMoE</text><text class="s grn m" x="550" y="214" text-anchor="middle">64 pilih 6 + 2</text></g>
+      <g data-tip="<b>Agu 2024 · Wang dkk.</b><br>Auxiliary-loss-free load balancing: bias per expert yang hanya ikut memilih.">
+        <circle class="f-green" cx="610" cy="160" r="6"/><text class="t sm" x="610" y="112" text-anchor="middle">Loss-free</text><text class="s" x="610" y="128" text-anchor="middle">bias tanpa aux</text><text class="s m" x="610" y="146" text-anchor="middle">Agu 2024</text></g>
+      <g data-tip="<b>Des 2024 · DeepSeek-V3</b><br>256 expert routed + 1 shared, top-8, skor sigmoid, bias tanpa aux loss; 671B total / 37B aktif.">
+        <circle class="f-green" cx="670" cy="160" r="6"/><text class="s m" x="670" y="180" text-anchor="middle">Des 2024</text><text class="t sm" x="670" y="198" text-anchor="middle">DeepSeek-V3</text><text class="s grn m" x="670" y="214" text-anchor="middle">256 pilih 8 + 1</text></g>
+      <g data-tip="<b>2025</b><br>Qwen3-MoE, Llama 4, Kimi K2 (384 pilih 8, 1T total), GLM-4.5, gpt-oss, Qwen3-Next: MoE menjadi bentuk default model terbuka besar.">
+        <circle class="f-green" cx="740" cy="160" r="6"/><text class="t sm" x="740" y="112" text-anchor="middle">Qwen3, K2, gpt-oss</text><text class="s" x="740" y="128" text-anchor="middle">MoE jadi default</text><text class="s m" x="740" y="146" text-anchor="middle">2025</text></g>
+      <g data-tip="<b>Jan 2026 · LatentMoE (Elango dkk., NVIDIA)</b><br>Expert routed bekerja di dimensi laten ℓ &lt; d.">
+        <circle class="f-green" cx="800" cy="160" r="6"/><text class="s m" x="800" y="180" text-anchor="middle">Jan 2026</text><text class="t sm" x="800" y="198" text-anchor="middle">LatentMoE</text><text class="s" x="800" y="214" text-anchor="middle">dimensi laten</text></g>
+      <g data-tip="<b>Apr 2026 · DeepSeek-V4</b><br>V4-Pro: 384 expert routed + 1 shared, top-6, skor sqrtsoftplus, 3 layer awal dengan hash routing; 1,6T / 49B.">
+        <circle class="f-green" cx="860" cy="160" r="6"/><text class="t sm" x="860" y="112" text-anchor="middle">DeepSeek-V4</text><text class="s grn m" x="860" y="128" text-anchor="middle">384 pilih 6 + 1</text><text class="s m" x="860" y="146" text-anchor="middle">Apr 2026</text></g>
+      <g data-tip="<b>Jun 2026 · Kimi K3</b><br>Stable LatentMoE: 896 expert routed, 16 aktif, 2 shared lebar penuh; 2,8T / 104B; Quantile Balancing.">
+        <circle class="f-green" cx="925" cy="160" r="6"/><text class="s m" x="925" y="180" text-anchor="middle">Jun 2026</text><text class="t sm" x="925" y="198" text-anchor="middle">Kimi K3</text><text class="s grn m" x="925" y="214" text-anchor="middle">896 pilih 16 + 2</text></g>
+      <text class="s" x="20" y="262">Abu: MoE sebelum Transformer · ungu: era riset Transformer (Google) · hijau: MoE di LLM open-weight.</text>
+      <text class="s" x="20" y="282">Arahkan kursor (atau ketuk) ke setiap titik untuk keterangan.</text>
+    </svg>
+    <figcaption><b>Gambar 19.1.</b> Garis waktu MoE 1991–2026. Tanggal paper dari arXiv atau DOI; tanggal model dari repositori Hugging Face (<code>createdAt</code>). Expert per layer bertambah ±100 kali (8 → 896) sementara expert aktif hanya 2 → 16.</figcaption>
+  </figure>
+  <p><b>1991–1994.</b> Jacobs, Jordan, Nowlan, dan Hinton memperkenalkan jaringan gating yang membagi kasus latihan ke beberapa expert yang bersaing. Jordan dan Jacobs lalu membuat versi bertingkat yang dilatih dengan EM. Di masa ini semua expert masih dievaluasi untuk setiap masukan, jadi belum ada penghematan compute. Nama "expert" berasal dari sini; ia tidak mengklaim keahlian apa pun.</p>
+  <p><b>2017–2022.</b> Shazeer dkk. membuat MoE benar-benar jarang dengan <i>noisy top-k gating</i>: \(G(x) = \mathrm{Softmax}(\mathrm{KeepTopK}(H(x), k))\), dengan \(H(x)_i = (xW_g)_i + \mathrm{StandardNormal}() \cdot \mathrm{Softplus}((xW_{noise})_i)\). GShard (2020) memindahkannya ke Transformer, mengganti setiap FFN kedua dengan layer MoE top-2. Switch Transformer (2021) menyederhanakan routing menjadi top-1 dan merumuskan aux loss yang masih dipakai sampai sekarang. ST-MoE (2022) menambahkan resep stabilitas.</p>
+  <p><b>2023–2026.</b> Mixtral 8x7B menjadi MoE open-weight populer pertama. DeepSeekMoE memperkenalkan expert kecil-kecil dan shared expert, Wang dkk. menyeimbangkan beban tanpa loss tambahan, dan DeepSeek-V3 menggabungkan semuanya pada skala 671 miliar parameter. Sepanjang 2025 MoE menjadi bentuk default model terbuka besar. Pada 2026 jumlah expert per layer mencapai ratusan (Kimi K3: 896) dan routing mulai dirancang bersama sistem komunikasinya.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "MoE sama dengan ensemble beberapa model."</b> Ensemble menjalankan beberapa model utuh lalu merata-ratakan prediksi akhirnya. MoE memilih sub-jaringan <b>di dalam setiap layer, untuk setiap token</b>. Token "kucing" dan "2024" di kalimat yang sama bisa memakai expert berbeda, dan di layer berikutnya pilihannya berubah lagi; paper Mixtral menulis "the selected experts can be different at each timestep". Expert juga bukan model mandiri: ia tidak punya embedding, attention, atau unembedding sendiri, dan dilatih bersama sisa jaringan. Ensemble 8 model 7B butuh compute 8 model; Mixtral 8x7B hanya ±13 miliar parameter aktif per token.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-router" data-title="Router dan top-k">
+  <h2>Router: skor, top-k, bobot, jumlah</h2>
+  <p>Mekanisme inti MoE cukup kecil untuk dihitung dengan tangan: router memberi skor untuk setiap expert, lalu <span data-g="Top-k routing">top-k routing</span> menjalankan hanya k expert berskor tertinggi dan menjumlahkan keluarannya dengan bobot. Sebelum masuk ke masalah-masalahnya, kita hitung dulu satu token melewati satu layer MoE, angka demi angka.</p>
+
+  <h3>Di mana layer MoE berada</h3>
+  <p>Ambil blok pre-norm gaya Llama dari <a href="../m12-blok-transformer/index.html#s-blok-modern">M12</a>: \(x \to\) <span data-g="RMSNorm">RMSNorm</span> \(\to\) attention \(\to +\to\) RMSNorm \(\to\) FFN \(\to +\). Layer MoE menggantikan FFN, dan hanya FFN. Attention, norm, embedding, dan unembedding tetap satu salinan yang dipakai bersama semua token. Paper Mixtral menulis: "the MoE layer is applied independently per token and replaces the feed-forward (FFN) sub-block". Kata kuncinya <i>per token</i>: dua token di posisi bersebelahan boleh memilih expert yang sama sekali berbeda.</p>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 640" role="img" aria-label="Blok Transformer dense dibandingkan blok MoE: FFN diganti router, delapan expert dengan dua menyala, satu shared expert, dan penjumlahan berbobot">
+      <defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="ah-g1c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah cyan"/></marker>
+        <marker id="ah-g1g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker></defs>
+      <text class="t big" x="210" y="40" text-anchor="middle">Blok dense (gaya Llama)</text>
+      <text class="t big" x="700" y="40" text-anchor="middle">Blok MoE</text>
+      <!-- kolom kiri -->
+      <text class="s m" x="210" y="600" text-anchor="middle">x · (T × d)</text>
+      <path class="ln" d="M210 586V568" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>RMSNorm</b><br>Menormalkan besar vektor sebelum masuk sublayer (M12)."><rect class="box norm" x="140" y="540" width="140" height="26" rx="7"/><text class="s ink" x="210" y="557" text-anchor="middle">RMSNorm</text></g>
+      <path class="ln" d="M210 540V522" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Attention</b><br>Mencampur informasi antar-token. Tetap satu salinan untuk semua token, baik di model dense maupun MoE."><rect class="box violet" x="130" y="480" width="160" height="40" rx="9"/><text class="t" x="210" y="505" text-anchor="middle">Attention</text></g>
+      <path class="ln" d="M210 480V468" marker-end="url(#ah-g1)"/>
+      <circle cx="210" cy="455" r="11" fill="none" stroke="var(--cyan)" stroke-width="2"/><text class="t" x="210" y="460" text-anchor="middle">+</text>
+      <path class="ln cyanthick" d="M210 580H90V455H197" marker-end="url(#ah-g1c)"/>
+      <path class="ln" d="M210 444V433" marker-end="url(#ah-g1)"/>
+      <rect class="box norm" x="140" y="405" width="140" height="26" rx="7"/><text class="s ink" x="210" y="422" text-anchor="middle">RMSNorm</text>
+      <path class="ln" d="M210 405V332" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>FFN SwiGLU (dense)</b><br>Tiga matriks gate, up, down: 3·d·d_ff parameter. Semua token melewati seluruh matriks ini."><rect class="box green" x="120" y="250" width="180" height="80" rx="10"/><text class="t" x="210" y="284" text-anchor="middle">FFN SwiGLU</text><text class="s" x="210" y="304" text-anchor="middle">semua token, semua bobot</text></g>
+      <path class="ln" d="M210 250V163" marker-end="url(#ah-g1)"/>
+      <circle cx="210" cy="150" r="11" fill="none" stroke="var(--cyan)" stroke-width="2"/><text class="t" x="210" y="155" text-anchor="middle">+</text>
+      <path class="ln cyanthick" d="M210 444H90V150H197" marker-end="url(#ah-g1c)"/>
+      <path class="ln" d="M210 139V118" marker-end="url(#ah-g1)"/>
+      <text class="s" x="210" y="106" text-anchor="middle">ke blok berikutnya · (T × d)</text>
+      <!-- kolom kanan -->
+      <text class="s m" x="700" y="600" text-anchor="middle">x · (T × d)</text>
+      <path class="ln" d="M700 586V568" marker-end="url(#ah-g1)"/>
+      <rect class="box norm" x="630" y="540" width="140" height="26" rx="7"/><text class="s ink" x="700" y="557" text-anchor="middle">RMSNorm</text>
+      <path class="ln" d="M700 540V522" marker-end="url(#ah-g1)"/>
+      <rect class="box violet" x="620" y="480" width="160" height="40" rx="9"/><text class="t" x="700" y="505" text-anchor="middle">Attention</text>
+      <path class="ln" d="M700 480V468" marker-end="url(#ah-g1)"/>
+      <circle cx="700" cy="455" r="11" fill="none" stroke="var(--cyan)" stroke-width="2"/><text class="t" x="700" y="460" text-anchor="middle">+</text>
+      <path class="ln cyanthick" d="M700 580H490V455H687" marker-end="url(#ah-g1c)"/>
+      <path class="ln" d="M700 444V433" marker-end="url(#ah-g1)"/>
+      <rect class="box norm" x="630" y="405" width="140" height="26" rx="7"/><text class="s ink" x="700" y="422" text-anchor="middle">RMSNorm</text>
+      <rect class="box dash" x="512" y="176" width="436" height="214" rx="12" fill="none"/>
+      <text class="s ink" x="522" y="194">layer MoE (pengganti FFN)</text>
+      <path class="ln" d="M700 405V384" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Router</b><br>Linear d → E (E × d parameter): satu skor per expert untuk setiap token, lalu top-k. Dihitung untuk semua token, jadi parameternya aktif."><rect class="box router" x="640" y="352" width="120" height="30" rx="8"/><text class="t sm" x="700" y="372" text-anchor="middle">router W_r</text></g>
+      <text class="s m" x="770" y="362">logit: T × E</text><text class="s m" x="770" y="378">top-k: T × k</text>
+      <path class="ln dash green" d="M680 352L602 314"/><path class="ln dash green" d="M720 352L778 314"/>
+      <g data-tip="<b>Expert routed yang dipilih</b><br>Masing-masing SwiGLU kecil dengan bobot sendiri; hanya dua dari delapan dijalankan untuk token ini.">
+        <rect class="box idle" x="540" y="262" width="36" height="50" rx="6"/><rect class="box on" x="584" y="262" width="36" height="50" rx="6"/><rect class="box idle" x="628" y="262" width="36" height="50" rx="6"/><rect class="box idle" x="672" y="262" width="36" height="50" rx="6"/>
+        <rect class="box idle" x="716" y="262" width="36" height="50" rx="6"/><rect class="box on" x="760" y="262" width="36" height="50" rx="6"/><rect class="box idle" x="804" y="262" width="36" height="50" rx="6"/><rect class="box idle" x="848" y="262" width="36" height="50" rx="6"/></g>
+      <text class="s m" x="558" y="292" text-anchor="middle">E1</text><text class="s m ink" x="602" y="292" text-anchor="middle">E2</text><text class="s m" x="646" y="292" text-anchor="middle">E3</text><text class="s m" x="690" y="292" text-anchor="middle">E4</text><text class="s m" x="734" y="292" text-anchor="middle">E5</text><text class="s m ink" x="778" y="292" text-anchor="middle">E6</text><text class="s m" x="822" y="292" text-anchor="middle">E7</text><text class="s m" x="866" y="292" text-anchor="middle">E8</text>
+      <g data-tip="<b>Shared expert</b><br>Selalu dijalankan untuk setiap token, tanpa melewati router (DeepSeek, Kimi, Qwen terbaru; Mixtral tidak punya)."><rect class="box shared" x="896" y="262" width="40" height="50" rx="6"/><text class="s m ink" x="916" y="292" text-anchor="middle">S</text></g>
+      <text class="s" x="522" y="362">E = 8 routed, k = 2</text><text class="s" x="522" y="378">abu: tidak dihitung</text>
+      <path class="ln green" d="M602 262L690 228" marker-end="url(#ah-g1g)"/><path class="ln green" d="M778 262L712 228" marker-end="url(#ah-g1g)"/><path class="ln green" d="M916 262L716 222" marker-end="url(#ah-g1g)"/>
+      <text class="s acc m" x="622" y="240">g₂</text><text class="s acc m" x="762" y="240">g₆</text>
+      <circle cx="700" cy="218" r="14" fill="var(--panel)" stroke="var(--green)" stroke-width="2"/><text class="t" x="700" y="223" text-anchor="middle">Σ</text>
+      <path class="ln" d="M700 204V163" marker-end="url(#ah-g1)"/>
+      <circle cx="700" cy="150" r="11" fill="none" stroke="var(--cyan)" stroke-width="2"/><text class="t" x="700" y="155" text-anchor="middle">+</text>
+      <path class="ln cyanthick" d="M700 444H490V150H687" marker-end="url(#ah-g1c)"/>
+      <path class="ln" d="M700 139V118" marker-end="url(#ah-g1)"/>
+      <text class="s" x="700" y="106" text-anchor="middle">ke blok berikutnya · (T × d)</text>
+      <text class="s" x="20" y="630">Garis cyan = residual stream. Attention, norm, embedding, dan unembedding dipakai bersama oleh semua token; hanya FFN yang dipecah menjadi expert.</text>
+    </svg>
+    <figcaption><b>Gambar 19.2.</b> Blok dense dan blok MoE berdampingan, aliran dari bawah ke atas. Diadaptasi dari diagram Switch Transformer (Fedus dkk. 2021, Gambar 2) dan Mixtral (Jiang dkk. 2024, Gambar 1); shared expert mengikuti DeepSeekMoE.</figcaption>
+  </figure>
+  <p>Letak layer MoE di model nyata bervariasi, dan semuanya terbaca di <code>config.json</code>. Mixtral, Qwen3-MoE, dan gpt-oss memakai MoE di semua layer. DeepSeek-V3 dan GLM-5.4 membiarkan 3 layer pertama tetap dense (<code>first_k_dense_replace</code> 3); Kimi K2, Kimi K3, DeepSeek-V2, dan Mistral Large 4 membiarkan 1. Llama 4 Maverick menyelang: <code>interleave_moe_layer_step</code> 2, jadi MoE hanya di 24 dari 48 layer, seperti GShard yang memakai MoE di "every other feed-forward layer".</p>
+
+  <h3>Satu token, empat expert, top-2</h3>
+  <p>Supaya bisa dihitung tangan, dimensi dibuat d = 2 dan expert berupa matriks linear (di model nyata expert adalah <span data-g="SwiGLU">SwiGLU</span>). Token \(x = [1;\ 2]\), router dengan satu baris per expert:</p>
+  $$ W_r = \begin{bmatrix} 0{,}5 & 0{,}1 \\ -0{,}3 & 0{,}4 \\ 0{,}2 & -0{,}1 \\ 0{,}0 & 0{,}3 \end{bmatrix} \begin{matrix} \leftarrow e_0 \\ \leftarrow e_1 \\ \leftarrow e_2 \\ \leftarrow e_3 \end{matrix} $$
+  <ol class="steps">
+    <li><b>Skor (logit).</b> \(z = W_r x = [0{,}5 + 0{,}2;\ -0{,}3 + 0{,}8;\ 0{,}2 - 0{,}2;\ 0 + 0{,}6] = [0{,}7;\ 0{,}5;\ 0{,}0;\ 0{,}6]\).</li>
+    <li><b>Softmax.</b> \(e^{z} = [2{,}0138;\ 1{,}6487;\ 1{,}0000;\ 1{,}8221]\), jumlahnya 6,4846, jadi \(p = [0{,}3105;\ 0{,}2543;\ 0{,}1542;\ 0{,}2810]\).</li>
+    <li><b>Pilih top-2.</b> e0 (0,3105) dan e3 (0,2810). Expert e1 dan e2 <b>tidak dihitung sama sekali</b>. Di sinilah compute dihemat: setengah expert tidak pernah disentuh untuk token ini.</li>
+    <li><b>Normalisasi bobot.</b> \(g_0 = 0{,}3105 / 0{,}5915 = 0{,}525\) dan \(g_3 = 0{,}2810 / 0{,}5915 = 0{,}475\).</li>
+    <li><b>Jalankan expert terpilih.</b> \(E_0 = I\) memberi \([1;\ 2]\); \(E_3 = \begin{bmatrix} 0 & 0 \\ 1 & 1 \end{bmatrix}\) memberi \([0;\ 3]\).</li>
+    <li><b>Jumlah berbobot.</b> \(y = 0{,}525 \cdot [1;\ 2] + 0{,}475 \cdot [0;\ 3] = [0{,}525;\ 2{,}475]\).</li>
+  </ol>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 430" role="img" aria-label="Router langkah demi langkah: logit, softmax, top-2, bobot, keluaran; sisipan varian sigmoid dengan bias">
+      <defs><marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="20" y="30">1 · logit z = W_r x</text>
+      <text class="t" x="262" y="30">2 · softmax p</text>
+      <text class="t" x="500" y="30">3 · top-2</text>
+      <text class="t" x="738" y="30">4 · bobot g dan keluaran</text>
+      <line class="tick" x1="20" y1="210" x2="220" y2="210"/><line class="tick" x1="262" y1="210" x2="462" y2="210"/><line class="tick" x1="500" y1="210" x2="700" y2="210"/>
+      <!-- panel 1 -->
+      <rect class="bar cy" x="34" y="70" width="32" height="140"/><rect class="bar cy" x="82" y="110" width="32" height="100"/><rect class="bar cy" x="130" y="208" width="32" height="2"/><rect class="bar cy" x="178" y="90" width="32" height="120"/>
+      <text class="s m ink" x="50" y="62" text-anchor="middle">0,7</text><text class="s m ink" x="98" y="102" text-anchor="middle">0,5</text><text class="s m ink" x="146" y="200" text-anchor="middle">0,0</text><text class="s m ink" x="194" y="82" text-anchor="middle">0,6</text>
+      <!-- panel 2 -->
+      <rect class="bar" x="276" y="70" width="32" height="140"/><rect class="bar" x="324" y="95" width="32" height="115"/><rect class="bar" x="372" y="140" width="32" height="70"/><rect class="bar" x="420" y="83" width="32" height="127"/>
+      <text class="s m ink" x="292" y="62" text-anchor="middle">0,3105</text><text class="s m ink" x="340" y="87" text-anchor="middle">0,2543</text><text class="s m ink" x="388" y="132" text-anchor="middle">0,1542</text><text class="s m ink" x="436" y="75" text-anchor="middle">0,2810</text>
+      <!-- panel 3 -->
+      <rect class="bar" x="514" y="70" width="32" height="140"/><rect class="bar dim" x="562" y="95" width="32" height="115"/><rect class="bar dim" x="610" y="140" width="32" height="70"/><rect class="bar" x="658" y="83" width="32" height="127"/>
+      <text class="t" x="578" y="160" text-anchor="middle" style="fill:var(--red)">✕</text><text class="t" x="626" y="190" text-anchor="middle" style="fill:var(--red)">✕</text>
+      <text class="s red" x="602" y="62" text-anchor="middle">e1, e2 tidak dihitung</text>
+      <g class="s m">
+        <text x="50" y="228" text-anchor="middle">e0</text><text x="98" y="228" text-anchor="middle">e1</text><text x="146" y="228" text-anchor="middle">e2</text><text x="194" y="228" text-anchor="middle">e3</text>
+        <text x="292" y="228" text-anchor="middle">e0</text><text x="340" y="228" text-anchor="middle">e1</text><text x="388" y="228" text-anchor="middle">e2</text><text x="436" y="228" text-anchor="middle">e3</text>
+        <text x="530" y="228" text-anchor="middle">e0</text><text x="578" y="228" text-anchor="middle">e1</text><text x="626" y="228" text-anchor="middle">e2</text><text x="674" y="228" text-anchor="middle">e3</text>
+      </g>
+      <path class="ln" d="M224 140H254" marker-end="url(#ah-g2)"/><path class="ln" d="M466 140H492" marker-end="url(#ah-g2)"/><path class="ln" d="M704 140H730" marker-end="url(#ah-g2)"/>
+      <!-- panel 4 -->
+      <rect class="bar g" x="752" y="70" width="40" height="140"/><rect class="bar g" x="812" y="83" width="40" height="127"/>
+      <text class="s m ink" x="772" y="62" text-anchor="middle">0,525</text><text class="s m ink" x="832" y="75" text-anchor="middle">0,475</text>
+      <text class="s m" x="772" y="228" text-anchor="middle">g₀</text><text class="s m" x="832" y="228" text-anchor="middle">g₃</text>
+      <line class="tick" x1="740" y1="210" x2="950" y2="210"/>
+      <text class="s ink m" x="742" y="252">y = 0,525·E₀(x) + 0,475·E₃(x)</text>
+      <text class="s ink m" x="742" y="270">  = 0,525·[1; 2] + 0,475·[0; 3]</text>
+      <text class="t m" x="742" y="290" style="fill:var(--accent)">  = [0,525; 2,475]</text>
+      <!-- sisipan -->
+      <rect class="box dash" x="20" y="300" width="700" height="118" rx="10" fill="none"/>
+      <text class="t sm" x="34" y="322">Varian sigmoid + bias penyeimbang b = [0; 0; 0,2; 0] (gaya DeepSeek-V3)</text>
+      <text class="s m ink" x="34" y="344">σ(z)       = [0,668; 0,622; 0,500; 0,646]  → top-2 {e0, e3}, bobot [0,509; 0,491]</text>
+      <text class="s m ink" x="34" y="364">σ(z) + b   = [0,668; 0,622; 0,700; 0,646]  → top-2 berubah menjadi {e2, e0}</text>
+      <text class="s m ink" x="34" y="384">bobot dari skor ASLI: 0,500/1,168 = 0,428 dan 0,668/1,168 = 0,572</text>
+      <text class="s acc" x="34" y="406">Bias mengubah siapa yang dipilih, bukan seberapa besar bobotnya.</text>
+    </svg>
+    <figcaption><b>Gambar 19.3.</b> Router langkah demi langkah dengan angka contoh di atas. Sisipan: varian sigmoid dan bias penyeimbang. Semua angka dicetak ulang oleh <code>code/moe_dari_nol.py</code>.</figcaption>
+  </figure>
+
+  <h3>Varian yang akan kamu temui</h3>
+  <p><b>Softmax hanya atas k logit.</b> Mixtral dan gpt-oss menghitung top-k pada logit, lalu softmax hanya atas logit terpilih: softmax([0,7; 0,6]) = [0,525; 0,475]. Hasilnya sama persis dengan "softmax penuh lalu dinormalisasi ulang", karena faktor \(e^{z}\) expert yang tidak terpilih terbagi habis.</p>
+  <p><b>Tanpa normalisasi.</b> Qwen1.5-MoE dan OLMoE (<code>norm_topk_prob</code> false) memakai probabilitas softmax penuh apa adanya: [0,3105; 0,2810]. Jumlahnya 0,59, bukan 1, jadi keluaran MoE sedikit lebih kecil daripada versi ternormalisasi.</p>
+  <p><b>Sigmoid.</b> DeepSeek-V3 memakai \(\sigma(z) = [0{,}6682;\ 0{,}6225;\ 0{,}5000;\ 0{,}6457]\). Top-2 tetap {e0, e3}, bobot ternormalisasi [0,5086; 0,4914]. Bedanya prinsipil: skor sigmoid tiap expert berdiri sendiri. Menaikkan skor satu expert tidak menurunkan skor expert lain, sedangkan pada softmax semua skor saling berebut massa 1.</p>
+  <p><b>Bias penyeimbang.</b> Tambahkan \(b = [0;\ 0;\ 0{,}2;\ 0]\) ke skor sigmoid: skor pemilihan menjadi [0,6682; 0,6225; 0,7000; 0,6457], dan top-2 berubah menjadi {e2, e0}. Bobotnya diambil dari skor <b>asli</b>: 0,5/1,1682 = 0,4280 dan 0,6682/1,1682 = 0,5720, sehingga \(y = 0{,}428 \cdot [2;\ 0] + 0{,}572 \cdot [1;\ 2] = [1{,}428;\ 1{,}144]\). Bagian 3 menjelaskan untuk apa bias ini.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Keluarga</th><th>Kelas router (transformers 5.27.1)</th><th>Skor</th><th>Pemilihan</th><th>Bobot</th></tr></thead>
+      <tbody>
+        <tr><td>Mixtral</td><td><code>MixtralTopKRouter</code></td><td>softmax (float32)</td><td>top-k atas probabilitas</td><td>dinormalisasi ulang</td></tr>
+        <tr><td>Qwen2/Qwen3-MoE, Qwen3-Next, Qwen4</td><td><code>Qwen3MoeTopKRouter</code>, <code>Qwen4MoeTextTopKRouter</code></td><td>softmax</td><td>top-k</td><td>dinormalisasi bila <code>norm_topk_prob</code></td></tr>
+        <tr><td>gpt-oss</td><td><code>GptOssTopKRouter</code> (linear ber-bias)</td><td>logit</td><td>top-k atas logit</td><td>softmax atas k logit</td></tr>
+        <tr><td>Gemma 4</td><td><code>Gemma4TextRouter</code></td><td>RMSNorm(x)·skala → proyeksi → softmax</td><td>top-k</td><td>dinormalisasi, × <code>per_expert_scale</code></td></tr>
+        <tr><td>DeepSeek-V3, Kimi</td><td><code>DeepseekV3TopkRouter</code>, <code>KimiLinearTopkRouter</code></td><td>sigmoid (float32)</td><td>top-k atas skor + bias, dibatasi grup</td><td>skor asli, dinormalisasi, × <code>routed_scaling_factor</code></td></tr>
+        <tr><td>DeepSeek-V4</td><td><code>DeepseekV4TopKRouter</code>, <code>DeepseekV4HashRouter</code></td><td>\(\sqrt{\mathrm{softplus}(z)}\)</td><td>top-k atas skor + bias; layer hash: tabel <code>tid2eid</code></td><td>skor asli × <code>routed_scaling_factor</code></td></tr>
+        <tr><td>MiniMax-M3</td><td><code>MiniMaxM3VLTopKRouter</code></td><td>sigmoid</td><td>top-k atas skor + bias</td><td>dinormalisasi</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="introspeksi kelas di transformers 5.27.1 terpasang (riset R19 §2.2)" data-tanggal="24 Des 2026"></p>
+  <p>Satu field lagi sering membingungkan: <code>routed_scaling_factor</code>. Bobot routed dikalikan faktor ini sesudah dinormalisasi, sehingga jumlah bobot routed per token sama dengan faktor itu, bukan 1. Nilainya 2,5 di DeepSeek-V3, 1,5 di DeepSeek-V4-Flash dan nanowhale-100m, 2,827 di Kimi K2. Shared expert tidak ikut dikalikan. Alasan resmi untuk tiap nilai tidak ditemukan di sumber yang dibaca riset modul ini, jadi kita cukup mencatat efeknya.</p>
+
+  <h3>Bagaimana router belajar?</h3>
+  <p>Operasi top-k tidak terdiferensialkan: memilih indeks bukan fungsi halus. Lalu dari mana router mendapat <span data-g="Gradien">gradien</span>? Dari bobot \(g\). Keluaran \(y = \sum g_i E_i(x)\) bergantung halus pada skor expert yang terpilih, sehingga turunan loss terhadap \(W_r\) mengalir lewat \(g_0\) dan \(g_3\). Shazeer dkk. (2017) mencatat syaratnya: bila k &gt; 1, nilai gate top-k punya turunan tak-nol terhadap bobot gating.</p>
+  <p>Akibat kecil yang penting: pada top-1 dengan normalisasi ulang, \(g = s_i / s_i = 1\) selalu, dan router tidak menerima gradien sama sekali dari loss tugas. Karena itu Switch Transformer (top-1) memakai \(g = p_i\) tanpa normalisasi. Kode <code>project/llm_mini/moe.py</code> mengikuti aturan yang sama: top-1 default tanpa normalisasi.</p>
+
+  <h3>Berapa parameter satu layer MoE?</h3>
+  <p>Satu expert SwiGLU punya tiga matriks: gate \(d \times f\), up \(d \times f\), down \(f \times d\), jadi \(3df\) parameter tanpa bias. Router \(W_r\) berukuran \(E \times d\). Untuk satu layer dengan \(n_s\) shared expert selebar \(f_s\):</p>
+  $$ N_{\text{layer,total}} = E \cdot 3df \;+\; n_s \cdot 3df_s \;+\; dE \;[+E], \qquad N_{\text{layer,aktif}} = k \cdot 3df \;+\; n_s \cdot 3df_s \;+\; dE \;[+E] $$
+  <dl class="eq-explain">
+    <dt>\(E, k\)</dt><dd>jumlah expert routed dan jumlah yang dipilih per token</dd>
+    <dt>\(f, f_s\)</dt><dd>lebar tersembunyi expert routed dan shared expert</dd>
+    <dt>\([+E]\)</dt><dd>bias pemilihan per expert, bila disimpan (DeepSeek-V3: <code>e_score_correction_bias</code>; gpt-oss: bias router)</dd>
+  </dl>
+  <p>Router dihitung <i>aktif</i> karena semua E skor dihitung untuk setiap token, walau hanya k expert yang dijalankan. Tiga contoh dari config resmi:</p>
+  <div class="table-wrap">
+    <table class="m19-num">
+      <thead><tr><th>Model</th><th>d · f · E · k</th><th class="r">Satu expert</th><th class="r">Layer total</th><th class="r">Layer aktif</th><th class="r">Porsi</th></tr></thead>
+      <tbody>
+        <tr><td>Mixtral 8x7B</td><td>4096 · 14336 · 8 · 2</td><td class="r">176.160.768</td><td class="r">1.409.318.912</td><td class="r">352.354.304</td><td class="r">25,0%</td></tr>
+        <tr><td>Qwen3-30B-A3B</td><td>2048 · 768 · 128 · 8</td><td class="r">4.718.592</td><td class="r">604.241.920</td><td class="r">38.010.880</td><td class="r">6,3%</td></tr>
+        <tr><td>DeepSeek-V3 (+1 shared, +bias)</td><td>7168 · 2048 · 256 · 8</td><td class="r">44.040.192</td><td class="r">11.320.164.608</td><td class="r">398.196.992</td><td class="r">3,5%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cek satu baris: DeepSeek-V3 total \(= 256 \cdot 44.040.192 + 44.040.192 + 7168 \cdot 256 + 256 = 11.274.289.152 + 44.040.192 + 1.835.008 + 256 = 11.320.164.608\). Satu layer MoE DeepSeek-V3 saja menyimpan lebih banyak parameter daripada Llama 3.1 8B utuh, tetapi satu token hanya memakai 3,5% di antaranya.</p>
+
+  <h3>Kode: router dari nol</h3>
+  <div class="code" data-lang="python" data-file="code/moe_dari_nol.py" data-verif="dijalankan" data-verif-note="aritmetika numpy, < 1 detik">
+<script type="text/plain">
+import numpy as np
+np.set_printoptions(precision=4, suppress=True)
+
+def router(x, Wr, k, skor="softmax", bias=None):
+    z = Wr @ x                                   # logit router, satu per expert
+    if skor == "softmax":
+        s = np.exp(z - z.max()); s /= s.sum()    # softmax stabil
+    else:
+        s = 1.0 / (1.0 + np.exp(-z))             # sigmoid: tiap expert berdiri sendiri
+    pilih = s + (0.0 if bias is None else bias)
+    idx = np.argsort(-pilih, kind="stable")[:k]  # top-k pada skor (+ bias)
+    g = s[idx] / s[idx].sum()                    # bobot dari skor ASLI
+    return idx, g, z, s
+
+def moe_forward(x, Wr, experts, k, **kw):
+    idx, g, _, _ = router(x, Wr, k, **kw)
+    return sum(gi * (experts[i] @ x) for gi, i in zip(g, idx)), idx, g
+
+x  = np.array([1.0, 2.0])
+Wr = np.array([[0.5, 0.1], [-0.3, 0.4], [0.2, -0.1], [0.0, 0.3]])
+We = [np.eye(2), np.array([[0, 1], [1, 0]]), np.array([[2, 0], [0, 0]]), np.array([[0, 0], [1, 1]])]
+y, idx, g = moe_forward(x, Wr, We, 2)
+print(idx, g, y)
+yb, ib, gb = moe_forward(x, Wr, We, 2, skor="sigmoid", bias=np.array([0.0, 0.0, 0.2, 0.0]))
+print(ib, gb, yb)
+</script>
+    <ol class="ann">
+      <li data-lines="10">Bias hanya ditambahkan ke skor <i>pemilihan</i>. Variabel <code>s</code> yang dipakai untuk bobot tetap bersih.</li>
+      <li data-lines="11">Top-k dengan numpy: indeks skor terbesar dulu. <code>kind="stable"</code> membuat urutan nilai kembar deterministik.</li>
+      <li data-lines="17">Hanya expert di <code>idx</code> yang dikalikan dengan x; dua expert lain tidak pernah dihitung.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[0 3] [0.525 0.475] [0.525 2.475]
+[2 0] [0.428 0.572] [1.428 1.144]</pre>
+  <p>Skrip lengkapnya (<code>code/moe_dari_nol.py</code>) juga mencetak varian gpt-oss, tanpa normalisasi, aux loss, z-loss, dan langkah bias; keluarannya di <code>code/README.md</code>.</p>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-router-moe.png" src="../../videos/v-router-moe.mp4" aria-label="Video: satu kalimat melewati router MoE"></video>
+    <figcaption><b>Video 95 detik, bernarasi.</b> Kalimat uji "Kucing itu duduk di atas tikar. Pada tahun 2024, harga naik 15%." dipecah menjadi 22 token. Untuk token "harga" di layer 0, router nanowhale-100m memberi skor sqrtsoftplus 0,80 · 0,20 · 0,47 · 1,06. Hanya e3 dan e0 yang dijalankan, dengan bobot 0,855 dan 0,645 (jumlahnya 1,5 = <code>routed_scaling_factor</code>), ditambah shared expert yang selalu ikut. Di layer 2, semua token kata memilih e1 + e3, sedangkan angka, spasi, dan koma memilih e0 + e1. Di skala 2026, DeepSeek-V4-Pro memilih 6 dari 384 expert (1,6%): 1,6T parameter dimuat ke memori, tetapi hanya 49B yang dihitung per token. Data routing sama dengan Lab 19.1. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <h3>Lab: routing sungguhan di model kecil</h3>
+  <p>Contoh tangan di atas memakai angka buatan. Lab berikut memakai keputusan routing <b>sungguhan</b> dari <code>HuggingFaceTB/nanowhale-100m</code> (Apache-2.0), model MoE gaya DeepSeek-V4 sebesar 110.369.621 parameter: 8 layer, 4 expert routed top-2 plus 1 shared expert, skor \(\sqrt{\mathrm{softplus}}\), <code>routed_scaling_factor</code> 1,5. Keputusan diekstrak dengan inferensi CPU (<code>code/ekstrak_routing.py</code>, forward pass yang ditulis ulang karena kelas bawaan transformers 5.27.1 tidak mereproduksi model ini). Model sekecil ini memakai 2 dari 4 expert (50%), jauh dari "beberapa persen"; panel skala di bawah lab menunjukkan proporsi model 2026.</p>
+
+  <div class="lab" id="lab-router-3d" data-tags="3D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Token Mengalir ke Expert</h3></div>
+    <p class="lab-goal">Yang harus disadari: tiap token hanya membangunkan sebagian expert, token berbeda membangunkan expert berbeda, dan pilihannya berubah dari layer ke layer. Data: keputusan routing nanowhale-100m, praterhitung.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="tok" aria-label="Token kalimat uji; klik token untuk menelusuri jalurnya"></canvas>
+        <p class="stage-cap"><b>Lantai</b> = layer 0 (bawah) sampai 7 (atas). <b>Hijau pekat</b> = expert routed yang dipilih (tabung merah muda, tebal ∝ bobot); <b>abu</b> = expert yang tidak dihitung; <b>hijau transparan bertepi</b> = shared expert. Klik token di bawah kanvas atau klik sebuah expert.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Kalimat uji</span><select data-c="kal"><option value="0">Inggris: The cat sat on the mat…</option><option value="1">Indonesia: Kucing itu duduk…</option><option value="2">Kode: def tambah(a, b)…</option><option value="3">Campuran: pip install torch…</option></select></label>
+        <div class="ctrl"><span>Bobot model</span><div class="seg" data-c="mode"><button type="button" data-value="nyata" class="on">terlatih</button><button type="button" data-value="acak">acak</button></div></div>
+        <div class="ctrl"><span>Tampilan</span><div class="seg" data-c="view"><button type="button" data-value="token" class="on">1 token, 8 layer</button><button type="button" data-value="layer">1 layer, semua token</button></div></div>
+        <label class="ctrl" data-show="token"><span>Token ke-</span><output></output><input type="range" data-c="tok" min="0" max="18" step="1" value="1"></label>
+        <label class="ctrl" data-show="layer"><span>Layer</span><output></output><input type="range" data-c="layer" min="0" max="7" step="1" value="2"></label>
+        <label class="toggle"><input type="checkbox" data-c="shared" checked> Tampilkan shared expert</label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="play">Putar token</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <div class="m19-skala" style="margin: 0 18px 12px">
+      <div class="row"><b>Skala nyata, satu layer MoE:</b><select data-c="skala" aria-label="Model untuk panel skala"><option value="nanowhale">nanowhale-100m</option><option value="deepseek-v4-flash">DeepSeek-V4-Flash</option><option value="deepseek-v4-pro">DeepSeek-V4-Pro</option><option value="kimi-k3" selected>Kimi K3</option></select></div>
+      <canvas data-role="skala" aria-label="Kotak expert satu layer MoE: yang menyala untuk satu token dibanding seluruh expert"></canvas>
+      <p class="stage-cap">Jumlah expert dan field config dibaca dari <code>config.json</code> resmi (aset <code>konfig-model</code>; DeepSeek-V4-Pro dari aset <code>tabel-moe</code>), 24 Des 2026. <b>Posisi kotak yang menyala adalah ilustrasi acak</b>, bukan data routing model itu.</p>
+    </div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Kalimat Inggris, token ke-1 (" cat"): layer 0 memilih e1 dan e2 dengan bobot 1,0743 dan 0,4257; layer 3 memilih e3 dan e0 dengan bobot 1,1122 dan 0,3878. Token yang sama, layer berbeda, expert berbeda.</li>
+        <li>Pilih tampilan "1 layer, semua token" di layer 2: e2 tidak dipilih satu token pun, di keempat kalimat. Itu expert collapse sungguhan (bagian 3). Ganti ke bobot acak: di layer 2 semua expert kebagian token.</li>
+        <li>Perhatikan readout "jumlah bobot": selalu 1,5000. Itu <code>routed_scaling_factor</code> nanowhale; shared expert ditambahkan tanpa bobot.</li>
+        <li>Di panel skala, pilih Kimi K3: 16 dari 896 kotak menyala (1,79%), ditambah 2 shared expert. DeepSeek-V4-Pro: 6 dari 384 (1,56%). Bandingkan dengan nanowhale (2 dari 4).</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="HuggingFaceTB/nanowhale-100m rev 6a3bed5 (Apache-2.0), inferensi CPU code/ekstrak_routing.py (aset nanowhale-artefak)" data-tanggal="praterhitung 24 Des 2026, direproduksi 25 Des 2026"></p>
+  </div>
+
+  <h3>Kelas MoE di transformers</h3>
+  <p>Struktur yang sama terlihat bila model mini berbobot acak dibangun dari config. Model dengan bobot acak tidak bermakna sebagai model bahasa, tetapi cukup untuk membaca nama kelas dan shape tensor:</p>
+  <div class="code" data-lang="python" data-file="code/moe_mini_introspeksi.py" data-verif="introspeksi" data-verif-note="model mini berbobot acak dari config; hanya struktur yang dibaca">
+<script type="text/plain">
+import torch
+from transformers import AutoConfig, AutoModelForCausalLM
+
+torch.manual_seed(0)
+cfg = AutoConfig.for_model("mixtral", vocab_size=128, hidden_size=32, intermediate_size=64,
+                           num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2,
+                           num_local_experts=4, num_experts_per_tok=2)
+model = AutoModelForCausalLM.from_config(cfg).eval()       # bobot acak
+with torch.no_grad():
+    out = model(torch.randint(0, 128, (1, 7)), output_router_logits=True)
+blk = model.model.layers[-1].mlp
+print(type(blk).__name__, type(blk.gate).__name__, type(blk.experts).__name__)
+print([(n, tuple(p.shape)) for n, p in blk.experts.named_parameters()])
+print([tuple(t.shape) for t in out.router_logits], round(float(out.aux_loss), 4))
+</script>
+    <ol class="ann">
+      <li data-lines="10">Tanpa <code>output_router_logits=True</code>, logit router tidak dikembalikan dan <code>aux_loss</code> tidak dihitung.</li>
+      <li data-lines="13">Expert disimpan sebagai satu tensor gabungan per jenis matriks, bukan empat <code>nn.Linear</code> terpisah.</li>
+      <li data-lines="14">aux_loss ≈ 2 = k untuk routing hampir seimbang: konvensi transformers (bagian 3).</li>
+    </ol>
+  </div>
+  <pre class="code-out">MixtralSparseMoeBlock MixtralTopKRouter MixtralExperts
+[('gate_up_proj', (4, 128, 32)), ('down_proj', (4, 32, 64))]
+[(7, 4), (7, 4)] 2.0817</pre>
+  <p>Shape <code>gate_up_proj</code> (4, 128, 32) berarti (E, 2f, d): matriks gate dan up dari keempat expert ditumpuk menjadi satu tensor. Skrip lengkap memeriksa empat keluarga. Qwen3-MoE dan DeepSeek-V3 memakai tata letak yang sama (<code>Qwen3MoeExperts</code>, <code>DeepseekV3Experts</code>); gpt-oss menyimpan transposnya, <code>gate_up_proj</code> (E, d, 2f), ditambah bias per expert. DeepSeek-V3 punya buffer <code>e_score_correction_bias</code> di routernya dan <code>aux_loss</code> None.</p>
+  <div class="fn-ref" data-fns="numpy.argsort,transformers.AutoConfig.for_model,transformers.AutoModelForCausalLM.from_config,torch.manual_seed,torch.randint,torch.no_grad,config.output_router_logits"></div>
+</section>
+
+<section class="sec" id="s-load-balancing" data-title="Load balancing">
+  <h2>Expert collapse dan penyeimbangan beban</h2>
+  <p>Router dan expert dilatih bersamaan, dan dari situ muncul masalah pertama MoE. Expert yang kebetulan menerima lebih banyak token di awal training mendapat lebih banyak gradien, sehingga lebih cepat menjadi baik. Karena keluarannya lebih baik, router makin sering memilihnya. Expert yang jarang dipilih hampir tidak menerima gradien dan tetap buruk, sehingga makin jarang dipilih. Lingkaran "yang kaya makin kaya" ini berakhir dengan <span data-g="Expert collapse">expert collapse</span>: sebagian expert mati.</p>
+  <p>Akibatnya dua. Kapasitas terbuang: parameter expert yang mati tetap disimpan di memori tetapi tidak pernah dipakai. Dan pada training terdistribusi, GPU yang memegang expert populer menjadi leher botol, sementara GPU lain menunggu (bagian 7).</p>
+
+  <h3>Bukti nyata: nanowhale-100m</h3>
+  <p>nanowhale-100m menyimpan <code>gate.bias</code> untuk penyeimbang bias (pemilihan memakai <code>topk_method: noaux_tc</code>), tetapi <b>kedelapan vektor bias bernilai 0</b>. Kode model pada revisi yang dipakai menambahkan bias itu hanya di pemilihan top-k (tidak terdiferensialkan, jadi tidak menerima gradien) dan tidak punya aturan pembaruan bias maupun aux loss. Kesimpulan riset modul ini: model ini praktis dilatih tanpa penyeimbang. Beban per expert pada 419 token korpus uji (porsi dari 838 pilihan, karena top-2):</p>
+  <div class="table-wrap">
+    <table class="m19-num">
+      <thead><tr><th>Layer</th><th class="r">e0</th><th class="r">e1</th><th class="r">e2</th><th class="r">e3</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td class="r">0,266</td><td class="r">0,297</td><td class="r">0,186</td><td class="r">0,251</td><td>cukup seimbang (ideal 0,25)</td></tr>
+        <tr><td>1</td><td class="r">0,379</td><td class="r">0,415</td><td class="r">0,110</td><td class="r">0,095</td><td>timpang</td></tr>
+        <tr class="hl"><td>2</td><td class="r">0,232</td><td class="r">0,498</td><td class="r"><b>0,000</b></td><td class="r">0,271</td><td>e2 tidak pernah dipilih; e1 dipilih oleh 417 dari 419 token (99,5%)</td></tr>
+        <tr><td>4</td><td class="r">0,259</td><td class="r">0,136</td><td class="r">0,161</td><td class="r">0,444</td><td>timpang</td></tr>
+        <tr class="hl"><td>7</td><td class="r">0,058</td><td class="r"><b>0,013</b></td><td class="r">0,437</td><td class="r">0,492</td><td>hampir runtuh ke dua expert</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="inferensi CPU nanowhale-100m rev 6a3bed5 (Apache-2.0), code/ekstrak_routing.py; korpus uji 20 kalimat buatan sendiri" data-tanggal="24 Des 2026 (riset), direproduksi 25 Des 2026"></p>
+  <p>Apakah ketimpangan ini bawaan arsitektur? Arsitektur yang sama dengan bobot acak (seed 0) memberi beban 0,148–0,347 per expert di semua layer. Jadi ketimpangan di tabel adalah hasil training. Satu catatan jujur: kesimpulan "dilatih tanpa penyeimbang" disimpulkan dari bias yang nol dan dari kode; repositori training-nya tidak dibuka.</p>
+
+  <h3>Obat 1: load balancing loss</h3>
+  <p>Obat pertama menambahkan <span data-g="Load balancing loss">load balancing loss</span> (sering disebut <i>auxiliary loss</i> atau aux loss) ke loss utama. Bentuk paling luas dipakai berasal dari Switch Transformer (Eq. 4–6). Untuk N expert dan batch berisi T token:</p>
+  $$ \mathcal{L}_{\text{aux}} = \alpha \cdot N \cdot \sum_{i=1}^{N} f_i\, P_i, \qquad f_i = \frac{1}{T} \sum_{x \in \mathcal{B}} \mathbb{1}\{\arg\max p(x) = i\}, \qquad P_i = \frac{1}{T} \sum_{x \in \mathcal{B}} p_i(x) $$
+  <dl class="eq-explain">
+    <dt>\(f_i\)</dt><dd>porsi token yang benar-benar dikirim ke expert i. Hasil hitungan, jadi <b>tidak terdiferensialkan</b></dd>
+    <dt>\(P_i\)</dt><dd>rata-rata probabilitas router untuk expert i. Terdiferensialkan: gradien loss mengalir lewat sini</dd>
+    <dt>\(\alpha\)</dt><dd>koefisien; Switch memakai \(10^{-2}\) setelah menyapu \(10^{-1}\) sampai \(10^{-5}\)</dd>
+  </dl>
+  <p><b>Mengapa dikali N.</b> Saat beban seragam, \(f_i = P_i = 1/N\), sehingga \(\sum_i f_i P_i = N \cdot \frac{1}{N^2} = \frac{1}{N}\). Dikali N, nilainya 1 berapa pun jumlah expert. Paper Switch: "to keep the loss constant as the number of experts varies".</p>
+  <p><b>Mengapa produk f·P menghukum ketimpangan.</b> Turunan loss terhadap \(P_i\) adalah \(\alpha N f_i\). Expert yang kelebihan token (f besar) mendapat dorongan terbesar untuk menurunkan probabilitasnya; expert yang kekurangan token hampir tidak didorong. Gradien menekan yang penuh, bukan mengangkat yang kosong secara langsung.</p>
+  <p>Contoh angka. Pada kasus runtuh (f = [1; 0; 0; 0], N = 4), \(\partial \mathcal{L}_{\text{aux}} / \partial P = \alpha N f = [4\alpha;\ 0;\ 0;\ 0]\): hanya probabilitas e0 yang didorong turun, dengan kekuatan 4α. Karena P adalah rata-rata softmax yang selalu berjumlah 1, menurunkan \(P_0\) otomatis menaikkan probabilitas expert lain. Pada kasus seimbang, gradiennya \([\alpha;\ \alpha;\ \alpha;\ \alpha]\): dorongan yang sama rata ke semua komponen tidak bisa mengubah distribusi yang jumlahnya tetap 1, jadi loss ini diam ketika beban sudah rata.</p>
+  <p>Hitungan dengan α = 1, N = 4, top-1, empat token:</p>
+  <div class="table-wrap">
+    <table class="m19-num">
+      <thead><tr><th>Kasus</th><th>f</th><th>P</th><th class="r">\(N \sum f_i P_i\)</th></tr></thead>
+      <tbody>
+        <tr><td>seimbang (tiap token condong ke expert berbeda, p = 0,7)</td><td>[0,25; 0,25; 0,25; 0,25]</td><td>[0,25; 0,25; 0,25; 0,25]</td><td class="r">1,0</td></tr>
+        <tr><td>setengah (2 expert dipakai)</td><td>[0,5; 0,5; 0; 0]</td><td>[0,45; 0,45; 0,05; 0,05]</td><td class="r">1,8</td></tr>
+        <tr><td>runtuh (semua ke e0, p = [0,7; 0,1; 0,1; 0,1])</td><td>[1; 0; 0; 0]</td><td>[0,7; 0,1; 0,1; 0,1]</td><td class="r">2,8</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cek baris runtuh: \(4 \cdot (1 \cdot 0{,}7 + 0 + 0 + 0) = 2{,}8\). Catatan halus: bila P seragam persis, nilainya 1 untuk f apa pun, karena \(N \sum_i f_i / N = \sum_i f_i = 1\). Loss ini bekerja karena P dan f bergerak bersama: router yang memusatkan probabilitas juga memusatkan token.</p>
+  <div class="callout warn">
+    <p><b>Jebakan konvensi untuk top-k.</b> Untuk k &gt; 1, cara menormalisasi f berbeda antar kode. Fungsi <code>load_balancing_loss_func</code> di transformers 5.27.1 membagi jumlah penugasan top-k dengan jumlah token saja, sehingga \(\sum_i f_i = k\). Akibatnya nilai seimbangnya k (2,0 untuk top-2), kasus runtuh top-2 bernilai 3,2, dan kasus "setengah" 3,6. Bila f dibagi \(T \cdot k\) (\(\sum_i f_i = 1\)), nilai seimbang kembali 1 dan runtuh top-2 bernilai 1,6. Model mini acak top-2 di bagian 2 memberi <code>aux_loss</code> 2,08: itu hampir seimbang, bukan buruk. Selalu periksa konvensi sebelum membandingkan angka aux loss.</p>
+  </div>
+
+  <h3>Kapasitas expert dan token dropping</h3>
+  <p>Implementasi lama berbentuk statis (TPU, Mesh-TensorFlow) memberi setiap expert jumlah slot tetap. Switch Transformer (Eq. 3) mendefinisikan:</p>
+  $$ \text{capacity} = \frac{\text{token per batch}}{\text{jumlah expert}} \times \text{capacity factor} $$
+  <p>Contoh: 4.096 token, 64 expert, capacity factor 1,25 → \(4.096 / 64 \times 1{,}25 = 80\) token per expert. Token yang melebihi kapasitas expert pilihannya <b>dibuang dari layer itu</b> (<i>token dropping</i>) dan hanya diteruskan lewat koneksi residual. Bila router mengirim 120 token ke satu expert berkapasitas 80, 40 token (33%) tidak diproses expert itu; bila expert lain hanya menerima 50 token, 30 slotnya terbuang percuma. Capacity factor di atas 1 memberi ruang cadangan dengan biaya compute dan memori. Switch melaporkan token terbuang biasanya di bawah 1% bila aux loss cukup kuat. DeepSeek-V3 memilih "No Token-Dropping", dan kernel modern seperti MegaBlocks (dikutip paper Mixtral) menangani beban yang tidak sama tanpa membuang token.</p>
+
+  <h3>Router z-loss</h3>
+  <p>ST-MoE menambahkan loss yang menghukum logit router yang besar, supaya softmax float32 tetap stabil:</p>
+  $$ \mathcal{L}_z = \frac{1}{B} \sum_{j=1}^{B} \Big( \log \sum_{i=1}^{N} e^{x_{j,i}} \Big)^2, \qquad \mathcal{L} = \mathcal{L}_{CE} + c_B\, \mathcal{L}_B + c_z\, \mathcal{L}_z, \quad c_z = 0{,}001 $$
+  <p>dengan B = jumlah token, N = jumlah expert, \(x\) = logit router. Tiga vektor uji: logit [[1,0,0,0],[0,1,0,0]] → \(\mathcal{L}_z\) = 3,0404; [[10,0,0,0],[0,10,0,0]] → 100,0027; [[11,1,1,1],[1,11,1,1]] → 121,003. Kasus ketiga memberi softmax yang sama persis dengan kasus kedua (semua logit hanya digeser +1), tetapi z-loss-nya lebih besar. Z-loss menghukum besaran mutlak logit, sesuatu yang tidak terlihat oleh softmax.</p>
+
+  <h3>Obat 2: penyeimbangan tanpa auxiliary loss</h3>
+  <p>Aux loss punya harga: ia menambahkan gradien yang tidak berhubungan dengan tugas utama. α besar menyeimbangkan beban tetapi merusak perplexity; α kecil tidak cukup menyeimbangkan. Wang dkk. (2024) mengusulkan <span data-g="Loss-free balancing">loss-free balancing</span> (Algoritma 1):</p>
+  <ol class="steps">
+    <li>Pilih expert dengan skor berbias: \(\mathcal{T} = \mathrm{TopK}(s_i + b_i)\). Bobot gating tetap dihitung dari \(s_i\) tanpa bias.</li>
+    <li>Hitung jumlah token tiap expert \(c_i\) pada batch, dan rata-ratanya \(\bar c\).</li>
+    <li>Perbarui \(b_i \leftarrow b_i + u \cdot \mathrm{sign}(\bar c - c_i)\). Paper menguji u: 0,001 terbaik, 0,0001 terlalu lambat, 0,01 berfluktuasi.</li>
+    <li>Pembaruan memakai batch yang sudah lewat, sehingga bias tidak membocorkan informasi token masa depan.</li>
+  </ol>
+  <p>Contoh satu langkah: beban [50; 30; 15; 5], rata-rata 25, jadi \(\bar c - c = [-25;\ -5;\ 10;\ 20]\) dan bias baru (dari 0, u = 0,001) = [−0,001; −0,001; +0,001; +0,001]. Expert yang kelebihan beban dibuat sedikit lebih sulit terpilih, yang kekurangan dibuat lebih mudah. Ukuran ketimpangan yang dipakai paper adalah</p>
+  $$ \mathrm{MaxVio} = \frac{\max_i \mathrm{Load}_i - \overline{\mathrm{Load}}}{\overline{\mathrm{Load}}}, $$
+  <p>yang di contoh ini bernilai (50 − 25)/25 = 1,0. MaxVio 0 berarti seimbang sempurna.</p>
+  <p>DeepSeek-V3 (§4.2) memakai resep ini dengan laju γ = 0,001 untuk 14,3T token pertama, lalu 0 untuk 500B token sisanya, ditambah loss seimbang <b>per sekuens</b> dengan α = 0,0001 "just to avoid extreme imbalance within any single sequence". Kimi K2, GLM-5.4, MiniMax-M3, dan DeepSeek-V4 juga menyimpan bias koreksi ini di checkpoint-nya (<code>noaux_tc</code> atau <code>e_score_correction_bias</code>).</p>
+  <div class="callout intuition">
+    <p>Mengapa skor sigmoid cocok dengan bias? Pada softmax, semua skor berjumlah 1, jadi skor tiap expert kecil (sekitar 1/E) dan bergerak bersama; bias tetap sebesar 0,01 bisa terlalu besar atau terlalu kecil bergantung keadaan. Skor sigmoid tiap expert berdiri sendiri di rentang (0, 1), sehingga menggeser satu expert dengan bias tidak mengubah skor expert lain. Lab di bawah memperlihatkan perbedaannya pada model mainan.</p>
+  </div>
+
+  <h3>Global batch, micro-batch, dan Quantile Balancing</h3>
+  <p>Detail implementasi ikut menentukan. Qiu dkk. (Qwen, 2025, "Demons in the Detail") mencatat bahwa kerangka training menghitung f per micro-batch yang hanya berisi sedikit sekuens. Aux loss lalu hampir menjadi loss per sekuens dan memaksa token tersebar rata <i>di dalam setiap sekuens</i>, sehingga expert sulit berspesialisasi per domain. Mereka mengusulkan menghitung aux loss atas global batch.</p>
+  <p>Kimi K3 (2026) memakai keluarga penyeimbang ketiga, <b>Quantile Balancing</b>. Pada 896 expert, langkah tetap \(u \cdot \mathrm{sign}(\cdot)\) sulit dijaga stabil. QB memakai skor sigmoid, memilih top-(k+1) pada skor berbias untuk mendapatkan ambang potong tiap token, lalu menetapkan bias setiap expert dari kuantil margin skor terhadap ambang itu, sehingga jumlah token yang melewati ambang tepat sebesar target. Intuisinya cukup ini: bias tidak lagi digeser sedikit demi sedikit, tetapi dihitung langsung dari distribusi skor agar beban target tercapai.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 384" role="img" aria-label="Expert collapse dan dua obatnya: histogram beban tanpa penyeimbang, dengan aux loss, dengan bias dinamis, dan data nyata nanowhale layer 2">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker></defs>
+      <text class="t" x="16" y="26">a · tanpa penyeimbang</text><text class="s" x="16" y="42">mainan, top-1, 8 expert</text>
+      <text class="t" x="256" y="26">b · aux loss</text><text class="s m" x="256" y="42">α·N·Σ fᵢPᵢ menekan yang penuh</text>
+      <text class="t" x="496" y="26">c · bias dinamis</text><text class="s m" x="496" y="42">b ← b + u·sign(c̄ − c)</text>
+      <text class="t" x="736" y="26">d · data nyata nanowhale</text><text class="s" x="736" y="42">layer 2, 419 token, top-2</text>
+      <!-- sumbu dasar -->
+      <line class="tick" x1="16" y1="230" x2="224" y2="230"/><line class="tick" x1="256" y1="230" x2="464" y2="230"/><line class="tick" x1="496" y1="230" x2="704" y2="230"/><line class="tick" x1="736" y1="230" x2="944" y2="230"/>
+      <!-- garis ideal 1/E -->
+      <line class="ln dash" x1="16" y1="190" x2="224" y2="190"/><line class="ln dash" x1="256" y1="190" x2="464" y2="190"/><line class="ln dash" x1="496" y1="190" x2="704" y2="190"/><line class="ln dash" x1="736" y1="190" x2="944" y2="190"/>
+      <text class="s" x="224" y="186" text-anchor="end">1/E</text><text class="s" x="944" y="186" text-anchor="end">1/E</text>
+      <!-- a: beban [0, .406, .234, 0, .297, .062, 0, 0]; skala 320 px per 1 -->
+      <g class="bar g"><rect x="24" y="229" width="18" height="1"/><rect x="50" y="100" width="18" height="130"/><rect x="76" y="155" width="18" height="75"/><rect x="102" y="229" width="18" height="1"/><rect x="128" y="135" width="18" height="95"/><rect x="154" y="210" width="18" height="20"/><rect x="180" y="229" width="18" height="1"/><rect x="206" y="229" width="18" height="1"/></g>
+      <g style="fill:var(--red)" font-size="13" font-weight="700" text-anchor="middle"><text x="33" y="248">✕</text><text x="111" y="248">✕</text><text x="189" y="248">✕</text><text x="215" y="248">✕</text></g>
+      <text class="s red" x="16" y="268">4 dari 8 expert mati</text>
+      <!-- b: rata-rata 50 langkah A+aux s7 [.228,.117,.09,.132,.159,.168,.034,.071] -->
+      <g class="bar g"><rect x="264" y="157" width="18" height="73"/><rect x="290" y="193" width="18" height="37"/><rect x="316" y="201" width="18" height="29"/><rect x="342" y="188" width="18" height="42"/><rect x="368" y="179" width="18" height="51"/><rect x="394" y="176" width="18" height="54"/><rect x="420" y="219" width="18" height="11"/><rect x="446" y="207" width="18" height="23"/></g>
+      <path class="ln red" d="M273 120V150" marker-end="url(#ah-g3)"/><path class="ln red" d="M403 140V170" marker-end="url(#ah-g3)"/>
+      <text class="s red" x="256" y="268">gradien ∝ fᵢ: yang penuh didorong turun</text>
+      <!-- c: rata-rata 50 langkah C+bias s7 [.116,.125,.126,.123,.125,.14,.114,.131] + bias [-0.08,.37,-0.09,-0.09,.05,-0.08,-0.09,-0.1] -->
+      <g class="bar g"><rect x="504" y="193" width="18" height="37"/><rect x="530" y="190" width="18" height="40"/><rect x="556" y="190" width="18" height="40"/><rect x="582" y="191" width="18" height="39"/><rect x="608" y="190" width="18" height="40"/><rect x="634" y="185" width="18" height="45"/><rect x="660" y="194" width="18" height="36"/><rect x="686" y="188" width="18" height="42"/></g>
+      <line class="tick" x1="496" y1="300" x2="704" y2="300"/>
+      <g class="bar org"><rect x="504" y="300" width="18" height="6"/><rect x="530" y="272" width="18" height="28"/><rect x="556" y="300" width="18" height="7"/><rect x="582" y="300" width="18" height="7"/><rect x="608" y="296" width="18" height="4"/><rect x="634" y="300" width="18" height="6"/><rect x="660" y="300" width="18" height="7"/><rect x="686" y="300" width="18" height="8"/></g>
+      <text class="s" x="496" y="268">beban hampir rata (MaxVio 0,12)</text><text class="s" x="580" y="330">bias akhir per expert (oranye)</text>
+      <!-- d: nanowhale layer 2 [.232,.498,0,.271]; skala 160 px per 1 -> 1/E di 40 px -->
+      <g class="bar g"><rect x="752" y="193" width="34" height="37"/><rect x="800" y="150" width="34" height="80"/><rect x="848" y="229" width="34" height="1"/><rect x="896" y="187" width="34" height="43"/></g>
+      <text x="865" y="248" style="fill:var(--red)" font-size="13" font-weight="700" text-anchor="middle">✕</text>
+      <g class="s m"><text x="769" y="248" text-anchor="middle">e0</text><text x="817" y="248" text-anchor="middle">e1</text><text x="913" y="248" text-anchor="middle">e3</text></g>
+      <text class="s red" x="736" y="268">e2 tidak pernah dipilih</text>
+      <text class="s" x="16" y="356">Panel a: beban batch terakhir preset D seed 7 (riset R19). Panel b, c: beban rata-rata 50 langkah terakhir dari simulasi lab di bawah</text><text class="s" x="16" y="374">(skenario A + aux α 0,1; skenario C + bias u 0,01; seed 7). Garis putus: beban ideal 1/E.</text>
+    </svg>
+    <figcaption><b>Gambar 19.4.</b> Expert collapse dan dua obatnya, dari simulasi mainan (a–c) dan model nyata (d). Panel c diadaptasi dari gagasan Wang dkk. 2024 (Gambar 1).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-load-balancing" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Keseimbangan Beban &amp; Expert Collapse</h3></div>
+    <p class="lab-goal">Router mainan dilatih langsung di browser dua kali dengan data dan seed yang sama: kiri tanpa penyeimbang, kanan dengan penyeimbang pilihanmu. Yang harus disadari: tanpa mekanisme penyeimbang, MoE runtuh menjadi beberapa expert saja.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="hist" aria-label="Histogram beban delapan expert: kiri tanpa penyeimbang, kanan dengan penyeimbang"></canvas>
+        <canvas data-role="kurva" aria-label="Kurva MaxVio dan MSE kedua run selama training"></canvas>
+        <p class="stage-cap"><b>Batang</b> = beban rata-rata 50 langkah terakhir; <b>titik</b> = beban batch terakhir (64 token); garis putus = ideal 1/8. ✕ = expert mati (beban rata-rata &lt; 2%). MaxVio dan readout memakai jendela 50 langkah; kurva MSE per langkah. Model: 8 expert linear (4×8) + router 8×8, data 8 klaster sintetis, 300 langkah, B = 64.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Skenario</span><select data-c="preset"><option value="A">A · skor softmax, top-2</option><option value="C">C · skor sigmoid, top-2</option><option value="D">D · ekstrem: top-1 gaya Switch, expert mulai dari 0</option></select></label>
+        <div class="ctrl"><span>Penyeimbang (panel kanan)</span><div class="seg" data-c="bal"><button type="button" data-value="aux" class="on">aux loss</button><button type="button" data-value="bias">bias tanpa aux</button></div></div>
+        <label class="ctrl" data-show="aux"><span>α aux loss</span><output></output><input type="range" data-c="alpha" min="0" max="0.3" step="0.01" value="0.1"></label>
+        <label class="ctrl" data-show="bias"><span>laju bias u</span><output></output><input type="range" data-c="u" min="0.001" max="0.05" step="0.001" value="0.01"></label>
+        <label class="ctrl"><span>Seed</span><output></output><input type="range" data-c="seed" min="1" max="12" step="1" value="2"></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Latih</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (skenario A, aux α 0,1, seed 2): klik Latih. Sesudah 300 langkah, kiri punya 4 expert mati dengan MaxVio 1,890; kanan 0 mati, MaxVio 0,986. MSE kanan malah sedikit lebih kecil (0,206 vs 0,244): penyeimbang tidak merusak tugas.</li>
+        <li>Geser seed ke 7: kiri 1 expert mati (e2, MaxVio 1,248), kanan 0 (0,826). Seed 8 adalah contoh jujur sebaliknya: kiri pun tidak runtuh (0 mati). Collapse adalah kecenderungan, bukan kepastian di setiap run.</li>
+        <li>Skenario C memakai skor sigmoid dan otomatis memilih bias tanpa aux (u 0,01). Seed 7: kanan MaxVio 0,116, paling rata dari semua kombinasi.</li>
+        <li>Skenario D (ekstrem, seed 7): kiri 4 dari 8 expert mati. Aux α 0,1 tidak cukup (kanan juga 4 mati); bias meratakan beban, tetapi MSE kanan melonjak di atas 5 karena router dan expert saling kejar. Mainan ini tidak menggantikan bukti dari model nyata.</li>
+      </ul>
+    </details>
+    <p class="m19-honest">Simulasi mainan (port <code>sim_lb.py</code> riset R19 ke <code>SIM.router</code>, identik dengan acuan Python untuk 16 run uji). Pola yang stabil: tanpa penyeimbang sebagian expert sering mati; aux loss dan bias mengurangi ketimpangan. Angka per seed jangan digeneralisasi; angka model nyata ada di bagian ini dan bagian 5.</p>
+  </div>
+
+  <h3>Kode: aux loss, z-loss, dan langkah bias</h3>
+  <div class="code" data-lang="python" data-file="code/moe_dari_nol.py" data-verif="dijalankan" data-verif-note="aritmetika numpy, < 1 detik">
+<script type="text/plain">
+import numpy as np
+
+def switch_aux(probs, k=1, alpha=1.0):
+    probs = np.asarray(probs, float); T, N = probs.shape
+    f = np.zeros(N)
+    for row in np.argsort(-probs, axis=1, kind="stable")[:, :k]:
+        f[row] += 1                          # hitung penugasan top-k
+    f /= T * k                               # porsi penugasan, jumlah 1 (tanpa gradien)
+    P = probs.mean(0)                        # rata-rata probabilitas router (bergradien)
+    return round(alpha * N * float(f @ P), 4)
+
+def z_loss(logits):
+    X = np.asarray(logits, float); m = X.max(1, keepdims=True)
+    lse = m[:, 0] + np.log(np.exp(X - m).sum(1))      # logsumexp per token
+    return round(float((lse ** 2).mean()), 4)
+
+def lossfree_update(bias, load, u):
+    load = np.asarray(load, float)
+    return np.asarray(bias, float) + u * np.sign(load.mean() - load)
+
+seimbang = [[.7, .1, .1, .1], [.1, .7, .1, .1], [.1, .1, .7, .1], [.1, .1, .1, .7]]
+runtuh = [[.7, .1, .1, .1]] * 4
+print(switch_aux(seimbang), switch_aux(runtuh), switch_aux(runtuh, k=2))
+print(z_loss([[1, 0, 0, 0], [0, 1, 0, 0]]), z_loss([[10, 0, 0, 0], [0, 10, 0, 0]]), z_loss([[11, 1, 1, 1], [1, 11, 1, 1]]))
+print(lossfree_update(np.zeros(4), [50, 30, 15, 5], 0.001))
+</script>
+    <ol class="ann">
+      <li data-lines="8">Pembagi \(T \cdot k\) membuat \(\sum f = 1\): nilai seimbang 1 untuk k berapa pun. Ganti dengan <code>f /= T</code> untuk meniru konvensi transformers (nilai seimbang = k).</li>
+      <li data-lines="14">Logsumexp stabil: kurangi maksimum dulu supaya \(e^{x}\) tidak meluap.</li>
+      <li data-lines="19">Satu langkah loss-free balancing. Di training, dipanggil sesudah <code>optimizer.step()</code> dengan beban batch yang baru lewat.</li>
+    </ol>
+  </div>
+  <pre class="code-out">1.0 2.8 1.6
+3.0404 100.0027 121.003
+[-0.001 -0.001  0.001  0.001]</pre>
+</section>
+
+<section class="sec" id="s-shared-expert" data-title="Shared expert">
+  <h2>Expert kecil-kecil dan shared expert</h2>
+  <p>Mixtral memakai 8 expert besar. DeepSeekMoE (Dai dkk., Jan 2024) berargumen bahwa susunan seperti itu menimbulkan dua masalah. Pertama, <i>knowledge hybridity</i>: dengan sedikit expert, satu expert terpaksa menampung pengetahuan yang sangat beragam. Kedua, <i>knowledge redundancy</i>: pengetahuan umum (tata bahasa, pola dasar) dipelajari ulang di banyak expert karena setiap expert membutuhkannya.</p>
+  <p>Jawabannya dua strategi yang kini dipakai hampir semua MoE besar:</p>
+  <ol class="steps">
+    <li><b>Segmentasi halus (fine-grained).</b> Pecah setiap expert menjadi m expert yang m kali lebih sempit, lalu aktifkan m kali lebih banyak. Jumlah parameter dan compute per token tetap sama, tetapi jumlah kombinasi expert yang bisa dipilih meledak.</li>
+    <li><b>Isolasi shared expert.</b> Sisihkan \(K_s\) expert yang <b>selalu</b> aktif untuk setiap token, tanpa router. Pengetahuan umum cukup dipelajari di sana, sehingga <span data-g="Routed expert">routed expert</span> bebas lebih khusus. Untuk menjaga compute tetap, jumlah routed expert aktif dikurangi \(K_s\).</li>
+  </ol>
+  <h3>Kombinatorik: mengapa banyak expert kecil</h3>
+  <p>Dengan 16 expert dan top-2, sebuah token bisa memakai \(\binom{16}{2} = 120\) kombinasi expert. Pecah setiap expert menjadi 4 (64 expert, top-8, parameter dan compute sama persis):</p>
+  $$ \binom{64}{8} = \frac{64!}{8!\,56!} = 4.426.165.368 \text{ kombinasi.} $$
+  <p>Kimi K3 memilih 16 dari 896: \(\binom{896}{16} \approx 7{,}2 \times 10^{33}\) kombinasi per layer. Lebih banyak kombinasi berarti router bisa merakit "expert campuran" yang lebih pas untuk tiap token dari potongan-potongan kecil. Ini argumen fleksibilitas, bukan bukti bahwa tiap potongan menjadi spesialis yang bisa dinamai (bagian 9).</p>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 540" role="img" aria-label="Tiga susunan expert dengan compute sama: 16 expert besar top-2, 64 expert kecil top-8, dan shared expert plus 63 routed kecil; di bawahnya LatentMoE Kimi K3">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="s ink" x="480" y="22" text-anchor="middle">Compute per token sama di ketiga panel: setara 2 expert besar.</text>
+      <text class="t" x="160" y="52" text-anchor="middle">16 expert besar, top-2</text>
+      <text class="t" x="480" y="52" text-anchor="middle">64 expert kecil, top-8</text>
+      <text class="t" x="800" y="52" text-anchor="middle">1 shared + 7 dari 63 routed</text>
+      <!-- panel 1: 4x4 sel 56x40 -->
+      <g transform="translate(40,70)">
+        <rect class="cell" x="0" y="0" width="56" height="40" rx="5"/><rect class="cell" x="62" y="0" width="56" height="40" rx="5"/><rect class="cell on" x="124" y="0" width="56" height="40" rx="5"/><rect class="cell" x="186" y="0" width="56" height="40" rx="5"/>
+        <rect class="cell" x="0" y="46" width="56" height="40" rx="5"/><rect class="cell" x="62" y="46" width="56" height="40" rx="5"/><rect class="cell" x="124" y="46" width="56" height="40" rx="5"/><rect class="cell" x="186" y="46" width="56" height="40" rx="5"/>
+        <rect class="cell" x="0" y="92" width="56" height="40" rx="5"/><rect class="cell on" x="62" y="92" width="56" height="40" rx="5"/><rect class="cell" x="124" y="92" width="56" height="40" rx="5"/><rect class="cell" x="186" y="92" width="56" height="40" rx="5"/>
+        <rect class="cell" x="0" y="138" width="56" height="40" rx="5"/><rect class="cell" x="62" y="138" width="56" height="40" rx="5"/><rect class="cell" x="124" y="138" width="56" height="40" rx="5"/><rect class="cell" x="186" y="138" width="56" height="40" rx="5"/>
+      </g>
+      <text class="s m" x="160" y="276" text-anchor="middle">C(16, 2) = 120 kombinasi</text>
+      <!-- panel 2: 8x8 sel 26x20 -->
+      <g transform="translate(366,70)"><rect class="cell" x="0" y="0" width="26" height="20" rx="3"/><rect class="cell" x="29" y="0" width="26" height="20" rx="3"/><rect class="cell" x="58" y="0" width="26" height="20" rx="3"/><rect class="cell on" x="87" y="0" width="26" height="20" rx="3"/><rect class="cell" x="116" y="0" width="26" height="20" rx="3"/><rect class="cell" x="145" y="0" width="26" height="20" rx="3"/><rect class="cell" x="174" y="0" width="26" height="20" rx="3"/><rect class="cell" x="203" y="0" width="26" height="20" rx="3"/><rect class="cell" x="0" y="23" width="26" height="20" rx="3"/><rect class="cell" x="29" y="23" width="26" height="20" rx="3"/><rect class="cell" x="58" y="23" width="26" height="20" rx="3"/><rect class="cell" x="87" y="23" width="26" height="20" rx="3"/><rect class="cell on" x="116" y="23" width="26" height="20" rx="3"/><rect class="cell" x="145" y="23" width="26" height="20" rx="3"/><rect class="cell" x="174" y="23" width="26" height="20" rx="3"/><rect class="cell" x="203" y="23" width="26" height="20" rx="3"/><rect class="cell" x="0" y="46" width="26" height="20" rx="3"/><rect class="cell" x="29" y="46" width="26" height="20" rx="3"/><rect class="cell" x="58" y="46" width="26" height="20" rx="3"/><rect class="cell" x="87" y="46" width="26" height="20" rx="3"/><rect class="cell" x="116" y="46" width="26" height="20" rx="3"/><rect class="cell" x="145" y="46" width="26" height="20" rx="3"/><rect class="cell on" x="174" y="46" width="26" height="20" rx="3"/><rect class="cell" x="203" y="46" width="26" height="20" rx="3"/><rect class="cell" x="0" y="69" width="26" height="20" rx="3"/><rect class="cell" x="29" y="69" width="26" height="20" rx="3"/><rect class="cell" x="58" y="69" width="26" height="20" rx="3"/><rect class="cell" x="87" y="69" width="26" height="20" rx="3"/><rect class="cell" x="116" y="69" width="26" height="20" rx="3"/><rect class="cell on" x="145" y="69" width="26" height="20" rx="3"/><rect class="cell" x="174" y="69" width="26" height="20" rx="3"/><rect class="cell" x="203" y="69" width="26" height="20" rx="3"/><rect class="cell" x="0" y="92" width="26" height="20" rx="3"/><rect class="cell" x="29" y="92" width="26" height="20" rx="3"/><rect class="cell" x="58" y="92" width="26" height="20" rx="3"/><rect class="cell" x="87" y="92" width="26" height="20" rx="3"/><rect class="cell" x="116" y="92" width="26" height="20" rx="3"/><rect class="cell" x="145" y="92" width="26" height="20" rx="3"/><rect class="cell on" x="174" y="92" width="26" height="20" rx="3"/><rect class="cell" x="203" y="92" width="26" height="20" rx="3"/><rect class="cell" x="0" y="115" width="26" height="20" rx="3"/><rect class="cell" x="29" y="115" width="26" height="20" rx="3"/><rect class="cell" x="58" y="115" width="26" height="20" rx="3"/><rect class="cell" x="87" y="115" width="26" height="20" rx="3"/><rect class="cell" x="116" y="115" width="26" height="20" rx="3"/><rect class="cell on" x="145" y="115" width="26" height="20" rx="3"/><rect class="cell" x="174" y="115" width="26" height="20" rx="3"/><rect class="cell" x="203" y="115" width="26" height="20" rx="3"/><rect class="cell" x="0" y="138" width="26" height="20" rx="3"/><rect class="cell" x="29" y="138" width="26" height="20" rx="3"/><rect class="cell" x="58" y="138" width="26" height="20" rx="3"/><rect class="cell on" x="87" y="138" width="26" height="20" rx="3"/><rect class="cell" x="116" y="138" width="26" height="20" rx="3"/><rect class="cell" x="145" y="138" width="26" height="20" rx="3"/><rect class="cell" x="174" y="138" width="26" height="20" rx="3"/><rect class="cell" x="203" y="138" width="26" height="20" rx="3"/><rect class="cell" x="0" y="161" width="26" height="20" rx="3"/><rect class="cell" x="29" y="161" width="26" height="20" rx="3"/><rect class="cell" x="58" y="161" width="26" height="20" rx="3"/><rect class="cell" x="87" y="161" width="26" height="20" rx="3"/><rect class="cell on" x="116" y="161" width="26" height="20" rx="3"/><rect class="cell" x="145" y="161" width="26" height="20" rx="3"/><rect class="cell" x="174" y="161" width="26" height="20" rx="3"/><rect class="cell" x="203" y="161" width="26" height="20" rx="3"/></g>
+      <text class="s m" x="480" y="276" text-anchor="middle">C(64, 8) = 4.426.165.368 kombinasi</text>
+      <!-- panel 3 -->
+      <g transform="translate(686,70)"><rect class="cell sh" x="0" y="0" width="26" height="20" rx="3"/><rect class="cell" x="29" y="0" width="26" height="20" rx="3"/><rect class="cell" x="58" y="0" width="26" height="20" rx="3"/><rect class="cell" x="87" y="0" width="26" height="20" rx="3"/><rect class="cell" x="116" y="0" width="26" height="20" rx="3"/><rect class="cell on" x="145" y="0" width="26" height="20" rx="3"/><rect class="cell" x="174" y="0" width="26" height="20" rx="3"/><rect class="cell" x="203" y="0" width="26" height="20" rx="3"/><rect class="cell" x="0" y="23" width="26" height="20" rx="3"/><rect class="cell" x="29" y="23" width="26" height="20" rx="3"/><rect class="cell" x="58" y="23" width="26" height="20" rx="3"/><rect class="cell" x="87" y="23" width="26" height="20" rx="3"/><rect class="cell" x="116" y="23" width="26" height="20" rx="3"/><rect class="cell" x="145" y="23" width="26" height="20" rx="3"/><rect class="cell on" x="174" y="23" width="26" height="20" rx="3"/><rect class="cell" x="203" y="23" width="26" height="20" rx="3"/><rect class="cell" x="0" y="46" width="26" height="20" rx="3"/><rect class="cell" x="29" y="46" width="26" height="20" rx="3"/><rect class="cell" x="58" y="46" width="26" height="20" rx="3"/><rect class="cell" x="87" y="46" width="26" height="20" rx="3"/><rect class="cell on" x="116" y="46" width="26" height="20" rx="3"/><rect class="cell" x="145" y="46" width="26" height="20" rx="3"/><rect class="cell" x="174" y="46" width="26" height="20" rx="3"/><rect class="cell" x="203" y="46" width="26" height="20" rx="3"/><rect class="cell" x="0" y="69" width="26" height="20" rx="3"/><rect class="cell" x="29" y="69" width="26" height="20" rx="3"/><rect class="cell" x="58" y="69" width="26" height="20" rx="3"/><rect class="cell" x="87" y="69" width="26" height="20" rx="3"/><rect class="cell" x="116" y="69" width="26" height="20" rx="3"/><rect class="cell" x="145" y="69" width="26" height="20" rx="3"/><rect class="cell" x="174" y="69" width="26" height="20" rx="3"/><rect class="cell" x="203" y="69" width="26" height="20" rx="3"/><rect class="cell" x="0" y="92" width="26" height="20" rx="3"/><rect class="cell on" x="29" y="92" width="26" height="20" rx="3"/><rect class="cell" x="58" y="92" width="26" height="20" rx="3"/><rect class="cell" x="87" y="92" width="26" height="20" rx="3"/><rect class="cell" x="116" y="92" width="26" height="20" rx="3"/><rect class="cell" x="145" y="92" width="26" height="20" rx="3"/><rect class="cell" x="174" y="92" width="26" height="20" rx="3"/><rect class="cell" x="203" y="92" width="26" height="20" rx="3"/><rect class="cell" x="0" y="115" width="26" height="20" rx="3"/><rect class="cell on" x="29" y="115" width="26" height="20" rx="3"/><rect class="cell" x="58" y="115" width="26" height="20" rx="3"/><rect class="cell" x="87" y="115" width="26" height="20" rx="3"/><rect class="cell" x="116" y="115" width="26" height="20" rx="3"/><rect class="cell" x="145" y="115" width="26" height="20" rx="3"/><rect class="cell" x="174" y="115" width="26" height="20" rx="3"/><rect class="cell" x="203" y="115" width="26" height="20" rx="3"/><rect class="cell" x="0" y="138" width="26" height="20" rx="3"/><rect class="cell" x="29" y="138" width="26" height="20" rx="3"/><rect class="cell on" x="58" y="138" width="26" height="20" rx="3"/><rect class="cell" x="87" y="138" width="26" height="20" rx="3"/><rect class="cell" x="116" y="138" width="26" height="20" rx="3"/><rect class="cell" x="145" y="138" width="26" height="20" rx="3"/><rect class="cell" x="174" y="138" width="26" height="20" rx="3"/><rect class="cell" x="203" y="138" width="26" height="20" rx="3"/><rect class="cell" x="0" y="161" width="26" height="20" rx="3"/><rect class="cell" x="29" y="161" width="26" height="20" rx="3"/><rect class="cell on" x="58" y="161" width="26" height="20" rx="3"/><rect class="cell" x="87" y="161" width="26" height="20" rx="3"/><rect class="cell" x="116" y="161" width="26" height="20" rx="3"/><rect class="cell" x="145" y="161" width="26" height="20" rx="3"/><rect class="cell" x="174" y="161" width="26" height="20" rx="3"/><rect class="cell" x="203" y="161" width="26" height="20" rx="3"/><text class="s m ink" x="13" y="14" text-anchor="middle">S</text></g>
+      <text class="s m" x="800" y="276" text-anchor="middle">shared: selalu aktif, tanpa router</text>
+      <text class="s" x="40" y="300">Hijau pekat = expert yang dipilih untuk satu token (posisi ilustratif); bergaris tepi tebal = shared expert. Diadaptasi dari DeepSeekMoE (Dai dkk. 2024, Gambar 2).</text>
+      <!-- LatentMoE -->
+      <rect class="box dash" x="20" y="320" width="920" height="208" rx="12" fill="none"/>
+      <text class="t" x="36" y="344">LatentMoE pada Kimi K3 (Stable LatentMoE): expert routed bekerja di dimensi laten</text>
+      <text class="s m" x="40" y="436">x</text><text class="s m" x="32" y="452">d = 7168</text>
+      <path class="ln" d="M60 432H96" marker-end="url(#ah-g4)"/>
+      <g data-tip="<b>Proyeksi turun W↓</b><br>7168 → 3584. Vektor yang dikirim ke expert (dan antar-GPU) separuh lebar d.">
+        <rect class="box" x="98" y="410" width="96" height="44" rx="8"/><text class="t sm" x="146" y="430" text-anchor="middle">W↓</text><text class="s m" x="146" y="446" text-anchor="middle">7168→3584</text></g>
+      <path class="ln" d="M194 432H230" marker-end="url(#ah-g4)"/>
+      <g data-tip="<b>896 expert routed, 16 aktif</b><br>Setiap expert: 3 · 3584 · 3072 = 33.030.144 parameter. Bobot gating pᵢ dari router (skor sigmoid, Quantile Balancing).">
+        <rect class="box green" x="232" y="392" width="230" height="80" rx="10"/><text class="t" x="347" y="420" text-anchor="middle">896 expert routed</text><text class="s" x="347" y="438" text-anchor="middle">pilih 16 · bekerja di 3584</text><text class="s m" x="347" y="456" text-anchor="middle">u = Σ pᵢ Eᵢ(W↓x)</text></g>
+      <path class="ln" d="M462 432H498" marker-end="url(#ah-g4)"/>
+      <rect class="box norm" x="500" y="414" width="96" height="36" rx="8"/><text class="s ink" x="548" y="436" text-anchor="middle">RMSNorm</text>
+      <path class="ln" d="M596 432H632" marker-end="url(#ah-g4)"/>
+      <g data-tip="<b>Proyeksi naik W↑</b><br>3584 → 7168, sesudah RMSNorm (paper K3, Eq. 11)."><rect class="box" x="634" y="410" width="96" height="44" rx="8"/><text class="t sm" x="682" y="430" text-anchor="middle">W↑</text><text class="s m" x="682" y="446" text-anchor="middle">3584→7168</text></g>
+      <path class="ln" d="M730 432H812" marker-end="url(#ah-g4)"/>
+      <circle cx="826" cy="432" r="13" fill="none" stroke="var(--green)" stroke-width="2"/><text class="t" x="826" y="437" text-anchor="middle">+</text>
+      <path class="ln" d="M839 432H880" marker-end="url(#ah-g4)"/><text class="s m" x="884" y="436">y</text>
+      <path class="ln" d="M78 432V370H460" /><g data-tip="<b>2 shared expert lebar penuh</b><br>Bekerja di d = 7168, selalu aktif untuk setiap token."><rect class="box shared" x="462" y="352" width="200" height="36" rx="8"/><text class="t sm" x="562" y="375" text-anchor="middle">2 shared expert (d = 7168)</text></g>
+      <path class="ln" d="M662 370H826V419" marker-end="url(#ah-g4)"/>
+      <text class="s" x="36" y="502">y = Σⱼ Eⱼ^shared(x) + W↑ RMSNorm(u). Manfaat yang dinyatakan: lalu lintas komunikasi dan bobot expert per token mengecil karena yang dikirim vektor 3584-dimensi.</text>
+      <text class="s" x="36" y="518">Diadaptasi dari paper Kimi K3 (arXiv 2607.24653, Gambar 2 dan Eq. 11); istilah LatentMoE dari Elango dkk. (NVIDIA, arXiv 2601.18089).</text>
+    </svg>
+    <figcaption><b>Gambar 19.5.</b> Atas: tiga susunan dengan parameter dan compute sama. Bawah: LatentMoE, variasi 2026 yang memindahkan expert routed ke dimensi laten.</figcaption>
+  </figure>
+  <div class="callout intuition">
+    <p>Bayangkan 120 kombinasi sebagai 120 "resep" yang bisa dipilih router untuk sebuah token. Dengan 64 expert kecil top-8, resepnya lebih dari empat miliar. Shared expert menambahkan bahan dasar yang selalu ada di setiap resep, sehingga potongan routed tidak perlu memboroskan kapasitas untuk hal yang sama.</p>
+  </div>
+
+  <h3>Bentuknya di config</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Keluarga</th><th>Field</th><th>Arti</th></tr></thead>
+      <tbody>
+        <tr><td>DeepSeek, Kimi K2, GLM, MiniMax-M3, Mistral Large 4, Nemotron</td><td><code>n_shared_experts</code></td><td>jumlah shared expert; ukuran tiap shared = <code>moe_intermediate_size</code></td></tr>
+        <tr><td>Kimi K3</td><td><code>num_shared_experts</code> 2</td><td>dua shared expert lebar penuh (d = 7168)</td></tr>
+        <tr><td>Qwen1.5-MoE, Qwen3-Next, Qwen3.5, Qwen3.8, Qwen4</td><td><code>shared_expert_intermediate_size</code></td><td><b>ukuran</b>, bukan jumlah; ditambah gerbang sigmoid skalar per token (<code>shared_expert_gate</code>, d → 1)</td></tr>
+        <tr><td>Step-5-Preview</td><td><code>share_expert_dim</code> 1536</td><td>ukuran shared expert</td></tr>
+        <tr><td>Llama 4</td><td>(dari hitungan)</td><td>satu shared expert seukuran expert routed per layer MoE</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Contoh hitungan yang cocok persis: Qwen1.5-MoE-A2.7B punya shared expert selebar 5632 = 4 × 1408 (empat kali expert routed). Total parameternya cocok dengan metadata safetensors hanya bila gerbang shared expert (d parameter per layer) ikut dihitung. Llama 4 bekerja dengan asumsi satu shared expert seukuran expert routed; dengan asumsi itu, hitungan Scout dan Maverick sama-sama menyisakan selisih identik 871.932.416 parameter terhadap metadata, konsisten dengan encoder vision bersama yang tidak dihitung skrip. Itu tafsir; per tensor belum dicek.</p>
+  <p><b>Tren kembalinya shared expert.</b> Qwen3-30B-A3B dan Qwen3-235B-A22B (2025) tidak punya shared expert. Generasi Qwen sesudahnya (Qwen3-Next, Qwen3.5, Qwen3.8, Qwen4) memakai satu; kartu Qwen3.8 menulis "10 Routed + 1 Shared", kartu Qwen4 "8 Routed + 1 Shared". Kimi K3 memakai dua. Gemma 4 26B-A4B punya pola yang mirip tetapi tidak dinamai shared expert: kode <code>Gemma4TextDecoderLayer.forward</code> di transformers 5.27.1 menjalankan MLP padat (<code>intermediate_size</code> 2112) paralel dengan blok MoE dan menjumlahkan keduanya. Secara fungsi ia selalu aktif seperti shared expert; config menyebut 0 shared expert, jadi tabel modul ini menulis 0.</p>
+</section>
+
+<section class="sec" id="s-sangat-jarang" data-title="MoE sangat jarang">
+  <h2>MoE sangat jarang (2024–2026)</h2>
+  <p>Dalam tiga tahun, jumlah expert routed per layer naik dari 8 (Mixtral) ke 896 (Kimi K3), sementara expert aktif hanya naik dari 2 ke 16. Kursus ini memakai aturan praktis untuk bentuk baru itu: <span data-g="MoE sangat jarang">MoE sangat jarang</span> berarti ratusan expert routed per layer, porsi expert aktif k/E sekitar 3% atau kurang, dan porsi parameter aktif sekitar 5% atau kurang. Ini definisi kerja, bukan istilah baku industri.</p>
+  <div class="table-wrap">
+    <table class="m19-num">
+      <thead><tr><th>Model (repo dibuat)</th><th class="r">E</th><th class="r">k</th><th class="r">Shared</th><th class="r">k/E</th><th class="r">Aktif/total resmi</th><th>Skor / penyeimbang</th></tr></thead>
+      <tbody>
+        <tr><td>DeepSeek-V3 (Des 2024)</td><td class="r">256</td><td class="r">8</td><td class="r">1</td><td class="r">3,13%</td><td class="r">37B / 671B = 5,5%</td><td>sigmoid / bias + loss per sekuens</td></tr>
+        <tr><td>Kimi K2 (Jul 2025)</td><td class="r">384</td><td class="r">8</td><td class="r">1</td><td class="r">2,08%</td><td class="r">32B / 1T = 3,2%</td><td>sigmoid / <code>noaux_tc</code></td></tr>
+        <tr><td>Qwen3-Next-80B-A3B (Sep 2025)</td><td class="r">512</td><td class="r">10</td><td class="r">1</td><td class="r">1,95%</td><td class="r">3B / 80B = 3,8%</td><td>softmax / aux 0,001</td></tr>
+        <tr><td>Qwen3.5-397B-A17B (Feb 2026)</td><td class="r">512</td><td class="r">10</td><td class="r">1</td><td class="r">1,95%</td><td class="r">17B / 397B = 4,3%</td><td>softmax / aux 0,001</td></tr>
+        <tr><td>DeepSeek-V4-Pro (Apr 2026)</td><td class="r">384</td><td class="r">6</td><td class="r">1</td><td class="r">1,56%</td><td class="r">49B / 1,6T = 3,1%</td><td>\(\sqrt{\mathrm{softplus}}\) + 3 layer hash / <code>noaux_tc</code></td></tr>
+        <tr><td>Kimi K3 (Jun 2026)</td><td class="r">896</td><td class="r">16</td><td class="r">2</td><td class="r">1,79%</td><td class="r">104B / 2,8T = 3,7%</td><td>sigmoid / Quantile Balancing</td></tr>
+        <tr><td>Qwen3.8-2.4T-A95B (Agu 2026)</td><td class="r">512</td><td class="r">10</td><td class="r">1</td><td class="r">1,95%</td><td class="r">95B / 2,4T = 4,0%</td><td>softmax / aux 0,001</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json, metadata API, dan kartu model resmi di Hugging Face (aset tabel-moe)" data-tanggal="dibaca 24 Des 2026"></p>
+  <div class="callout industry">
+    <p><b>Pola industri per Desember 2026</b> (dari config dan kartu model di tabel ini). Hampir semua flagship terbuka adalah MoE dengan shared expert dan skor sigmoid atau \(\sqrt{\mathrm{softplus}}\) ditambah bias penyeimbang (DeepSeek, Kimi, GLM, MiniMax); keluarga Qwen tetap memakai softmax dengan aux loss 0,001. Expert routed dikuantisasi paling agresif (FP4 atau MXFP4), router dan attention dipertahankan presisi tinggi (bagian 8). Model MoE kecil kelas "A3B" (Qwen3-30B-A3B, Qwen4-35B-A3B, Nemotron-Labs-Cascade-3-30B-A3B) menjadi kelas lokal: total ±30B, aktif ±3B. Saat menilai rilis baru, baca empat field lebih dulu: jumlah expert, expert per token, shared expert, dan fungsi skor; keempatnya menentukan sebagian besar perilaku memori dan compute.</p>
+  </div>
+  <p>Tiga inovasi 2025–2026 terlihat langsung di config dan kode.</p>
+
+  <h3>1 · Skor bukan-softmax</h3>
+  <p>DeepSeek-V3, Kimi K2 dan K3, GLM-5.4, dan MiniMax-M3 memakai sigmoid; DeepSeek-V4, V4.1, dan nanowhale memakai \(\sqrt{\mathrm{softplus}(z)}\) (<code>sqrtsoftplus</code>). Pada keduanya skor tiap expert tidak bergantung pada expert lain, sehingga cocok dipasangkan dengan bias penyeimbang (bagian 3). Contoh dari nanowhale, layer 0, token "The": skor \(\sqrt{\mathrm{softplus}}\) = [1,2126; 0,3552; 0,2966; 0,751]. Top-2 = {e0, e3}. Bobot = \(1{,}5 \times [1{,}2126;\ 0{,}751] / 1{,}9636 = [0{,}9263;\ 0{,}5737]\), berjumlah 1,5 = <code>routed_scaling_factor</code>. Keluarga Qwen tetap memakai softmax + aux loss 0,001 sampai Qwen4.</p>
+
+  <h3>2 · Hash routing di layer awal</h3>
+  <p>Config DeepSeek-V4-Flash menulis <code>num_hash_layers</code> 3. Di tiga layer pertama, kelas <code>DeepseekV4HashRouter</code> memilih expert dari tabel tetap berdasarkan ID token: <code>indices = self.tid2eid[input_ids]</code>. Skor router tetap dihitung, tetapi hanya untuk bobot. Pada layer ini keseimbangan beban ditentukan oleh tabel, bukan oleh training router. Gagasan routing berbasis hash sudah ada di literatur sebelumnya (Roller dkk. 2021, "Hash Layers for Large Sparse Models"); paper itu tidak dibuka dalam riset modul ini.</p>
+
+  <h3>3 · LatentMoE</h3>
+  <p><span data-g="LatentMoE">LatentMoE</span> (Elango dkk., NVIDIA, arXiv 2601.18089, 26 Jan 2026) memindahkan expert routed ke dimensi laten yang lebih kecil. Kimi K3 memakai variannya, "Stable LatentMoE" (paper K3, Eq. 11):</p>
+  $$ u = \sum_{i \in \mathcal{T}_k(x)} p_i\, E_i^{\text{routed}}\!\left(W^{\downarrow} x\right), \qquad y = \sum_{j=1}^{N_s} E_j^{\text{shared}}(x) + W^{\uparrow}\, \mathrm{RMSNorm}(u) $$
+  <dl class="eq-explain">
+    <dt>\(W^{\downarrow}, W^{\uparrow}\)</dt><dd>proyeksi turun 7168 → 3584 dan naik 3584 → 7168 (config: <code>routed_expert_hidden_size</code> 3584, d = 7168)</dd>
+    <dt>\(E_i^{\text{routed}}\)</dt><dd>896 expert routed, 16 aktif, masing-masing \(3 \cdot 3584 \cdot 3072 = 33.030.144\) parameter</dd>
+    <dt>\(E_j^{\text{shared}}\)</dt><dd>2 shared expert yang tetap bekerja di lebar penuh d</dd>
+  </dl>
+  <p>Manfaat yang dinyatakan: vektor yang dikirim ke expert (termasuk antar-GPU) hanya separuh lebar d, dan bobot expert per token mengecil. Hitungannya dari config: satu expert routed K3 punya \(3 \cdot 3584 \cdot 3072 = 33.030.144\) parameter, separuh expert selebar d (\(3 \cdot 7168 \cdot 3072 = 66.060.288\)). Untuk 16 expert aktif, bobot expert yang dibaca per token per layer turun dari 1.056.964.608 menjadi 528.482.304; proyeksi \(W^{\downarrow}\) dan \(W^{\uparrow}\) dihitung sekali per token, bukan per expert. RMSNorm sebelum \(W^{\uparrow}\) dan aktivasi SiTU-GLU (\(\beta_1\) = 4, \(\beta_2\) = 25) ditambahkan K3 untuk menahan ledakan aktivasi. Kartu model menyatakan Stable LatentMoE (16 dari 896) bersama KDA dan AttnRes memberi "approximate 2.5× improvement in overall scaling efficiency over Kimi K2" <span class="claim" data-claim="resmi"></span>; angka itu belum direplikasi pihak lain.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Model 1 triliun parameter butuh komputasi 1 triliun parameter per token."</b> Compute maju per token kira-kira \(2 \cdot N_{\text{aktif}}\) FLOP (aturan praktis; mengabaikan attention atas konteks). gpt-oss-120b: \(2 \times 5{,}13\text{B} \approx 10{,}3\) GFLOP. DeepSeek-V3: \(2 \times 37\text{B} = 74\) GFLOP. Kimi K2 (1T total): \(2 \times 32\text{B} = 64\) GFLOP. Kimi K3: 208 GFLOP. Model dense 671B akan butuh 1.342 GFLOP per token, 18 kali DeepSeek-V3. Untuk MFU dan biaya training, pakai \(N_{\text{aktif}}\), bukan total (<a href="../m16-training-skala/index.html#s-flops">M16</a>).</p>
+  </div>
+
+  <div class="lab" id="lab-tren-sparsity" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Makin Jarang dari Tahun ke Tahun</h3></div>
+    <p class="lab-goal">Setiap titik adalah satu model MoE terbuka, dihitung dari config.json dan kartu model resmi (29 model, Des 2023 – Des 2026). Yang harus disadari: porsi aktif turun dari seperempat menjadi beberapa persen dalam tiga tahun.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="plot" aria-label="Porsi expert aktif dan porsi parameter aktif terhadap tanggal repositori"></canvas>
+        <p class="stage-cap">Sumbu x: tanggal pembuatan repositori Hugging Face (<code>createdAt</code>), bukan tanggal pengumuman. <b>Lingkaran hijau</b> = k/E (porsi expert routed aktif per layer); <b>segitiga oranye</b> = parameter aktif / total (angka resmi; untuk Mixtral 8x7B dihitung dari <code>config.json</code>, 12,88B / 46,7B, karena paper membulatkannya menjadi 47B / 13B). Arahkan kursor atau ketuk titik untuk kartu model.</p>
+        <div class="info-panel" data-role="kartu" style="margin-top:10px"></div>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Seri</span><div class="seg" data-c="seri"><button type="button" data-value="dua" class="on">keduanya</button><button type="button" data-value="ke">k/E</button><button type="button" data-value="param">aktif/total</button></div></div>
+        <div class="ctrl"><span>Model</span><div class="seg" data-c="filter"><button type="button" data-value="semua" class="on">semua</button><button type="button" data-value="flagship">total ≥ 200B</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="log" checked> Sumbu y logaritmik</label>
+        <label class="toggle"><input type="checkbox" data-c="median"> Median per kuartal (k/E)</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Titik paling kiri, Mixtral 8x7B (1 Des 2023): k/E 25%, aktif/total 27,6%. Titik k/E paling rendah justru Llama 4 Maverick (Apr 2025): top-1 dari 128 = 0,78%, tetapi MoE-nya hanya di separuh layer sehingga aktif/total 4,3% (17B/400B). Di antara model 2026, terendah DeepSeek-V4-Pro dan DeepSeek-V4.1-Flash-1214: 6/384 = 1,56%.</li>
+        <li>Pilih "total ≥ 200B": semua flagship 2026 berada di k/E 1,56–3,13% dan aktif/total 3,1–5,4%.</li>
+        <li>Segitiga selalu di atas lingkaran model yang sama. Bagian bersama (attention, embedding, router, shared expert) selalu aktif, jadi porsi parameter aktif lebih besar daripada k/E. Contoh ekstrem: Llama 4 Maverick, k/E 0,78% tetapi aktif/total 4,3%.</li>
+        <li>GLM-5.4 dan DeepSeek-V4.1-Flash-1214 hanya punya lingkaran: kartu modelnya tidak menyatakan parameter aktif, dan lab tidak menebak.</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="config.json + metadata API Hugging Face + kartu model resmi; aset tabel-moe (dikemas dari sidecar riset R19)" data-tanggal="dibaca 24 Des 2026"></p>
+  </div>
+</section>
+
+<section class="sec" id="s-total-vs-aktif" data-title="Total vs aktif">
+  <h2>Total vs aktif: menghitung dan membaca nama</h2>
+  <p>Sesudah semua komponen dikenal, hitungan seluruh model bisa dibuat cocok persis dengan jumlah parameter di metadata resmi. Ini keterampilan yang berguna: angka di kartu model dibulatkan dan konvensinya berbeda-beda, sedangkan <code>config.json</code> dan metadata safetensors tidak berbohong. Pembedahan config model utuh adalah topik <a href="../m20-bedah-model-terbuka/index.html#s-hitung-persis">M20</a>; di sini fokusnya pada bagian MoE.</p>
+  $$ N_{\text{total}} = N_{\text{bersama}} + L_{\text{moe}} \cdot E \cdot N_{\text{expert}}, \qquad N_{\text{aktif}} = N_{\text{bersama}} + L_{\text{moe}} \cdot k \cdot N_{\text{expert}} $$
+  <dl class="eq-explain">
+    <dt>\(N_{\text{bersama}}\)</dt><dd>semua yang dipakai setiap token: embedding, unembedding (bila tidak tied), attention, norm, layer dense, router, shared expert</dd>
+    <dt>\(L_{\text{moe}}\)</dt><dd>jumlah layer MoE = jumlah layer dikurangi layer dense (<code>first_k_dense_replace</code> dan kawan-kawan)</dd>
+    <dt>\(N_{\text{expert}}\)</dt><dd>parameter satu expert routed, \(3 d f\) untuk SwiGLU tanpa bias</dd>
+  </dl>
+  <p><span data-g="Parameter aktif">Parameter aktif</span> adalah parameter yang dipakai untuk satu token; porsi aktif \(= N_{\text{aktif}} / N_{\text{total}}\). Perhatikan bahwa porsi aktif selalu lebih besar daripada k/E, karena \(N_{\text{bersama}}\) ikut di pembilang dan penyebut.</p>
+
+  <h3>Contoh lengkap: Qwen3-30B-A3B</h3>
+  <p>Config resmi: d = 2048, 32 head query, 4 head KV, head_dim 128, 128 expert, top-8, lebar expert 768, vocabulary 151.936, 48 layer, embedding tidak tied. Satu blok:</p>
+  <div class="table-wrap">
+    <table class="m19-num">
+      <thead><tr><th>Modul</th><th>Operasi</th><th>Shape keluaran (T token)</th><th class="r">Parameter</th></tr></thead>
+      <tbody>
+        <tr><td><code>input_layernorm</code></td><td>RMSNorm</td><td>T × 2048</td><td class="r">2.048</td></tr>
+        <tr><td><code>self_attn.q_proj</code></td><td>2048 → 32 × 128</td><td>T × 4096</td><td class="r">8.388.608</td></tr>
+        <tr><td><code>self_attn.k_proj</code>, <code>v_proj</code></td><td>2048 → 4 × 128</td><td>T × 512 (masing-masing)</td><td class="r">2 × 1.048.576</td></tr>
+        <tr><td><code>q_norm</code>, <code>k_norm</code></td><td>RMSNorm per head</td><td>—</td><td class="r">2 × 128</td></tr>
+        <tr><td><code>self_attn.o_proj</code></td><td>4096 → 2048</td><td>T × 2048</td><td class="r">8.388.608</td></tr>
+        <tr><td><code>post_attention_layernorm</code></td><td>RMSNorm</td><td>T × 2048</td><td class="r">2.048</td></tr>
+        <tr><td><code>mlp.gate</code> (router)</td><td>2048 → 128, softmax, top-8, normalisasi</td><td>T × 128 logit; T × 8 indeks dan bobot</td><td class="r">262.144</td></tr>
+        <tr><td><code>mlp.experts</code></td><td>128 × SwiGLU(2048, 768)</td><td>T × 2048</td><td class="r">603.979.776 (aktif 37.748.736)</td></tr>
+        <tr class="hl"><td colspan="3">Total per layer</td><td class="r">623.120.640 (aktif 56.889.600)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Ditambah embedding 311.164.928, <code>lm_head</code> 311.164.928, dan norm akhir 2.048: \(48 \times 623.120.640 + 2 \times 311.164.928 + 2.048 = 30.532.122.624\), sama persis dengan <code>safetensors.total</code>. Aktif: \(48 \times 56.889.600 + 622.329.856 + 2.048 = 3.353.032.704\). Kartu model menulis 30,5B total dan 3,3B aktif.</p>
+  <div class="code" data-lang="python" data-file="hitung_qwen3.py" data-verif="dijalankan" data-verif-note="aritmetika dari config resmi, < 1 detik">
+<script type="text/plain">
+def swiglu(d, f, bias=False):                        # gate + up + down
+    return 3 * d * f + ((2 * f + d) if bias else 0)
+
+def attn_gqa(d, H, KV, hd, qk_norm=0):               # q, k, v, o (+ bobot QK-norm)
+    return d * H * hd + 2 * d * KV * hd + H * hd * d + qk_norm
+
+cfg = dict(hidden_size=2048, num_hidden_layers=48, vocab_size=151936, num_attention_heads=32,
+           num_key_value_heads=4, head_dim=128, num_experts=128, num_experts_per_tok=8, moe_intermediate_size=768)
+d, L, V = cfg["hidden_size"], cfg["num_hidden_layers"], cfg["vocab_size"]
+E, k, f = cfg["num_experts"], cfg["num_experts_per_tok"], cfg["moe_intermediate_size"]
+attn = attn_gqa(d, 32, 4, 128, qk_norm=2 * 128)     # Qwen3: RMSNorm per head pada q dan k
+router = d * E
+n_expert = swiglu(d, f)
+layer_tot = 2 * d + attn + router + E * n_expert     # 2 RMSNorm + attention + MoE
+layer_akt = 2 * d + attn + router + k * n_expert
+emb = head = V * d                                   # tidak tied: embedding dan lm_head terpisah
+total = emb + head + d + L * layer_tot               # + norm akhir
+aktif = emb + head + d + L * layer_akt
+print(f"{n_expert:,} {layer_tot:,} {total:,} {aktif:,} {aktif - emb:,}")
+print(total == 30_532_122_624, f"{aktif / total:.2%}", f"{L * E * n_expert / total:.1%}")
+</script>
+    <ol class="ann">
+      <li data-lines="12">Router dihitung penuh di parameter aktif: semua 128 skor dihitung untuk setiap token.</li>
+      <li data-lines="14-15">Satu-satunya beda antara total dan aktif: E · N<sub>expert</sub> menjadi k · N<sub>expert</sub>.</li>
+      <li data-lines="20">Angka terakhir: porsi parameter yang berada di expert routed.</li>
+    </ol>
+  </div>
+  <pre class="code-out">4,718,592 623,120,640 30,532,122,624 3,353,032,704 3,041,867,776
+True 10.98% 95.0%</pre>
+  <p>Skrip lengkap <code>code/hitung_aktif.py</code> menangani 12 keluarga (attention MLA, bias gpt-oss, QK-norm OLMoE, shared expert bergerbang Qwen, layer dense awal, MoE berselang Llama 4, modul MTP) dan membaca config resmi yang disalin di <code>code/data/konfig_moe.json</code>. Keluarannya (dipotong; lengkap di <code>code/README.md</code>):</p>
+  <pre class="code-out">model                                       E   k       total hitung  safetensors.total  selisih  aktif +emb aktif -emb     k/E aktif/total  routed
+Mixtral-8x7B-v0.1                           8   2     46,702,792,704     46,702,792,704        0    12.880B   12.749B  25.00%      27.58%   96.6%
+OLMoE-1B-7B-0924                           64   8      6,919,161,856      6,919,161,856        0     1.282B    1.179B  12.50%      18.53%   93.1%
+DeepSeek-V3                               256   8    684,489,845,504    684,489,845,504        0    37.552B   36.626B   3.12%       5.60%   97.4%
+Qwen3-30B-A3B                             128   8     30,532,122,624     30,532,122,624        0     3.353B    3.042B   6.25%      10.98%   95.0%
+Kimi-K2-Instruct                          384   8  1,026,408,232,448  1,026,408,235,864   -3,416    32.862B   31.687B   2.08%       3.20%   98.9%
+gpt-oss-120b                              128   4    116,829,156,672    116,829,156,672        0     5.712B    5.133B   3.12%       4.89%   98.2%
+...
+17 model; selisih 0: 14; ditulis out/hitung_aktif.json</pre>
+  <p>Empat belas dari tujuh belas model cocok sampai parameter terakhir: Mixtral 8x7B dan 8x22B, DeepSeekMoE 16B, Qwen1.5-MoE-A2.7B, DeepSeek-V2 dan V2-Lite, OLMoE-1B-7B, DeepSeek-V3, Qwen3-30B-A3B dan 235B-A22B, GLM-4.5, gpt-oss-20b dan 120b, serta Granite 3.1 1B-A400M. Kimi K2 meleset 3.416 parameter (≈ 3·10⁻⁹ relatif; tidak diselidiki), dan Llama 4 Scout serta Maverick sama-sama meleset 871.932.416 (tafsir: encoder vision yang tidak dihitung skrip). Total DeepSeek-V3 di atas termasuk modul <i>multi-token prediction</i> 13.463.426.304 parameter; README menyebut "685B, which includes 671B of the Main Model weights and 14B of the Multi-Token Prediction (MTP) Module weights".</p>
+
+  <h3>Contoh kedua: DeepSeek-V3 sampai parameter terakhir</h3>
+  <p>DeepSeek-V3 punya tiga komplikasi sekaligus: attention MLA, 3 layer dense di awal, dan modul MTP. Dengan angka dari bagian 2 dan config resmi (d = 7168, 61 layer, vocabulary 129.280):</p>
+  <ol class="steps">
+    <li><b>Satu layer MoE:</b> blok MoE 11.320.164.608 (bagian 2) + attention MLA 187.107.328 (dari <code>q_lora_rank</code> 1536, <code>kv_lora_rank</code> 512, 128 head; lihat <a href="../m17-efisiensi-attention/index.html#s-mla">M17</a>) + 2 RMSNorm 14.336 = 11.507.286.272.</li>
+    <li><b>Satu layer dense (layer 0–2):</b> FFN \(3 \cdot 7168 \cdot 18432 = 396.361.728\) + attention 187.107.328 + norm 14.336 = 583.483.392.</li>
+    <li><b>Embedding dan head:</b> \(2 \times 129.280 \times 7168 = 1.853.358.080\), ditambah norm akhir 7.168.</li>
+    <li><b>Total:</b> \(58 \times 11.507.286.272 + 3 \times 583.483.392 + 1.853.358.080 + 7.168 = 671.026.419.200\), angka "671B" di README.</li>
+    <li><b>Aktif:</b> satu layer MoE hanya memakai 398.196.992 + 187.107.328 + 14.336 = 585.318.656, jadi \(58 \times 585.318.656 + 3 \times 583.483.392 + 1.853.358.080 + 7.168 = 37.552.297.472\), angka "37B".</li>
+    <li><b>Tersimpan:</b> tambahkan modul MTP 13.463.426.304 (satu layer MoE tambahan, proyeksi, dan salinan embedding serta head) → 684.489.845.504, sama persis dengan <code>safetensors.total</code>.</li>
+  </ol>
+  <p>Perhatikan proporsinya: 58 layer MoE menyumbang 667,4 miliar dari 671 miliar parameter utama, tetapi hanya 33,9 miliar dari 37,6 miliar parameter aktif.</p>
+
+  <h3>Konvensi "aktif" berbeda antar vendor</h3>
+  <p>Angka aktif resmi tidak memakai satu definisi. Qwen3 (3,3B) dan Mixtral (13B) cocok dengan hitungan <b>termasuk</b> embedding input. gpt-oss (5,1B dan 3,6B) cocok persis dengan hitungan <b>tanpa</b> embedding input tetapi dengan unembedding: 5.132.849.472 dan 3.608.307.264. Penjelasan yang masuk akal (bukan kutipan kartu model): embedding input hanyalah tabel lookup, bukan perkalian matriks. Mistral Large 4 menyebut keduanya: 49B tanpa, 52B dengan embedding dan layer keluaran. Kartu OLMoE menulis "1B active and 7B total", hitungan kami 1,282B dan 6,919B; angka di paper OLMoE tidak dibuka dalam riset modul ini. Membandingkan angka aktif dua vendor tanpa membaca catatan kakinya bisa salah beberapa ratus juta parameter.</p>
+
+  <h3>Membaca nama model</h3>
+  <ul>
+    <li><code>Qwen3-30B-A3B</code>: total 30B, aktif 3B (kartu: 30,5B dan 3,3B).</li>
+    <li><code>Qwen4-35B-A3B</code>: 35B total dan 3B aktif <b>ditambah</b> 20B embedding n-gram dan 2B modul MTP di luar angka itu (kartu). <code>safetensors.total</code> = 56.823.261.843.</li>
+    <li><code>Mistral-Large-4-1T-A52B</code>: A52B termasuk embedding dan layer keluaran; tanpa itu 49B (kartu).</li>
+    <li><code>Llama-4-Maverick-17B-128E</code>: 17B aktif dan 128 expert. Total 400B hanya tertulis di kartu, tidak di nama.</li>
+    <li><code>Mixtral-8x7B</code>: "8 × 7B" <b>bukan</b> 56B. Attention, embedding, dan norm dipakai bersama; totalnya 46,7B.</li>
+    <li><code>granite-3.1-1b-a400m</code>: 1,33B total, ±0,43B aktif termasuk embedding tied.</li>
+  </ul>
+
+  <h3>Hampir semua parameter adalah expert routed</h3>
+  <p>Porsi parameter yang berada di expert routed, dihitung dari config: Mixtral 96,6%, Qwen3-30B-A3B 95,0%, DeepSeek-V3 97,4%, gpt-oss-120b 98,2%, Kimi K2 98,9%. Untuk model 2026 yang tidak dihitung penuh, metadata API memberi jalan pintas: jumlah parameter dipisah per dtype, dan expert routed adalah bagian yang dikuantisasi paling agresif. Pada Kimi K3, parameter ber-dtype <code>U8</code> (format MXFP4) berjumlah 2.722.740.830.208, persis \(92 \times 896 \times 3 \cdot 3584 \cdot 3072\), yaitu 97,9% dari total. Pola yang sama: DeepSeek-V4-Pro <code>I8</code> = \(62 \times 384 \times 3 \cdot 7168 \cdot 3072\) (98,4%) dan gpt-oss-120b <code>U8</code> = \(36 \times 128 \times 3 \cdot 2880 \cdot 2880\) (98,1%). Model MoE besar pada dasarnya adalah gudang expert dengan "kerangka" bersama yang tipis.</p>
+
+  <div class="callout warn">
+    <p><b>Kesalahan hitung yang paling sering.</b> (1) Membaca "8x7B" sebagai 56B. (2) Lupa router dan bias koreksi: kecil, tetapi membuat hitungan tidak cocok persis. (3) Lupa layer dense awal (<code>first_k_dense_replace</code>) atau MoE berselang (Llama 4 Maverick). (4) Membandingkan angka aktif lintas vendor tanpa melihat konvensi embedding. (5) Menghitung modul MTP sebagai bagian model utama (DeepSeek-V3: 671B vs 685B). (6) Mengira k/E sama dengan porsi parameter aktif: Mixtral k/E 25%, porsi parameter 27,6%.</p>
+  </div>
+
+  <div class="lab" id="lab-kalkulator-moe" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kalkulator Total vs Aktif</h3></div>
+    <p class="lab-goal">Pilih model nyata (total cocok persis dengan <code>safetensors.total</code>) atau isi sendiri, lalu ubah jumlah expert, top-k, dan shared expert. Yang harus disadari: memori mengikuti total, compute per token mengikuti aktif.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Komposisi parameter, memori bobot, dan compute per token: MoE dibanding model dense pembanding"></canvas>
+        <div class="m19-formula" data-role="rumus"></div>
+        <p class="m19-warn" data-role="warn"></p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model</span><select data-c="preset"></select></label>
+        <label class="ctrl"><span>Expert routed E</span><output></output><input type="range" data-c="E" min="1" max="1024" step="1" value="8"></label>
+        <label class="ctrl"><span>Expert aktif k</span><output></output><input type="range" data-c="k" min="1" max="64" step="1" value="2"></label>
+        <label class="ctrl" data-show="preset"><span>Shared expert</span><output></output><input type="range" data-c="ns" min="0" max="4" step="1" value="0"></label>
+        <div class="m19-grid2" data-show="bebas">
+          <label class="ctrl"><span>d</span><input type="number" data-c="d" min="64" max="32768" step="1" value="5000" aria-label="dimensi model d"></label>
+          <label class="ctrl"><span>f expert</span><input type="number" data-c="f" min="16" max="65536" step="1" value="2000" aria-label="lebar expert f"></label>
+          <label class="ctrl"><span>L<sub>moe</sub></span><input type="number" data-c="L" min="1" max="256" step="1" value="50" aria-label="jumlah layer MoE"></label>
+          <label class="ctrl"><span>N<sub>bersama</sub></span><input type="number" data-c="B" min="0" max="1000000000000" step="1" value="2000000000" aria-label="parameter bersama"></label>
+        </div>
+        <div class="ctrl"><span>Dtype memori</span><div class="seg" data-c="dt"><button type="button" data-value="bf16" class="on">bf16</button><button type="button" data-value="fp8">fp8</button><button type="button" data-value="mx">MXFP4 expert</button></div></div>
+        <label class="toggle" data-show="noemb"><input type="checkbox" data-c="noemb"> Aktif tanpa embedding input</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul data-role="notice">
+        <li>Preset Mixtral 8x7B: total 46.702.792.704 (sama dengan metadata), aktif 12.879.925.248 (27,58%). Memori bf16 93,4 GB, padahal model dense dengan compute per token sama cukup 25,8 GB.</li>
+        <li>Preset gpt-oss-120b, centang "Aktif tanpa embedding input": 5.132.849.472, cocok dengan 5,1B di kartu model. Pilih dtype MXFP4 expert: ±65,2 GB, sejalan dengan klaim README bahwa model ini muat di satu GPU 80 GB.</li>
+        <li>Preset DeepSeek-V3, geser E dari 256 ke 512 dengan k tetap 8: total hampir dua kali lipat, sedangkan aktif hanya bertambah 0,28% (dari router yang melebar).</li>
+        <li>Pilih "Bebas" (d 5000, f 2000, L<sub>moe</sub> 50, N<sub>bersama</sub> 2 miliar) dengan E 64 dan k 4: total 98 miliar, aktif 8 miliar. Naikkan k sampai 64: porsi expert 100%, sebuah "dense ber-router".</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="config.json resmi + safetensors.total (Hugging Face); hitung code/hitung_aktif.py; aset tabel-moe" data-tanggal="config dibaca 24 Des 2026"></p>
+  </div>
+  <div class="fn-ref" data-fns="config.num_experts,config.num_experts_per_tok,config.n_shared_experts,config.moe_intermediate_size,config.first_k_dense_replace"></div>
+</section>
+
+<section class="sec" id="s-training-moe" data-title="Training MoE">
+  <h2>Training MoE: komunikasi, keseimbangan, stabilitas</h2>
+  <p>Di atas kertas, MoE memberi parameter banyak dengan compute per token kecil. Di klaster GPU, harga tambahannya muncul dalam tiga bentuk: komunikasi, waktu menunggu, dan ketidakstabilan. Skema distribusi umumnya (data, tensor, pipeline, dan expert parallelism) dibahas di <a href="../m16-training-skala/index.html#s-distribusi">M16</a>; bagian ini merinci yang khas MoE.</p>
+
+  <h3>Expert parallelism: dispatch dan combine</h3>
+  <p>Expert satu layer tidak muat di satu GPU, jadi expert disebar. DeepSeek-V3 menyebar expert routed setiap layer ke 64 GPU di 8 node. Akibatnya setiap layer MoE butuh dua komunikasi <i>all-to-all</i>:</p>
+  <ol class="steps">
+    <li><b>Dispatch.</b> Setiap GPU mengirim hidden vector setiap token ke GPU pemilik expert yang dipilih token itu. Satu token dengan top-8 bisa berangkat ke delapan GPU berbeda.</li>
+    <li><b>Hitung.</b> Setiap GPU menjalankan expert miliknya atas token yang tiba (beban tiap GPU bergantung keputusan router).</li>
+    <li><b>Combine.</b> Keluaran expert dikirim balik ke GPU asal token, lalu dijumlahkan dengan bobot gating.</li>
+  </ol>
+  <p>Volume per layer sebanding dengan jumlah token × k × d. Ilustrasi hitungan sendiri untuk DeepSeek-V3 (d = 7168, k = 8), bila setiap salinan dikirim dalam bf16: satu token mengirim \(8 \times 7168 \times 2 = 114.688\) byte untuk dispatch, dan sebanyak itu lagi untuk combine. Untuk 4.096 token di satu layer, itu \(4.096 \times 114.688 \approx 470\) MB per arah. Ini batas atas: salinan ke expert di GPU sendiri tidak lewat jaringan, dan sistem nyata memakai format yang lebih hemat.</p>
+  <p>Karena jaringan antar-node lebih lambat daripada jaringan di dalam node (paper DeepSeek-V3: NVLink 160 GB/s vs InfiniBand 50 GB/s), DeepSeek-V3 membatasi setiap token ke paling banyak <b>M = 4 node</b>. Di config ini muncul sebagai <code>n_group</code> 8 dan <code>topk_group</code> 4: expert dibagi 8 grup, skor setiap grup = jumlah dua skor tertinggi di grup itu, empat grup terbaik dipilih, lalu top-8 dicari hanya di dalamnya. DeepSeek-V2 memakai 8 grup dan 3 terpilih (<code>topk_method: group_limited_greedy</code>). LatentMoE (bagian 5) menyerang faktor lain dari rumus yang sama: vektor yang dikirim hanya \(\ell\) = 3584 dimensi, separuh d.</p>
+  <p>Hitungan kasar penempatannya: 256 expert routed per layer di 64 GPU berarti 4 expert per GPU per layer, dan 8 GPU per node. Dengan <code>n_group</code> 8, setiap grup berisi 256/8 = 32 expert, persis sebanyak expert di satu node (8 GPU × 4 expert). Tafsir yang konsisten dengan angka-angka ini: satu grup = satu node, dan <code>topk_group</code> 4 adalah batas M = 4 node. Paper tidak dibaca sampai ke rincian pemetaan ini, jadi anggap sebagai tafsir.</p>
+
+  <h3>Ketimpangan berarti menunggu</h3>
+  <p>Satu langkah training selesai ketika GPU paling lambat selesai. Bila router mengirim terlalu banyak token ke expert yang tinggal di satu GPU, GPU itu bekerja paling lama dan sisanya menunggu. Itulah alasan sistem MoE peduli pada keseimbangan beban bahkan ketika kualitas model tidak terganggu. Paper Mixtral mencatat sumber ketimpangan yang halus: token berurutan sering dikirim ke expert yang sama, yang bisa menyebabkan <i>over-subscription</i> pada expert parallelism.</p>
+
+  <h3>Stabilitas</h3>
+  <ul>
+    <li><b>Router dalam float32.</b> Kode DeepSeek-V3, Kimi, dan Mistral Large 4 di transformers menandai router sebagai modul yang wajib float32 (<code>_keep_in_fp32_modules_strict</code>); router Mixtral menghitung softmax dalam float32. Softmax router dalam bf16 rawan tidak stabil.</li>
+    <li><b>Router z-loss</b> (ST-MoE, bagian 3) menjaga logit router tetap kecil.</li>
+    <li><b>Pembatas SwiGLU.</b> <code>swiglu_limit</code> 7 di gpt-oss dan MiniMax-M3, 10 di DeepSeek-V4; Step-5 memakai daftar per layer <code>swiglu_limits</code> bernilai 7,0. Kimi K3 memakai aktivasi SiTU-GLU untuk tujuan serupa.</li>
+    <li><b>Lonjakan loss.</b> Laporan DeepSeek-V4 (arXiv 2606.19348) menyebut <i>Anticipatory Routing</i> dan <i>SwiGLU Clamping</i> sebagai penanganan lonjakan loss yang berulang.</li>
+  </ul>
+  <p><b>Layer awal dense.</b> Banyak model membiarkan layer pertama dense (DeepSeek-V3: 3 layer). Satu alasan yang lazim dikemukakan: representasi di layer awal masih dekat dengan token mentah sehingga keseimbangan beban sulit dicapai. Itu aturan praktis; alasan resmi tiap vendor tidak dibaca dalam riset modul ini.</p>
+  <p><b>Capacity vs dropless.</b> Capacity factor menukar compute yang terbuang (slot kosong) dengan token yang terbuang (slot penuh). Kerangka modern dan DeepSeek-V3 memilih dropless: tidak ada token yang dibuang.</p>
+  <p><b>Biaya optimizer mengikuti total.</b> Adam menyimpan dua state per parameter, dan state itu ada untuk setiap parameter yang tersimpan, termasuk expert yang jarang dipilih. Memori training MoE dihitung dari parameter total, bukan aktif; angka-angkanya di <a href="../m16-training-skala/index.html#s-memori">M16</a>.</p>
+
+  <h3>Kode: layer MoE proyek llm_mini</h3>
+  <p>Proyek benang merah kursus kini punya layer MoE lengkap: router top-k, shared expert, aux loss Switch, z-loss, bias tanpa aux, dan statistik beban (<code>project/llm_mini/moe.py</code>). Cuplikan inti:</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/moe.py" data-verif="smoke" data-verif-note="uji forward + smoke training ≤ 60 detik pada data mainan (code/uji_moe.py)">
+<script type="text/plain">
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        shape = x.shape
+        xf = x.reshape(-1, self.dim)                                   # (N, d), N = B·T token
+        logits = self.router(xf.float() if xf.dtype != torch.float32 else xf)   # router dihitung dalam float32
+        s = self._scores(logits)                                       # (N, E)
+        sel = s + self.sel_bias if self.balance == "bias" else s       # bias hanya untuk memilih
+        idx = sel.topk(self.top_k, dim=-1).indices                     # (N, k)
+        w = s.gather(1, idx)                                           # bobot dari skor ASLI
+        if self.norm_topk:
+            w = w / (w.sum(-1, keepdim=True) + 1e-20)
+        y = torch.zeros_like(xf)
+        for e in range(self.n_experts):                                # dispatch: hanya token yang memilih e
+            tok, slot = torch.where(idx == e)
+            if tok.numel() == 0:
+                continue                                               # expert tidak dipilih siapa pun: tidak dihitung
+            gu = xf[tok] @ self.w_gate_up[e]                           # (n_e, 2f)
+            gate, up = gu.chunk(2, dim=-1)
+            h = (F.silu(gate) * up) @ self.w_down[e]                   # (n_e, d)
+            y.index_add_(0, tok, h * w[tok, slot].unsqueeze(-1).to(h.dtype))   # combine: jumlah berbobot
+        if self.shared is not None:
+            y = y + self.shared(xf)                                    # shared expert: selalu aktif, tanpa bobot router
+        counts = F.one_hot(idx, self.n_experts).sum((0, 1)).float()    # penugasan per expert (Σ = N·k)
+        self._last = dict(logits=logits, scores=s, idx=idx, counts=counts.detach(), n_tokens=xf.shape[0])
+        return y.reshape(shape)
+
+    def aux_loss(self) -> torch.Tensor:
+        L = self._last
+        loss = L["logits"].new_zeros(())
+        if self.balance == "aux":
+            f = L["counts"] / (L["n_tokens"] * self.top_k)             # porsi penugasan, tanpa gradien, Σf = 1
+            s = L["scores"]
+            P = (s / s.sum(-1, keepdim=True)).mean(0)                  # porsi skor ternormalisasi, bergradien
+            loss = loss + self.alpha * self.n_experts * (f * P).sum()
+        if self.z_alpha:
+            loss = loss + self.z_alpha * torch.logsumexp(L["logits"], dim=-1).pow(2).mean()   # router z-loss (ST-MoE)
+        return loss
+
+    @torch.no_grad()
+    def update_bias(self) -> None:
+        if self.balance != "bias" or not self._last:
+            return
+        c = self._last["counts"]
+        self.sel_bias += self.bias_update * torch.sign(c.mean() - c)
+</script>
+    <ol class="ann">
+      <li data-lines="6-8">Bias ikut di <code>sel</code> (memilih) tetapi bobot <code>w</code> diambil dari <code>s</code>: aturan DeepSeek-V3 yang sama dengan <code>scores.gather(1, topk_indices)</code> di transformers.</li>
+      <li data-lines="12-19">Dispatch dan combine dalam satu proses: untuk setiap expert, kumpulkan token yang memilihnya, jalankan SwiGLU, tambahkan kembali dengan bobot. Expert parallelism memindahkan langkah yang sama ke banyak GPU.</li>
+      <li data-lines="30-32">f tanpa gradien (hasil hitungan), P bergradien; dibagi \(N \cdot k\) sehingga nilai seimbang = α.</li>
+      <li data-lines="38-43">Bias disimpan sebagai buffer (<code>register_buffer</code>), bukan parameter, sehingga optimizer tidak menyentuhnya; dipanggil sesudah <code>optimizer.step()</code>.</li>
+    </ol>
+  </div>
+  <p>Uji <code>code/uji_moe.py</code> memeriksa kesetaraan dengan loop naif per token (selisih 4,77·10⁻⁷), contoh bias dari bagian 2, langkah bias [50; 30; 15; 5], dan aux loss = α saat skor seragam. Lalu smoke training singkat pada data klaster mainan (d 32, 8 expert, top-2, 600 langkah per mode, bukan training sungguhan; waktu bergantung beban mesin):</p>
+  <pre class="code-out">  none  langkah 600  MSE 8.704 → 0.054  beban [0.0, 0.113, 0.131, 0.238, 0.212, 0.125, 0.07, 0.11]  MaxVio 0.906  mati 1
+  aux   langkah 600  MSE 8.704 → 0.059  beban [0.113, 0.11, 0.13, 0.122, 0.137, 0.125, 0.1, 0.163]  MaxVio 0.305  mati 0
+  bias  langkah 600  MSE 8.707 → 0.058  beban [0.108, 0.113, 0.132, 0.136, 0.136, 0.146, 0.119, 0.11]  MaxVio 0.164  mati 0  bias [-0.03, -0.09, -0.09, -0.01, 0.02, -0.21, 0.08, -0.08]
+  total 10.4 s</pre>
+  <p>Pola yang sama dengan lab: tanpa penyeimbang satu expert mati (beban 0,0), dengan aux loss atau bias semua expert terpakai, dan loss tugas turun pada ketiga mode.</p>
+  <div class="code" data-lang="python" data-file="finetune_olmoe.py" data-verif="tidak-dijalankan" data-verif-note="butuh GPU puluhan GB dan unduhan bobot 6,9B parameter">
+<script type="text/plain">
+# [tidak dijalankan: butuh GPU puluhan GB (state AdamW mengikuti 6,9B parameter total) dan unduhan bobot ±14 GB]
+import torch
+from transformers import AutoModelForCausalLM
+
+model = AutoModelForCausalLM.from_pretrained("allenai/OLMoE-1B-7B-0924", dtype=torch.bfloat16, device_map="cuda")
+opt = torch.optim.AdamW(model.parameters(), lr=1e-5)
+for batch in loader:                                   # batch["input_ids"]: (B, T)
+    out = model(**batch, labels=batch["input_ids"], output_router_logits=True)
+    # out.loss = cross-entropy + router_aux_loss_coef (0,01 di config OLMoE) × out.aux_loss
+    out.loss.backward()
+    opt.step(); opt.zero_grad(set_to_none=True)
+</script>
+    <ol class="ann">
+      <li data-lines="8">Tanpa <code>output_router_logits=True</code>, fine-tuning berjalan tanpa penyeimbang sama sekali, tanpa peringatan.</li>
+      <li data-lines="9">Konvensi transformers: aux_loss bernilai ±k (8 untuk OLMoE top-8) saat seimbang, jadi kontribusinya ke loss sekitar 0,01 × 8.</li>
+    </ol>
+  </div>
+  <div class="fn-ref" data-fns="torch.nn.Module.register_buffer,torch.Tensor.gather,torch.where,torch.Tensor.index_add_,torch.zeros_like,torch.Tensor.chunk,torch.topk,torch.sigmoid,torch.nn.functional.softplus,torch.softmax,torch.logsumexp,torch.nn.functional.silu,torch.nn.functional.one_hot,torch.nn.Linear,torch.nn.Module,transformers.models.mixtral.modeling_mixtral.load_balancing_loss_func,config.router_aux_loss_coef,config.n_group,transformers.AutoModelForCausalLM,torch.optim.AdamW"></div>
+</section>
+
+<section class="sec" id="s-serving-moe" data-title="Serving MoE">
+  <h2>Serving MoE: memori mengikuti total</h2>
+  <p>Saat model dipakai, dua sumber daya ditarik ke arah berlawanan. Memori harus memuat semua expert, sedangkan compute per token hanya menyentuh yang aktif. Inilah inti ekonomi MoE, dan sumber miskonsepsi paling umum tentangnya.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "MoE menghemat memori."</b> Token berikutnya bisa memilih expert mana pun, jadi semua expert harus siap di memori. Bobot bf16: Mixtral 8x7B 93,4 GB, Qwen3-30B-A3B 61,1 GB, DeepSeek-V3 (671B) 1.342 GB, atau ±671 GB dalam fp8. Model dense yang compute per tokennya setara Qwen3-30B-A3B (±3,3B parameter) cukup ±6,7 GB bf16. Yang dihemat MoE adalah compute dan bandwidth per token, bukan memori.</p>
+  </div>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Memori mengikuti parameter total, compute per token mengikuti parameter aktif, untuk empat model MoE">
+      <text class="t" x="20" y="28">Batang penuh = semua parameter harus dimuat. Batang hijau = bagian yang dihitung untuk satu token.</text>
+      <g class="s m">
+        <text x="20" y="74" class="t sm">Mixtral 8x7B</text><text x="20" y="90">46,7B total</text>
+        <text x="20" y="144" class="t sm">Qwen3-30B-A3B</text><text x="20" y="160">30,5B total</text>
+        <text x="20" y="214" class="t sm">DeepSeek-V3</text><text x="20" y="230">671B total</text>
+        <text x="20" y="284" class="t sm">Kimi K3</text><text x="20" y="300">2,8T total</text>
+      </g>
+      <!-- lebar penuh 380 px (x 170–550) -->
+      <g>
+        <rect class="bar org" x="170" y="60" width="380" height="16" rx="3" opacity=".55"/><rect class="bar g" x="170" y="80" width="105" height="16" rx="3"/>
+        <rect class="bar org" x="170" y="130" width="380" height="16" rx="3" opacity=".55"/><rect class="bar g" x="170" y="150" width="41" height="16" rx="3"/>
+        <rect class="bar org" x="170" y="200" width="380" height="16" rx="3" opacity=".55"/><rect class="bar g" x="170" y="220" width="21" height="16" rx="3"/>
+        <rect class="bar org" x="170" y="270" width="380" height="16" rx="3" opacity=".55"/><rect class="bar g" x="170" y="290" width="14" height="16" rx="3"/>
+      </g>
+      <g class="s m ink">
+        <text x="558" y="73">memori 93,4 GB (bf16)</text><text x="283" y="93">aktif 27,6% → 25,8 GFLOP/token</text>
+        <text x="558" y="143">memori 61,1 GB (bf16)</text><text x="219" y="163">aktif 10,8% → 6,6 GFLOP/token</text>
+        <text x="558" y="213">memori ±671 GB (fp8)</text><text x="199" y="233">aktif 5,5% → 74 GFLOP/token</text>
+        <text x="558" y="283">memori ±1,56 TB (expert MXFP4)</text><text x="192" y="303">aktif 3,7% → 208 GFLOP/token</text>
+      </g>
+      <line class="tick" x1="170" y1="330" x2="550" y2="330"/>
+      <text class="s" x="20" y="352">Pembanding: model dense 671B akan butuh 2 × 671B = 1.342 GFLOP per token, 18 kali DeepSeek-V3.</text>
+      <text class="s" x="20" y="372">Compute per token ≈ 2 × parameter aktif (aturan praktis). Memori Kimi K3: perkiraan dengan asumsi MXFP4 = 4,25 bit per nilai.</text>
+      <!-- ikon GPU -->
+      <rect class="box" x="790" y="56" width="152" height="236" rx="10"/>
+      <text class="t sm" x="866" y="76" text-anchor="middle">memori GPU</text>
+      <g transform="translate(804,88)">
+        <rect class="cell" x="0" y="0" width="14" height="14"/><rect class="cell" x="18" y="0" width="14" height="14"/><rect class="cell on" x="36" y="0" width="14" height="14"/><rect class="cell" x="54" y="0" width="14" height="14"/><rect class="cell" x="72" y="0" width="14" height="14"/><rect class="cell" x="90" y="0" width="14" height="14"/><rect class="cell" x="108" y="0" width="14" height="14"/>
+        <rect class="cell" x="0" y="18" width="14" height="14"/><rect class="cell" x="18" y="18" width="14" height="14"/><rect class="cell" x="36" y="18" width="14" height="14"/><rect class="cell" x="54" y="18" width="14" height="14"/><rect class="cell" x="72" y="18" width="14" height="14"/><rect class="cell on" x="90" y="18" width="14" height="14"/><rect class="cell" x="108" y="18" width="14" height="14"/>
+        <rect class="cell" x="0" y="36" width="14" height="14"/><rect class="cell" x="18" y="36" width="14" height="14"/><rect class="cell" x="36" y="36" width="14" height="14"/><rect class="cell" x="54" y="36" width="14" height="14"/><rect class="cell" x="72" y="36" width="14" height="14"/><rect class="cell" x="90" y="36" width="14" height="14"/><rect class="cell" x="108" y="36" width="14" height="14"/>
+        <rect class="cell" x="0" y="54" width="14" height="14"/><rect class="cell on" x="18" y="54" width="14" height="14"/><rect class="cell" x="36" y="54" width="14" height="14"/><rect class="cell" x="54" y="54" width="14" height="14"/><rect class="cell" x="72" y="54" width="14" height="14"/><rect class="cell" x="90" y="54" width="14" height="14"/><rect class="cell" x="108" y="54" width="14" height="14"/>
+        <rect class="cell" x="0" y="72" width="14" height="14"/><rect class="cell" x="18" y="72" width="14" height="14"/><rect class="cell" x="36" y="72" width="14" height="14"/><rect class="cell" x="54" y="72" width="14" height="14"/><rect class="cell" x="72" y="72" width="14" height="14"/><rect class="cell" x="90" y="72" width="14" height="14"/><rect class="cell on" x="108" y="72" width="14" height="14"/>
+        <rect class="cell" x="0" y="90" width="14" height="14"/><rect class="cell" x="18" y="90" width="14" height="14"/><rect class="cell" x="36" y="90" width="14" height="14"/><rect class="cell" x="54" y="90" width="14" height="14"/><rect class="cell" x="72" y="90" width="14" height="14"/><rect class="cell" x="90" y="90" width="14" height="14"/><rect class="cell" x="108" y="90" width="14" height="14"/>
+      </g>
+      <rect class="box shared" x="804" y="200" width="122" height="22" rx="5"/><text class="s ink" x="865" y="215" text-anchor="middle">attention, shared, emb.</text>
+      <text class="s" x="866" y="244" text-anchor="middle">hijau: dibaca untuk</text><text class="s" x="866" y="258" text-anchor="middle">token ini</text>
+      <text class="s" x="866" y="276" text-anchor="middle">abu: tidur, tetap dimuat</text>
+    </svg>
+    <figcaption><b>Gambar 19.6.</b> Memori mengikuti parameter total, compute mengikuti parameter aktif. Angka total dan aktif dari kartu model dan paper resmi; memori = total × byte per nilai pada format rilis.</figcaption>
+  </figure>
+
+  <h3>Compute mengikuti aktif, sampai batch membesar</h3>
+  <p>Pada decoding dengan batch kecil, kecepatan dibatasi jumlah bobot yang harus dibaca dari memori untuk setiap token: k expert yang dipilih ditambah bagian bersama. Itulah sebabnya MoE terasa cepat per token dibanding model dense seukuran totalnya. Keuntungan ini menyusut saat batch membesar, karena token-token berbeda memilih expert berbeda. Bila routing dianggap acak seragam (penyederhanaan; routing nyata tidak seragam), banyaknya expert yang terpakai di satu layer untuk batch B token kira-kira:</p>
+  $$ \mathbb{E}[\text{expert terpakai}] = E\,\big[1 - (1 - k/E)^{B}\big] $$
+  <p>Untuk Qwen3-30B-A3B (k/E = 8/128 = 1/16): B = 1 → 8 expert, B = 16 → \(128 \cdot [1 - (15/16)^{16}] = 128 \cdot 0{,}644 \approx 82\), B = 64 → ±126 dari 128. Pada batch 64 hampir semua expert dibaca dari memori di setiap langkah. Compute per token tetap sebanding dengan parameter aktif, tetapi penghematan bandwidth MoE praktis hilang. Rincian batching dan throughput: <a href="../m39-inference-serving/index.html#s-batching">M39</a>.</p>
+  <div class="table-wrap">
+    <table class="m19-num">
+      <thead><tr><th>Model (E pilih k)</th><th class="r">B = 1</th><th class="r">B = 4</th><th class="r">B = 16</th><th class="r">B = 64</th><th class="r">B = 256</th></tr></thead>
+      <tbody>
+        <tr><td>Qwen3-30B-A3B (128 pilih 8)</td><td class="r">8,0</td><td class="r">29,1</td><td class="r">82,4</td><td class="r">125,9</td><td class="r">128,0</td></tr>
+        <tr><td>DeepSeek-V3 (256 pilih 8)</td><td class="r">8,0</td><td class="r">30,5</td><td class="r">102,0</td><td class="r">222,4</td><td class="r">255,9</td></tr>
+        <tr><td>Kimi K3 (896 pilih 16)</td><td class="r">16,0</td><td class="r">62,3</td><td class="r">224,4</td><td class="r">613,2</td><td class="r">887,1</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Perkiraan expert routed yang terbangun di satu layer menurut rumus di atas (hitungan sendiri, routing dianggap acak seragam). Makin kecil k/E, makin besar batch yang dibutuhkan untuk membangunkan semua expert: Kimi K3 pada batch 64 baru menyentuh ±613 dari 896 expert (68%), sedangkan Qwen3-30B-A3B sudah 98%. Model sangat jarang mempertahankan keuntungan bandwidth sampai batch yang lebih besar, dengan syarat ada cukup memori untuk memuat semua expert.</p>
+
+  <h3>Kuantisasi per jenis modul</h3>
+  <p>Karena expert routed adalah bagian terbesar dan paling jarang dipakai, vendor mengkuantisasinya paling agresif, sementara router, attention, dan embedding dipertahankan presisi tinggi. Semua terbaca di config resmi:</p>
+  <ul>
+    <li><b>gpt-oss:</b> <code>quant_method</code> <code>mxfp4</code> dengan <code>modules_to_not_convert</code> = attention, router, embedding, <code>lm_head</code>. README: "post-trained with MXFP4 quantization of the MoE weights", dan gpt-oss-120b muat di satu GPU 80 GB. Perkiraan kami: 60,9 GB expert (114,7B parameter × 4,25 bit) + 4,3 GB bagian lain dalam bf16.</li>
+    <li><b>Kimi K3:</b> <code>mxfp4-pack-quantized</code> untuk semua Linear kecuali <code>self_attn</code>, <code>shared_experts</code>, MLP dense, <code>lm_head</code>, dan bagian vision. Perkiraan bobot: ±1,45 TB expert + ±0,11 TB bf16 ≈ 1,56 TB (asumsi 4,25 bit per nilai MXFP4; spesifikasi format tidak dibuka di riset ini).</li>
+    <li><b>DeepSeek-V4:</b> "MoE expert parameters use FP4 precision; most other parameters use FP8" (README).</li>
+    <li><b>GLM-5.4:</b> <code>mxfp8</code> dengan blok 1 × 32.</li>
+  </ul>
+  <p>Format-formatnya (MXFP4, FP8, skala per blok) dibahas di <a href="../m38-kuantisasi-distilasi/index.html#s-float-4bit">M38</a>. Untuk modul ini cukup polanya: presisi dipilih per jenis modul, dan expert routed ada di ujung paling murah.</p>
+
+  <div class="callout industry">
+    <p><b>Router di mesin inferensi.</b> Mesin serving butuh kernel khusus MoE (grouped GEMM: banyak perkalian matriks kecil berukuran berbeda dalam satu peluncuran) dan penyeimbangan beban antar-GPU. Kartu model Step-5-Preview misalnya menunjukkan opsi <code>--moe-backend</code> dan kombinasi paralelisme TEP4 dan DEP4 (tensor atau data parallel digabung expert parallel). Saat memilih model untuk di-host sendiri, hitung dua angka terpisah: memori dari parameter total, throughput dari parameter aktif dan ukuran batch. Model kelas "A3B" (Qwen3-30B-A3B, Qwen4-35B-A3B, Nemotron Cascade-3) menjadi populer untuk mesin lokal justru karena total ±30B masih muat sementara aktif ±3B terasa cepat.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-spesialisasi" data-title="Spesialisasi expert">
+  <h2>Apakah expert benar-benar spesialis?</h2>
+  <p>Nama "expert" mengundang gambaran dokter spesialis: satu expert untuk matematika, satu untuk biologi, satu untuk kode. Bagian ini menguji gambaran itu dengan literatur dan dengan data routing nanowhale yang sudah kamu lihat di lab bagian 2.</p>
+
+  <h3>Bukti dari literatur</h3>
+  <ul>
+    <li><b>Mixtral (§5).</b> Penulis mencari expert per domain (matematika, biologi, filsafat) pada The Pile dan tidak menemukan pola yang jelas. Yang mereka temukan bersifat sintaksis: kata seperti <code>self</code> (Python) dan <code>Question</code> (Inggris) sering ke expert yang sama, token indentasi kode "always assigned to the same experts" terutama di layer pertama dan terakhir, dan token berurutan lebih sering mendapat expert yang sama daripada kebetulan.</li>
+    <li><b>OLMoE (§5.3–5.4)</b> menganalisis spesialisasi domain dan spesialisasi kosakata (judul subbagian dicek; angka rincinya tidak dibuka dalam riset modul ini).</li>
+    <li><b>"Demons in the Detail" (Qwen, 2025).</b> Aux loss yang dihitung per micro-batch menekan spesialisasi per domain; versi global batch membiarkannya muncul. Jadi seberapa spesialis expert juga bergantung cara training, bukan hanya arsitektur.</li>
+    <li><b>OpenMoE (Xue dkk., 2024)</b> dikenal dengan temuan bahwa routing terutama ditentukan ID token. Paper itu tidak dibuka ulang dalam riset modul ini, jadi klaimnya dicatat tanpa angka.</li>
+  </ul>
+
+  <h3>Pengukuran sendiri pada nanowhale</h3>
+  <p>Riset modul ini menjalankan 20 kalimat buatan sendiri (419 token, Inggris, Indonesia, kode, angka) melalui nanowhale-100m dan memberi setiap token satu dari 8 kategori: angka, kata benda, kata Inggris lain, kata Indonesia lain, kata campuran, kode, spasi/indentasi, tanda baca/simbol. Untuk setiap layer, hitung matriks M (kategori × expert, jumlah pilihan), lalu ukur seberapa banyak kategori menjelaskan pilihan expert dengan <i>normalized mutual information</i>:</p>
+  $$ P = \frac{M}{\sum M}, \qquad I = \sum_{c,e} P_{ce} \log \frac{P_{ce}}{P_c\, P_e}, \qquad \mathrm{NMI} = \frac{I}{H(C)} $$
+  <dl class="eq-explain">
+    <dt>\(P_{ce}\)</dt><dd>peluang gabungan kategori c dan expert e (dari 838 pilihan, dua per token)</dd>
+    <dt>\(I\)</dt><dd>informasi mutual dalam nat: berapa banyak ketidakpastian expert berkurang bila kategori diketahui</dd>
+    <dt>\(H(C)\)</dt><dd><span data-g="Entropy">entropi</span> distribusi kategori. NMI = I/H(C) adalah porsi ketidakpastian tentang kategori yang hilang bila expert pilihannya diketahui: 1 berarti setiap expert hanya menerima satu kategori (spesialis sempurna), 0 berarti tidak berkaitan</dd>
+  </dl>
+  <p>Pembanding acak: label kategori diacak 200 kali (uji permutasi), dan MI yang muncul hanya karena kebetulan dicatat sebagai batas p95.</p>
+  <div class="table-wrap">
+    <table class="m19-num">
+      <thead><tr><th>Layer</th><th class="r">NMI nyata</th><th class="r">MI nyata (nat)</th><th class="r">MI acak rata-rata</th><th class="r">MI acak p95</th><th class="r">NMI bobot acak</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td class="r">0,032</td><td class="r">0,063</td><td class="r">0,009</td><td class="r">0,014</td><td class="r">0,019</td></tr>
+        <tr><td>1</td><td class="r">0,022</td><td class="r">0,044</td><td class="r">0,008</td><td class="r">0,014</td><td class="r">0,006</td></tr>
+        <tr><td>2</td><td class="r">0,059</td><td class="r">0,116</td><td class="r">0,004</td><td class="r">0,008</td><td class="r">0,022</td></tr>
+        <tr><td>3</td><td class="r">0,089</td><td class="r">0,176</td><td class="r">0,009</td><td class="r">0,013</td><td class="r">0,011</td></tr>
+        <tr class="hl"><td>4</td><td class="r">0,112</td><td class="r">0,221</td><td class="r">0,009</td><td class="r">0,015</td><td class="r">0,011</td></tr>
+        <tr><td>5</td><td class="r">0,096</td><td class="r">0,189</td><td class="r">0,009</td><td class="r">0,014</td><td class="r">0,015</td></tr>
+        <tr><td>6</td><td class="r">0,092</td><td class="r">0,182</td><td class="r">0,009</td><td class="r">0,014</td><td class="r">0,009</td></tr>
+        <tr><td>7</td><td class="r">0,030</td><td class="r">0,059</td><td class="r">0,009</td><td class="r">0,015</td><td class="r">0,008</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="inferensi CPU nanowhale-100m rev 6a3bed5 (Apache-2.0), code/ekstrak_routing.py; korpus 20 kalimat buatan sendiri" data-tanggal="24 Des 2026, direproduksi 25 Des 2026"></p>
+  <p>Tafsir yang jujur, dalam empat butir:</p>
+  <ol class="steps">
+    <li><b>Ada keterkaitan nyata di semua layer.</b> MI nyata jauh di atas p95 acak (layer 4: 0,221 vs 0,015), terkuat di layer tengah.</li>
+    <li><b>Tetapi lemah.</b> NMI paling tinggi 0,112: mengetahui expert yang dipilih hanya mengurangi ±11% ketidakpastian tentang kategori token. Spesialis sempurna akan memberi 100%.</li>
+    <li><b>Polanya jenis token, bukan topik.</b> Di layer 4, semua token angka memilih e0 dan e3 (porsi 0,5 dan 0,5, artinya selalu pasangan itu). Tanda baca memilih e1 pada 43,2% pilihannya, sedangkan kategori lain paling banyak 9,4%. Kata Indonesia dan kata Inggris hanya berbeda sedikit (e0: 0,086 vs 0,254).</li>
+    <li><b>Bobot acak pun memberi NMI di atas nol</b> (0,006–0,022). Router acak tetap deterministik per ID token: token yang sama selalu ke expert yang sama. Sebagian "spesialisasi per token" bisa muncul tanpa belajar apa pun.</li>
+  </ol>
+  <p>Batasnya juga harus disebut: hanya 4 expert, korpus 419 token, dan model 110 juta parameter yang dilatih ±2,6B token. Jangan digeneralisasi ke model besar; angka di sini adalah contoh cara mengukur, bukan hukum.</p>
+  <p><b>Catatan pengukuran.</b> Saat membangun modul ini ditemukan cacat kecil di aturan kategori riset: token BPE yang diawali spasi (" cat", " mat") ikut menyerap kata sebelumnya ("The cat"), sehingga kata benda yang didahului spasi jatuh ke "kata Inggris/Indonesia (lain)". Kategori angka, tanda baca, spasi, dan kode tidak terpengaruh. Dengan aturan yang diperbaiki (<code>code/cek_kategori.py</code>), kategori kata benda naik dari 47 menjadi 97 token dan NMI berkisar 0,022–0,125 (layer 4: 0,125; batas acak p95 MI 0,014). Kesimpulannya sama: keterkaitan nyata tetapi lemah, terkuat pada angka (selalu e0 + e3 di layer 4) dan tanda baca. Tabel dan lab tetap memakai kategori asli supaya cocok dengan aset kursus.</p>
+
+  <div class="lab" id="lab-spesialisasi" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Apakah Expert Benar-benar Spesialis?</h3></div>
+    <p class="lab-goal">Matriks jenis token × expert dari routing nanowhale-100m (419 token, 8 kategori, 4 expert). NMI dihitung di browser dari matriks itu dan dibandingkan dengan batas acak uji permutasi. Yang harus disadari: ada spesialisasi, tetapi lemah dan berbasis jenis token.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="heat" aria-label="Heatmap peluang expert untuk setiap kategori token"></canvas>
+        <canvas data-role="nmi" aria-label="NMI per layer: bobot terlatih, bobot acak, dan batas acak p95"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Layer</span><output></output><input type="range" data-c="layer" min="0" max="7" step="1" value="4"></label>
+        <div class="ctrl"><span>Bobot model</span><div class="seg" data-c="bobot"><button type="button" data-value="nyata" class="on">terlatih</button><button type="button" data-value="acak">acak</button></div></div>
+        <div class="ctrl"><span>Normalisasi heatmap</span><div class="seg" data-c="norm"><button type="button" data-value="kat" class="on">per kategori</button><button type="button" data-value="exp">per expert</button></div></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Layer 4, per kategori: baris "angka" = [0,5; 0; 0; 0,5] (selalu e0 + e3); baris "tanda baca/simbol" = [0,278; 0,432; 0; 0,29]. NMI 0,112, batas acak p95 setara NMI 0,007.</li>
+        <li>Layer 2: kolom e2 bernilai 0 untuk semua kategori (expert mati), dan kolom e1 bernilai 0,5 untuk semua kategori kecuali kata Inggris (0,493) dan kode (0,49).</li>
+        <li>Layer 1: NMI terlatih 0,022 vs bobot acak 0,006. Bandingkan juga grafik bawah: garis terlatih selalu di atas batas acak, tetapi tidak pernah mendekati 1.</li>
+        <li>"kata campuran" hanya 9 token (bertanda sampel kecil): jangan menyimpulkan apa pun dari barisnya.</li>
+      </ul>
+    </details>
+    <p class="m19-honest">Batas lab: 4 expert, 419 token, model 110 juta parameter. Hasilnya contoh cara mengukur spesialisasi, bukan bukti tentang model besar.</p>
+    <p class="src-date" data-sumber="HuggingFaceTB/nanowhale-100m rev 6a3bed5 (Apache-2.0), inferensi CPU code/ekstrak_routing.py (aset nanowhale-artefak)" data-tanggal="praterhitung 24 Des 2026"></p>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Tiap expert menangani satu topik, seperti dokter spesialis."</b> Data nanowhale dan analisis Mixtral sama-sama menunjuk pola sintaksis dan jenis token (angka, tanda baca, indentasi), bukan domain. Pilihan juga berubah dari layer ke layer, jadi tidak ada "expert biologi" yang utuh: yang ada adalah ribuan keputusan kecil per token per layer. Kembali ke <a href="#lab-router-3d">lab di bagian 2</a> dan telusuri ketiga token angka di kalimat Inggris ("202", "4", "15"): di layer 3 ketiganya memilih e0 + e2 dan di layer 4 e0 + e3, tetapi di layer 1 pasangannya berbeda-beda (e0 + e3, e0 + e1, e1 + e3). Banyak kata biasa juga memilih e0 + e3 di layer 4, jadi pasangan itu bukan "expert angka".</p>
+  </div>
+
+  <h3>Kode: merekam keputusan routing</h3>
+  <p>Inti ekstraksi: forward MoE nanowhale yang ditulis ulang, dengan satu baris tambahan untuk merekam skor, indeks, dan bobot setiap token.</p>
+  <div class="code" data-lang="python" data-file="code/ekstrak_routing.py" data-verif="dijalankan" data-verif-note="inferensi CPU model publik 110M (tanpa training), ±10–20 detik + memuat bobot">
+<script type="text/plain">
+def moe(x, l, rec):
+    p = f"model.layers.{l}.ffn."
+    xf = x.reshape(-1, D)
+    scores = F.softplus(F.linear(xf, W[p + "gate.weight"])).sqrt()       # skor sqrtsoftplus, satu per expert
+    bias = W[p + "gate.bias"]
+    idx = (scores + bias).topk(K, dim=-1).indices                         # bias hanya untuk MEMILIH
+    w = scores.gather(1, idx); w = w / (w.sum(-1, keepdim=True) + 1e-20) * SCALE   # bobot dari skor asli × 1,5
+    y = torch.zeros_like(xf)
+    for e in range(E):
+        r, c = torch.where(idx == e)
+        if len(r):
+            y[r] += w[r, c].unsqueeze(-1) * expert(xf[r], p + f"experts.{e}.")
+    y = y + expert(xf, p + "shared_expert.")                               # shared expert: selalu aktif, tanpa bobot
+    if rec is not None:
+        rec.append(dict(scores=scores.tolist(), bias=bias.tolist(), idx=idx.tolist(), w=w.tolist()))
+    return y.view_as(x)
+</script>
+    <ol class="ann">
+      <li data-lines="5">Bias router dibaca dari checkpoint. Di nanowhale kedelapan vektornya bernilai 0, jadi pemilihan hanya ditentukan skor.</li>
+      <li data-lines="7">Normalisasi lalu × <code>routed_scaling_factor</code> 1,5: inilah sebabnya bobot di lab selalu berjumlah 1,5.</li>
+      <li data-lines="14-15">Satu baris rekaman. Semua statistik di bagian ini dan semua lab nanowhale dihitung dari rekaman ini.</li>
+    </ol>
+  </div>
+  <pre class="code-out">bobot: 110,369,621 parameter; loss teks contoh 2.9495 (T=33, ppl 19.1); acuan R19 2,9495
+greedy: 'Water is made of a variety of materials, including paper, paper, paper,'
+greedy: 'def add(a, b):\n    return (1, 2)\n```\n\nThe function should return the'
+selesai 4.1 s; 419 token, 20 kalimat; artefak 57,761 byte
+bias router per layer: [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+...
+uji layer 0 token 'The': idx [0, 3] w [0.9263, 0.5737] skor [1.2126, 0.3552, 0.2966, 0.751]
+cocok dengan aset nanowhale-artefak: indeks expert True, matriks kategori True, uji permutasi True</pre>
+  <p>Keluaran di atas dipotong (baris statistik per layer ada di <code>code/README.md</code>). Loss 2,9495 pada teks contoh (perplexity 19,1) menandakan forward tulis-ulang cocok dengan checkpoint; kelas bawaan transformers 5.27.1 memberi loss 11,62 pada model yang sama (laporan riset M17). Skrip ini mereproduksi aset kursus persis: setiap indeks expert, setiap matriks kategori, dan hasil uji permutasi.</p>
+  <div class="fn-ref" data-fns="torch.nn.functional.linear,safetensors.torch.load_file,config.scoring_func,config.routed_scaling_factor,config.norm_topk_prob,config.num_hash_layers,torch.set_num_threads"></div>
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 19.1 — Router dengan tangan</h3>
+    <div class="meta">±15 menit · kertas atau Python</div>
+    <p>Pakai \(W_r\) dari bagian 2 dan token \(x = [2;\ -1]\). (a) Hitung logit, softmax, top-2, dan bobot ternormalisasi. (b) Ulangi dengan skor sigmoid. (c) Tambahkan bias penyeimbang \(b = [0;\ 0{,}3;\ 0;\ 0]\) ke skor sigmoid. Apakah expert yang terpilih berubah? Apakah bobotnya berubah?</p>
+    <div class="accept"><b>Kriteria selesai:</b> angkamu cocok dengan keluaran bagian "Latihan 19.1" di <code>code/moe_dari_nol.py</code> sampai 4 desimal, dan kamu bisa menjelaskan mengapa jawaban (c) untuk bobot selalu "tidak".</div>
+    <details class="deep"><summary>Kunci jawaban</summary>
+      <p>(a) \(z = [0{,}9;\ -1{,}0;\ 0{,}5;\ -0{,}3]\), softmax = [0,4715; 0,0705; 0,3160; 0,1420], top-2 = {e0, e2}, bobot [0,5987; 0,4013]. (b) \(\sigma(z)\) = [0,7109; 0,2689; 0,6225; 0,4256], top-2 tetap {e0, e2}, bobot [0,5332; 0,4668]. (c) Skor pemilihan menjadi [0,7109; 0,5689; 0,6225; 0,4256]; 0,5689 masih di bawah 0,6225, jadi pilihan tidak berubah. Bobot tidak pernah berubah karena bias tidak ikut membobot. Bias e1 harus lebih dari 0,6225 − 0,2689 = 0,3536 untuk menggeser e2 keluar.</p>
+    </details>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 19.2 — Cocokkan persis: OLMoE-1B-7B</h3>
+    <div class="meta">±30 menit · Python · config di <code>code/data/konfig_moe.json</code></div>
+    <p>Ambil config OLMoE-1B-7B (d 2048, 16 layer, 16 head, 16 head KV, 64 expert, top-8, lebar expert 1024, vocabulary 50.304, tidak tied) dan hitung total parameternya sampai sama dengan <code>safetensors.total</code> = 6.919.161.856. Petunjuk: QK-norm OLMoE dihitung atas seluruh proyeksi q dan k (2 × 2048 bobot per layer), bukan per head. Lalu hitung parameter aktif dengan dan tanpa embedding input, dan bandingkan dengan "1B active" di kartu model.</p>
+    <div class="accept"><b>Kriteria selesai:</b> selisih 0; aktif 1.282.017.280 (dengan embedding) dan 1.178.994.688 (tanpa); satu kalimat tentang konvensi mana yang lebih dekat ke angka kartu.</div>
+    <details class="deep"><summary>Petunjuk hitungan</summary>
+      <p>Per layer: attention \(4 \times 2048^2 = 16.777.216\) + QK-norm 4.096 + 2 RMSNorm 4.096 + router \(2048 \times 64 = 131.072\) + expert \(64 \times 3 \cdot 2048 \cdot 1024 = 402.653.184\). Kalikan 16, tambahkan embedding dan <code>lm_head</code> (\(2 \times 50.304 \times 2048\)) dan norm akhir 2.048. Bandingkan dengan keluaran <code>code/hitung_aktif.py</code>.</p>
+    </details>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 19.3 — Collapse dan obatnya di PyTorch</h3>
+    <div class="meta">±20 menit · smoke test ≤ 60 detik CPU · <code>project/llm_mini/moe.py</code></div>
+    <p>Jalankan <code>python -m llm_mini.moe</code> dari folder <code>project/</code> (atau <code>code/uji_moe.py</code> dari folder modul). Fungsi <code>_smoke()</code> melatih MoE mainan pada data klaster dengan tiga mode penyeimbang. Catat beban, MaxVio, dan jumlah expert mati tiap mode. Lalu ubah satu hal saja (misalnya <code>alpha</code> menjadi 0,5, atau <code>score="softmax"</code> untuk mode bias) dan bandingkan dengan pola di lab bagian 3.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel kecil tiga baris (mode, MaxVio, mati) dari keluaranmu sendiri, plus satu kalimat apakah perubahanmu sejalan dengan lab. Ini smoke test pada model mainan, bukan training sungguhan; jangan menarik kesimpulan tentang model besar.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Layer MoE mengganti FFN dengan E expert dan router linear yang memilih k per token: \(y = \sum_{i \in \mathcal{T}} g_i E_i(x)\) (+ shared expert). Expert yang tidak dipilih tidak dihitung.</li>
+      <li>Router: skor (softmax, sigmoid, atau \(\sqrt{\mathrm{softplus}}\)) → top-k → bobot dinormalisasi → jumlah berbobot. Router belajar lewat bobot, karena top-k tidak terdiferensialkan.</li>
+      <li>Tanpa penyeimbang, MoE cenderung runtuh ke beberapa expert (nanowhale: e2 di layer 2 tidak pernah dipilih). Obatnya: aux loss \(\alpha N \sum f_i P_i\) (bernilai 1 saat seimbang), atau bias yang hanya ikut memilih dan digeser \(u\,\mathrm{sign}(\bar c - c_i)\).</li>
+      <li>Expert kecil-kecil memperbanyak kombinasi (\(\binom{64}{8} = 4.426.165.368\)) pada compute yang sama; shared expert menampung pengetahuan umum.</li>
+      <li>2026: ratusan expert, belasan aktif, k/E 1,6–3,1% pada flagship; skor sigmoid atau \(\sqrt{\mathrm{softplus}}\), hash routing, dan LatentMoE.</li>
+      <li>\(N_{\text{total}} = N_{\text{bersama}} + L_{\text{moe}} E N_{\text{expert}}\) dan \(N_{\text{aktif}} = N_{\text{bersama}} + L_{\text{moe}} k N_{\text{expert}}\) cocok persis dengan metadata resmi bila semua bagian kecil dihitung. Konvensi "aktif" berbeda antar vendor.</li>
+      <li>Memori mengikuti total, compute per token mengikuti aktif. MoE tidak menghemat memori, dan pada batch besar hampir semua expert dibaca.</li>
+      <li>Expert bukan dokter spesialis per topik: spesialisasi yang terukur lemah dan berbasis jenis token, dan pilihannya berubah dari layer ke layer.</li>
+    </ul>
+  </div>
+  <p>Langkah berikutnya: membaca <code>config.json</code> model utuh sampai angka persis, termasuk Engram dan MTP (<a href="../m20-bedah-model-terbuka/index.html#s-hitung-persis">M20</a>); format kuantisasi yang dipakai expert (<a href="../m38-kuantisasi-distilasi/index.html#s-float-4bit">M38</a>); dan batching serta kapasitas saat melayani model MoE (<a href="../m39-inference-serving/index.html#s-batching">M39</a>).</p>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Soal bertanda <b>(hitung)</b> butuh kertas atau kalkulator. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, durasi, dan izin embed dicek dengan <code>tools/yt-verify.mjs</code> (24 dan 25 Des 2026). Semua berbahasa Inggris.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Metadata paper dicek lewat arXiv API, config dan metadata model dibaca dari Hugging Face pada 24 Des 2026 (riset M19). Lima paper diberi catatan cara membaca.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="../../assets/models/konfig-model.js"></script>
+<script src="../../assets/models/nanowhale-artefak.js"></script>
+<script src="../../assets/models/tabel-moe.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

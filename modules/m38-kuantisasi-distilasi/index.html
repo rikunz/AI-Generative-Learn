@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M38 · Kuantisasi, Distilasi &amp; Model Kecil — Generative AI Engineering</title>
+<meta name="description" content="Membuat model muat dan cepat: representasi angka, kuantisasi pasca-training dan saat training, GGUF, float 4-bit, model ternary, distilasi dan anti-distilasi, model kecil, serta cara mengukur dampaknya. Lab mengkuantisasi model 260 ribu parameter di browser.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+</head>
+<body class="course" data-module="m38" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M38</span><span data-mod-part></span></div>
+      <h1>Kuantisasi, Distilasi &amp; Model Kecil</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> bagaimana model 16 GB diperas menjadi 4 GB, dan apa yang hilang dalam prosesnya? Llama 3.1 8B punya 8.030.261.248 parameter: 16,06 GB dalam BF16, 4,91 GB dalam GGUF Q4_K_M. Penghematannya datang dari <span data-g="Kuantisasi">kuantisasi</span>, yaitu menyimpan tiap bobot dengan lebih sedikit bit. Harganya bisa diukur: di modul ini kamu mengkuantisasi model 260 ribu parameter sungguhan di browser dan melihat sendiri kapan ia mulai rusak. Separuh kedua modul membahas cara lain membuat model kecil: <span data-g="Knowledge distillation">distilasi</span>, pruning, dan melatih model kecil dari awal.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-angka-di-komputer">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-kuantisasi-nyata">Langsung ke lab utama</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m38"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan representasi angka: fp32, bf16, FP8, bilangan bulat 8 dan 4 bit, dan format float 4-bit berblok.</li>
+            <li>Menurunkan kuantisasi seragam: skala, titik nol, pembulatan, galat; per tensor vs per kanal.</li>
+            <li>Menjelaskan kuantisasi pasca-training dengan data kalibrasi dan metode yang memperhitungkan kepekaan bobot.</li>
+            <li>Menjelaskan quantization-aware training pada tingkat gagasan.</li>
+            <li>Membaca format rilis: GGUF dan penamaan tipenya, importance matrix, kuantisasi berbeda per jenis modul.</li>
+            <li>Menjelaskan model ternary dan mengapa harus dilatih begitu sejak awal.</li>
+            <li>Menjelaskan distilasi pengetahuan (soft label, temperature), distilasi skala besar, dan mengapa vendor mencegah distilasi tanpa izin.</li>
+            <li>Mengukur dampak kuantisasi dengan perplexity, KL terhadap model asli, dan uji tugas, serta membaca klaim "tanpa kehilangan mutu" dengan kritis.</li>
+          </ol>
+        </div>
+        <div data-anatomy="ring-inferensi ring-training seg-embedding seg-mixer seg-ffn seg-unembedding"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<section class="sec" id="s-angka-di-komputer" data-title="Angka di komputer">
+  <h2>Angka di komputer: bit, rentang, dan presisi</h2>
+  <p>Model bahasa adalah tumpukan angka. Llama 3.1 8B menyimpan 8.030.261.248 bobot. Bila tiap bobot memakai 16 bit (2 byte), totalnya 16,06 GB, lebih besar daripada RAM laptop 16 GB. Pertanyaan modul ini dimulai dari hal yang sangat kecil: berapa bit yang benar-benar dibutuhkan satu bobot?</p>
+  <p>Komputer menyimpan angka sebagai pola bit dengan panjang tetap. Makin sedikit bit, makin sedikit nilai berbeda yang bisa ditulis: 8 bit hanya punya \(2^8 = 256\) pola, 4 bit 16 pola, 2 bit 4 pola. <span data-g="Kuantisasi">Kuantisasi</span> adalah keputusan "pola mana mewakili angka berapa", lalu menerima galat karena angka asli digeser ke pola terdekat.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan menyimpan tinggi badan seluruh murid satu sekolah. Dengan pita ukur milimeter, setiap angka tepat. Bila hanya boleh memakai 16 label ("sangat pendek" sampai "sangat tinggi"), kamu menghemat banyak tempat, tetapi setiap murid dicatat dengan label terdekat. Kuantisasi bertanya dua hal: di mana 16 label itu ditempatkan, dan seberapa jauh rata-rata murid dari labelnya.</p>
+  </div>
+
+  <h3>Bilangan bulat: jarak antar nilai selalu 1</h3>
+  <p>int8 bertanda menampung −128 … 127, uint8 menampung 0 … 255, int4 −8 … 7, uint4 0 … 15. Jarak antar nilai yang bisa ditulis selalu 1, jadi presisinya seragam di seluruh rentang. Untuk menyimpan bobot seperti 0,0372 atau −1,214 dengan bilangan bulat, kita butuh satu angka tambahan, <span data-g="Skala kuantisasi">skala</span>: bobot \(\approx s \cdot q\) dengan \(q\) bilangan bulat. Bagian berikutnya menurunkan cara memilih \(s\).</p>
+
+  <h3>Floating point: eksponen untuk jangkauan, mantisa untuk ketelitian</h3>
+  <p>Angka floating point menyimpan tiga bagian: bit tanda, eksponen, dan mantisa. Nilainya</p>
+  $$x = (-1)^{\text{tanda}} \times (1 + m) \times 2^{\,e - \text{bias}}$$
+  <dl class="eq-explain">
+    <dt>\(e\)</dt><dd>bit eksponen sebagai bilangan bulat; menentukan <b>jangkauan</b> (seberapa besar dan seberapa kecil angka bisa disimpan)</dd>
+    <dt>\(m\)</dt><dd>pecahan mantisa di [0, 1); jumlah bit mantisa menentukan <b>ketelitian relatif</b> (seberapa rapat angka bertetangga)</dd>
+    <dt>bias</dt><dd>konstanta agar eksponen bisa negatif, mis. 127 untuk fp32, 1 untuk FP4 E2M1</dd>
+  </dl>
+  <p>Karena eksponennya bergeser, jarak antar angka floating point <b>membesar</b> menjauhi nol: angka di sekitar 1 jauh lebih rapat daripada angka di sekitar 1.000. Tabel di bawah diambil dari <code>torch.finfo</code> (diukur di M16, torch 2.16.0). Presisi untuk training (<span data-g="bf16">bf16</span>, loss scaling, <span data-g="FP8">FP8</span> saat training) dibahas di <a href="../m16-training-skala/index.html#s-presisi">M16</a>; di sini fokusnya menyimpan dan menjalankan model.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Format</th><th>Bit (tanda/eksponen/mantisa)</th><th>eps (jarak di sekitar 1)</th><th>Nilai maksimum</th><th>Dipakai di modul ini untuk</th></tr></thead>
+      <tbody>
+        <tr><td>fp32</td><td>1 / 8 / 23</td><td>1,19·10⁻⁷</td><td>3,40·10³⁸</td><td>bobot referensi model 260K</td></tr>
+        <tr><td>bf16</td><td>1 / 8 / 7</td><td>0,0078125</td><td>3,39·10³⁸</td><td>format rilis paling umum (Qwen4, Gemma 4)</td></tr>
+        <tr><td>fp16</td><td>1 / 5 / 10</td><td>0,000977</td><td>65.504</td><td>skala blok GGUF (<code>ggml_half</code>)</td></tr>
+        <tr><td>FP8 E4M3</td><td>1 / 4 / 3</td><td>0,125</td><td>448</td><td>bobot DeepSeek-V3 berblok 128×128</td></tr>
+        <tr><td>FP8 E5M2</td><td>1 / 5 / 2</td><td>0,25</td><td>57.344</td><td>gradien saat training (M16)</td></tr>
+        <tr><td>FP4 E2M1</td><td>1 / 2 / 1</td><td>—</td><td>6</td><td>elemen MXFP4 dan NVFP4</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><b>FP4 E2M1 dihitung tangan.</b> Dua bit eksponen, satu bit mantisa, bias 1. Bila \(e = 0\) (subnormal: eksponen nol dipakai untuk nilai yang lebih kecil dari bentuk normal terkecil, termasuk nol), nilai \(= 0{,}5\,m\); bila \(e &gt; 0\), nilai \(= 2^{e-1}(1 + m/2)\). Jadi \(e = 0\) memberi 0 dan 0,5; \(e = 1\) memberi 1 dan 1,5; \(e = 2\) memberi 2 dan 3; \(e = 3\) memberi 4 dan 6. Delapan besaran {0; 0,5; 1; 1,5; 2; 3; 4; 6} dengan tanda menghasilkan 15 nilai berbeda (+0 dan −0 sama). Tabel ini identik dengan <code>kvalues_fp4</code> di <code>ggml-common.h</code> llama.cpp, yang menuliskannya dua kali lipat (0, 1, 2, 3, 4, 6, 8, 12) dengan komentar "e2m1 values (doubled), shared by MXFP4 and NVFP4". Perhatikan jaraknya: 0,5 di dekat nol, 2 di ujung. Kisi yang rapat di tengah ini akan penting di bagian <a href="#s-float-4bit">float 4-bit</a>.</p>
+
+  <figure class="fig wide" id="g-garis-bilangan">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Garis bilangan 0 sampai 2 untuk lima format angka: fp32 sangat rapat, bf16 rapat dengan langkah 0,0078 di sekitar 1, int8 128 titik berjarak 0,0157, int4 8 titik berjarak 0,286, FP4 E2M1 yang jaraknya melebar menjauhi nol"><g><text class="t" x="16" y="48">fp32</text><text class="s" x="16" y="65">1 · 8 · 23 bit</text><path class="ln" d="M190 52H770"/><text class="s m" x="788" y="56">32 bit · 2³² pola</text></g><g><text class="t" x="16" y="108">bf16</text><text class="s" x="16" y="125">1 · 8 · 7 bit</text><path class="ln" d="M190 112H770"/><text class="s m" x="788" y="116">16 bit · 2¹⁶ pola</text></g><g><text class="t" x="16" y="168">int8 simetris</text><text class="s" x="16" y="185">absmax 2 → s = 2/127</text><path class="ln" d="M190 172H770"/><text class="s m" x="788" y="176">8 bit · 256 pola</text></g><g><text class="t" x="16" y="228">int4 simetris</text><text class="s" x="16" y="245">absmax 2 → s = 2/7</text><path class="ln" d="M190 232H770"/><text class="s m" x="788" y="236">4 bit · 16 pola</text></g><g><text class="t" x="16" y="288">FP4 E2M1 × ⅓</text><text class="s" x="16" y="305">nilai {0 … 6} diskalakan</text><path class="ln" d="M190 292H770"/><text class="s m" x="788" y="296">4 bit · 15 nilai</text></g><rect x="190" y="46" width="580" height="12" class="f-cyan" opacity=".85"/><text class="s" x="480.0" y="38" text-anchor="middle">jarak di sekitar 1 = 1,19·10⁻⁷ (tampak seperti garis penuh)</text><rect x="190" y="106" width="72.5" height="12" class="f-cyan" opacity=".75"/><path d="M262.5 106V118M263.1 106V118M263.6 106V118M264.2 106V118M264.8 106V118M265.3 106V118M265.9 106V118M266.5 106V118M267.0 106V118M267.6 106V118M268.2 106V118M268.7 106V118M269.3 106V118M269.9 106V118M270.4 106V118M271.0 106V118M271.6 106V118M272.1 106V118M272.7 106V118M273.3 106V118M273.8 106V118M274.4 106V118M275.0 106V118M275.5 106V118M276.1 106V118M276.7 106V118M277.2 106V118M277.8 106V118M278.4 106V118M278.9 106V118M279.5 106V118M280.1 106V118M280.6 106V118M281.2 106V118M281.8 106V118M282.3 106V118M282.9 106V118M283.5 106V118M284.0 106V118M284.6 106V118M285.2 106V118M285.7 106V118M286.3 106V118M286.9 106V118M287.4 106V118M288.0 106V118M288.6 106V118M289.1 106V118M289.7 106V118M290.3 106V118M290.8 106V118M291.4 106V118M292.0 106V118M292.5 106V118M293.1 106V118M293.7 106V118M294.2 106V118M294.8 106V118M295.4 106V118M295.9 106V118M296.5 106V118M297.1 106V118M297.6 106V118M298.2 106V118M298.8 106V118M299.3 106V118M299.9 106V118M300.4 106V118M301.0 106V118M301.6 106V118M302.1 106V118M302.7 106V118M303.3 106V118M303.8 106V118M304.4 106V118M305.0 106V118M305.5 106V118M306.1 106V118M306.7 106V118M307.2 106V118M307.8 106V118M308.4 106V118M308.9 106V118M309.5 106V118M310.1 106V118M310.6 106V118M311.2 106V118M311.8 106V118M312.3 106V118M312.9 106V118M313.5 106V118M314.0 106V118M314.6 106V118M315.2 106V118M315.7 106V118M316.3 106V118M316.9 106V118M317.4 106V118M318.0 106V118M318.6 106V118M319.1 106V118M319.7 106V118M320.3 106V118M320.8 106V118M321.4 106V118M322.0 106V118M322.5 106V118M323.1 106V118M323.7 106V118M324.2 106V118M324.8 106V118M325.4 106V118M325.9 106V118M326.5 106V118M327.1 106V118M327.6 106V118M328.2 106V118M328.8 106V118M329.3 106V118M329.9 106V118M330.5 106V118M331.0 106V118M331.6 106V118M332.2 106V118M332.7 106V118M333.3 106V118M333.9 106V118M334.4 106V118M335.0 106V118M336.1 106V118M337.3 106V118M338.4 106V118M339.5 106V118M340.7 106V118M341.8 106V118M342.9 106V118M344.1 106V118M345.2 106V118M346.3 106V118M347.5 106V118M348.6 106V118M349.7 106V118M350.9 106V118M352.0 106V118M353.1 106V118M354.3 106V118M355.4 106V118M356.5 106V118M357.7 106V118M358.8 106V118M359.9 106V118M361.1 106V118M362.2 106V118M363.3 106V118M364.5 106V118M365.6 106V118M366.7 106V118M367.9 106V118M369.0 106V118M370.1 106V118M371.3 106V118M372.4 106V118M373.5 106V118M374.6 106V118M375.8 106V118M376.9 106V118M378.0 106V118M379.2 106V118M380.3 106V118M381.4 106V118M382.6 106V118M383.7 106V118M384.8 106V118M386.0 106V118M387.1 106V118M388.2 106V118M389.4 106V118M390.5 106V118M391.6 106V118M392.8 106V118M393.9 106V118M395.0 106V118M396.2 106V118M397.3 106V118M398.4 106V118M399.6 106V118M400.7 106V118M401.8 106V118M403.0 106V118M404.1 106V118M405.2 106V118M406.4 106V118M407.5 106V118M408.6 106V118M409.8 106V118M410.9 106V118M412.0 106V118M413.2 106V118M414.3 106V118M415.4 106V118M416.6 106V118M417.7 106V118M418.8 106V118M420.0 106V118M421.1 106V118M422.2 106V118M423.4 106V118M424.5 106V118M425.6 106V118M426.8 106V118M427.9 106V118M429.0 106V118M430.2 106V118M431.3 106V118M432.4 106V118M433.6 106V118M434.7 106V118M435.8 106V118M437.0 106V118M438.1 106V118M439.2 106V118M440.4 106V118M441.5 106V118M442.6 106V118M443.8 106V118M444.9 106V118M446.0 106V118M447.1 106V118M448.3 106V118M449.4 106V118M450.5 106V118M451.7 106V118M452.8 106V118M453.9 106V118M455.1 106V118M456.2 106V118M457.3 106V118M458.5 106V118M459.6 106V118M460.7 106V118M461.9 106V118M463.0 106V118M464.1 106V118M465.3 106V118M466.4 106V118M467.5 106V118M468.7 106V118M469.8 106V118M470.9 106V118M472.1 106V118M473.2 106V118M474.3 106V118M475.5 106V118M476.6 106V118M477.7 106V118M478.9 106V118M480.0 106V118M482.3 106V118M484.5 106V118M486.8 106V118M489.1 106V118M491.3 106V118M493.6 106V118M495.9 106V118M498.1 106V118M500.4 106V118M502.7 106V118M504.9 106V118M507.2 106V118M509.5 106V118M511.7 106V118M514.0 106V118M516.3 106V118M518.5 106V118M520.8 106V118M523.0 106V118M525.3 106V118M527.6 106V118M529.8 106V118M532.1 106V118M534.4 106V118M536.6 106V118M538.9 106V118M541.2 106V118M543.4 106V118M545.7 106V118M548.0 106V118M550.2 106V118M552.5 106V118M554.8 106V118M557.0 106V118M559.3 106V118M561.6 106V118M563.8 106V118M566.1 106V118M568.4 106V118M570.6 106V118M572.9 106V118M575.2 106V118M577.4 106V118M579.7 106V118M582.0 106V118M584.2 106V118M586.5 106V118M588.8 106V118M591.0 106V118M593.3 106V118M595.5 106V118M597.8 106V118M600.1 106V118M602.3 106V118M604.6 106V118M606.9 106V118M609.1 106V118M611.4 106V118M613.7 106V118M615.9 106V118M618.2 106V118M620.5 106V118M622.7 106V118M625.0 106V118M627.3 106V118M629.5 106V118M631.8 106V118M634.1 106V118M636.3 106V118M638.6 106V118M640.9 106V118M643.1 106V118M645.4 106V118M647.7 106V118M649.9 106V118M652.2 106V118M654.5 106V118M656.7 106V118M659.0 106V118M661.3 106V118M663.5 106V118M665.8 106V118M668.0 106V118M670.3 106V118M672.6 106V118M674.8 106V118M677.1 106V118M679.4 106V118M681.6 106V118M683.9 106V118M686.2 106V118M688.4 106V118M690.7 106V118M693.0 106V118M695.2 106V118M697.5 106V118M699.8 106V118M702.0 106V118M704.3 106V118M706.6 106V118M708.8 106V118M711.1 106V118M713.4 106V118M715.6 106V118M717.9 106V118M720.2 106V118M722.4 106V118M724.7 106V118M727.0 106V118M729.2 106V118M731.5 106V118M733.8 106V118M736.0 106V118M738.3 106V118M740.5 106V118M742.8 106V118M745.1 106V118M747.3 106V118M749.6 106V118M751.9 106V118M754.1 106V118M756.4 106V118M758.7 106V118M760.9 106V118M763.2 106V118M765.5 106V118M767.7 106V118" stroke="var(--cyan)" stroke-width="0.6" opacity=".75"/><g data-tip="<b>bf16 di sekitar 1</b><br>Mantisa 7 bit: di [1, 2) ada 128 nilai berjarak 2⁻⁷ = 0,0078125; di [0,5, 1) jaraknya separuh."><rect class="box cyan" x="410" y="70" width="140" height="24" rx="6"/><path d="M420 76V88M435 76V88M450 76V88M465 76V88M480 76V88M495 76V88M510 76V88M525 76V88M540 76V88" stroke="var(--cyan)" stroke-width="1.4"/><text class="s" x="558" y="86">diperbesar di sekitar 1: langkah 0,0078</text></g><path d="M190.0 165V179M194.6 165V179M199.1 165V179M203.7 165V179M208.3 165V179M212.8 165V179M217.4 165V179M222.0 165V179M226.5 165V179M231.1 165V179M235.7 165V179M240.2 165V179M244.8 165V179M249.4 165V179M253.9 165V179M258.5 165V179M263.1 165V179M267.6 165V179M272.2 165V179M276.8 165V179M281.3 165V179M285.9 165V179M290.5 165V179M295.0 165V179M299.6 165V179M304.2 165V179M308.7 165V179M313.3 165V179M317.9 165V179M322.4 165V179M327.0 165V179M331.6 165V179M336.1 165V179M340.7 165V179M345.3 165V179M349.8 165V179M354.4 165V179M359.0 165V179M363.5 165V179M368.1 165V179M372.7 165V179M377.2 165V179M381.8 165V179M386.4 165V179M390.9 165V179M395.5 165V179M400.1 165V179M404.6 165V179M409.2 165V179M413.8 165V179M418.3 165V179M422.9 165V179M427.5 165V179M432.0 165V179M436.6 165V179M441.2 165V179M445.7 165V179M450.3 165V179M454.9 165V179M459.4 165V179M464.0 165V179M468.6 165V179M473.1 165V179M477.7 165V179M482.3 165V179M486.9 165V179M491.4 165V179M496.0 165V179M500.6 165V179M505.1 165V179M509.7 165V179M514.3 165V179M518.8 165V179M523.4 165V179M528.0 165V179M532.5 165V179M537.1 165V179M541.7 165V179M546.2 165V179M550.8 165V179M555.4 165V179M559.9 165V179M564.5 165V179M569.1 165V179M573.6 165V179M578.2 165V179M582.8 165V179M587.3 165V179M591.9 165V179M596.5 165V179M601.0 165V179M605.6 165V179M610.2 165V179M614.7 165V179M619.3 165V179M623.9 165V179M628.4 165V179M633.0 165V179M637.6 165V179M642.1 165V179M646.7 165V179M651.3 165V179M655.8 165V179M660.4 165V179M665.0 165V179M669.5 165V179M674.1 165V179M678.7 165V179M683.2 165V179M687.8 165V179M692.4 165V179M696.9 165V179M701.5 165V179M706.1 165V179M710.6 165V179M715.2 165V179M719.8 165V179M724.3 165V179M728.9 165V179M733.5 165V179M738.0 165V179M742.6 165V179M747.2 165V179M751.7 165V179M756.3 165V179M760.9 165V179M765.4 165V179M770.0 165V179" stroke="var(--green)" stroke-width="1"/><text class="s" x="480.0" y="196" text-anchor="middle">128 titik non-negatif berjarak 2/127 = 0,0157</text><g data-tip="<b>int4 simetris</b><br>Kode −7 … 7 dengan s = 2/7 = 0,2857: jarak sama di seluruh rentang."><circle cx="190.0" cy="232" r="4.5" class="f-yellow"/><text class="s m" x="190.0" y="252" text-anchor="middle">0,00</text><circle cx="272.9" cy="232" r="4.5" class="f-yellow"/><text class="s m" x="272.9" y="252" text-anchor="middle">0,29</text><circle cx="355.7" cy="232" r="4.5" class="f-yellow"/><text class="s m" x="355.7" y="252" text-anchor="middle">0,57</text><circle cx="438.6" cy="232" r="4.5" class="f-yellow"/><text class="s m" x="438.6" y="252" text-anchor="middle">0,86</text><circle cx="521.4" cy="232" r="4.5" class="f-yellow"/><text class="s m" x="521.4" y="252" text-anchor="middle">1,14</text><circle cx="604.3" cy="232" r="4.5" class="f-yellow"/><text class="s m" x="604.3" y="252" text-anchor="middle">1,43</text><circle cx="687.1" cy="232" r="4.5" class="f-yellow"/><text class="s m" x="687.1" y="252" text-anchor="middle">1,71</text><circle cx="770.0" cy="232" r="4.5" class="f-yellow"/><text class="s m" x="770.0" y="252" text-anchor="middle">2,00</text></g><g data-tip="<b>FP4 E2M1</b><br>Besaran {0; 0,5; 1; 1,5; 2; 3; 4; 6} dibagi 3 agar maksimumnya 2. Jarak 0,17 di dekat nol, 0,67 di ujung."><circle cx="190.0" cy="292" r="4.5" class="f-acc"/><text class="s m" x="190.0" y="312" text-anchor="middle">0</text><circle cx="238.3" cy="292" r="4.5" class="f-acc"/><text class="s m" x="238.3" y="314" text-anchor="middle">0,17</text><circle cx="286.7" cy="292" r="4.5" class="f-acc"/><text class="s m" x="286.7" y="312" text-anchor="middle">0,33</text><circle cx="335.0" cy="292" r="4.5" class="f-acc"/><text class="s m" x="335.0" y="314" text-anchor="middle">0,5</text><circle cx="383.3" cy="292" r="4.5" class="f-acc"/><text class="s m" x="383.3" y="312" text-anchor="middle">0,67</text><circle cx="480.0" cy="292" r="4.5" class="f-acc"/><text class="s m" x="480.0" y="314" text-anchor="middle">1</text><circle cx="576.7" cy="292" r="4.5" class="f-acc"/><text class="s m" x="576.7" y="312" text-anchor="middle">1,33</text><circle cx="770.0" cy="292" r="4.5" class="f-acc"/><text class="s m" x="770.0" y="314" text-anchor="middle">2</text></g></svg>
+    <figcaption><b>Gambar 38.1.</b> Lima cara menulis angka di rentang [0, 2]. Baris bilangan bulat memakai skala absmax (nilai mutlak terbesar tensor dibagi nilai bulat terbesar), dijelaskan di bagian PTQ. Float (fp32, bf16) makin rapat di dekat nol karena eksponennya bergeser; bilangan bulat berjarak sama; FP4 E2M1 hanya punya 8 besaran dan jaraknya melebar menjauhi nol. Sumber angka: <code>torch.finfo</code> (M16) dan <code>kvalues_fp4</code> ggml. Arahkan kursor ke baris untuk keterangan.</figcaption>
+  </figure>
+
+  <h3>Mengapa bobot jaringan tahan dibulatkan</h3>
+  <p>Membuang 12 dari 16 bit terdengar berbahaya. Tiga alasan membuatnya mungkin:</p>
+  <ol class="steps">
+    <li><b>Galat saling meniadakan.</b> Setiap keluaran neuron adalah jumlah puluhan sampai ribuan perkalian. Galat pembulatan yang kecil dan bertanda acak sebagian saling menghapus di dalam jumlah itu.</li>
+    <li><b>Jaringan dilatih dengan noise.</b> SGD, dropout, dan batch acak membuat bobot tidak bergantung pada digit ketujuh. Bobot yang hasilnya berubah total bila digeser 0,5% tidak akan bertahan selama training.</li>
+    <li><b>Bukti terukur.</b> Pada model 260K yang dipakai lab (40 cerita evaluasi riset), kuantisasi 8 bit per kanal mengubah bobot rata-rata 0,6% (galat relatif \(\lVert W - \hat W\rVert / \lVert W\rVert = 0{,}0060\)) dan KL keluaran terhadap model asli hanya 0,00059 nats.</li>
+  </ol>
+  <p>Batasnya juga terukur. Pada 4 bit dengan satu skala per tensor, galat relatif bobot naik ke 21% dan model yang sama rusak: perplexity naik dari 3,745 ke 36,8. Model besar punya masalah tambahan: <b>outlier aktivasi</b>. Dettmers dkk. (2022, LLM.int8()) menemukan dimensi aktivasi bernilai sangat besar yang muncul sistematis di model besar ("emergent features") dan menanganinya dengan memisahkan dimensi itu ke perkalian 16-bit. Ambang default <code>llm_int8_threshold=6.0</code> di <code>BitsAndBytesConfig</code> berasal dari metode ini (kartunya milik <a href="../m23-peft-lora/index.html#s-qlora">M23</a>).</p>
+
+  <h3>Memori = parameter × bit ÷ 8</h3>
+  <p>Satu bobot \(b\) bit membutuhkan \(b/8\) byte, jadi bobot model berukuran</p>
+  $$\text{byte} = N_{\text{param}} \times \frac{\text{bpw}}{8}$$
+  <dl class="eq-explain">
+    <dt>\(N_{\text{param}}\)</dt><dd>jumlah parameter yang disimpan (untuk MoE: parameter <b>total</b>, bukan aktif)</dd>
+    <dt>bpw</dt><dd><span data-g="Bit per bobot">bit per bobot</span> efektif: bit kode ditambah bit skala yang dibagi rata ke anggota blok</dd>
+  </dl>
+  <p>Format berblok menyimpan skala per kelompok kecil. Q4_0 di GGUF menyimpan 32 bobot dalam 2 byte skala fp16 + 16 byte kode 4-bit (dua kode per byte) = 18 byte, jadi \(18 \times 8 / 32 = 4{,}5\) bpw, bukan 4. Contoh lima format untuk Llama 3.1 8B (8.030.261.248 parameter; 1 GB = 10⁹ byte, 1 GiB = 2³⁰ byte):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Format</th><th>bpw</th><th>Byte</th><th>GB</th><th>GiB</th></tr></thead>
+      <tbody>
+        <tr><td>FP32</td><td>32</td><td>32.121.044.992</td><td>32,12</td><td>29,92</td></tr>
+        <tr><td>BF16</td><td>16</td><td>16.060.522.496</td><td>16,06</td><td>14,96</td></tr>
+        <tr><td>Q8_0</td><td>8,5</td><td>8.532.152.576</td><td>8,53</td><td>7,95</td></tr>
+        <tr><td>Q4_K_M (rata-rata resmi berkas)</td><td>4,8944</td><td>±4.912.913.832</td><td>4,91</td><td>4,58</td></tr>
+        <tr><td>TQ1_0 (ternary)</td><td>1,6875</td><td>1.693.883.232</td><td>1,69</td><td>1,58</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Parameter: API Hugging Face meta-llama/Llama-3.1-8B; bpw: ggml-common.h dan README tools/quantize llama.cpp (R38 §2.1)" data-tanggal="24 Des 2026"></p>
+  <p>Cek silang dengan sumber resmi: README <code>llama-quantize</code> mencatat F16 = 14,96 GiB, Q8_0 = 7,95 GiB, dan Q4_K_M = 4,58 GiB untuk model ini, serta "Original size 32.1 GB" untuk FP32. Rumus sederhana di atas mereproduksi semuanya sampai dua desimal. Perhatikan juga satuan: 4,58 GiB dan 4,91 GB adalah ukuran yang sama. Banyak alat menulis "GB" padahal maksudnya GiB.</p>
+  <p>Rumus ini hanya menghitung bobot. Saat inferensi masih ada <span data-g="KV cache">KV cache</span> (Llama 3.1 8B bf16: 128 KiB per token, lihat <a href="../m17-efisiensi-attention/index.html#s-kv-cache-memori">M17</a>), aktivasi, dan runtime. Aturan praktis kursus (bukan fakta bersumber): siapkan ±10–20% di atas ukuran berkas untuk konteks pendek, dan hitung KV cache terpisah untuk konteks panjang.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "4 bit berarti ukurannya tepat seperempat bf16."</b> Berkas Q4_K_M rata-rata 4,8944 bpw karena skala blok ikut disimpan dan sebagian tensor diberi tipe lebih tinggi. Rasio nyatanya \(16 / 4{,}8944 = 3{,}27\times\), bukan 4×.</p>
+  </div>
+
+  <div class="lab" id="lab-memori-bit" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kalkulator Memori per Bit</h3></div>
+    <p class="lab-goal">Yang harus disadari: memori bobot = parameter × bit per bobot ÷ 8. Format berblok menambah skala, berkas nyata mencampur tipe, MoE butuh memori untuk parameter total, dan GB tidak sama dengan GiB.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Ukuran bobot model terpilih untuk setiap format, dengan garis batas memori yang tersedia"></canvas>
+        <p class="stage-cap"><b>Batang:</b> ukuran bobot untuk tiap format (bpw dari struktur blok ggml atau rata-rata berkas README). <b>Garis merah:</b> memori yang tersedia setelah 15% disisihkan untuk runtime (aturan praktis). Batang yang melewati garis tidak muat.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model</span><select data-c="preset"></select></label>
+        <label class="ctrl" data-role="wrap-logp"><span>Jumlah parameter</span><output></output><input type="range" data-c="logp" min="3" max="13" step="0.01" value="9.9" aria-label="Jumlah parameter (skala log)"></label>
+        <label class="ctrl"><span>Format</span><select data-c="fmt"></select></label>
+        <div class="ctrl"><span>Satuan</span><div class="seg" data-c="unit" role="group" aria-label="Satuan ukuran"><button type="button" data-value="GB" class="on">GB (10⁹)</button><button type="button" data-value="GiB">GiB (2³⁰)</button></div></div>
+        <label class="ctrl"><span>Memori tersedia</span><output></output><input type="range" data-c="ram" min="2" max="192" step="2" value="16" data-suffix=" GiB" aria-label="Memori tersedia dalam GiB"></label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Parameter: FACTS, API Hugging Face, R20 (sidecar R38 memori_preset); bpw: ggml-common.h + README tools/quantize llama.cpp" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pilih Llama 3.1 8B. BF16 menunjukkan 16,06 GB (14,96 GiB) dan tidak muat di 16 GiB setelah cadangan 15%; Q4_K_M 4,91 GB muat dengan sisa lebar.</li>
+        <li>Ganti satuan ke GiB: Q4_K_M menjadi 4,58. Angka yang sama, satuan berbeda.</li>
+        <li>Pilih gpt-oss-20b. BF16 dari 20,9 miliar parameter logis = 41,83 GB, tetapi berkas rilis nyata hanya 13,76 GB karena expert disimpan MXFP4 dan bagian lain BF16 (presisi per jenis modul).</li>
+        <li>Pilih DeepSeek-V3: BF16 butuh ±1.369 GB. Geser memori ke 192 GiB: hanya format ternary di bawah ±2 bpw yang muat (PTQ1_0 ±150 GB, TQ1_0 ±144 GB). MoE tetap harus memuat semua expert walaupun hanya sebagian yang aktif per token.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<section class="sec" id="s-ptq" data-title="Kuantisasi pasca-training">
+  <h2>Kuantisasi pasca-training: skala, titik nol, granularitas</h2>
+  <p><span data-g="Post-training quantization">Post-training quantization</span> (PTQ) mengkuantisasi model yang sudah jadi, tanpa melatih ulang. Bagian ini menurunkan resep dasarnya, kuantisasi seragam, lalu menunjukkan dua keputusan yang menentukan hasil: berapa bit, dan seberapa besar kelompok bobot yang berbagi satu skala.</p>
+
+  <h3>Kuantisasi seragam: penggaris di atas rentang bobot</h3>
+  <figure class="fig" id="video-kuantisasi">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-kuantisasi.jpg" src="../../videos/v-kuantisasi.mp4" aria-label="Video: Kuantisasi: bobot model dibulatkan ke garis penggaris"></video>
+    <figcaption><b>Video 192 detik, bernarasi.</b> Enam bobot dibulatkan ke penggaris 4 bit dengan tangan: jarak garisnya, titik nolnya, lalu 0,91 dan 0,07. Sesudah itu jumlah bitnya diganti 3 dan 8. Angkanya sama dengan baris asimetris di tabel di bawah ini. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Bentangkan penggaris berjarak sama di atas rentang bobot, lalu geser setiap bobot ke garis terdekat. Jarak antar garis adalah <span data-g="Skala kuantisasi">skala</span> \(s\). Garis yang mewakili angka 0 tepat disebut <span data-g="Titik nol">titik nol</span> \(z\). Jacob dkk. (2017) menulis hubungan nilai nyata dan kode bilangan bulat sebagai \(r = S(q - Z)\); di modul ini kita memakai huruf kecil \(s, z, q\).</p>
+  <p>Untuk \(b\) bit tak bertanda, kodenya \(q \in \{0, 1, \dots, 2^b - 1\}\). Rentang dipaksa memuat nol: \(\ell = \min(\min_i x_i, 0)\) dan \(h = \max(\max_i x_i, 0)\). Maka</p>
+  $$s = \frac{h - \ell}{2^b - 1}, \qquad z = \mathrm{clip}\Big(\mathrm{round}\big(-\tfrac{\ell}{s}\big),\, 0,\, 2^b - 1\Big)$$
+  $$q = \mathrm{clip}\big(\mathrm{round}(x/s) + z,\; 0,\; 2^b - 1\big), \qquad \hat x = s\,(q - z)$$
+  <dl class="eq-explain">
+    <dt>\(x, \hat x\)</dt><dd>nilai asli dan nilai hasil dekuantisasi (yang dipakai model saat menghitung)</dd>
+    <dt>\(s\)</dt><dd>skala: jarak antar level kisi, dalam satuan bobot</dd>
+    <dt>\(z\)</dt><dd>titik nol: kode yang mewakili 0,0 persis; Jacob dkk. menuntut nol eksak antara lain karena operasi jaringan sering memakai padding nol</dd>
+    <dt>\(q\)</dt><dd>kode bilangan bulat yang disimpan (\(b\) bit per bobot)</dd>
+    <dt>round, clip</dt><dd>pembulatan ke bilangan bulat terdekat (ke genap bila tepat .5, seperti <code>torch.round</code>), lalu dipotong ke rentang kode</dd>
+  </dl>
+  <p><b>Penurunan batas galat.</b> Untuk \(x\) di dalam rentang kisi, clip tidak aktif, sehingga \(\hat x = s\,(\mathrm{round}(x/s) + z - z) = s\cdot\mathrm{round}(x/s)\). Galatnya</p>
+  $$|x - \hat x| = s\,\Big|\frac{x}{s} - \mathrm{round}\Big(\frac{x}{s}\Big)\Big| \le \frac{s}{2}$$
+  <p>karena pembulatan memindahkan bilangan paling jauh setengah satuan. Bila galat tersebar rata di \([-s/2, s/2]\), rata-rata kuadratnya \(\frac{1}{s}\int_{-s/2}^{s/2} e^2\,de = s^2/12\). Setiap tambahan 1 bit menggandakan jumlah level, membagi dua \(s\), dan membagi empat galat kuadrat. Satu catatan tepi: karena \(z\) dibulatkan, ujung rentang bisa jatuh sedikit di luar kisi dan terpotong oleh clip. Galatnya tetap kecil, seperti −1,30 → −1,2333 pada contoh 4 bit di bawah.</p>
+
+  <p><b>Contoh angka wajib.</b> Vektor enam angka \(x\) = (−1,30; −0,45; 0,07; 0,38; 0,91; 2,40), dihitung dengan numpy (float64, <code>np.round</code> ke genap; tidak ada nilai yang jatuh tepat di .5):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Skema</th><th>\(s\)</th><th>\(z\)</th><th>\(q\)</th><th>\(\hat x\)</th><th>Galat maks</th><th>\(s/2\)</th></tr></thead>
+      <tbody>
+        <tr><td>asimetris 8 bit</td><td>3,7/255 = 0,0145098</td><td>90</td><td>0, 59, 95, 116, 153, 255</td><td>−1,305882; −0,449804; 0,072549; 0,377255; 0,914118; 2,394118</td><td>0,005882</td><td>0,007255</td></tr>
+        <tr><td>asimetris 4 bit</td><td>3,7/15 = 0,246667</td><td>5</td><td>0, 3, 5, 7, 9, 15</td><td>−1,233333; −0,493333; 0; 0,493333; 0,986667; 2,466667</td><td>0,113333</td><td>0,123333</td></tr>
+        <tr><td>asimetris 3 bit</td><td>3,7/7 = 0,528571</td><td>2</td><td>0, 1, 2, 3, 4, 7</td><td>−1,057143; −0,528571; 0; 0,528571; 1,057143; 2,642857</td><td>0,242857</td><td>0,264286</td></tr>
+        <tr><td>simetris 8 bit</td><td>2,4/127 = 0,0188976</td><td>0</td><td>−69, −24, 4, 20, 48, 127</td><td>−1,303937; −0,453543; 0,075591; 0,377953; 0,907087; 2,4</td><td>0,005591</td><td>0,009449</td></tr>
+        <tr><td>simetris 4 bit</td><td>2,4/7 = 0,342857</td><td>0</td><td>−4, −1, 0, 1, 3, 7</td><td>−1,371429; −0,342857; 0; 0,342857; 1,028571; 2,4</td><td>0,118571</td><td>0,171429</td></tr>
+        <tr><td>simetris 3 bit</td><td>2,4/3 = 0,8</td><td>0</td><td>−2, −1, 0, 0, 1, 3</td><td>−1,6; −0,8; 0; 0; 0,8; 2,4</td><td>0,38</td><td>0,4</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><b>Hitung tangan baris asimetris 4 bit.</b> \(s = (2{,}40 - (-1{,}30))/15 = 0{,}246667\). \(z = \mathrm{round}(1{,}30/0{,}246667) = \mathrm{round}(5{,}27) = 5\). Untuk 0,91: \(0{,}91/s = 3{,}689 \to 4\), ditambah \(z\) menjadi \(q = 9\). Dekuantisasi: \(\hat x = 0{,}246667 \times (9 - 5) = 0{,}986667\), galat \(0{,}076667 \le s/2 = 0{,}123333\). Perhatikan 0,07 menjadi 0 persis pada 4 bit: nilai kecil "hilang" ke titik nol. Pada 3 bit simetris, 0,07 dan 0,38 sama-sama menjadi 0.</p>
+
+  <figure class="fig wide" id="g-kuantisasi-seragam">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Kuantisasi seragam asimetris 4 bit: 16 titik kisi berjarak s = 0,2467 dengan titik nol pada kode 5; enam nilai contoh digeser ke titik kisi terdekat dan galatnya ditandai merah"><defs><marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker></defs><g data-tip="<b>Rumus</b><br>s = (h − ℓ)/(2<sup>b</sup> − 1) = 3,7/15; z = round(−ℓ/s) = round(5,27) = 5."><rect class="box" x="560" y="14" width="386" height="58" rx="8"/><text class="t m" x="574" y="38">q = clip(round(x/s) + z, 0, 15)   x̂ = s(q − z)</text><text class="s m" x="574" y="58">s = 3,7/15 = 0,2467 · z = 5 · galat ≤ s/2 = 0,1233</text></g><path class="ln" d="M60 190H900"/><path d="M114.6 181V199" stroke="var(--violet)" stroke-width="2.4"/><text class="s m" x="114.6" y="216" text-anchor="middle" style="font-weight:700;fill:var(--ink)">0</text><path d="M165.2 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="165.2" y="216" text-anchor="middle">1</text><path d="M215.7 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="215.7" y="216" text-anchor="middle">2</text><path d="M266.2 181V199" stroke="var(--violet)" stroke-width="2.4"/><text class="s m" x="266.2" y="216" text-anchor="middle" style="font-weight:700;fill:var(--ink)">3</text><path d="M316.8 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="316.8" y="216" text-anchor="middle">4</text><path d="M367.3 181V199" stroke="var(--violet)" stroke-width="2.4"/><text class="s m" x="367.3" y="216" text-anchor="middle" style="font-weight:700;fill:var(--ink)">5</text><path d="M417.9 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="417.9" y="216" text-anchor="middle">6</text><path d="M468.4 181V199" stroke="var(--violet)" stroke-width="2.4"/><text class="s m" x="468.4" y="216" text-anchor="middle" style="font-weight:700;fill:var(--ink)">7</text><path d="M518.9 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="518.9" y="216" text-anchor="middle">8</text><path d="M569.5 181V199" stroke="var(--violet)" stroke-width="2.4"/><text class="s m" x="569.5" y="216" text-anchor="middle" style="font-weight:700;fill:var(--ink)">9</text><path d="M620 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="620" y="216" text-anchor="middle">10</text><path d="M670.5 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="670.5" y="216" text-anchor="middle">11</text><path d="M721.1 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="721.1" y="216" text-anchor="middle">12</text><path d="M771.6 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="771.6" y="216" text-anchor="middle">13</text><path d="M822.1 181V199" stroke="var(--violet)" stroke-width="1.4"/><text class="s m" x="822.1" y="216" text-anchor="middle">14</text><path d="M872.7 181V199" stroke="var(--violet)" stroke-width="2.4"/><text class="s m" x="872.7" y="216" text-anchor="middle" style="font-weight:700;fill:var(--ink)">15</text><text class="s" x="60" y="236">kode q (4 bit, 0 … 15); garis tebal = kode yang dipakai</text><text class="s" x="367.3" y="252" text-anchor="middle" style="fill:var(--violet)">kode z = 5 ↔ nilai 0,0 persis</text><path d="M468.4 264H518.9" stroke="var(--ink-2)" stroke-width="1.2"/><path d="M468.4 259V269M518.9 259V269" stroke="var(--ink-2)"/><text class="s m" x="493.65" y="282" text-anchor="middle">s = 0,2467</text><g data-tip="<b>x = −1,30</b><br>x/s = −5,270 → round -5, + z = 0<br>x̂ = −1,2333 · galat 0,0667"><circle cx="101" cy="96" r="6" class="f-cyan"/><text class="s m" x="101" y="85" text-anchor="middle" style="fill:var(--ink)">−1,30</text><path d="M101 103L114.6 178" stroke="var(--accent)" stroke-width="1.4" fill="none" marker-end="url(#ah-g2)"/><path d="M101 160H114.6" stroke="var(--red)" stroke-width="4"/><text class="s m" x="96" y="164" text-anchor="end" style="fill:var(--red)">0,067</text></g><g data-tip="<b>x = −0,45</b><br>x/s = −1,824 → round -2, + z = 3<br>x̂ = −0,4933 · galat 0,0433"><circle cx="275.1" cy="118" r="6" class="f-cyan"/><text class="s m" x="275.1" y="107" text-anchor="middle" style="fill:var(--ink)">−0,45</text><path d="M275.1 125L266.2 178" stroke="var(--accent)" stroke-width="1.4" fill="none" marker-end="url(#ah-g2)"/><path d="M275.1 160H266.2" stroke="var(--red)" stroke-width="4"/><text class="s m" x="280.1" y="164" text-anchor="start" style="fill:var(--red)">0,043</text></g><g data-tip="<b>x = 0,07</b><br>x/s = 0,284 → round 0, + z = 5<br>x̂ = 0,0000 · galat 0,0700"><circle cx="381.7" cy="96" r="6" class="f-cyan"/><text class="s m" x="381.7" y="85" text-anchor="middle" style="fill:var(--ink)">0,07</text><path d="M381.7 103L367.3 178" stroke="var(--accent)" stroke-width="1.4" fill="none" marker-end="url(#ah-g2)"/><path d="M381.7 160H367.3" stroke="var(--red)" stroke-width="4"/><text class="s m" x="362.3" y="164" text-anchor="end" style="fill:var(--red)">0,070</text></g><g data-tip="<b>x = 0,38</b><br>x/s = 1,541 → round 2, + z = 7<br>x̂ = 0,4933 · galat 0,1133"><circle cx="445.2" cy="118" r="6" class="f-cyan"/><text class="s m" x="445.2" y="107" text-anchor="middle" style="fill:var(--ink)">0,38</text><path d="M445.2 125L468.4 178" stroke="var(--accent)" stroke-width="1.4" fill="none" marker-end="url(#ah-g2)"/><path d="M445.2 160H468.4" stroke="var(--red)" stroke-width="4"/><text class="s m" x="440.2" y="164" text-anchor="end" style="fill:var(--red)">0,113</text></g><g data-tip="<b>x = 0,91</b><br>x/s = 3,689 → round 4, + z = 9<br>x̂ = 0,9867 · galat 0,0767"><circle cx="553.8" cy="96" r="6" class="f-cyan"/><text class="s m" x="553.8" y="85" text-anchor="middle" style="fill:var(--ink)">0,91</text><path d="M553.8 103L569.5 178" stroke="var(--accent)" stroke-width="1.4" fill="none" marker-end="url(#ah-g2)"/><path d="M553.8 160H569.5" stroke="var(--red)" stroke-width="4"/><text class="s m" x="548.8" y="164" text-anchor="end" style="fill:var(--red)">0,077</text></g><g data-tip="<b>x = 2,40</b><br>x/s = 9,730 → round 10, + z = 15<br>x̂ = 2,4667 · galat 0,0667"><circle cx="859" cy="118" r="6" class="f-cyan"/><text class="s m" x="859" y="107" text-anchor="middle" style="fill:var(--ink)">2,40</text><path d="M859 125L872.7 178" stroke="var(--accent)" stroke-width="1.4" fill="none" marker-end="url(#ah-g2)"/><path d="M859 160H872.7" stroke="var(--red)" stroke-width="4"/><text class="s m" x="854" y="164" text-anchor="end" style="fill:var(--red)">0,067</text></g><text class="s" x="60" y="24">nilai asli x (biru) → titik kisi terdekat (panah); batang merah = galat |x − x̂|</text><text class="s" x="60" y="318">Galat terbesar 0,113 (untuk 0,38), di bawah s/2 = 0,123. Nilai 0,07 jatuh tepat ke kode titik nol: x̂ = 0.</text></svg>
+    <figcaption><b>Gambar 38.2.</b> Kuantisasi seragam asimetris 4 bit pada vektor contoh. Enam belas level berjarak sama (skala \(s\)); kode 5 mewakili 0,0 persis (titik nol \(z\)). Setiap nilai digeser ke level terdekat, dan galatnya tidak pernah melebihi \(s/2\). Diadaptasi dari notasi Jacob dkk. (2017); angka dihitung sendiri.</figcaption>
+  </figure>
+
+  <h3>Varian simetris (absmax)</h3>
+  <p>Kuantisasi simetris membuang titik nol: \(z = 0\), \(s = \max_i |x_i| / (2^{b-1} - 1)\), dan \(q = \mathrm{clip}(\mathrm{round}(x/s), -(2^{b-1}-1), 2^{b-1}-1)\). Untuk 4 bit, kodenya −7 … 7 (kode −8 sengaja tidak dipakai agar kisi simetris). Rumusnya lebih sederhana dan perkaliannya lebih murah, dan cocok karena bobot jaringan kira-kira simetris di sekitar nol. Kelemahannya terlihat di tabel: bila sebaran miring (di sini dari −1,30 sampai 2,40), sebagian kisi negatif tidak pernah dipakai, sehingga galat maksimum simetris 4 bit (0,1186) sedikit di atas asimetris (0,1133). GPTQ di <code>transformers</code> memakai default <code>sym=True</code>, dan Q4_0/Q8_0 di GGUF juga simetris dengan satu skala per blok.</p>
+
+  <h3>Per tensor, per kanal, per blok</h3>
+  <p>Skala bisa dihitung untuk satu grup berukuran apa pun. Tiga pilihan umum:</p>
+  <ul>
+    <li><b>Per tensor</b>: satu skala untuk seluruh matriks. Paling murah, paling kasar.</li>
+    <li><b><span data-g="Kuantisasi per kanal">Per kanal</span></b>: satu skala per baris keluaran (sumbu 0 pada layout PyTorch <code>(out, in)</code>). Biaya pada matriks 4096 × 4096 hanya 16/4096 ≈ 0,004 bpw untuk skala fp16.</li>
+    <li><b>Per blok</b>: satu skala per blok bobot berurutan, 32 bobot pada Q4_0/Q8_0, 64 pada NF4 QLoRA, 256 pada super-blok k-quant. Satu skala fp16 per blok 32 menambah 16/32 = 0,5 bpw.</li>
+  </ul>
+  <p>Mengapa granularitas penting? Karena \(s\) ditentukan oleh nilai <b>terbesar</b> di grupnya, dan galat setiap anggota grup dibatasi \(s/2\). Contoh matriks 2 × 4 dengan satu baris kecil, \(W\) = [[0,02; −0,05; 0,03; 0,01], [1,2; −0,4; 0,8; −2,0]], dikuantisasi 4 bit simetris:</p>
+  <ul>
+    <li><b>Per tensor</b>: \(s = 2{,}0/7 = 0{,}285714\). Baris pertama: \(|0{,}05/0{,}2857| = 0{,}175 &lt; 0{,}5\), jadi semua kodenya 0 dan baris itu menjadi nol semua (galat relatif 100%). Baris kedua: kode (4, −1, 3, −7) → (1,142857; −0,285714; 0,857143; −2,0), galat 5,6%.</li>
+    <li><b>Per kanal</b>: \(s\) = (0,0071429; 0,285714). Baris pertama: kode (3, −7, 4, 1) → (0,021429; −0,05; 0,028571; 0,007143), galat 5,6%. Baris kedua sama seperti di atas.</li>
+  </ul>
+  <p>Satu baris yang tadinya terhapus kini terwakili dengan galat yang sama dengan baris lain. Pada model 260K, efek ini menentukan hidup-matinya model: pada 40 cerita evaluasi riset, 4 bit per tensor memberi KL 2,33 dan perplexity 36,8 (rusak), sedangkan 4 bit per kanal KL 0,21 dan perplexity 4,49 (bergeser, tetapi masih lancar). Lab di bawah memakai 3 cerita, jadi angkanya sedikit berbeda (2,30 dan 0,22). Granularitas sama pentingnya dengan jumlah bit.</p>
+
+  <figure class="fig wide" id="g-per-tensor-kanal">
+    <svg class="dg" viewBox="0 0 960 290" role="img" aria-label="Matriks 2 kali 4 dikuantisasi 4 bit simetris. Kiri, satu skala per tensor 0,286: baris pertama menjadi kode nol semua, galat 100 persen. Kanan, skala per baris: kedua baris terwakili dengan galat 5,6 persen"><text class="t" x="16" y="30">Per tensor: satu skala</text><text class="s m" x="16" y="48">s = 2,0/7 = 0,286</text><text class="s" x="16" y="92">baris 1</text><g data-tip="<b>w = 0,02</b><br>w/s = 0,070 → q = 0<br>ŵ = 0,000000"><rect x="72" y="64" width="80" height="52" rx="6" fill="var(--muted)" fill-opacity="0.16" stroke="var(--line-2)"/><text class="t m" x="112" y="88" text-anchor="middle">q = 0</text><text class="s m" x="112" y="106" text-anchor="middle" style="fill:var(--ink-2)">ŵ 0,000</text></g><g data-tip="<b>w = −0,05</b><br>w/s = −0,175 → q = 0<br>ŵ = 0,000000"><rect x="158" y="64" width="80" height="52" rx="6" fill="var(--muted)" fill-opacity="0.16" stroke="var(--line-2)"/><text class="t m" x="198" y="88" text-anchor="middle">q = 0</text><text class="s m" x="198" y="106" text-anchor="middle" style="fill:var(--ink-2)">ŵ 0,000</text></g><g data-tip="<b>w = 0,03</b><br>w/s = 0,105 → q = 0<br>ŵ = 0,000000"><rect x="244" y="64" width="80" height="52" rx="6" fill="var(--muted)" fill-opacity="0.16" stroke="var(--line-2)"/><text class="t m" x="284" y="88" text-anchor="middle">q = 0</text><text class="s m" x="284" y="106" text-anchor="middle" style="fill:var(--ink-2)">ŵ 0,000</text></g><g data-tip="<b>w = 0,01</b><br>w/s = 0,035 → q = 0<br>ŵ = 0,000000"><rect x="330" y="64" width="80" height="52" rx="6" fill="var(--muted)" fill-opacity="0.16" stroke="var(--line-2)"/><text class="t m" x="370" y="88" text-anchor="middle">q = 0</text><text class="s m" x="370" y="106" text-anchor="middle" style="fill:var(--ink-2)">ŵ 0,000</text></g><text class="s" x="422" y="94" style="fill:var(--red);font-weight:650">galat 100%</text><text class="s" x="16" y="154">baris 2</text><g data-tip="<b>w = 1,20</b><br>w/s = 4,200 → q = 4<br>ŵ = 1,142857"><rect x="72" y="126" width="80" height="52" rx="6" fill="var(--accent)" fill-opacity="0.52" stroke="var(--line-2)"/><text class="t m" x="112" y="150" text-anchor="middle">q = 4</text><text class="s m" x="112" y="168" text-anchor="middle" style="fill:var(--ink-2)">ŵ 1,143</text></g><g data-tip="<b>w = −0,40</b><br>w/s = −1,400 → q = -1<br>ŵ = −0,285714"><rect x="158" y="126" width="80" height="52" rx="6" fill="var(--cyan)" fill-opacity="0.27" stroke="var(--line-2)"/><text class="t m" x="198" y="150" text-anchor="middle">q = -1</text><text class="s m" x="198" y="168" text-anchor="middle" style="fill:var(--ink-2)">ŵ −0,286</text></g><g data-tip="<b>w = 0,80</b><br>w/s = 2,800 → q = 3<br>ŵ = 0,857143"><rect x="244" y="126" width="80" height="52" rx="6" fill="var(--accent)" fill-opacity="0.44" stroke="var(--line-2)"/><text class="t m" x="284" y="150" text-anchor="middle">q = 3</text><text class="s m" x="284" y="168" text-anchor="middle" style="fill:var(--ink-2)">ŵ 0,857</text></g><g data-tip="<b>w = −2,00</b><br>w/s = −7,000 → q = -7<br>ŵ = −2,000000"><rect x="330" y="126" width="80" height="52" rx="6" fill="var(--cyan)" fill-opacity="0.78" stroke="var(--line-2)"/><text class="t m" x="370" y="150" text-anchor="middle">q = -7</text><text class="s m" x="370" y="168" text-anchor="middle" style="fill:var(--ink-2)">ŵ −2,000</text></g><text class="s" x="422" y="156" style="fill:var(--green);font-weight:650">galat 5,6%</text><text class="t" x="500" y="30">Per kanal: satu skala per baris</text><text class="s m" x="500" y="48">s = (0,0071; 0,286)</text><text class="s" x="500" y="92">baris 1</text><g data-tip="<b>w = 0,02</b><br>w/s = 2,800 → q = 3<br>ŵ = 0,021429"><rect x="556" y="64" width="80" height="52" rx="6" fill="var(--accent)" fill-opacity="0.44" stroke="var(--line-2)"/><text class="t m" x="596" y="88" text-anchor="middle">q = 3</text><text class="s m" x="596" y="106" text-anchor="middle" style="fill:var(--ink-2)">ŵ 0,021</text></g><g data-tip="<b>w = −0,05</b><br>w/s = −7,000 → q = -7<br>ŵ = −0,050000"><rect x="642" y="64" width="80" height="52" rx="6" fill="var(--cyan)" fill-opacity="0.78" stroke="var(--line-2)"/><text class="t m" x="682" y="88" text-anchor="middle">q = -7</text><text class="s m" x="682" y="106" text-anchor="middle" style="fill:var(--ink-2)">ŵ −0,050</text></g><g data-tip="<b>w = 0,03</b><br>w/s = 4,200 → q = 4<br>ŵ = 0,028571"><rect x="728" y="64" width="80" height="52" rx="6" fill="var(--accent)" fill-opacity="0.52" stroke="var(--line-2)"/><text class="t m" x="768" y="88" text-anchor="middle">q = 4</text><text class="s m" x="768" y="106" text-anchor="middle" style="fill:var(--ink-2)">ŵ 0,029</text></g><g data-tip="<b>w = 0,01</b><br>w/s = 1,400 → q = 1<br>ŵ = 0,007143"><rect x="814" y="64" width="80" height="52" rx="6" fill="var(--accent)" fill-opacity="0.27" stroke="var(--line-2)"/><text class="t m" x="854" y="88" text-anchor="middle">q = 1</text><text class="s m" x="854" y="106" text-anchor="middle" style="fill:var(--ink-2)">ŵ 0,007</text></g><text class="s" x="906" y="94" style="fill:var(--green);font-weight:650">galat 5,6%</text><text class="s" x="500" y="154">baris 2</text><g data-tip="<b>w = 1,20</b><br>w/s = 4,200 → q = 4<br>ŵ = 1,142857"><rect x="556" y="126" width="80" height="52" rx="6" fill="var(--accent)" fill-opacity="0.52" stroke="var(--line-2)"/><text class="t m" x="596" y="150" text-anchor="middle">q = 4</text><text class="s m" x="596" y="168" text-anchor="middle" style="fill:var(--ink-2)">ŵ 1,143</text></g><g data-tip="<b>w = −0,40</b><br>w/s = −1,400 → q = -1<br>ŵ = −0,285714"><rect x="642" y="126" width="80" height="52" rx="6" fill="var(--cyan)" fill-opacity="0.27" stroke="var(--line-2)"/><text class="t m" x="682" y="150" text-anchor="middle">q = -1</text><text class="s m" x="682" y="168" text-anchor="middle" style="fill:var(--ink-2)">ŵ −0,286</text></g><g data-tip="<b>w = 0,80</b><br>w/s = 2,800 → q = 3<br>ŵ = 0,857143"><rect x="728" y="126" width="80" height="52" rx="6" fill="var(--accent)" fill-opacity="0.44" stroke="var(--line-2)"/><text class="t m" x="768" y="150" text-anchor="middle">q = 3</text><text class="s m" x="768" y="168" text-anchor="middle" style="fill:var(--ink-2)">ŵ 0,857</text></g><g data-tip="<b>w = −2,00</b><br>w/s = −7,000 → q = -7<br>ŵ = −2,000000"><rect x="814" y="126" width="80" height="52" rx="6" fill="var(--cyan)" fill-opacity="0.78" stroke="var(--line-2)"/><text class="t m" x="854" y="150" text-anchor="middle">q = -7</text><text class="s m" x="854" y="168" text-anchor="middle" style="fill:var(--ink-2)">ŵ −2,000</text></g><text class="s" x="906" y="156" style="fill:var(--green);font-weight:650">galat 5,6%</text><path d="M484 16V200" stroke="var(--line-2)" stroke-dasharray="4 4"/><g data-tip="<b>Biaya bit skala</b><br>Satu skala fp16 dibagi rata ke anggota grupnya."><rect class="box" x="16" y="214" width="928" height="64" rx="8"/><text class="s" x="30" y="238"><tspan style="font-weight:650;fill:var(--ink)">Biaya skala fp16:</tspan> per tensor ≈ 0 bpw · per kanal pada 4096 × 4096 = 16/4096 ≈ 0,004 bpw · per blok 32 = 16/32 = 0,5 bpw</text><text class="s" x="30" y="262"><tspan style="font-weight:650;fill:var(--ink)">Model 260K, 4 bit (semua 36 matriks):</tspan> per tensor KL 2,30, perplexity 36,7 (rusak) · per kanal KL 0,22, perplexity 4,50</text></g></svg>
+    <figcaption><b>Gambar 38.3.</b> Satu outlier menentukan skala seluruh grupnya. Dengan satu skala per tensor (kiri), baris yang nilainya kecil terhapus menjadi kode 0; dengan skala per baris (kanan), setiap baris memakai seluruh 15 level. Angka model 260K: 3 cerita evaluasi lab (sidecar R38).</figcaption>
+  </figure>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "galat pembulatan selalu kecil."</b> Galat dibatasi \(s/2\), dan \(s\) ditentukan oleh nilai terbesar di grup. Satu outlier membesarkan \(s\) untuk semua anggota grup itu. Karena itulah metode modern memakai grup kecil dan menangani outlier secara khusus (LLM.int8(), AWQ, SmoothQuant).</p>
+  </div>
+
+  <div class="code" data-lang="python" data-file="kuantisasi_dari_nol.py (cuplikan)" data-verif="dijalankan" data-verif-note="numpy 2.5.5, CPU, < 1 detik">
+<script type="text/plain">
+import numpy as np
+
+def kuantisasi(x, bits, skema="asym"):
+    x = np.asarray(x, dtype=np.float64)                # hitung dalam float64
+    if skema == "asym":
+        qmax = 2**bits - 1                              # kode 0 … 2^b − 1
+        lo, hi = min(x.min(), 0.0), max(x.max(), 0.0)   # rentang wajib memuat 0
+        s = (hi - lo) / qmax                            # skala
+        z = int(np.clip(np.round(-lo / s), 0, qmax))    # titik nol
+        q = np.clip(np.round(x / s) + z, 0, qmax).astype(int)
+        return s, z, q, s * (q - z)                     # x̂ = s (q − z)
+    qmax = 2**(bits - 1) - 1                            # simetris: kode −qmax … qmax
+    s = np.abs(x).max() / qmax
+    q = np.clip(np.round(x / s), -qmax, qmax).astype(int)
+    return s, 0, q, s * q
+
+x = [-1.30, -0.45, 0.07, 0.38, 0.91, 2.40]
+for skema in ("asym", "sym"):
+    for bits in (8, 4, 3):
+        s, z, q, xh = kuantisasi(x, bits, skema)
+        galat = np.abs(xh - np.asarray(x)).max()
+        print(f"{skema} {bits} bit s={s:.6f} z={z} q={q.tolist()} galat={galat:.6f} s/2={s/2:.6f}")
+print(np.round([2.5, -2.5, 3.5]))                      # pembulatan ke genap
+</script>
+    <ol class="ann">
+      <li data-lines="4">Hitung dalam float64 di Python dan JavaScript agar kode \(q\) identik di kedua sisi (paritas yang diuji selftest lab).</li>
+      <li data-lines="7">Rentang dipaksa memuat nol; tanpa ini \(z\) bisa negatif atau melebihi \(q_{\max}\), dan nol tidak terwakili persis.</li>
+      <li data-lines="9-11">Titik nol dibulatkan dan dijepit; dekuantisasi selalu \(s\,(q - z)\).</li>
+      <li data-lines="12-15">Simetris: \(z = 0\), skala dari nilai mutlak terbesar.</li>
+      <li data-lines="23">numpy dan torch membulatkan .5 ke genap; <code>Math.round</code> JavaScript tidak (2,5 → 3, −2,5 → −2).</li>
+    </ol>
+  </div>
+  <pre class="code-out">asym 8 bit s=0.014510 z=90 q=[0, 59, 95, 116, 153, 255] galat=0.005882 s/2=0.007255
+asym 4 bit s=0.246667 z=5 q=[0, 3, 5, 7, 9, 15] galat=0.113333 s/2=0.123333
+asym 3 bit s=0.528571 z=2 q=[0, 1, 2, 3, 4, 7] galat=0.242857 s/2=0.264286
+sym 8 bit s=0.018898 z=0 q=[-69, -24, 4, 20, 48, 127] galat=0.005591 s/2=0.009449
+sym 4 bit s=0.342857 z=0 q=[-4, -1, 0, 1, 3, 7] galat=0.118571 s/2=0.171429
+sym 3 bit s=0.800000 z=0 q=[-2, -1, 0, 0, 1, 3] galat=0.380000 s/2=0.400000
+[ 2. -2.  4.]</pre>
+
+  <h3>Data kalibrasi dan metode yang memperhitungkan kepekaan</h3>
+  <p>Versi PTQ paling sederhana, <span data-g="Round-to-nearest">round-to-nearest</span> (RTN), hanya melihat bobot: setiap bobot dibulatkan ke level terdekat. Metode yang lebih baik memakai <span data-g="Data kalibrasi kuantisasi">data kalibrasi</span>: beberapa ratus sampai ribuan contoh teks dilewatkan ke model untuk melihat aktivasi nyata. Alasannya, yang penting adalah galat <b>keluaran layer</b>, bukan galat bobot. Untuk layer linear dengan masukan kalibrasi \(X\), cari \(\hat W\) di kisi yang meminimalkan</p>
+  $$\lVert WX - \hat W X\rVert^2$$
+  <p>Bila semua kolom masukan sama besar, ini setara meminimalkan galat bobot. Bila tidak, kolom yang dikalikan aktivasi besar jauh lebih penting: galat kecil di sana berlipat ganda di keluaran.</p>
+  <div class="grid-2">
+    <div class="card"><h4>GPTQ (Frantar dkk., 2022)</h4><p>"One-shot weight quantization method based on approximate second-order information". Kolom demi kolom dikuantisasi, dan galat kolom yang sudah dibulatkan dikompensasi ke kolom yang belum. Klaim abstrak: model 175 miliar parameter dalam ±4 jam GPU, 3–4 bit per bobot "with negligible accuracy degradation".</p></div>
+    <div class="card"><h4>AWQ (Lin dkk., 2023)</h4><p>"Not all weights in an LLM are equally important. Protecting only 1% salient weights can greatly reduce quantization error." Kanal penting dipilih dari distribusi <b>aktivasi</b>, lalu diskalakan naik sebelum kuantisasi, tanpa backprop.</p></div>
+    <div class="card"><h4>SmoothQuant (Xiao dkk., 2022)</h4><p>Memindahkan kesulitan kuantisasi dari aktivasi ke bobot lewat transformasi ekuivalen, agar bobot dan aktivasi sama-sama 8 bit (W8A8).</p></div>
+    <div class="card"><h4>Importance matrix llama.cpp</h4><p><code>llama-imatrix</code> menjalankan model pada teks kalibrasi dan menyimpan statistik aktivasi per tensor; <code>llama-quantize --imatrix</code> memakainya untuk membobot galat saat memilih skala. Rinciannya di bagian <a href="#s-gguf">GGUF</a>.</p></div>
+  </div>
+  <p><b>Seberapa besar efeknya?</b> Sumber primer: tabel perplexity llama.cpp untuk Llama 3 8B. Dengan <span data-g="Importance matrix">importance matrix</span> dari 10 juta token Wikitext, KLD q4_K_M turun dari 0,031273 ke 0,028152, q3_K_M dari 0,102 ke 0,084, dan q2_K dari 0,445 ke 0,332. Makin rendah bitnya, makin besar manfaat kalibrasi. README yang sama mencatat "there seems to be no consistent improvement from using more Wikitext tokens for the importance matrix": q2_K dengan imatrix 1 ribu sampai 10 juta token memberi KLD 0,331–0,337.</p>
+  <p class="src-date" data-sumber="llama.cpp tools/perplexity/README.md, LLaMA 3 8b Scoreboard (revisi f364eb6f, CUDA, RTX 4090, Wikitext-2)" data-tanggal="dibaca 24 Des 2026"></p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "data kalibrasi sama dengan data training."</b> Data kalibrasi hanya dipakai untuk mengukur statistik; tidak ada bobot yang dilatih. Tetapi isinya tetap berpengaruh. Kalibrasi dengan teks Inggris lalu memakai model untuk Bahasa Indonesia bisa merugikan (aturan praktis; ukur sendiri). Jangan juga mengkalibrasi dengan teks yang nanti dipakai untuk evaluasi: angkanya akan tampak lebih baik daripada kenyataan.</p>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Alat kuantisasi</th><th>Status / versi</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>llama.cpp (<code>llama-quantize</code>, <code>llama-imatrix</code>)</td><td>v1.2.0 (16 Des 2026), build b13683</td><td>GGUF; MIT</td></tr>
+        <tr><td><code>gguf</code> (PyPI)</td><td>0.19.0 (6 Mei 2026)</td><td>baca/tulis GGUF dari Python; terpasang di venv kursus</td></tr>
+        <tr><td>llm-compressor</td><td>0.16.0 (17 Des 2026), Apache-2.0</td><td>keluaran compressed-tensors untuk vLLM</td></tr>
+        <tr><td>GPTQModel</td><td>7.15.0 (16 Des 2026)</td><td>alternatif aktif setelah AutoGPTQ diarsipkan</td></tr>
+        <tr><td>AutoRound</td><td>0.17.0 (26 Nov 2026)</td><td><code>AutoRoundConfig</code> di transformers</td></tr>
+        <tr><td>bitsandbytes</td><td>0.51.0 (11 Des 2026), MIT</td><td>NF4/FP4, LLM.int8() (M23)</td></tr>
+        <tr><td>torchao / optimum-quanto</td><td>0.18.0 (3 Agu 2026) / 0.2.7 (6 Mar 2025)</td><td>rilis melambat / tidak ada rilis sejak Maret 2025</td></tr>
+        <tr><td>AutoGPTQ / AutoAWQ</td><td><b>diarsipkan</b> 11 Apr 2025 / 11 Mei 2025</td><td>banner GitHub "archived by the owner"; tutorial lama memakainya</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="GitHub (rilis, banner arsip) dan PyPI, dirangkum R38 §5.4" data-tanggal="24 Des 2026"></p>
+
+  <h3 id="s-kuantisasi-cache">Kuantisasi KV cache: sumbu yang terpisah</h3>
+  <p>Bobot bukan satu-satunya yang bisa dikuantisasi. <span data-g="KV cache">KV cache</span> menyimpan key dan value semua token sebelumnya (<a href="../m17-efisiensi-attention/index.html#s-kv-cache-memori">M17</a>), dan pada konteks panjang ukurannya bisa melebihi bobot: Llama 3.1 8B dalam bf16 butuh 128 KiB per token, 16 GiB pada 131.072 token. Rumus seragam yang sama berlaku, dengan satu perbedaan penting. Cache adalah <b>aktivasi</b>: nilainya baru ada saat inferensi, jadi skalanya dihitung saat itu juga per blok kecil, bukan sekali di depan seperti bobot.</p>
+  <p>llama.cpp menyediakan opsi <code>-ctk, --cache-type-k</code> dan <code>-ctv, --cache-type-v</code> dengan nilai f32, f16, bf16, f8_e4m3, q8_0, q4_0, q4_1, iq4_nl, q5_0, q5_1 (default f16). Hitungannya mengikuti bpw tipe: cache q8_0 (8,5 bpw) untuk Llama 3.1 8B menjadi \(128 \times 8{,}5/16 = 68\) KiB per token, q4_0 (4,5 bpw) menjadi 36 KiB. Penghematan memori ini nyata; dampaknya pada mutu harus diukur sendiri, sama seperti kuantisasi bobot. Serving dengan cache terkuantisasi dibahas di <a href="../m39-inference-serving/index.html#s-kv-berhalaman">M39</a>.</p>
+  <p class="src-date" data-sumber="llama.cpp tools/server/README.md (master); 128 KiB/token: config Llama 3.1 8B (M17/R17)" data-tanggal="dicek 26 Des 2026"></p>
+
+  <h3>Mengukur hasilnya: KL dan perplexity</h3>
+  <p>Lab berikut mengukur dua angka (rincian dan jebakannya di <a href="#s-mengukur-dampak">bagian terakhir</a>). <span data-g="Perplexity">Perplexity</span> = \(\exp\) dari rata-rata negatif log-peluang token yang benar: berapa "pilihan" yang rata-rata dibingungkan model. <span data-g="KL divergence">KL</span> terhadap model asli membandingkan <b>seluruh</b> distribusi token berikutnya di setiap posisi:</p>
+  $$\mathrm{KL} = \frac{1}{N}\sum_{t=1}^{N} \sum_{v} P_{\text{asli}}(v \mid x_{&lt;t}) \log\frac{P_{\text{asli}}(v \mid x_{&lt;t})}{P_{\text{kuant}}(v \mid x_{&lt;t})}$$
+  <p>KL bernilai nol hanya bila kedua model memberi distribusi yang identik, dan satuannya nats per token. Kesepakatan top-1 menghitung berapa persen posisi yang token teratasnya sama.</p>
+
+  <div class="lab" id="lab-kuantisasi-nyata" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Mengkuantisasi Model Sungguhan</h3></div>
+    <p class="lab-goal">Yang harus disadari: 8 bit hampir tidak terasa; 4 bit per kanal mulai terlihat, sedangkan 4 bit per tensor sudah rusak; di bawahnya model yang tidak dilatih untuk itu rusak. Semua 36 matriks 2D model stories260K dikuantisasi di browser, lalu model dijalankan pada 3 cerita evaluasi (594 token yang diprediksi).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="teks" aria-label="Teks greedy model asli dan model terkuantisasi; token yang berbeda disorot"></canvas>
+        <canvas data-role="kurva" aria-label="KL terhadap jumlah bit untuk skala per tensor dan per kanal; titik konfigurasi aktif disorot"></canvas>
+        <p class="stage-cap"><b>Atas:</b> 40 token greedy dari "Once upon a time" (model asli vs terkuantisasi); token yang berbeda dari model asli diberi latar merah. <b>Bawah:</b> KL terhadap bit (sumbu log). Garis = praterhitung numpy R38; titik terisi = dihitung di browser saat kamu memilih konfigurasinya.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Bit per bobot</span><div class="seg" data-c="bits" role="group" aria-label="Jumlah bit"><button type="button" data-value="8">8</button><button type="button" data-value="6">6</button><button type="button" data-value="5">5</button><button type="button" data-value="4" class="on">4</button><button type="button" data-value="3">3</button><button type="button" data-value="2">2</button><button type="button" data-value="t">ternary</button></div></div>
+        <div class="ctrl"><span>Skala</span><div class="seg" data-c="gran" role="group" aria-label="Granularitas skala"><button type="button" data-value="channel" class="on">per kanal</button><button type="button" data-value="tensor">per tensor</button></div></div>
+        <div class="ctrl" data-role="wrap-scheme"><span>Skema</span><div class="seg" data-c="scheme" role="group" aria-label="Skema kuantisasi"><button type="button" data-value="sym" class="on">simetris</button><button type="button" data-value="asym">asimetris</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="emb" checked> Embedding (= classifier) ikut dikuantisasi</label>
+        <div class="info-panel" data-role="status"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Model: karpathy/tinyllamas stories260K (MIT). Teks evaluasi: 3 cerita pertama korpus260k (ids di sidecar R38). Garis praterhitung: numpy, skrip q260k.py R38" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Mulai dari 8 bit per kanal: KL ±0,0006, perplexity 3,686 (asli 3,694), dan teks greedy identik dengan model asli.</li>
+        <li>Turun ke 4 bit per kanal: KL ±0,22, perplexity ±4,50, kesepakatan top-1 ±76%. Teks berubah setelah "Once upon a time, there was a" tetapi masih lancar.</li>
+        <li>Pada 4 bit, ganti skala ke per tensor: KL melompat ke ±2,30 dan perplexity ±36,7. Bit sama, model rusak. Itu efek satu skala untuk seluruh matriks.</li>
+        <li>Pilih ternary per kanal: perplexity ±187 dan teksnya berulang "time time time". Model yang tidak dilatih ternary tidak tahan dipaksa ke tiga nilai.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<section class="sec" id="s-qat" data-title="Quantization-aware training">
+  <h2>Quantization-aware training dan straight-through estimator</h2>
+  <p>PTQ membulatkan setelah training selesai; model tidak pernah "tahu" bahwa bobotnya akan dibulatkan. <span data-g="Quantization-aware training">Quantization-aware training</span> (QAT) menyimulasikan pembulatan selama training atau fine-tuning, sehingga bobot belajar duduk di posisi yang tetap baik setelah dibulatkan.</p>
+
+  <div class="callout intuition">
+    <p>PTQ seperti memotret lukisan lalu memperkecil resolusinya: detail halus hilang begitu saja. QAT seperti meminta pelukis bekerja di kanvas berpiksel kasar sejak awal: ia memilih goresan yang tetap terbaca di resolusi itu.</p>
+  </div>
+
+  <h3>Fake quantization</h3>
+  <p>Saat forward, setiap bobot diganti nilai terkuantisasinya, \(\hat w = Q(w)\), sementara bobot laten \(w\) tetap disimpan dalam presisi tinggi dan terus diperbarui optimizer. Masalahnya ada di backward. Fungsi round punya turunan nol hampir di mana-mana (tangga datar) dan tak terdefinisi di setiap anak tangga, sehingga gradien yang lewat \(Q\) menjadi nol dan \(w\) tidak pernah berubah.</p>
+  <p><span data-g="Straight-through estimator">Straight-through estimator</span> (STE; Bengio, Léonard &amp; Courville 2013) berpura-pura turunan pembulatan adalah 1:</p>
+  $$\frac{\partial L}{\partial w} \;\approx\; \frac{\partial L}{\partial \hat w}\cdot \mathbb{1}\big[\,w \text{ di dalam rentang kisi}\,\big]$$
+  <dl class="eq-explain">
+    <dt>\(\partial L / \partial \hat w\)</dt><dd>gradien yang benar terhadap bobot terkuantisasi, karena \(\hat w\) itulah yang dipakai forward</dd>
+    <dt>\(\mathbb{1}[\cdot]\)</dt><dd>bernilai 1 bila \(w\) tidak terpotong oleh clip, 0 bila terpotong; bobot di luar rentang tidak menerima gradien</dd>
+  </dl>
+  <p>Di PyTorch triknya satu baris: <code>w + (Q(w) - w).detach()</code>. Nilai forward-nya \(w + Q(w) - w = Q(w)\). Saat backward, suku yang di-<code>detach</code> diperlakukan sebagai konstanta, jadi turunannya terhadap \(w\) hanyalah turunan suku \(w\), yaitu identitas. Kode berikut membuktikannya.</p>
+
+  <div class="code" data-lang="python" data-file="qat_ste.py" data-verif="dijalankan" data-verif-note="torch 2.16.0+cpu, < 1 detik">
+<script type="text/plain">
+import torch
+
+def fake_quant(w, bits=4):
+    qmax = 2 ** (bits - 1) - 1
+    s = w.detach().abs().amax(dim=1, keepdim=True) / qmax     # skala per kanal, tanpa gradien
+    w_hat = torch.clamp(torch.round(w / s), -qmax, qmax) * s
+    return w + (w_hat - w).detach()                            # maju: w_hat; mundur: identitas
+
+w = torch.tensor([[0.31, -0.02, -0.47, 0.08], [1.20, -0.40, 0.80, -2.00]], requires_grad=True)
+x = torch.tensor([1.0, 2.0, 3.0, 4.0])
+(fake_quant(w) @ x).sum().backward()
+print("w_hat =", [[round(v, 6) for v in r] for r in fake_quant(w).tolist()])
+print("grad dengan STE =", w.grad.tolist())
+
+w.grad = None
+s = w.detach().abs().amax(dim=1, keepdim=True) / 7
+((torch.clamp(torch.round(w / s), -7, 7) * s) @ x).sum().backward()   # round murni
+print("grad tanpa STE  =", w.grad.tolist())
+print("torch.round([2.5, -2.5, 3.5]) =", torch.round(torch.tensor([2.5, -2.5, 3.5])).tolist())
+</script>
+    <ol class="ann">
+      <li data-lines="5">Skala dihitung dari bobot yang di-<code>detach</code>: skala diperlakukan sebagai konstanta, bukan bagian graf.</li>
+      <li data-lines="7">Inti STE. Forward memakai \(\hat w\); backward mengalirkan gradien seolah <code>fake_quant</code> adalah identitas.</li>
+      <li data-lines="11-13">Keluaran \(\sum_j \hat w_{ij} x_j\), jadi gradien terhadap setiap baris \(w_i\) adalah \(x\) = (1, 2, 3, 4).</li>
+      <li data-lines="16-18">Tanpa STE, gradien lewat <code>round</code> bernilai nol di semua posisi: bobot laten tidak bisa belajar.</li>
+    </ol>
+  </div>
+  <pre class="code-out">w_hat = [[0.335714, 0.0, -0.47, 0.067143], [1.142857, -0.285714, 0.857143, -2.0]]
+grad dengan STE = [[1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 3.0, 4.0]]
+grad tanpa STE  = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+torch.round([2.5, -2.5, 3.5]) = [2.0, -2.0, 4.0]</pre>
+
+  <p>Training QAT sungguhan membungkus setiap layer linear dengan <code>fake_quant</code> lalu melatih seperti biasa. Kode di bawah hanya pola; menjalankannya butuh model, data, dan GPU.</p>
+  <div class="code" data-lang="python" data-file="qat_pola.py" data-verif="tidak-dijalankan" data-verif-note="QAT sungguhan butuh GPU, data, dan berjam-jam training">
+<script type="text/plain">
+# [tidak dijalankan: QAT sungguhan butuh GPU, data, dan berjam-jam training]
+import torch, torch.nn as nn, torch.nn.functional as F
+
+class QLinear(nn.Linear):
+    def forward(self, x):
+        return F.linear(x, fake_quant(self.weight, bits=4))    # bobot laten fp32, forward 4-bit
+
+def ganti_linear(m):                                           # tukar setiap nn.Linear dengan QLinear
+    for nama, anak in m.named_children():
+        if isinstance(anak, nn.Linear):
+            q = QLinear(anak.in_features, anak.out_features, bias=anak.bias is not None)
+            q.load_state_dict(anak.state_dict()); setattr(m, nama, q)
+        else:
+            ganti_linear(anak)
+
+ganti_linear(model)                                            # mulai dari model yang sudah dilatih
+opt = torch.optim.AdamW(model.parameters(), lr=1e-5)
+for x, y in loader:                                            # fine-tuning singkat, bukan dari nol
+    logits, _ = model(x)
+    loss = F.cross_entropy(logits.flatten(0, 1), y.flatten())
+    loss.backward(); opt.step(); opt.zero_grad()
+# sesudah training: simpan kode q dan skala per kanal, bukan bobot laten fp32
+</script>
+  </div>
+
+  <h3>Kapan QAT dipakai (fakta 2025–2026)</h3>
+  <ul>
+    <li><b>Google merilis checkpoint QAT resmi Gemma 4</b> di Hugging Face, antara lain <code>google/gemma-4-E2B-it-qat-q4_0-gguf</code>, <code>google/gemma-4-31B-it-qat-q4_0-gguf</code>, <code>google/gemma-4-12B-it-qat-w4a16-ct</code>, dan <code>google/gemma-4-E4B-it-qat-mobile-transformers</code>. Gemma 3 juga punya seri QAT (mis. <code>google/gemma-3-27b-it-qat-q4_0-gguf</code>). Vendor kini merilis sendiri model terkuantisasi, termasuk dalam GGUF. <span class="claim" data-claim="resmi"></span></li>
+    <li><b>Kimi K3</b> dirilis dengan bobot expert MXFP4 hasil QAT (kartu model; dibedah di <a href="../m20-bedah-model-terbuka/index.html#s-lisensi-format">M20</a>). <span class="claim" data-claim="resmi"></span></li>
+    <li><b>BitNet b1.58</b> adalah QAT paling ekstrem: model dilatih dari nol dengan bobot ternary (bagian <a href="#s-ternary">1,58 bit</a>).</li>
+  </ul>
+  <p class="src-date" data-sumber="API Hugging Face (google/*-qat-*), kartu model Kimi K3 (R20)" data-tanggal="24 Des 2026"></p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "QAT selalu lebih baik, jadi PTQ tidak berguna."</b> QAT butuh pipeline training dan compute. PTQ dengan kalibrasi (GPTQ, AWQ, importance matrix) sudah memadai pada 8 bit dan sering pada 4–5 bit untuk model besar: Llama 3 8B q4_K_M hanya KLD 0,031 tanpa training apa pun. QAT paling berharga pada bit sangat rendah dan pada model kecil yang peka.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-format-rilis" data-title="Format rilis 2026">
+  <h2>Format yang dirilis vendor: presisi per jenis modul</h2>
+  <p>Sampai 2024, pola umumnya: vendor merilis bobot BF16, lalu komunitas membuat versi terkuantisasi. Pada 2025–2026 vendor makin sering merilis bobot langsung dalam format 4–8 bit, dan presisinya <b>berbeda per jenis modul</b>. Tabel berikut merangkum konfigurasi resmi model terbuka yang dibedah di <a href="../m20-bedah-model-terbuka/index.html#s-lisensi-format">M20</a> (semua dari config, header safetensors, atau kartu model, jadi berstatus <span class="claim" data-claim="resmi"></span>).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model (rilis)</th><th>Format bobot rilis</th><th>Per jenis modul</th><th>Sumber</th></tr></thead>
+      <tbody>
+        <tr><td>gpt-oss-20b / 120b (Agu 2025)</td><td>MXFP4 untuk expert MoE</td><td><code>modules_to_not_convert</code>: self_attn, router, embed_tokens, lm_head tetap BF16</td><td>config.json</td></tr>
+        <tr><td>DeepSeek-V3 (Des 2024)</td><td>FP8 E4M3 blok 128×128 + skala</td><td>—</td><td>arXiv 2412.19437, config</td></tr>
+        <tr><td>DeepSeek-V4-Flash / Pro (Apr 2026)</td><td>"FP4 + FP8 Mixed"</td><td>expert routed FP4, sisanya FP8 (<code>expert_dtype: fp4</code>)</td><td>README + header</td></tr>
+        <tr><td>Kimi K3 (Jun 2026)</td><td>MXFP4 hasil QAT</td><td>seluruh tensor U8 = expert routed: 2.722.740.830.208 nilai, 97,9% dari total</td><td>kartu + API HF</td></tr>
+        <tr><td>GLM-5.4</td><td><code>mxfp8</code></td><td><code>modules_to_not_convert</code> ada</td><td>config</td></tr>
+        <tr><td>Mistral Large 4</td><td>consolidated + repo NVFP4 terpisah</td><td>—</td><td>kartu model</td></tr>
+        <tr><td>Gemma 4 (Mar 2026–)</td><td>BF16 + seri QAT resmi</td><td>varian <code>q4_0-gguf</code>, <code>w4a16-ct</code> (compressed-tensors), <code>mobile-…</code></td><td>API HF</td></tr>
+        <tr><td>Qwen4, Qwen3.5</td><td>BF16</td><td>—</td><td>API HF</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json, header safetensors, kartu model, API Hugging Face (dibedah R20; daftar QAT Gemma dibaca ulang R38)" data-tanggal="24 Des 2026"></p>
+  <p>Satu catatan tanggal: per 24 Des 2026 sudah ada rilis titik yang lebih baru, misalnya <code>deepseek-ai/DeepSeek-V4.1-Flash-1214</code> dan <code>moonshotai/Kimi-K3.1-Pro</code>. Format bobotnya belum dicek riset modul ini, jadi DeepSeek-V4 dan Kimi K3 di tabel jangan dibaca sebagai "yang terbaru".</p>
+
+  <h3>Mengapa presisi berbeda per jenis modul</h3>
+  <p>Pada <span data-g="Mixture of Experts">Mixture of Experts</span>, <span data-g="Expert">expert</span> adalah hampir seluruh parameter, sedangkan attention, router, dan embedding kecil tetapi peka. gpt-oss-20b punya 20.914.757.184 parameter logis; 19.110.297.600 di antaranya nilai expert dalam blok FP4, dan sisanya 1.804.459.584 disimpan BF16. Hitung ukurannya dengan bpw MXFP4 4,25 (0,53125 byte per nilai):</p>
+  $$19.110.297.600 \times 0{,}53125 + 1.804.459.584 \times 2 \approx 10{,}15 + 3{,}61 = 13{,}76 \text{ GB}$$
+  <p>Berkas rilis nyata berukuran 13.761.264.768 byte. Bandingkan dengan BF16 penuh: 41,83 GB. Menurunkan expert ke 4 bit memberi hampir semua penghematan; menjaga bagian kecil tetap BF16 hampir tidak menambah ukuran. Logika yang sama berlaku pada model padat: tensor yang berbeda punya kepekaan berbeda, dan lab berikut mengukurnya pada model 260K.</p>
+
+  <figure class="fig wide" id="g-peta-format">
+    <svg class="dg" viewBox="0 0 980 440" role="img" aria-label="Matriks format bobot terhadap mesin inferensi per 24 Des 2026. Tanda centang berarti dukungan terdokumentasi; lingkaran berarti menurut README vLLM yang dikutip pramuka dan dicek ulang di M39"><text class="t" x="16" y="22">Format rilis × mesin yang membacanya</text><text class="s" x="964" y="22" text-anchor="end">per 24 Des 2026</text><text class="s" x="280" y="36" text-anchor="middle" style="font-weight:650;fill:var(--ink)">llama.cpp /</text><text class="s" x="280" y="50" text-anchor="middle" style="font-weight:650;fill:var(--ink)">Ollama / LM Studio</text><text class="s" x="408" y="36" text-anchor="middle" style="font-weight:650;fill:var(--ink)">vLLM /</text><text class="s" x="408" y="50" text-anchor="middle" style="font-weight:650;fill:var(--ink)">SGLang / TensorRT-LLM</text><text class="s" x="536" y="46" text-anchor="middle" style="font-weight:650;fill:var(--ink)">transformers 5.27.1</text><text class="s" x="664" y="46" text-anchor="middle" style="font-weight:650;fill:var(--ink)">bitnet.cpp</text><text class="s" x="738" y="46" style="font-weight:650;fill:var(--ink)">contoh model rilis</text><rect x="16" y="58" width="950" height="36" rx="6" fill="var(--panel-2)" fill-opacity="0.9"/><text class="s" x="26" y="81" style="fill:var(--ink);font-weight:600">BF16 safetensors</text><text class="s" x="280" y="81" text-anchor="middle" style="font-size:10.5px">konversi ke GGUF</text><text x="408" y="82" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text x="536" y="82" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s" x="664" y="81" text-anchor="middle">—</text><text class="s" x="738" y="81" style="font-size:10.5px">Qwen4, Qwen3.5, Gemma 4 (rilis utama)</text><rect x="16" y="98" width="950" height="36" rx="6" fill="var(--panel-2)" fill-opacity="0.45"/><text class="s" x="26" y="121" style="fill:var(--ink);font-weight:600">FP8 berblok (E4M3, 128×128)</text><text class="s" x="280" y="121" text-anchor="middle" style="font-size:10.5px">tipe F8_E4M3 (2026)</text><circle cx="408" cy="117" r="6" fill="none" stroke="var(--yellow)" stroke-width="2"/><text x="536" y="116" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="536" y="131" text-anchor="middle" style="font-size:9px">FineGrainedFP8Config</text><text class="s" x="664" y="121" text-anchor="middle">—</text><text class="s" x="738" y="121" style="font-size:10.5px">DeepSeek-V3; non-expert DeepSeek-V4</text><rect x="16" y="138" width="950" height="36" rx="6" fill="var(--panel-2)" fill-opacity="0.9"/><text class="s" x="26" y="161" style="fill:var(--ink);font-weight:600">MXFP4 (E2M1 + E8M0 / 32)</text><text x="280" y="156" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="280" y="171" text-anchor="middle" style="font-size:9px">tipe GGUF 39</text><circle cx="408" cy="157" r="6" fill="none" stroke="var(--yellow)" stroke-width="2"/><text x="536" y="156" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="536" y="171" text-anchor="middle" style="font-size:9px">Mxfp4Config</text><text class="s" x="664" y="161" text-anchor="middle">—</text><text class="s" x="738" y="161" style="font-size:10.5px">gpt-oss, Kimi K3, expert DeepSeek-V4</text><rect x="16" y="178" width="950" height="36" rx="6" fill="var(--panel-2)" fill-opacity="0.45"/><text class="s" x="26" y="201" style="fill:var(--ink);font-weight:600">NVFP4 (E2M1 + UE4M3 / 16)</text><text x="280" y="196" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="280" y="211" text-anchor="middle" style="font-size:9px">tipe GGUF 40</text><circle cx="408" cy="197" r="6" fill="none" stroke="var(--yellow)" stroke-width="2"/><text x="536" y="196" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="536" y="211" text-anchor="middle" style="font-size:9px">NVFP4Config</text><text class="s" x="664" y="201" text-anchor="middle">—</text><text class="s" x="738" y="201" style="font-size:10.5px">Mistral Large 4 (repo NVFP4)</text><rect x="16" y="218" width="950" height="36" rx="6" fill="var(--panel-2)" fill-opacity="0.9"/><text class="s" x="26" y="241" style="fill:var(--ink);font-weight:600">compressed-tensors (w4a16)</text><text class="s" x="280" y="241" text-anchor="middle">—</text><circle cx="408" cy="237" r="6" fill="none" stroke="var(--yellow)" stroke-width="2"/><text x="536" y="236" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="536" y="251" text-anchor="middle" style="font-size:9px">CompressedTensorsConfig</text><text class="s" x="664" y="241" text-anchor="middle">—</text><text class="s" x="738" y="241" style="font-size:10.5px">Gemma 4 QAT w4a16-ct</text><rect x="16" y="258" width="950" height="36" rx="6" fill="var(--panel-2)" fill-opacity="0.45"/><text class="s" x="26" y="281" style="fill:var(--ink);font-weight:600">GGUF Q*, K, IQ</text><text x="280" y="282" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s" x="408" y="281" text-anchor="middle" style="font-size:10.5px">tidak tercantum*</text><text x="536" y="276" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="536" y="291" text-anchor="middle" style="font-size:9px">GgufConfig</text><text class="s" x="664" y="281" text-anchor="middle">—</text><text class="s" x="738" y="281" style="font-size:10.5px">Gemma 4 QAT q4_0-gguf; GGUF komunitas</text><rect x="16" y="298" width="950" height="36" rx="6" fill="var(--panel-2)" fill-opacity="0.9"/><text class="s" x="26" y="321" style="fill:var(--ink);font-weight:600">Model ternary</text><text x="280" y="316" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="280" y="331" text-anchor="middle" style="font-size:9px">TQ1_0, TQ2_0, PTQ1_0</text><text class="s" x="408" y="321" text-anchor="middle">—</text><text x="536" y="316" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="536" y="331" text-anchor="middle" style="font-size:9px">BitNetQuantConfig</text><text x="664" y="316" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="664" y="331" text-anchor="middle" style="font-size:9px">i2_s, tl1</text><text class="s" x="738" y="321" style="font-size:10.5px">BitNet b1.58 2B4T</text><rect x="16" y="338" width="950" height="36" rx="6" fill="var(--panel-2)" fill-opacity="0.45"/><text class="s" x="26" y="361" style="fill:var(--ink);font-weight:600">NF4 bitsandbytes (saat dimuat)</text><text class="s" x="280" y="361" text-anchor="middle">—</text><text class="s" x="408" y="361" text-anchor="middle">—</text><text x="536" y="356" text-anchor="middle" style="fill:var(--green);font-size:16px;font-weight:800">✓</text><text class="s m" x="536" y="371" text-anchor="middle" style="font-size:9px">BitsAndBytesConfig (M23)</text><text class="s" x="664" y="361" text-anchor="middle">—</text><text class="s" x="738" y="361" style="font-size:10.5px">QLoRA (M23)</text><text class="s" x="16" y="392"><tspan style="fill:var(--green);font-weight:800">✓</tspan> didukung menurut sumber yang dicek: introspeksi transformers 5.27.1, ggml.h llama.cpp, README bitnet.cpp.</text><text class="s" x="16" y="409"><tspan style="fill:var(--yellow);font-weight:800">○</tspan> menurut README vLLM yang dikutip pramuka S3, dicek ulang di M39.   — tidak berlaku atau tidak dicek.</text><text class="s" x="16" y="426">* Halaman kuantisasi vLLM (dibaca 24 Des 2026) tidak memuat GGUF. llama.cpp membaca GGUF; safetensors dikonversi dulu dengan convert_hf_to_gguf.py (README tools/quantize).</text></svg>
+    <figcaption><b>Gambar 38.6.</b> Peta format rilis dan mesin yang membacanya. Satu model bisa memakai beberapa baris sekaligus: gpt-oss menyimpan expert dalam MXFP4 dan bagian lain dalam BF16. Kolom contoh mengikuti tabel format rilis di atas.</figcaption>
+  </figure>
+
+  <p><b>Mesin yang membaca tiap format.</b> GGUF dibaca llama.cpp dan turunannya (Ollama, LM Studio), juga <code>transformers</code> lewat <code>GgufConfig</code>. MXFP4, NVFP4, FP8 berblok, dan compressed-tensors terutama untuk mesin GPU seperti vLLM, SGLang, dan TensorRT-LLM (rinci di <a href="../m39-inference-serving/index.html#s-mesin-inferensi">M39</a>; vLLM dan SGLang tidak punya wheel Windows). Safetensors BF16 dibaca langsung oleh transformers dan vLLM, sedangkan llama.cpp mengonversinya dulu ke GGUF. Netron membuka safetensors, dan GGUF masih berstatus eksperimental di README-nya.</p>
+
+  <div class="lab" id="lab-sensitivitas-layer" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Layer Mana yang Paling Peka?</h3></div>
+    <p class="lab-goal">Yang harus disadari: kepekaan tidak merata. Satu tensor dikuantisasi sendirian, lalu KL keluaran model terhadap model asli diukur; batang tertinggi dan terendah bisa berbeda puluhan kali. Karena itu rilis nyata memakai presisi berbeda per jenis modul, dan <code>llama-imatrix --dkl-probe</code> mengukur hal yang sama sebelum memilih campuran.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="KL keluaran bila satu tensor atau satu layer saja dikuantisasi; satu batang per tensor, sumbu log"></canvas>
+        <p class="stage-cap"><b>Batang penuh:</b> KL (nats, sumbu log) bila hanya tensor itu dikuantisasi simetris, dihitung di browser pada 3 cerita evaluasi. <b>Batang garis putus:</b> nilai praterhitung numpy R38 selama menunggu hitungan browser. <b>Garis tegak tipis:</b> nilai praterhitung yang sama, sebagai pembanding. Warna = jenis tensor (cyan embedding, ungu attention, hijau FFN); subskrip = indeks layer.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Bit</span><div class="seg" data-c="bits" role="group" aria-label="Jumlah bit"><button type="button" data-value="4">4</button><button type="button" data-value="3" class="on">3</button><button type="button" data-value="2">2</button></div></div>
+        <div class="ctrl"><span>Skala</span><div class="seg" data-c="gran" role="group" aria-label="Granularitas skala"><button type="button" data-value="tensor" class="on">per tensor</button><button type="button" data-value="channel">per kanal</button></div></div>
+        <div class="ctrl"><span>Satuan uji</span><div class="seg" data-c="mode" role="group" aria-label="Satuan yang dikuantisasi"><button type="button" data-value="tensor" class="on">1 tensor (36)</button><button type="button" data-value="layer">1 layer (6)</button></div></div>
+        <div class="ctrl"><span>Urutan</span><div class="seg" data-c="sort" role="group" aria-label="Urutan batang"><button type="button" data-value="pos" class="on">posisi</button><button type="button" data-value="kl">KL terbesar</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="heur"> Tandai tensor yang dinaikkan heuristik llama.cpp</label>
+        <div class="info-panel" data-role="status"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="stories260K (MIT); KL dihitung di browser; garis pembanding: sidecar R38 sensitivitas_260k (numpy, kolom kl_lab)" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default 3 bit per tensor: embedding (yang juga classifier) jauh di atas semua tensor lain, KL ±1,70; <code>wo</code> dan <code>wv</code> paling tahan (±0,02–0,08).</li>
+        <li>Pilih 4 bit per tensor dan urutkan menurut KL: wk₁ (<code>wk</code> layer 1, 0,189) dan embedding (0,185) di puncak, wo₂ (0,0038) di dasar. Rasio maks/min ±50×. Subskrip = indeks layer.</li>
+        <li>Ganti ke per kanal (3 bit): embedding tetap paling peka (0,252), tetapi <code>wk</code> turun jauh. Urutan kepekaan bergantung pada bit dan granularitas: itu pelajaran, bukan bug.</li>
+        <li>Nyalakan "heuristik llama.cpp": campuran k-quant menaikkan <code>attn_v</code>, <code>ffn_down</code>, dan output. Di model 260K, <code>wv</code> justru termasuk paling tahan, sedangkan <code>w2</code> (ffn_down) memang peka. Heuristik dari model besar tidak otomatis berlaku; karena itu <code>--dkl-probe</code> mengukur, bukan menebak.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout industry">
+    <p>Sebelum memakai checkpoint terkuantisasi, baca <code>config.json</code>: bagian <code>quantization_config</code> menyebut metode (<code>quant_method</code>), ukuran blok, dan <code>modules_to_not_convert</code>. Dua berkas "4-bit" bisa sangat berbeda: satu mengkuantisasi semua layer secara seragam, yang lain hanya expert dan menjaga attention, router, dan embedding di BF16.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-gguf" data-title="GGUF">
+  <h2>GGUF: isi berkas, tipe, importance matrix, target bit</h2>
+  <p><span data-g="GGUF">GGUF</span> adalah format berkas tunggal milik llama.cpp dan ggml. Satu berkas memuat semua yang dibutuhkan untuk menjalankan model: hiperparameter, tokenizer, dan semua tensor, masing-masing dengan tipe kuantisasinya sendiri. Ollama dan LM Studio memakai format ini. Satu hal yang sering tertukar: GGUF adalah <b>format berkas</b>, bukan algoritma kuantisasi. Q4_K_M, Q8_0, atau IQ4_XS adalah tipe blok di dalam berkas GGUF.</p>
+
+  <h3>Anatomi berkas</h3>
+  <p>Menurut spesifikasi <code>ggml/docs/gguf.md</code> (dibaca 24 Des 2026), berkas GGUF berurutan:</p>
+  <ol class="steps">
+    <li><b>Header 24 byte</b>: <code>magic</code> = byte <code>0x47 0x47 0x55 0x46</code> ("GGUF"), <code>version</code> uint32 = 3, <code>tensor_count</code> uint64, <code>metadata_kv_count</code> uint64.</li>
+    <li><b>Metadata</b>: pasangan kunci–nilai. Kunci ASCII <code>lower_snake_case</code> berhierarki titik; 13 tipe nilai (uint8 … float64, bool, string berawalan panjang uint64, dan array bertipe). Wajib ada <code>general.architecture</code>; <code>general.quantization_version</code> bila ada tensor terkuantisasi; <code>general.alignment</code> boleh tidak ada (dianggap 32). Tokenizer juga disimpan di sini (<code>tokenizer.ggml.*</code>).</li>
+    <li><b>Info tensor</b>: nama (≤ 64 byte), jumlah dimensi, dimensi, tipe ggml, dan offset relatif terhadap awal data (kelipatan alignment).</li>
+    <li><b>Padding</b> ke kelipatan alignment, lalu <b>data tensor</b>.</li>
+  </ol>
+  <p>Jebakan yang paling sering: dimensi ditulis dari yang <b>terdalam</b>. Embedding stories260K berbentuk <code>(512, 64)</code> di PyTorch tetapi <code>[64, 512]</code> di GGUF. Kami menulis model 260K ke dua berkas GGUF dengan paket <code>gguf</code> 0.19.0 (skrip <code>code/gguf_baca.py</code>) lalu membacanya kembali:</p>
+
+  <figure class="fig wide" id="g-anatomi-gguf">
+    <svg class="dg" viewBox="0 0 960 440" role="img" aria-label="Anatomi berkas GGUF stories260K Q8_0 berukuran 454.112 byte: header 24 byte, metadata sampai byte 11.145, info 47 tensor sampai byte 13.897, padding 23 byte, lalu data tensor mulai byte 13.920. Zoom: satu blok Q8_0 34 byte dan satu super-blok Q4_K 144 byte"><text class="t" x="30" y="24">stories260K-Q8_0.gguf · 454.112 byte (skala linear)</text><text class="s" x="930" y="24" text-anchor="end" style="fill:var(--red)">merah: 5 × ffn_down F32 (220.160 byte, separuh data)</text><g data-tip="<b>Header + metadata + info tensor</b><br>13.920 byte pertama (3,1% berkas)."><rect class="box yellow" x="30" y="36" width="27.6" height="34"/></g><g data-tip="<b>Data tensor</b><br>440.192 byte termasuk padding antar tensor; bobot Q8_0 dan F32."><rect class="box cyan" x="57.6" y="36" width="872.4" height="34"/></g><g data-tip="<b>blk.0.ffn_down.weight · F32</b><br>Panjang baris 172 bukan kelipatan 32 → tidak bisa Q8_0; 44.032 byte di offset 74.016."><rect x="176.7" y="36" width="87.30000000000001" height="34" fill="var(--red)" fill-opacity=".35" stroke="var(--red)"/></g><g data-tip="<b>blk.1.ffn_down.weight · F32</b><br>Panjang baris 172 bukan kelipatan 32 → tidak bisa Q8_0; 44.032 byte di offset 155.040."><rect x="337.3" y="36" width="87.19999999999999" height="34" fill="var(--red)" fill-opacity=".35" stroke="var(--red)"/></g><g data-tip="<b>blk.2.ffn_down.weight · F32</b><br>Panjang baris 172 bukan kelipatan 32 → tidak bisa Q8_0; 44.032 byte di offset 236.064."><rect x="497.9" y="36" width="87.20000000000005" height="34" fill="var(--red)" fill-opacity=".35" stroke="var(--red)"/></g><g data-tip="<b>blk.3.ffn_down.weight · F32</b><br>Panjang baris 172 bukan kelipatan 32 → tidak bisa Q8_0; 44.032 byte di offset 317.088."><rect x="658.4" y="36" width="87.30000000000007" height="34" fill="var(--red)" fill-opacity=".35" stroke="var(--red)"/></g><g data-tip="<b>blk.4.ffn_down.weight · F32</b><br>Panjang baris 172 bukan kelipatan 32 → tidak bisa Q8_0; 44.032 byte di offset 398.112."><rect x="819" y="36" width="87.29999999999995" height="34" fill="var(--red)" fill-opacity=".35" stroke="var(--red)"/></g><text class="s m" x="30" y="86">0</text><text class="s m" x="930" y="86" text-anchor="end">454.112</text><text class="s" x="63.6" y="86">data tensor mulai byte 13.920</text><path d="M30 92L30 126M57.6 92L930 126" stroke="var(--muted)" stroke-dasharray="3 3" fill="none"/><text class="t" x="30" y="122" dx="14">zoom: 13.920 byte pertama</text><g data-tip="<b>Metadata</b><br>general.architecture = llama (byte 24) · llama.block_count = 5 · general.file_type = 7 · tokenizer.ggml.tokens [512] = 6.268 byte mulai byte 557 · skor dan tipe token · general.quantization_version = 2."><rect class="box yellow" x="31.6" y="134" width="719" height="42"/><text class="s" x="391.1" y="160" text-anchor="middle" style="fill:var(--ink)">metadata · 19 pasangan kunci–nilai · byte 24 – 11.145</text></g><g data-tip="<b>Info tensor</b><br>47 × (nama ≤ 64 byte, jumlah dimensi, dimensi dari yang terdalam, tipe ggml, offset relatif ke awal data)."><rect class="box violet" x="750.6" y="134" width="177.89999999999998" height="42"/><text class="s" x="839.55" y="160" text-anchor="middle" style="fill:var(--ink)">info 47 tensor</text></g><g data-tip="<b>Padding 23 byte</b><br>sampai kelipatan alignment 32."><rect class="box" x="928.5" y="134" width="8" height="42"/></g><g data-tip="<b>Header 24 byte</b><br>magic GGUF (47 47 55 46), versi 3 (uint32), tensor_count 47 (uint64), metadata_kv_count 19 (uint64)."><rect class="box acc" x="30" y="134" width="8" height="42"/></g><path d="M34 134V112H42" stroke="var(--accent)" fill="none"/><text class="s" x="30" y="194">header 24 byte: magic "GGUF", versi 3, jumlah tensor (47), jumlah metadata (19)</text><text class="s" x="930" y="194" text-anchor="end">info berakhir 13.897 · padding 23 byte · data 13.920 (kelipatan 32)</text><text class="s" x="30" y="214" style="fill:var(--red)">dimensi ditulis dari yang terdalam: token_embd (512, 64) di PyTorch tercatat [64, 512] di GGUF</text><text class="t" x="30" y="244">Blok Q8_0: 32 bobot = 34 byte → 8,5 bpw</text><text class="s" x="30" y="260">x̂ = d · q</text><g data-tip="<b>skala d (fp16)</b><br>2 byte"><rect class="box acc" x="30" y="290" width="8" height="30"/></g><path d="M34 290V282" stroke="var(--muted)"/><text class="s m" x="34" y="279" text-anchor="middle">d</text><g data-tip="<b>32 kode int8</b><br>32 byte"><rect class="box green" x="38" y="290" width="128" height="30"/><text class="s" x="102" y="310" text-anchor="middle" style="fill:var(--ink)">32 × int8 (kode q)</text></g><text class="t" x="30" y="338">Super-blok Q4_K: 256 bobot = 144 byte → 4,5 bpw</text><text class="s" x="30" y="354">x̂ = a·q + b per sub-blok 32 bobot; a dan b dari skala/min 6-bit dikali d dan dmin</text><g data-tip="<b>d (fp16)</b><br>2 byte"><rect class="box acc" x="30" y="384" width="8" height="30"/></g><path d="M34 384V376M42 384V376M34 376H42" stroke="var(--muted)" fill="none"/><text class="s m" x="38" y="373" text-anchor="middle">d, dmin</text><g data-tip="<b>dmin (fp16)</b><br>2 byte"><rect class="box acc" x="38" y="384" width="8" height="30"/></g><g data-tip="<b>8 sub-blok × (skala, min) 6-bit = 12 byte</b><br>12 byte"><rect class="box yellow" x="46" y="384" width="48" height="30"/></g><path d="M70 384V376" stroke="var(--muted)"/><text class="s m" x="70" y="373" text-anchor="middle">12 B</text><g data-tip="<b>256 kode 4-bit</b><br>128 byte"><rect class="box green" x="94" y="384" width="512" height="30"/><text class="s" x="350" y="404" text-anchor="middle" style="fill:var(--ink)">128 byte nibble: 256 kode × 4 bit</text></g></svg>
+    <figcaption><b>Gambar 38.4.</b> Anatomi berkas GGUF dengan offset nyata dari berkas yang ditulis <code>code/gguf_baca.py</code> (gguf 0.19.0). Metadata (termasuk tokenizer 512 token) dan info tensor memakan 13.920 byte; separuh data adalah lima tensor <code>ffn_down</code> yang tidak bisa Q8_0. Bawah: isi satu blok Q8_0 dan satu super-blok Q4_K menurut <code>ggml-common.h</code>. Diadaptasi dari spesifikasi <code>ggml/docs/gguf.md</code> (digambar ulang).</figcaption>
+  </figure>
+
+  <div class="code" data-lang="python" data-file="gguf_baca.py (cuplikan)" data-verif="dijalankan" data-verif-note="gguf 0.19.0, CPU, < 5 detik">
+<script type="text/plain">
+import struct, numpy as np, gguf
+from gguf import GGUFReader, GGMLQuantizationType as QT
+
+path = "out/stories260K-Q8_0.gguf"
+r = GGUFReader(path)
+magic, versi, n_tensor, n_kv = struct.unpack("<4sIQQ", open(path, "rb").read(24))
+print(magic.decode(), "versi", versi, "| tensor", n_tensor, "| metadata", n_kv, "| alignment", r.alignment, "| data mulai", r.data_offset)
+print(r.fields["general.architecture"].contents(), r.fields["general.file_type"].contents())
+for t in r.tensors[:4]:
+    print(t.name, t.tensor_type.name, [int(v) for v in t.shape], int(t.n_bytes), "byte, offset", int(t.data_offset))
+tipe = {}
+for t in r.tensors:
+    tipe[t.tensor_type.name] = tipe.get(t.tensor_type.name, 0) + int(t.n_elements)
+print("bobot per tipe:", tipe)
+t = next(t for t in r.tensors if t.name == "blk.0.attn_q.weight")
+deq = gguf.quants.dequantize(np.array(t.data), QT.Q8_0).reshape(64, 64)   # shape PyTorch (out, in)
+print("blok pertama:", np.array(t.data)[0, :2].tolist(), "-> d fp16 =", np.array(t.data)[0, :2].view(np.float16)[0])
+</script>
+    <ol class="ann">
+      <li data-lines="6">Header dibaca langsung dari 24 byte pertama: magic, versi uint32, lalu dua uint64.</li>
+      <li data-lines="8">Arsitektur <code>llama</code> dan <code>general.file_type</code> 7 (= mostly Q8_0).</li>
+      <li data-lines="10">Shape GGUF terbalik dari PyTorch: <code>attn_k</code> (32, 64) tertulis [64, 32]. Satu tensor Q8_0 4.096 bobot = 128 blok × 34 byte = 4.352 byte.</li>
+      <li data-lines="14">Hanya 204.288 dari 260.032 bobot yang benar-benar Q8_0. <code>ffn_down</code> (baris 172) bukan kelipatan 32, jadi tetap F32, ditambah 704 bobot norm.</li>
+      <li data-lines="16-17">Dekuantisasi Q8_0: \(\hat x = d \cdot q\); dua byte pertama blok adalah skala \(d\) dalam fp16.</li>
+    </ol>
+  </div>
+  <pre class="code-out">GGUF versi 3 | tensor 47 | metadata 19 | alignment 32 | data mulai 13920
+llama 7
+token_embd.weight Q8_0 [64, 512] 34816 byte, offset 13920
+blk.0.attn_norm.weight F32 [64] 256 byte, offset 48736
+blk.0.attn_q.weight Q8_0 [64, 64] 4352 byte, offset 48992
+blk.0.attn_k.weight Q8_0 [64, 32] 2176 byte, offset 53344
+bobot per tipe: {'Q8_0': 204288, 'F32': 55744}
+blok pertama: [216, 24] -> d fp16 = 0.002365</pre>
+  <p>Berkas F32 berukuran 1.053.984 byte (data tensor 1.040.128 = 260.032 × 4), berkas Q8_0 454.112 byte: rasio 2,32×, jauh dari 32/8,5 = 3,76×. Penyebabnya bukan Q8_0, melainkan model mungil ini: seperlima bobotnya (<code>ffn_down</code>) tidak bisa memakai blok 32 sehingga tetap F32, dan metadata (13.920 byte termasuk tokenizer) relatif besar. Skrip yang sama juga mencatat jebakan kecil: galat dekuantisasi sedikit melebihi \(d/2\) (rasio 1,07), karena kode \(q\) dihitung dengan skala presisi penuh lalu skalanya disimpan sebagai fp16. Batas \(s/2\) hanya eksak untuk skala yang benar-benar tersimpan. Berkas ini contoh struktur, bukan model siap pakai: belum diuji dengan runtime llama.cpp.</p>
+
+  <h3>Keluarga tipe kuantisasi</h3>
+  <p>Ukuran blok berikut dibaca langsung dari <code>static_assert</code> di <code>ggml-common.h</code> (master, 24 Des 2026), jadi bpw-nya adalah fakta struktur, bukan perkiraan:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Keluarga</th><th>Tipe</th><th>Bobot per blok</th><th>Isi blok</th><th>Byte</th><th>bpw</th></tr></thead>
+      <tbody>
+        <tr><td rowspan="3">legacy</td><td>Q8_0</td><td>32</td><td><code>d</code> fp16 + 32 × int8</td><td>34</td><td>8,5</td></tr>
+        <tr><td>Q4_0</td><td>32</td><td><code>d</code> fp16 + 16 byte nibble</td><td>18</td><td>4,5</td></tr>
+        <tr><td>Q4_1</td><td>32</td><td><code>d</code>, <code>m</code> fp16 + 16 byte</td><td>20</td><td>5,0</td></tr>
+        <tr><td rowspan="4"><span data-g="k-quant">k-quant</span></td><td>Q2_K</td><td>256</td><td>16 byte skala+min 4-bit, 64 byte kode, <code>d</code>, <code>dmin</code></td><td>84</td><td>2,625</td></tr>
+        <tr><td>Q3_K</td><td>256</td><td>32 byte hmask, 64 byte kode, 12 byte skala 6-bit, <code>d</code></td><td>110</td><td>3,4375</td></tr>
+        <tr><td>Q4_K</td><td>256</td><td><code>d</code>, <code>dmin</code>, 12 byte skala+min 6-bit, 128 byte nibble</td><td>144</td><td>4,5</td></tr>
+        <tr><td>Q6_K</td><td>256</td><td>128 byte bit rendah, 64 byte bit tinggi, 16 skala int8, <code>d</code></td><td>210</td><td>6,5625</td></tr>
+        <tr><td rowspan="2"><span data-g="i-quant">i-quant</span></td><td>IQ4_NL</td><td>32</td><td><code>d</code> + 16 byte indeks ke tabel non-linear 16 nilai</td><td>18</td><td>4,5</td></tr>
+        <tr><td>IQ4_XS</td><td>256</td><td><code>d</code>, skala tinggi/rendah, 128 byte</td><td>136</td><td>4,25</td></tr>
+        <tr><td rowspan="3">ternary</td><td>TQ1_0</td><td>256</td><td>48 byte (5 trit/byte) + 4 byte (4 trit/byte) + <code>d</code></td><td>54</td><td>1,6875</td></tr>
+        <tr><td>TQ2_0</td><td>256</td><td>64 byte (2 bit/trit) + <code>d</code></td><td>66</td><td>2,0625</td></tr>
+        <tr><td>PTQ1_0</td><td>128</td><td>24 byte + 2 byte + <code>d</code></td><td>28</td><td>1,75</td></tr>
+        <tr><td rowspan="2">float 4-bit</td><td>MXFP4</td><td>32</td><td>1 byte skala E8M0 + 16 byte E2M1</td><td>17</td><td>4,25</td></tr>
+        <tr><td>NVFP4</td><td>64</td><td>4 byte skala UE4M3 (per 16) + 32 byte E2M1</td><td>36</td><td>4,5</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Dekuantisasinya sederhana: Q8_0 dan Q4_0 memakai \(\hat x = d \cdot q\); Q4_1 dan Q4_K memakai \(\hat x = d \cdot q + m\) (komentar kode: "weight is represented as x = a * q + b"); IQ4_NL memakai \(\hat x = d \cdot \text{tabel}[q]\) dengan tabel −127, −104, −83, −65, −49, −35, −22, −10, 1, 13, 25, 38, 53, 69, 89, 113, yang rapat di tengah. Daftar tipe di <code>ggml.h</code> juga memuat tipe baru 2026: MXFP4 (id 39), NVFP4 (40), Q1_0 (41), Q2_0 (42), F8_E4M3 (43), dan PTQ1_0 (143).</p>
+
+  <h3>Akhiran _S, _M, _L adalah campuran</h3>
+  <p>Secara default <code>llama-quantize</code> memakai "k-quant mixtures": sebagian tensor diberi tipe lebih tinggi daripada tipe dasar, dan <code>--pure</code> mematikannya. Contoh README menaikkan <code>attn_v</code> dan <code>ffn_down</code> ke q5_k. Akibatnya bpw berkas tidak sama dengan bpw tipe dasar: pada Llama 3.1 8B, Q4_K_M rata-rata 4,8944 bpw (Q4_K sendiri 4,5), Q3_K_M 3,9960, Q2_K 3,1593. Aturan persis tensor mana yang dinaikkan tidak dibahas di sini; yang pasti adalah rata-ratanya. Bila panjang baris tensor bukan kelipatan ukuran blok, kuantizer memakai tipe cadangan (README PTQ1_0: jatuh ke Q4_0 bila panjang baris habis dibagi 32, ke F16 bila tidak). Model 260K adalah kasus ekstrem: dim 64 dan hidden 172 tidak habis dibagi 256, jadi <b>tidak satu pun</b> tensornya bisa memakai k-quant.</p>
+
+  <h3>Importance matrix dan pemilihan campuran otomatis</h3>
+  <p>Alur dengan kalibrasi: <code>llama-imatrix</code> menghasilkan importance matrix dari teks kalibrasi, lalu <code>llama-quantize --imatrix</code> memakainya. Sejak PR #15550 (di-merge 23 Nov 2026), <code>--target-bpw</code> atau <code>--target-size</code> memilih tipe per tensor agar mencapai target dengan galat terendah. Opsi <code>--target-scoring</code> menentukan cara menilai tiap tensor: <code>estimated</code> dari bobot dan statistik imatrix, <code>measured</code> dari <span data-g="Degrade-one delta-KL">degrade-one delta-KL</span> yang disimpan <code>llama-imatrix --dkl-probe</code>, yaitu "mean Kullback-Leibler (KL) divergence from the unmodified model's output when one tensor alone is quantized to <code>q2_K</code>, or to <code>q4_0</code> if its row length is not a multiple of 256". Itu persis yang dilakukan <a href="#lab-sensitivitas-layer">lab kepekaan layer</a>.</p>
+  <div class="code" data-lang="bash" data-file="perintah llama.cpp" data-verif="tidak-dijalankan" data-verif-note="binary llama.cpp tidak diunduh di mesin kursus; perintah dari README resmi">
+<script type="text/plain">
+# [tidak dijalankan: binary llama.cpp tidak diunduh di mesin kursus; perintah dari README resmi]
+# 0) konversi checkpoint Hugging Face ke GGUF presisi tinggi (contoh README)
+python convert_hf_to_gguf.py --outfile gemma-4-E2B-it-bf16.gguf --outtype bf16 --remote google/gemma-4-E2B-it
+
+# 1) importance matrix dari teks kalibrasi (jangan pakai teks evaluasi)
+./build/bin/llama-imatrix -m model-f16.gguf -f kalibrasi.txt -o imatrix.gguf
+
+# 2) campuran k-quant bawaan dengan imatrix; angka terakhir = jumlah thread
+./llama-quantize --imatrix imatrix.gguf input-model-f32.gguf q4_k_m 8
+
+# 3) campuran sendiri: attn_v dan ffn_down dinaikkan ke q5_k
+./llama-quantize --imatrix imatrix.gguf --tensor-type attn_v=q5_k --tensor-type ffn_down=q5_k input-model-f32.gguf q4_k_m 8
+
+# 4) biarkan alat memilih tipe per tensor untuk rata-rata bpw tertentu (tipe model boleh dihilangkan)
+./llama-quantize --target-bpw 4.5678 --state-file --imatrix imatrix.gguf input-model-f32.gguf output-model.gguf
+</script>
+  </div>
+  <p><b>Penamaan berkas.</b> Spesifikasi mengusulkan pola <code>[&lt;Sidecar&gt;]&lt;BaseName&gt;&lt;SizeLabel&gt;&lt;FineTune&gt;&lt;Version&gt;&lt;Encoding&gt;&lt;Type&gt;&lt;Shard&gt;.gguf</code>, dengan contoh resmi <code>Grok-100B-v1.0-Q4_0-00003-of-00009.gguf</code>. Awalan sidecar <code>mmproj-</code> menandai encoder multimodal dan <code>mtp-</code> kepala multi-token prediction.</p>
+  <p><b>Memuat GGUF di <code>transformers</code>.</b> Versi 5.27.1 punya 26 kelas konfigurasi kuantisasi, salah satunya <code>GgufConfig(gguf_file=None, dequantize=False)</code>: bobot dibiarkan dalam blok GGUF dan otomatis didekuantisasi seluruhnya bila paket <code>kernels</code> tidak tersedia. Di CPU kursus itu berarti memori setara model padat. Kartu kelas konfigurasi lain yang ada di versi terpasang (<code>Mxfp4Config</code>, <code>FineGrainedFP8Config</code>, <code>GPTQConfig</code>, <code>AwqConfig</code>, <code>NVFP4Config</code>, <code>BitNetQuantConfig</code>) ada di bawah; <code>BitsAndBytesConfig</code> milik <a href="../m23-peft-lora/index.html#s-qlora">M23</a>.</p>
+  <div class="code" data-lang="python" data-file="introspeksi konfigurasi kuantisasi" data-verif="introspeksi" data-verif-note="hanya impor dan signature; tidak memuat model">
+<script type="text/plain">
+import inspect, transformers
+from transformers import GgufConfig
+from transformers.utils import quantization_config as qc
+kelas = sorted(n for n in dir(qc) if n.endswith("Config") and n != "QuantizationConfigMixin" and isinstance(getattr(qc, n), type))
+print(transformers.__version__, len(kelas))
+print(inspect.signature(GgufConfig.__init__))
+print(GgufConfig.__doc__.strip().splitlines()[0])
+</script>
+  </div>
+  <pre class="code-out">5.27.1 26
+(self, gguf_file: str | None = None, dequantize: bool = False, **kwargs)
+Load a quantized GGUF checkpoint with its weights left in GGUF blocks.</pre>
+  <div class="fn-ref" data-fns="llama-quantize,llama-imatrix,gguf.GGUFWriter,gguf.GGUFReader,gguf.quants.quantize,gguf.quants.dequantize,transformers.GgufConfig,transformers.Mxfp4Config,transformers.FineGrainedFP8Config,transformers.GPTQConfig,transformers.AwqConfig,transformers.NVFP4Config,transformers.BitNetQuantConfig"></div>
+  <div class="callout industry">
+    <p>Untuk melihat isi berkas tanpa menulis kode, buka GGUF atau safetensors dengan Netron (dukungan GGUF masih eksperimental per README Netron). Untuk memastikan tipe yang benar-benar tersimpan, baca berkas dengan <code>gguf.GGUFReader</code>: tipe yang diminta dan tipe yang tersimpan bisa berbeda karena fallback dan campuran <code>_M</code>.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-float-4bit" data-title="Float 8-bit dan 4-bit">
+  <h2>Float 8-bit dan 4-bit berblok, dan kisi berbasis kuantil</h2>
+  <p>Kuantisasi seragam memakai kisi berjarak sama. Itu masuk akal bila bobot tersebar rata. Bobot jaringan tidak begitu: pada model 260K, 81–85% bobot layer berada di \(|w| &lt; 0{,}25 \cdot\) absmax tensornya, dan kurtosis kelompok layer 5–12,5 (distribusi normal: 3). Sebaran yang runcing di tengah dan berekor panjang ini membuat kisi seragam boros: banyak level dipakai untuk ekor yang jarang, sementara wilayah padat di dekat nol hanya kebagian sedikit level. Dua jawaban yang dipakai industri: <span data-g="Format float 4-bit">format float 4-bit</span> dan kisi berbasis kuantil.</p>
+
+  <h3>MXFP4 dan NVFP4: E2M1 dengan skala bersama</h3>
+  <p>Elemen FP4 E2M1 hanya punya 8 besaran (0; 0,5; 1; 1,5; 2; 3; 4; 6), rapat di tengah dan renggang di ujung. Agar bisa mewakili bobot berukuran apa pun, setiap blok berbagi satu skala:</p>
+  <ul>
+    <li><b>MXFP4</b> (Microscaling, spesifikasi OCP MX v1.0 yang dirujuk <code>ggml-common.h</code>): blok 32 elemen E2M1 + satu skala E8M0. E8M0 hanya punya 8 bit eksponen tanpa mantisa, jadi skalanya selalu pangkat dua. Biayanya \(4 + 8/32 = 4{,}25\) bpw. Dipakai gpt-oss, Kimi K3, dan expert DeepSeek-V4.</li>
+    <li><b>NVFP4</b>: elemen E2M1 dengan skala FP8 (UE4M3) per 16 elemen; di ggml satu blok 64 = 4 skala + 32 byte = 4,5 bpw. Skala FP8 tidak terbatas pada pangkat dua, jadi lebih teliti daripada E8M0 dengan biaya sedikit lebih besar. NVIDIA juga memakainya untuk training: model 12B dilatih dengan 10T token dalam NVFP4 (arXiv 2509.25149).</li>
+  </ul>
+  <p><b>FP8 berblok.</b> Satu tingkat di atasnya, E4M3 dengan skala per blok 128×128 untuk bobot dan per ubin 1×128 untuk aktivasi dipakai DeepSeek-V3 saat training (galat loss relatif &lt; 0,25%, <a href="../m16-training-skala/index.html#s-presisi">M16</a>). Untuk inferensi, FP8 E4M3 berskala adalah "8 bit tanpa repot" di GPU yang mendukungnya: skala F32 per blok 128×128 hanya menambah 32/16.384 ≈ 0,002 bpw.</p>
+  <p>Format 4-bit bukan hanya hemat memori. Pada hardware yang mendukungnya, throughput-nya juga naik: puncak B200 tercatat 2,3·10¹⁵ FLOP/s untuk bf16, 4,5·10¹⁵ untuk FP8, dan 9,0·10¹⁵ untuk FP4. Di CPU dan saat decoding dengan batch kecil, yang dominan justru bandwidth memori, sehingga berkas yang lebih kecil lebih cepat walau aritmetikanya tidak berubah (rincian di <a href="#s-mengukur-dampak">bagian terakhir</a>).</p>
+  <p class="src-date" data-sumber="Puncak B200: JAX scaling book (dikutip R16); FP8 DeepSeek-V3: arXiv 2412.19437; NVFP4: arXiv 2509.25149" data-tanggal="24 Des 2026"></p>
+
+  <h3>NF4: kuantil distribusi normal</h3>
+  <p>QLoRA (Dettmers dkk. 2023) mengambil pendekatan lain: anggap bobot kira-kira normal, lalu tempatkan 16 level di kuantil distribusi normal standar yang dinormalisasi ke [−1, 1]. Hasilnya tipe <span data-g="NF4">NF4</span>: −1; −0,6962; −0,5251; −0,3949; −0,2844; −0,1848; −0,0911; 0; 0,0796; 0,1609; 0,2461; 0,3379; 0,4407; 0,5626; 0,7230; 1. Perhatikan tiga hal: nol terwakili persis, ±1 ikut (absmax tidak terpotong), dan kisinya tidak simetris (7 level negatif, 8 positif). NF4 dipakai dengan skala absmax per blok 64 ditambah double quantization (skala ikut dikuantisasi: 0,5 → 0,127 bit per parameter, total ±4,127 bpw). Rincian QLoRA untuk fine-tuning milik <a href="../m23-peft-lora/index.html#s-qlora">M23</a>; di sini NF4 hanya sebagai kisi.</p>
+
+  <h3>Pengukuran pada bobot model 260K</h3>
+  <p>Galat relatif \(\lVert W - \hat W\rVert / \lVert W\rVert\), rata-rata per tensor dalam tiap kelompok, untuk tiga kisi 4-bit (dihitung numpy di riset; lab berikut menghitung ulang di browser):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kelompok</th><th>Kurtosis</th><th>INT4 (per tensor)</th><th>NF4 (per tensor)</th><th>FP4 (per tensor)</th><th>INT4 (blok 64)</th><th>NF4 (blok 64)</th><th>FP4 (blok 64)</th></tr></thead>
+      <tbody>
+        <tr><td>embedding</td><td>3,48</td><td>0,177</td><td>0,117</td><td>0,117</td><td>0,108</td><td>0,098</td><td>0,111</td></tr>
+        <tr><td>layer 0</td><td>10,10</td><td>0,250</td><td>0,158</td><td>0,158</td><td>0,107</td><td>0,094</td><td>0,106</td></tr>
+        <tr><td>layer 1</td><td>12,47</td><td>0,220</td><td>0,142</td><td>0,145</td><td>0,107</td><td>0,092</td><td>0,107</td></tr>
+        <tr><td>layer 2</td><td>7,58</td><td>0,220</td><td>0,143</td><td>0,143</td><td>0,109</td><td>0,092</td><td>0,105</td></tr>
+        <tr><td>layer 3</td><td>8,58</td><td>0,224</td><td>0,146</td><td>0,148</td><td>0,108</td><td>0,092</td><td>0,105</td></tr>
+        <tr><td>layer 4</td><td>4,96</td><td>0,232</td><td>0,149</td><td>0,150</td><td>0,109</td><td>0,093</td><td>0,107</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Tiga bacaan. (1) Dengan skala per tensor, kisi yang rapat di tengah memangkas galat ±35% dibanding INT4. (2) Skala per blok 64 sendiri sudah menolong banyak: galat INT4 turun dari ±0,22 ke ±0,108, dan selisih antar kisi menyempit, walau NF4 tetap terbaik. (3) Kisi "kuantil empiris", yaitu 16 kuantil titik tengah dari bobot tensor itu sendiri, justru buruk pada layer (0,22–0,24 per tensor, sekelas INT4): ekornya menjadi sangat kasar dan nilai absmax tidak terwakili. Kisi berbasis kuantil bagus bila dirancang dengan benar (NF4 sengaja memasukkan 0 dan ±1), tetapi "kuantil" tidak otomatis berarti galat kuadrat minimum.</p>
+
+  <div class="lab" id="lab-kisi-kuantisasi-3d" data-tags="3D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Bobot di Atas Kisi Kuantisasi</h3></div>
+    <p class="lab-goal">Yang harus disadari: bobot menumpuk di sekitar nol, sehingga kisi yang rapat di tengah membuang lebih sedikit informasi. Histogram dihitung di browser dari bobot nyata stories260K (tiap tensor dinormalisasi dengan absmax-nya), satu irisan per kelompok: embedding di depan, layer 4 di belakang.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="detail" aria-label="Histogram bobot kelompok yang disorot dengan garis level kisi; warna batang menunjukkan jarak ke level terdekat"></canvas>
+        <p class="stage-cap"><b>3D:</b> tinggi batang = porsi bobot per bin (64 bin di [−1, 1]); bidang tipis = level kisi. <b>Warna:</b> jarak pusat bin ke level terdekat, biru = dekat, oranye = jauh (skala sama untuk semua kisi). <b>Panel 2D:</b> kelompok yang disorot, lebih mudah dibaca di layar kecil.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Kisi 4-bit</span><select data-c="grid"><option value="int4">seragam INT4 (15 level)</option><option value="nf4">kuantil NF4 (16 level)</option><option value="fp4">float E2M1 / FP4 (15 level)</option><option value="emp">kuantil empiris (16 level)</option></select></label>
+        <div class="ctrl"><span>Skala (untuk angka galat)</span><div class="seg" data-c="scale" role="group" aria-label="Granularitas skala"><button type="button" data-value="tensor" class="on">per tensor</button><button type="button" data-value="block64">per blok 64</button></div></div>
+        <label class="ctrl"><span>Sorot kelompok</span><select data-c="group"><option value="0">embedding</option><option value="1" selected>layer 0</option><option value="2">layer 1</option><option value="3">layer 2</option><option value="4">layer 3</option><option value="5">layer 4</option></select></label>
+        <div class="info-panel" data-role="tabel"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Bobot: karpathy/tinyllamas stories260K (MIT). Kisi NF4: QLoRA (sidecar R23); FP4: kvalues_fp4 ggml; galat dihitung di browser" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Mulai dengan INT4: hanya 3 level jatuh di wilayah |x| &lt; 0,25 tempat 85,0% bobot layer 0 berada, dan batang-batang tinggi di tengah berwarna campuran. Galat layer 0 per tensor ±0,250.</li>
+        <li>Ganti ke NF4: 6 level di wilayah yang sama, batang tengah menjadi biru, dan galat layer 0 turun ke ±0,158. Level renggang di ujung jatuh di bin yang hampir kosong.</li>
+        <li>Ganti skala ke per blok 64: semua kisi membaik (INT4 layer 0 ±0,107) dan selisih antar kisi menyempit; NF4 tetap terbaik (±0,094).</li>
+        <li>Pilih kuantil empiris: level menumpuk di tengah, tetapi level terluar jauh dari ±1, sehingga ekor dibulatkan kasar. Galatnya sekelas INT4, bukan NF4.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<section class="sec" id="s-ternary" data-title="Model 1,58 bit">
+  <h2>Model 1,58 bit: bobot −1, 0, +1</h2>
+  <p>Batas paling ekstrem dari kuantisasi adalah <span data-g="Model ternary">model ternary</span>: setiap bobot hanya boleh −1, 0, atau +1, ditambah satu skala per matriks. Nama "1,58 bit" berasal dari jumlah informasinya.</p>
+
+  <h3>Mengapa log₂ 3 ≈ 1,58 bit</h3>
+  <p>\(n\) bobot ternary punya \(3^n\) kombinasi. Jumlah bit yang dibutuhkan untuk membedakan semuanya \(\log_2 3^n = n \log_2 3\), jadi per bobot</p>
+  $$\log_2 3 = \frac{\ln 3}{\ln 2} = \frac{1{,}0986}{0{,}6931} = 1{,}58496 \text{ bit}$$
+  <p>Komputer tidak bisa menyimpan pecahan bit secara langsung. Trik praktisnya: \(3^5 = 243 \le 256\), jadi lima bobot ternary muat dalam satu byte, \(8/5 = 1{,}6\) bit per bobot. TQ1_0 di GGUF memakai trik ini dan menambah satu skala fp16 per 256 bobot: \(54 \times 8 / 256 = 1{,}6875\) bpw. PTQ1_0 memakai skala per 128 bobot (1,75 bpw; README: "five trits per byte, two tail bytes at four trits per byte, then an fp16 scale"). TQ2_0 memakai 2 bit per bobot (2,0625 bpw), sedikit lebih besar tetapi lebih cepat didekode.</p>
+
+  <h3>BitNet b1.58: kuantisasi absmean</h3>
+  <p>Ma dkk. (27 Feb 2024) menulis bahwa "every single parameter (or weight) of the LLM is ternary {−1, 0, 1}". Bobot matriks \(W\) berukuran \(n \times m\) dikuantisasi dengan skala <span data-g="Absmean">absmean</span>:</p>
+  $$\tilde W = \mathrm{RoundClip}\Big(\frac{W}{\gamma + \epsilon},\, -1,\, 1\Big), \qquad \gamma = \frac{1}{nm}\sum_{ij}|W_{ij}|$$
+  <dl class="eq-explain">
+    <dt>\(\gamma\)</dt><dd>rata-rata nilai mutlak bobot satu matriks (skala); nilai yang dipakai forward adalah \(\gamma\,\tilde W\)</dd>
+    <dt>RoundClip</dt><dd>bulatkan ke bilangan bulat terdekat lalu potong ke [−1, 1]</dd>
+    <dt>\(\epsilon\)</dt><dd>konstanta kecil agar tidak membagi nol</dd>
+  </dl>
+  <p><b>Contoh angka.</b> \(w\) = (0,31; −0,02; −0,47; 0,08; 0,15; −0,26) → \(\gamma\) = 1,29/6 = 0,215 → \(w/\gamma\) = (1,44; −0,09; −2,19; 0,37; 0,70; −1,21) → kode (1, 0, −1, 0, 1, −1) → \(\hat w\) = (0,215; 0; −0,215; 0; 0,215; −0,215). Bobot kecil menjadi nol; bobot besar kehilangan besarnya.</p>
+  <p><b>Perkalian matriks tanpa perkalian.</b> Dengan kode ternary \(q_{ji}\), keluaran neuron \(j\) adalah</p>
+  $$y_j = \gamma\Big(\sum_{i:\,q_{ji}=+1} x_i \;-\; \sum_{i:\,q_{ji}=-1} x_i\Big)$$
+  <p>Hanya penjumlahan dan pengurangan, ditambah satu perkalian skala di akhir. Inilah alasan model ternary menarik untuk CPU dan hardware khusus.</p>
+  <p><b>Angka resmi</b> (Tabel 1 paper; LLaMA pembanding dan BitNet b1.58 dilatih dari nol dengan data dan jumlah token yang sama): 700M PPL 12,33 (LLaMA) vs 12,87 (BitNet b1.58); 1,3B 11,25 vs 11,29; 3B 10,04 vs 9,91, dengan memori 7,89 GB vs 2,22 GB (3,55×) dan latensi 5,07 vs 1,87 ms; BitNet b1.58 3,9B PPL 9,62. Klaim energi dan hardware di paper adalah proyeksi penulis. Model terbuka yang ada: <b>BitNet b1.58 2B4T</b> (arXiv 2504.12285, v1 16 Apr 2025), "first open-source, native 1-bit LLM at the 2-billion parameter scale", dilatih 4T token, lisensi MIT. API Hugging Face mencatat 328.775.680 elemen BF16 + 521.011.200 elemen U8; dengan anggapan empat bobot ternary per byte (anggapan, tidak dibaca dari kode), totalnya 2.412.820.480, cocok dengan "2.4B parameters" di README <code>microsoft/BitNet</code>. Inferensi CPU resminya lewat bitnet.cpp.</p>
+  <p class="src-date" data-sumber="arXiv 2402.17764 (Tabel 1), arXiv 2504.12285, API Hugging Face microsoft/bitnet-b1.58-2B-4T, README microsoft/BitNet" data-tanggal="24 Des 2026"></p>
+
+  <h3>Mengapa harus dilatih begitu sejak awal</h3>
+  <p>Bobot model biasa tidak dirancang untuk tiga nilai. Membulatkannya paksa membuang terlalu banyak informasi, dan lab utama memperlihatkannya: ternary absmean pasca-training pada model 260K menaikkan perplexity dari 3,745 menjadi 172 (skala per kanal) sampai 391 (per tensor) pada 40 cerita evaluasi, dan teks greedy-nya macet di "time time time …". README llama.cpp sendiri memperingatkan: "Quantizing arbitrary high-precision weights to ternary generally loses accuracy; measure model quality before deployment." Jalan tengah yang ada adalah melatih lanjut model biasa menuju ternary dengan banyak token; contohnya repo <code>HF1BitLLM/Llama3-8B-1.58-100B-tokens</code>, yang namanya menyebut 100 miliar token training lanjutan.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "model apa pun bisa dijadikan 1-bit setelah dilatih."</b> BitNet b1.58 menyamai FP16 karena <b>dilatih</b> ternary dari nol; bobotnya belajar bekerja dengan tiga nilai. Ternary pasca-training pada bobot biasa merusak model (PPL 172–391 dari 3,745 pada model 260K). Konversi model biasa ke ternary butuh training lanjutan dengan banyak token.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-distilasi" data-title="Distilasi">
+  <h2>Distilasi: guru, murid, soft label, dan upaya mencegahnya</h2>
+  <p>Kuantisasi mengecilkan berkas model yang sama. <span data-g="Knowledge distillation">Knowledge distillation</span> menempuh jalan lain: melatih model <b>lain</b> yang lebih kecil (murid) supaya meniru model besar (guru). Murid boleh berarsitektur dan berukuran apa pun.</p>
+  <div class="callout intuition">
+    <p>Guru yang baik tidak hanya memberi kunci jawaban. Bila guru berkata "gambar ini 90% angka 3, 9% angka 8, 1% angka 7", murid belajar bahwa 3 mirip 8 dan tidak mirip 1. Label keras hanya berkata "3". Distribusi lengkap guru itulah <span data-g="Soft label">soft label</span>, dan isinya informasi yang tidak ada di dataset berlabel.</p>
+  </div>
+
+  <h3>Softmax bersuhu dan loss distilasi</h3>
+  <p>Hinton, Vinyals &amp; Dean (9 Mar 2015) memakai softmax dengan <span data-g="Temperature">temperature</span> \(T\):</p>
+  $$p_i^{(T)} = \frac{\exp(z_i / T)}{\sum_j \exp(z_j / T)}$$
+  <p>\(T = 1\) adalah softmax biasa; \(T &gt; 1\) melembutkan distribusi sehingga peluang kelas kecil (yang memuat informasi kemiripan) ikut terlihat. Loss distilasi mencocokkan distribusi lunak guru dan murid dengan <span data-g="KL divergence">KL divergence</span>:</p>
+  $$\mathcal L_{\text{KD}} = T^2\,\mathrm{KL}\big(p^{(T)}_{g} \,\Vert\, p^{(T)}_{m}\big) = T^2 \sum_i p^{(T)}_{g,i}\,\log\frac{p^{(T)}_{g,i}}{p^{(T)}_{m,i}}$$
+  <dl class="eq-explain">
+    <dt>\(p_g^{(T)}, p_m^{(T)}\)</dt><dd>distribusi lunak guru dan murid pada suhu \(T\) yang sama</dd>
+    <dt>\(T^2\)</dt><dd>faktor koreksi besar gradien (diturunkan di bawah)</dd>
+    <dt>\(\alpha\)</dt><dd>sering digabung dengan loss label keras: \(\alpha\,\mathcal L_{\text{KD}} + (1-\alpha)\,\mathrm{CE}(y, p^{(1)}_m)\)</dd>
+  </dl>
+  <p><b>Penurunan gradien dan faktor \(T^2\).</b> Tulis \(\mathrm{KL} = \sum_i p_{g,i}\log p_{g,i} - \sum_i p_{g,i}\log p_{m,i}\). Suku pertama tidak bergantung pada murid. Untuk softmax bersuhu, \(\partial \log p_{m,i}/\partial z_{m,k} = (\delta_{ik} - p_{m,k})/T\). Maka</p>
+  $$\frac{\partial\,\mathrm{KL}}{\partial z_{m,k}} = -\sum_i p_{g,i}\,\frac{\delta_{ik} - p_{m,k}}{T} = \frac{p^{(T)}_{m,k} - p^{(T)}_{g,k}}{T}$$
+  <p>karena \(\sum_i p_{g,i} = 1\). Untuk \(T\) besar, kedua distribusi mendekati seragam dan selisihnya sendiri mengecil sebanding \(1/T\), sehingga gradien mengecil sebanding \(1/T^2\). Hinton dkk. menulis: "Since the magnitudes of the gradients produced by the soft targets scale as 1/T² it is important to multiply them by T² when using both hard and soft targets." Dengan faktor itu, \(\partial \mathcal L_{\text{KD}}/\partial z_{m,k} = T\,(p^{(T)}_{m,k} - p^{(T)}_{g,k})\). Paper juga menunjukkan limit suhu tinggi: \(\partial C/\partial z_i \approx (z_i - v_i)/(NT^2)\), yaitu distilasi pada \(T\) besar setara dengan mencocokkan logit yang dirata-nolkan.</p>
+  <p><b>Contoh angka wajib.</b> Logit guru \(z_g\) = (4; 2,5; 0,5; −1), logit murid \(z_m\) = (3; 1; 1; 0), label benar kelas 0:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>\(T\)</th><th>\(p_g^{(T)}\)</th><th>\(p_m^{(T)}\)</th><th>KL</th><th>\(T^2\cdot\)KL</th><th>gradien \(T(p_m - p_g)\)</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>0,7936; 0,1771; 0,0240; 0,0053</td><td>0,7573; 0,1025; 0,1025; 0,0377</td><td>0,08871</td><td>0,08871</td><td>−0,0363; −0,0746; 0,0785; 0,0324</td></tr>
+        <tr><td>2</td><td>0,5786; 0,2733; 0,1006; 0,0475</td><td>0,5105; 0,1878; 0,1878; 0,1139</td><td>0,07070</td><td>0,28282</td><td>−0,1363; −0,1710; 0,1745; 0,1328</td></tr>
+        <tr><td>4</td><td>0,4183; 0,2875; 0,1744; 0,1198</td><td>0,3724; 0,2259; 0,2259; 0,1759</td><td>0,02690</td><td>0,43036</td><td>−0,1837; −0,2465; 0,2060; 0,2242</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>CE label keras pada \(T = 1\): \(-\ln 0{,}757313 = 0{,}27798\). Label keras hanya menilai kelas 0. Soft label juga "berkata" bahwa kelas 1 jauh lebih mungkin daripada kelas 3, dan gradiennya mendorong murid menaikkan logit kelas 1 (gradien negatif) sambil menurunkan kelas 2 yang dinilainya terlalu tinggi.</p>
+
+  <figure class="fig wide" id="g-distilasi">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Distilasi: guru memberi logit 4; 2,5; 0,5; −1. Pada T = 1 distribusinya 0,79; 0,18; 0,02; 0,01, pada T = 4 menjadi 0,42; 0,29; 0,17; 0,12. Murid dengan logit 3; 1; 1; 0 pada T = 4 memberi 0,37; 0,23; 0,23; 0,18. Loss T kuadrat kali KL = 0,430. Label keras hanya kelas 0"><defs><marker id="ah-g5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker><marker id="ah-g5r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--red)"/></marker></defs><g data-tip="<b>Guru</b><br>Model besar yang sudah dilatih; hanya keluarannya yang dipakai."><rect class="box violet" x="20" y="14" width="370" height="46" rx="10"/><text class="t big" x="36" y="43">Guru (besar)</text><text class="s m" x="374" y="43" text-anchor="end">z_g = (4; 2,5; 0,5; −1)</text></g><text class="s" x="106" y="90" text-anchor="middle" style="font-weight:650;fill:var(--ink-2)">softmax T = 1 (hampir one-hot)</text><path class="ln" d="M24 182H188"/><rect x="30" y="113.74957917377088" width="30" height="68.25042082622912" rx="3" class="f-violet" opacity=".85"/><text class="s m" x="45" y="109.74957917377088" text-anchor="middle">0,79</text><text class="s m" x="45" y="196" text-anchor="middle">0</text><rect x="70" y="166.77127267084578" width="30" height="15.228727329154234" rx="3" class="f-violet" opacity=".85"/><text class="s m" x="85" y="162.77127267084578" text-anchor="middle">0,18</text><text class="s m" x="85" y="196" text-anchor="middle">1</text><rect x="110" y="179.93901587357576" width="30" height="2.060984126424233" rx="3" class="f-violet" opacity=".85"/><text class="s m" x="125" y="175.93901587357576" text-anchor="middle">0,02</text><text class="s m" x="125" y="196" text-anchor="middle">2</text><rect x="150" y="181.5401322818076" width="30" height="0.45986771819241073" rx="3" class="f-violet" opacity=".85"/><text class="s m" x="165" y="177.5401322818076" text-anchor="middle">0,01</text><text class="s m" x="165" y="196" text-anchor="middle">3</text><text class="s" x="296" y="90" text-anchor="middle" style="font-weight:650;fill:var(--ink-2)">softmax T = 4 (soft label)</text><path class="ln" d="M214 182H378"/><rect x="220" y="146.0266117037881" width="30" height="35.973388296211894" rx="3" class="f-violet" opacity=".85"/><text class="s m" x="235" y="142.0266117037881" text-anchor="middle">0,42</text><text class="s m" x="235" y="196" text-anchor="middle">0</text><rect x="260" y="157.27587590222893" width="30" height="24.724124097771067" rx="3" class="f-violet" opacity=".85"/><text class="s m" x="275" y="153.27587590222893" text-anchor="middle">0,29</text><text class="s m" x="275" y="196" text-anchor="middle">1</text><rect x="300" y="167.0040607001619" width="30" height="14.995939299838104" rx="3" class="f-violet" opacity=".85"/><text class="s m" x="315" y="163.0040607001619" text-anchor="middle">0,17</text><text class="s m" x="315" y="196" text-anchor="middle">2</text><rect x="340" y="171.69345169382106" width="30" height="10.306548306178929" rx="3" class="f-violet" opacity=".85"/><text class="s m" x="355" y="167.69345169382106" text-anchor="middle">0,12</text><text class="s m" x="355" y="196" text-anchor="middle">3</text><g data-tip="<b>Murid</b><br>Model kecil, boleh berarsitektur lain; belajar dari soft label."><rect class="box green" x="640" y="14" width="300" height="46" rx="10"/><text class="t big" x="656" y="43">Murid (kecil)</text><text class="s m" x="924" y="43" text-anchor="end">z_m = (3; 1; 1; 0)</text></g><text class="s" x="790" y="90" text-anchor="middle" style="font-weight:650;fill:var(--ink-2)">softmax murid T = 4</text><path class="ln" d="M708 182H872"/><rect x="714" y="149.9753081840826" width="30" height="32.0246918159174" rx="3" class="f-green" opacity=".85"/><text class="s m" x="729" y="145.9753081840826" text-anchor="middle">0,37</text><text class="s m" x="729" y="196" text-anchor="middle">0</text><rect x="754" y="162.57604254579786" width="30" height="19.423957454202153" rx="3" class="f-green" opacity=".85"/><text class="s m" x="769" y="158.57604254579786" text-anchor="middle">0,23</text><text class="s m" x="769" y="196" text-anchor="middle">1</text><rect x="794" y="162.57604254579786" width="30" height="19.423957454202153" rx="3" class="f-green" opacity=".85"/><text class="s m" x="809" y="158.57604254579786" text-anchor="middle">0,23</text><text class="s m" x="809" y="196" text-anchor="middle">2</text><rect x="834" y="166.8726067243217" width="30" height="15.127393275678289" rx="3" class="f-green" opacity=".85"/><text class="s m" x="849" y="162.8726067243217" text-anchor="middle">0,18</text><text class="s m" x="849" y="196" text-anchor="middle">3</text><g data-tip="<b>Loss distilasi</b><br>KL(guru ‖ murid) = 0,0269 pada T = 4; dikali T² = 16 agar besar gradiennya setara dengan loss label keras."><rect class="box acc" x="410" y="96" width="276" height="84" rx="10"/><text class="t" x="548" y="124" text-anchor="middle">loss = T² · KL(guru ‖ murid)</text><text class="s m" x="548" y="146" text-anchor="middle">T = 4: 16 × 0,0269 = 0,430</text><text class="s m" x="548" y="166" text-anchor="middle">T = 1: 0,0887 · T = 2: 0,283</text></g><path class="ln" d="M384 140H408" marker-end="url(#ah-g5)"/><path class="ln" d="M706 140H690" marker-end="url(#ah-g5)"/><path d="M548 182C560 214 650 214 703 194" stroke="var(--red)" stroke-width="1.6" fill="none" marker-end="url(#ah-g5r)"/><text class="s m" x="566" y="236" style="fill:var(--red)">gradien ke murid: T(p_murid − p_guru)</text><text class="s m" x="566" y="252" style="fill:var(--red)">= (−0,18; −0,25; 0,21; 0,22)</text><g transform="translate(0 14)" data-tip="<b>Label keras</b><br>Hanya kelas benar yang bernilai 1; tidak ada informasi kemiripan antar kelas."><text class="s" x="24" y="222" style="font-weight:650;fill:var(--ink-2)">label keras: kelas 0</text><path class="ln" d="M24 312H188"/><rect x="30" y="248" width="30" height="64" rx="3" class="f-muted" opacity=".85"/><text class="s m" x="45" y="244" text-anchor="middle">1,00</text><text class="s m" x="45" y="326" text-anchor="middle">0</text><rect x="70" y="312" width="30" height="0" rx="3" class="f-muted" opacity=".85"/><text class="s m" x="85" y="308" text-anchor="middle">0,00</text><text class="s m" x="85" y="326" text-anchor="middle">1</text><rect x="110" y="312" width="30" height="0" rx="3" class="f-muted" opacity=".85"/><text class="s m" x="125" y="308" text-anchor="middle">0,00</text><text class="s m" x="125" y="326" text-anchor="middle">2</text><rect x="150" y="312" width="30" height="0" rx="3" class="f-muted" opacity=".85"/><text class="s m" x="165" y="308" text-anchor="middle">0,00</text><text class="s m" x="165" y="326" text-anchor="middle">3</text></g><text class="s" x="214" y="276" style="fill:var(--ink-2)">Label keras tidak tahu bahwa kelas 1 (0,29) jauh lebih mirip daripada kelas 3 (0,12).</text><text class="s" x="214" y="294" style="fill:var(--ink-2)">Soft label T = 4 membawa informasi itu; T = 1 menyembunyikannya di peluang yang sangat kecil.</text></svg>
+    <figcaption><b>Gambar 38.5.</b> Distilasi pengetahuan dengan temperature. Pada T = 1 distribusi guru hampir one-hot; pada T = 4 urutan kemiripan kelas terlihat. Loss \(T^2\,\mathrm{KL}\) mencocokkan distribusi lunak murid dengan guru. Diadaptasi dari Hinton, Vinyals &amp; Dean (2015); angka dihitung sendiri (sama dengan tabel di atas).</figcaption>
+  </figure>
+
+  <div class="code" data-lang="python" data-file="distilasi_loss.py" data-verif="dijalankan" data-verif-note="torch 2.16.0+cpu, < 1 detik">
+<script type="text/plain">
+import torch
+import torch.nn.functional as F
+
+zg = torch.tensor([[4.0, 2.5, 0.5, -1.0]])                       # logit guru (1 contoh, 4 kelas)
+zm = torch.tensor([[3.0, 1.0, 1.0, 0.0]], requires_grad=True)    # logit murid
+for T in (1.0, 2.0, 4.0):
+    zm.grad = None
+    kd = F.kl_div(torch.log_softmax(zm / T, dim=-1), torch.log_softmax(zg / T, dim=-1),
+                  reduction="batchmean", log_target=True) * T * T   # KL(guru || murid) × T²
+    kd.backward()
+    print(f"T={T:g}  T^2*KL={kd.item():.5f}  grad={[round(v, 4) for v in zm.grad[0].tolist()]}")
+ce = F.cross_entropy(zm, torch.tensor([0]))                       # label keras: kelas 0
+print(f"CE label keras = {ce.item():.5f}")
+</script>
+    <ol class="ann">
+      <li data-lines="8-9">Urutan argumen <code>kl_div</code> kebalikan rumus: masukan pertama log-peluang murid, kedua target guru. <code>batchmean</code> = KL per contoh sesuai definisi.</li>
+      <li data-lines="9">Faktor \(T^2\) dikalikan di luar KL.</li>
+      <li data-lines="10-11">Autograd mereproduksi gradien yang diturunkan tangan: \(T(p_m - p_g)\).</li>
+    </ol>
+  </div>
+  <pre class="code-out">T=1  T^2*KL=0.08871  grad=[-0.0363, -0.0746, 0.0785, 0.0324]
+T=2  T^2*KL=0.28282  grad=[-0.1363, -0.171, 0.1745, 0.1328]
+T=4  T^2*KL=0.43036  grad=[-0.1837, -0.2465, 0.206, 0.2242]
+CE label keras = 0.27798</pre>
+  <p><b>Bukti klasik.</b> Pada MNIST (paper yang sama), guru besar membuat 67 galat uji. Murid 2 × 800 unit yang dilatih biasa tanpa regularisasi membuat 146 galat. Murid yang sama, ditambah tugas mencocokkan soft target guru pada suhu 20, hanya 74 galat: hampir menyamai guru dengan jaringan yang jauh lebih kecil.</p>
+
+  <div class="lab" id="lab-distilasi" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Murid Meniru Guru</h3></div>
+    <p class="lab-goal">Yang harus disadari: soft label membawa informasi kemiripan antar kelas yang tidak ada pada label keras. Enam kelas berupa awan Gaussian di sekeliling lingkaran; guru adalah posterior Bayes eksak. Murid softmax linear (18 parameter) dilatih di browser dari hanya 24 titik: dengan label keras atau dengan soft label guru.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="bidang" aria-label="Wilayah keputusan murid, batas keputusan guru, dan 24 titik latih; klik titik untuk melihat soft label-nya"></canvas><canvas data-role="kurva" aria-label="Akurasi harapan dan KL ke guru terhadap langkah training, untuk run aktif dan pembanding label keras"></canvas></div>
+        <canvas data-role="soft" aria-label="Soft label guru untuk titik latih yang dipilih pada temperature aktif, dibanding label keras"></canvas>
+        <p class="stage-cap"><b>Kiri:</b> warna = kelas pilihan murid; garis putus = batas keputusan guru; titik = data latih (klik untuk memilih). <b>Kanan:</b> akurasi harapan (atas) dan KL(guru ‖ murid) (bawah); garis abu = run label keras sebagai pembanding, garis putus = batas Bayes 0,642. <b>Bawah:</b> soft label guru untuk titik terpilih pada T aktif.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Target murid</span><div class="seg" data-c="mode" role="group" aria-label="Jenis target murid"><button type="button" data-value="hard">label keras</button><button type="button" data-value="soft" class="on">soft label</button><button type="button" data-value="mix">campuran</button></div></div>
+        <label class="ctrl" data-role="wrap-T"><span>Temperature T</span><output></output><input type="range" data-c="T" min="0.5" max="10" step="0.5" value="4" aria-label="Temperature distilasi"></label>
+        <div class="btn-row" data-role="wrap-preset"><button class="btn sm" type="button" data-c="t1">T = 1</button><button class="btn sm" type="button" data-c="t2">T = 2</button><button class="btn sm" type="button" data-c="t4">T = 4</button><button class="btn sm" type="button" data-c="t8">T = 8</button></div>
+        <label class="ctrl" data-role="wrap-alpha"><span>α (porsi soft label)</span><output></output><input type="range" data-c="alpha" min="0" max="1" step="0.05" value="0.5" aria-label="Porsi soft label pada mode campuran"></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Latih</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Data mainan deterministik sidecar R38 distilasi_mainan (24 titik, σ = 0,55); training berjalan di browser; acuan skrip part3.py [smoke]" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Klik titik latih paling kanan (kelas 0). Pada T = 1 soft label-nya hampir one-hot (0,904 untuk kelas 0); pada T = 4 kelas tetangga 1 dan 5 mendapat ±0,23 dan ±0,20, jauh di atas kelas seberang 3 (0,023). Itulah informasi kemiripan.</li>
+        <li>Pilih label keras lalu Latih: akurasi memuncak ±0,547 di sekitar langkah 100 lalu turun ke ±0,537 di langkah 400, sementara ‖W‖ terus membesar sampai ±9,92: murid makin yakin pada 24 titik saja.</li>
+        <li>Pilih soft label T = 4 lalu Latih: akurasi ±0,641 di langkah 50 dan mencapai batas Bayes 0,642; KL ke guru turun mendekati nol.</li>
+        <li>Mode campuran (T = 4, α = 0,5) berhenti di ±0,632: label keras menarik murid menjauh dari guru. Catatan jujur: guru mainan ini berada di dalam keluarga model murid, jadi angka ini kasus terbaik, bukan aturan umum.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Distilasi pada LLM</h3>
+  <p>Pada model bahasa, "kelas" adalah token di vocabulary, dan distilasi bisa dilakukan pada empat tingkat:</p>
+  <ol class="steps">
+    <li><b>Tingkat token.</b> KL per posisi antara distribusi token berikutnya guru dan murid, persis rumus di atas. Butuh logit guru dan tokenizer yang sama; tidak mungkin lewat API frontier yang menyembunyikan logprobs.</li>
+    <li><b>Tingkat sekuens.</b> Murid di-<span data-g="Supervised fine-tuning">SFT</span> pada teks yang dihasilkan guru. Ini bentuk yang paling sering dilakukan, termasuk model R1-Distill (<a href="../m25-reasoning/index.html#s-reasoning-terlatih">M25</a>) dan dataset instruksi sintetis (<a href="../m22-instruction-tuning/index.html#s-data-instruksi">M22</a>). Laporan gpt-oss menyebut modelnya dilatih dengan "large-scale distillation and reinforcement learning" (arXiv 2508.10925).</li>
+    <li><b><span data-g="On-policy distillation">On-policy</span>.</b> Murid menghasilkan jawabannya sendiri, guru menilai per token. GKD (Agarwal dkk., 2023, ICLR 2024) dan MiniLLM (Gu dkk., 2023, ICLR 2024; meminimalkan reverse KL). DeepSeek-V4 menggabungkan spesialis hasil RL dengan on-policy distillation (<a href="../m24-preferensi-rl/index.html#s-rl-agent">M24</a>). <code>trl</code> 1.20.0 menyediakan <code>DistillationTrainer</code> (rincian trainer milik M24).</li>
+    <li><b><span data-g="Pruning">Pruning</span> + distilasi.</b> Minitron (Muralidharan dkk., 2024) memangkas Nemotron-4 15B menjadi 8B dan 4B, lalu melatih ulang dengan distilasi memakai "&lt;3%" data asli dan, menurut abstrak, sampai 40× lebih sedikit token training per model turunan dibanding melatih dari nol.</li>
+  </ol>
+  <div class="code" data-lang="python" data-file="kd_token_llm.py" data-verif="tidak-dijalankan" data-verif-note="butuh model guru dan murid sungguhan serta GPU">
+<script type="text/plain">
+# [tidak dijalankan: butuh model guru dan murid sungguhan serta GPU]
+suhu, alpha = 2.0, 0.5
+with torch.no_grad():
+    zg, _ = guru(x)                                   # (B, T, V) logit guru; guru tidak dilatih
+zm, _ = murid(x)                                      # (B, T, V) logit murid; vocabulary harus sama
+V = zm.size(-1)
+kd = F.kl_div(torch.log_softmax(zm.view(-1, V) / suhu, -1), torch.log_softmax(zg.view(-1, V) / suhu, -1),
+              reduction="batchmean", log_target=True) * suhu * suhu      # KL per posisi token
+ce = F.cross_entropy(zm.view(-1, V), y.view(-1))      # label keras: token berikutnya di data
+loss = alpha * kd + (1 - alpha) * ce
+loss.backward(); opt.step(); opt.zero_grad()
+</script>
+    <ol class="ann">
+      <li data-lines="3-4">Logit guru dihitung tanpa graf: hanya murid yang belajar.</li>
+      <li data-lines="5">Distilasi tingkat token butuh tokenizer dan vocabulary yang sama; bila berbeda, pakai distilasi tingkat sekuens (SFT pada teks guru).</li>
+      <li data-lines="7-8"><code>view(-1, V)</code> membuat setiap posisi token menjadi satu "contoh", jadi <code>batchmean</code> = rata-rata KL per posisi.</li>
+    </ol>
+  </div>
+
+  <h3>Distilasi tanpa izin dan pertahanan vendor</h3>
+  <p>Karena distilasi hanya butuh keluaran, model tertutup pun bisa "ditiru" lewat API. Vendor menyebut praktik yang melanggar ketentuan layanan ini <span data-g="Distillation attack">distillation attack</span>, dan pada 2026 mendokumentasikannya secara resmi. Bagian ini ditulis dari sudut pertahanan: apa yang dinyatakan vendor dan bagaimana mereka menjaganya.</p>
+  <ul>
+    <li><b>Anthropic, 23 Feb 2026</b> ("Detecting and preventing distillation attacks"): kampanye DeepSeek, Moonshot, dan MiniMax menghasilkan "over 16 million exchanges with Claude through approximately 24,000 fraudulent accounts"; satu jaringan proxy mengelola lebih dari 20.000 akun; salah satu tekniknya meminta Claude menuliskan penalaran di balik jawaban, "effectively generating chain-of-thought training data at scale". Anthropic juga menegaskan "Distillation is a widely used and legitimate training method"; yang dipersoalkan adalah distilasi yang melanggar ketentuan layanan. Pertahanannya: classifier dan "behavioral fingerprinting", deteksi elisitasi <span data-g="Chain-of-thought">chain-of-thought</span>, dan berbagi indikator. <span class="claim" data-claim="resmi"></span></li>
+    <li><b>Anthropic, 12 Okt 2026</b> ("Strengthening our defenses against distillation attacks"): pertahanan baru "reduced the amount of data harvested by distillers by around 90 to 99%". Model yang dilatih pada transkrip dengan reasoning yang diringkas mencapai 71,8% SWE-bench Verified vs 80,4% dengan reasoning penuh, jadi meringkas reasoning mengurangi nilai transkrip sebagai data distilasi. <i>Preserved thinking</i> mencegah akun API baru (dibuat sejak 31 Agu 2026) menyunting konteks Claude sebelumnya; classifier-nya ber-false positive rate &lt; 0,1%; token reasoning yang terekstrak turun 10–100×. <span class="claim" data-claim="resmi"></span></li>
+    <li><b>Google Threat Intelligence Group, 13 Feb 2026</b>: "model extraction attempts or 'distillation attacks,' a method of intellectual property theft that violates Google's terms of service". Laporan yang sama menyebut distilasi punya kegunaan sah, dan Google Cloud menawarkannya sebagai layanan. <span class="claim" data-claim="resmi"></span></li>
+    <li><b>OpenAI</b>: ketentuan penggunaan melarang "Use Output to develop models that compete with OpenAI" <span class="claim" data-claim="resmi"></span>. Memo OpenAI ke House Select Committee on China (12 Feb 2026) yang menuduh DeepSeek melakukan distilasi hanya <b>dilaporkan media</b> (Bloomberg, Reuters); dokumennya tidak dibuka riset ini.</li>
+  </ul>
+  <p class="src-date" data-sumber="anthropic.com/news (23 Feb dan 12 Okt 2026), cloud.google.com blog GTIG (13 Feb 2026), openai.com/policies/row-terms-of-use" data-tanggal="dibaca 24 Des 2026"></p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "distilasi sama dengan menyalin bobot."</b> Yang ditransfer hanya perilaku keluaran: distribusi, logit, atau teks. Tidak ada bobot guru yang berpindah, dan murid boleh berarsitektur lain. Justru karena itu distilasi bisa dilakukan lewat API tanpa akses bobot, dan karena itu vendor menjaganya lewat ketentuan layanan, peringkasan reasoning, dan deteksi. Di kursus ini distilasi selalu diajarkan dengan guru terbuka atau guru buatan sendiri.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-model-kecil" data-title="Model kecil">
+  <h2>Model kecil yang layak: kapan cukup, kapan tidak</h2>
+  <p><span data-g="Small language model">Small language model</span> (SLM) tidak punya ambang resmi. Aturan praktis kursus: model yang muat dan berjalan wajar di satu perangkat konsumen (laptop, ponsel), kira-kira ratusan juta sampai beberapa miliar parameter. Pertanyaan pentingnya bukan "seberapa kecil", melainkan "dari mana kemampuannya".</p>
+
+  <h3>Empat cara membuat model kecil</h3>
+  <ol class="steps">
+    <li><b>Dilatih dari nol dengan sangat banyak token.</b> Rasio Chinchilla (±20 token per parameter) mengoptimalkan compute training. Sejak 2023 model kecil sengaja dilatih jauh melewatinya, karena biaya inferensi model kecil murah dan dibayar berulang kali (<a href="../m16-training-skala/index.html#s-scaling-laws">M16</a>).</li>
+    <li><b>Distilasi</b> dari model besar, terutama distilasi tingkat sekuens dan on-policy (bagian sebelumnya).</li>
+    <li><b>Pruning + distilasi</b>: buang lebar atau kedalaman model besar, lalu latih ulang singkat dengan distilasi (Minitron).</li>
+    <li><b>Kuantisasi</b> untuk penyimpanan dan kecepatan (sebagian besar modul ini). Kuantisasi mengecilkan <b>berkas</b>, bukan jumlah parameter, dan tidak menambah kemampuan apa pun.</li>
+  </ol>
+
+  <h3>Contoh bersumber</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>Parameter</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>SmolLM2-135M</td><td>134.515.008</td><td>Apache-2.0; embedding 21,05% dari parameter</td></tr>
+        <tr><td>Qwen3-0.6B</td><td>596.049.920 (unik)</td><td>tersimpan 751.632.384 karena <code>lm_head</code> tied ikut disimpan</td></tr>
+        <tr><td>BitNet b1.58 2B4T</td><td>±2,41 miliar (logis)</td><td>ternary native, MIT; hitungan logis memakai anggapan 4 bobot per byte</td></tr>
+        <tr><td>SmolLM3-3B</td><td>3.075.098.624</td><td>—</td></tr>
+        <tr><td>Phi-4-mini-instruct</td><td>3.836.021.760</td><td>MIT</td></tr>
+        <tr><td><code>google/gemma-4-E2B-it</code></td><td>5.123.178.051 (tersimpan BF16)</td><td>termasuk encoder multimodal; repo dibuat 2 Mar 2026, Apache-2.0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="API dan config Hugging Face (sidecar R38 memori_preset; FACTS-RISET R12/R20)" data-tanggal="24 Des 2026"></p>
+
+  <h3>Kapan cukup, kapan tidak</h3>
+  <p>Bukti dari mesin kursus sendiri. Pada MMLU zero-shot 300 soal (pengukuran CPU di <a href="../m30-halusinasi/index.html#s-kalibrasi">M30</a>), Qwen2.5-0.5B base mencapai akurasi 0,46, sedangkan SmolLM2-135M base 0,2433, hampir sama dengan tebakan acak 0,25 untuk empat pilihan; versi Instruct-nya 0,2667 dan memilih "A" pada 299 dari 300 soal. Pada tugas sempit hasilnya lain: Qwen2.5-0.5B menebak sentimen 48 ulasan berbahasa Indonesia dengan benar 42–48 kali tergantung format prompt (<a href="../m27-prompting-konteks/index.html#s-few-shot">M27</a>).</p>
+  <p>Aturan praktis: SLM cukup untuk tugas sempit dan terukur (klasifikasi, ekstraksi, routing, autocomplete, pemrosesan privat di perangkat), apalagi setelah fine-tuning (<a href="../m23-peft-lora/index.html#s-praktik-2026">M23</a>). SLM tidak cukup untuk pengetahuan luas, reasoning panjang, dan agent berlangkah banyak. Selalu ukur pada tugasmu sendiri (<a href="../m40-evaluasi/index.html#s-eval-sendiri">M40</a>).</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "model kecil hanyalah model besar yang dikecilkan."</b> Kebanyakan SLM dilatih tersendiri dengan token sangat banyak, sering dengan distilasi atau pruning + distilasi. Kuantisasi mengecilkan berkas, bukan kemampuan: SmolLM2-135M nyaris acak di MMLU walau berkasnya kecil sekali. Kemampuan datang dari parameter dan data, bukan dari format penyimpanan.</p>
+  </div>
+  <div class="callout industry">
+    <p>Pola produksi yang umum: model kecil yang di-fine-tune untuk satu tugas sempit (routing, klasifikasi niat, ekstraksi), dijalankan dalam format 4–8 bit di perangkat atau server murah, dengan model besar sebagai cadangan untuk kasus sulit. Keputusan memilih model dan rute dibahas di <a href="../m45-ekonomi-model/index.html#s-routing">M45</a>.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-mengukur-dampak" data-title="Mengukur dampak">
+  <h2>Mengukur mutu setelah kompresi, dan jebakan perbandingannya</h2>
+  <p>"Model terkuantisasi ini tanpa kehilangan mutu" adalah klaim yang sering dibuat dan jarang dijelaskan. Bagian ini menyusun cara mengukurnya sendiri.</p>
+
+  <h3>Tiga ukuran</h3>
+  <ol class="steps">
+    <li><b><span data-g="Perplexity">Perplexity</span></b> \(\exp\big(-\frac1N\sum_t \log p(x_t \mid x_{&lt;t})\big)\) pada teks yang sama (definisi milik <a href="../m03-probabilitas-ngram/index.html#s-perplexity">M03</a>).</li>
+    <li><b>KL terhadap model asli</b>, rata-rata per posisi (rumusnya di <a href="#s-ptq">bagian kuantisasi</a>): nol hanya bila distribusinya identik, dan peka terhadap perubahan yang tidak terlihat di perplexity.</li>
+    <li><b>Kesepakatan top-1</b> ("Same top p" di llama.cpp) dan <b>uji tugas</b>: akurasi pada tugas yang benar-benar kamu pedulikan (<a href="../m40-evaluasi/index.html#s-eval-sendiri">M40</a>).</li>
+  </ol>
+  <p><b>Mengapa KL lebih jujur daripada perplexity.</b> Perplexity hanya melihat peluang token yang benar. Kuantisasi bisa menaikkan sebagian peluang dan menurunkan sebagian lain sehingga rata-ratanya nyaris sama. Contoh dari model kita (40 cerita evaluasi riset): kuantisasi 8 bit per tensor (semua matriks) memberi perplexity 3,759 vs 3,745 (+0,4%), tetapi token teratasnya berubah pada 3,2% posisi dan KL-nya 0,0033, hampir enam kali KL 8 bit per kanal (0,00059). llama.cpp memakai ukuran yang sama: membandingkan Llama 3 8B BF16 dengan FP16 saja sudah memberi rasio perplexity 1,000404 dan "Same top p" 99,739%.</p>
+
+  <h3>Tabel acuan: Llama 3 8B</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tipe</th><th>imatrix</th><th>Ukuran (GiB)</th><th>Perplexity</th><th>KLD vs FP16</th></tr></thead>
+      <tbody>
+        <tr><td>FP16</td><td>—</td><td>14,97</td><td>6,2332</td><td>0,0006*</td></tr>
+        <tr><td>q8_0</td><td>—</td><td>7,96</td><td>6,2343</td><td>0,0014</td></tr>
+        <tr><td>q6_K</td><td>—</td><td>6,14</td><td>6,2534</td><td>0,0055</td></tr>
+        <tr><td>q5_K_M</td><td>—</td><td>5,33</td><td>6,2886</td><td>0,0108</td></tr>
+        <tr><td>q4_K_M</td><td>—</td><td>4,58</td><td>6,4071</td><td>0,0313</td></tr>
+        <tr><td>q4_K_M</td><td>WT 10m</td><td>4,58</td><td>6,3829</td><td>0,0282</td></tr>
+        <tr><td>q4_0</td><td>—</td><td>4,34</td><td>6,7001</td><td>0,0719</td></tr>
+        <tr><td>q3_K_M</td><td>—</td><td>3,74</td><td>6,8885</td><td>0,1019</td></tr>
+        <tr><td>q2_K</td><td>—</td><td>2,96</td><td>9,7516</td><td>0,4451</td></tr>
+        <tr><td>iq2_XXS</td><td>WT 10m</td><td>2,24</td><td>14,09</td><td>0,812</td></tr>
+        <tr><td>iq1_S</td><td>WT 1m</td><td>1,88</td><td>58,10</td><td>2,211</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="llama.cpp tools/perplexity/README.md, LLaMA 3 8b Scoreboard (revisi f364eb6f, CUDA, RTX 4090, Wikitext-2; acuan logit FP16)" data-tanggal="dibaca 24 Des 2026"></p>
+  <p class="small muted">* KLD baris FP16 (0,000551 ± 0,000002) hanya berasal dari cara llama.cpp menyimpan logit acuan: logit diubah ke bilangan bulat 16-bit tanpa tanda (dengan penskalaan) sebelum dibandingkan, jadi angka ini adalah lantai pengukuran, bukan galat kuantisasi bobot.</p>
+  <p>Polanya: q8_0 praktis tanpa beda; 5–6 bit sangat dekat; 4 bit mulai terukur; di bawah 3 bit perplexity naik tajam. Untuk iq1_S, imatrix 10 juta token justru memberi perplexity 60,69 (lebih buruk dari 1 juta token): lebih banyak data kalibrasi tidak selalu menolong.</p>
+
+  <h3>Model kecil lebih peka, dan model yang dilatih lebih lama juga</h3>
+  <p>Pada model 260K, 4 bit per kanal memberi KL 0,21; Llama 3 8B q4_K_M hanya 0,031. Perbandingan ini tidak setara (q4_K_M memakai blok kecil, skala bertingkat, dan campuran tipe, sedangkan lab kita memakai satu skala per baris), tetapi arahnya konsisten: model mungil tidak punya cadangan kapasitas untuk menyerap galat. Tabel llama.cpp yang sama juga menunjukkan Llama 3 8B lebih peka daripada Llama 2 7B pada q4_K_M: "Same top p" 91,9% vs 94,7% (KLD 0,031 vs 0,013; nilai KLD Llama 2 belum dibaca ulang verifikator riset). Ini sejalan dengan Kumar dkk. (2024, "Scaling Laws for Precision"): "the degradation introduced by post-training quantization increases as models are trained on more data, eventually making additional pretraining data actively harmful" (dipas pada lebih dari 465 run pretraining, divalidasi sampai 1,7 miliar parameter).</p>
+
+  <h3>Jebakan perbandingan</h3>
+  <ul>
+    <li><b>Tokenizer berbeda</b>: perplexity per token dari dua tokenizer tidak bisa dibandingkan, karena "token" berarti hal berbeda.</li>
+    <li><b>Teks dan konteks harus sama</b>: panjang konteks dan teks evaluasi yang berbeda mengubah angka.</li>
+    <li><b>Kalibrasi dan evaluasi dari sumber yang sama</b> bisa memperbaiki angka secara tidak adil. Tabel llama.cpp memakai imatrix Wikitext dan evaluasi Wikitext-2: catat itu saat membacanya.</li>
+    <li><b>"Tanpa kehilangan mutu"</b> biasanya berarti "selisih di dalam galat ukur pada satu benchmark tertentu", atau berlaku untuk model yang dilatih dengan QAT.</li>
+    <li><b>Kecepatan bergantung kernel dan hardware.</b> Tabel README <code>llama-quantize</code> untuk Llama 3.1 8B mencatat text generation F16 29,17 token/detik, Q8_0 50,93, Q4_K_M 71,93, sedangkan prompt processing hampir sama (858–923 token/detik). Decoding dibatasi bandwidth memori, jadi berkas lebih kecil lebih cepat; prefill dibatasi komputasi. Perangkat ujinya tidak tercantum di bagian tabel yang dibaca riset, jadi bandingkan relatif saja.</li>
+    <li><b>Kuantisasi KV cache adalah sumbu lain</b> (lihat <a href="#s-kuantisasi-cache">di atas</a> dan <a href="../m39-inference-serving/index.html#s-kv-berhalaman">M39</a>).</li>
+  </ul>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "kuantisasi 4-bit tidak mengurangi mutu sama sekali."</b> Llama 3 8B q4_K_M menaikkan perplexity Wikitext-2 dari 6,2332 ke 6,4071 (+2,8%), dengan KLD 0,031 dan "Same top p" 91,9%. Pada model 260K, 4 bit per kanal memberi KL 0,21 dan teks greedy-nya berubah. Selisih kecil itu bisa tidak terasa untuk tugasmu, tetapi bisa juga terasa: ukur KL dan tugasmu sendiri.</p>
+  </div>
+
+  <h3>Mengukur sendiri dengan <code>llm_mini</code></h3>
+  <p>Berkas proyek <code>project/llm_mini/quantize.py</code> (milik modul ini) menjalankan resep yang sama dengan lab di PyTorch, memakai kelas <code>GPT</code> dari <a href="../m13-gpt-dari-nol/index.html#s-muat-gpt2">M13</a> yang memuat checkpoint stories260K. Teks evaluasinya sama dengan lab: 3 cerita, 594 token yang diprediksi.</p>
+  <div class="code" data-lang="python" data-file="ukur_260k.py" data-verif="dijalankan" data-verif-note="inferensi CPU model 260K, torch 2.16.0+cpu, beberapa detik">
+<script type="text/plain">
+import json, os, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+os.environ.setdefault("HF_HOME", str(ROOT / ".work" / "cache" / "hf"))
+sys.path.insert(0, str(ROOT / "project"))
+import torch  # noqa: E402
+from huggingface_hub import hf_hub_download  # noqa: E402
+from llm_mini.model import GPT  # noqa: E402
+from llm_mini.quantize import quantize_model, evaluate, perplexity, sensitivity_scan  # noqa: E402
+
+torch.set_num_threads(4)
+ref = GPT.from_llama2c(hf_hub_download("karpathy/tinyllamas", "stories260K/stories260K.bin"))   # 260.032 parameter
+sidecar = json.load(open(ROOT / "research/data/R38-kuantisasi-distilasi.json", encoding="utf-8"))
+ids = torch.tensor(sidecar["kuantisasi_260k"]["eval_lab"]["ids"])          # (3, 199): teks evaluasi lab
+print(f"fp32: ppl {perplexity(ref, ids):.4f}")
+for bits, scheme, gran in [(8, "sym", "channel"), (8, "sym", "tensor"), (4, "sym", "channel"), (4, "asym", "channel"),
+                           (4, "sym", "tensor"), (3, "sym", "channel"), (2, "ternary", "channel")]:
+    m = evaluate(ref, quantize_model(ref, bits, scheme, gran), ids)
+    label = "ternary" if scheme == "ternary" else f"{scheme} {bits} bit"
+    print(f"{label:10s} {gran:7s}  kl {m['kl']:.5f}  ppl {m['ppl']:8.4f}  top1 {m['top1']:.3f}")
+peka = sensitivity_scan(ref, ids, bits=3, granularity="tensor")             # satu tensor pada satu waktu
+print("paling peka :", [(d["name"], round(d["kl"], 4)) for d in peka[:3]])
+print("paling tahan:", [(d["name"], round(d["kl"], 4)) for d in peka[-3:]])
+</script>
+    <ol class="ann">
+      <li data-lines="13">Checkpoint publik dimuat ke kelas <code>GPT</code> milik M13; logitnya cocok dengan <code>run.c</code> llama2.c.</li>
+      <li data-lines="15">ID token yang sama persis dengan lab, jadi angka di sini bisa dicocokkan langsung dengan readout lab.</li>
+      <li data-lines="19"><code>quantize_model</code> membuat salinan (model asli tidak berubah); <code>evaluate</code> menghitung KL, perplexity, dan top-1 sekaligus.</li>
+      <li data-lines="22">Versi kecil degrade-one delta-KL: satu tensor logis dikuantisasi, sisanya fp32. 36 forward, beberapa detik.</li>
+    </ol>
+  </div>
+  <pre class="code-out">fp32: ppl 3.6940
+sym 8 bit  channel  kl 0.00058  ppl   3.6857  top1 0.981
+sym 8 bit  tensor   kl 0.00306  ppl   3.6954  top1 0.965
+sym 4 bit  channel  kl 0.22201  ppl   4.5015  top1 0.764
+asym 4 bit channel  kl 0.15283  ppl   4.3884  top1 0.803
+sym 4 bit  tensor   kl 2.29604  ppl  36.7109  top1 0.279
+sym 3 bit  channel  kl 2.28500  ppl  36.3592  top1 0.258
+ternary    channel  kl 3.94157  ppl 187.2178  top1 0.067
+paling peka : [('emb', 1.6966), ('w20', 0.3087), ('w24', 0.2487)]
+paling tahan: [('wo4', 0.0253), ('wo2', 0.0242), ('wv0', 0.023)]</pre>
+  <div class="callout industry">
+    <p><b>Daftar periksa sebelum memakai model terkuantisasi.</b> (1) Ukur KL atau kesepakatan top-1 terhadap model asli pada teks yang mirip pemakaianmu. (2) Ukur tugasmu sendiri, bukan hanya perplexity. (3) Catat tipe per tensor yang benar-benar tersimpan. (4) Pastikan data kalibrasi tidak sama dengan data evaluasi. (5) Ukur kecepatan di hardware sasaran, karena keuntungan kecepatan bergantung pada kernel.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-proyek" data-title="Kode proyek">
+  <h2>Kode: <code>llm_mini/quantize.py</code> dan skrip pendamping</h2>
+  <p>Modul ini memiliki satu berkas proyek benang merah, <code>project/llm_mini/quantize.py</code>. Empat fungsi publik dari stub (nama dan signature tetap, karena dipakai M39 dan M46) diisi, dan enam fungsi ditambahkan:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Fungsi</th><th>Isi</th></tr></thead>
+      <tbody>
+        <tr><td><code>quantize_tensor(w, bits, scheme="sym", granularity="channel", block=32)</code></td><td>kuantisasi satu matriks <code>(out, in)</code>; skema <code>sym</code>/<code>asym</code>/<code>ternary</code>, grup <code>tensor</code>/<code>channel</code>/<code>block</code>; kembalikan <code>(w_hat, info)</code> dengan kode, skala, titik nol, bpw</td></tr>
+        <tr><td><code>dequantize(q, scale, zero_point=None)</code></td><td>\(s\,(q - z)\) dalam float64</td></tr>
+        <tr><td><code>quantize_model(model, bits, scheme, granularity, include_embedding=True, skip=())</code></td><td>salinan model dengan 36 tensor logis diganti hasil dekuantisasi; <code>skip</code> menerima nama persis (<code>'wk1'</code>) atau jenis (<code>'wk'</code>)</td></tr>
+        <tr><td><code>perplexity(model, ids)</code></td><td>exp rata-rata NLL token berikutnya</td></tr>
+        <tr><td><code>kl_to_reference</code>, <code>top1_agreement</code>, <code>evaluate</code></td><td>KL(P_ref ‖ P_quant), kesepakatan top-1, atau ketiganya sekaligus</td></tr>
+        <tr><td><code>sensitivity_scan(model, ids, bits=3, granularity="tensor")</code></td><td>satu tensor dikuantisasi pada satu waktu; daftar menurun menurut KL</td></tr>
+        <tr><td><code>logical_tensors(model)</code></td><td>peta 36 tensor logis gaya llama2.c; q, k, v adalah potongan baris <code>attn.c_attn</code></td></tr>
+        <tr><td><code>fake_quant_ste(w, bits=4)</code></td><td>fake quantization per kanal dengan straight-through estimator (demo QAT)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Satu keputusan desain penting: <b>per tensor berarti per tensor logis</b>. Kelas <code>GPT</code> menyimpan proyeksi q, k, dan v dalam satu matriks <code>c_attn</code>; bila matriks gabungan itu diberi satu skala, hasilnya berbeda dari riset dan dari lab. Untuk per kanal tidak ada bedanya, karena setiap baris punya skalanya sendiri. Hitungan dilakukan dalam float64 dengan pembulatan ke genap, sehingga kode \(q\) dari Python identik dengan kode dari JavaScript lab: skrip paritas membandingkan 32 konfigurasi (vektor contoh, vektor .5, <code>wq</code> dan <code>w2</code> layer 0) dan menemukan 0 kode berbeda, dengan selisih nilai dekuantisasi paling besar 1,1·10⁻¹⁶.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Berkas (<code>modules/m38-kuantisasi-distilasi/code/</code>)</th><th>Tingkat verifikasi</th><th>Isi</th></tr></thead>
+      <tbody>
+        <tr><td><code>kuantisasi_dari_nol.py</code></td><td><span class="verif v-dijalankan">dijalankan</span></td><td>tabel 6 angka, per tensor vs per kanal, ternary absmean, memori 8B, loss distilasi</td></tr>
+        <tr><td><code>qat_ste.py</code></td><td><span class="verif v-dijalankan">dijalankan</span></td><td>fake quantization dan STE</td></tr>
+        <tr><td><code>distilasi_loss.py</code></td><td><span class="verif v-dijalankan">dijalankan</span></td><td>\(T^2\,\mathrm{KL}\) dan gradiennya dengan autograd</td></tr>
+        <tr><td><code>gguf_baca.py</code></td><td><span class="verif v-dijalankan">dijalankan</span></td><td>menulis dan membaca GGUF F32/Q8_0 stories260K</td></tr>
+        <tr><td><code>ukur_260k.py</code></td><td><span class="verif v-dijalankan">dijalankan</span></td><td>KL, perplexity, top-1, dan pemindaian kepekaan memakai <code>quantize.py</code></td></tr>
+        <tr><td><code>paritas_kuantisasi.py</code> + <code>paritas_js.cjs</code></td><td><span class="verif v-dijalankan">dijalankan</span></td><td>paritas Python ↔ JavaScript pada bobot yang sama</td></tr>
+        <tr><td><code>distilasi_mainan.py</code></td><td><span class="verif v-smoke">smoke ≤ 60 dtk</span></td><td>training mainan 18 parameter di balik lab distilasi (&lt; 1 detik)</td></tr>
+        <tr><td><code>test_quantize.py</code></td><td><span class="verif v-smoke">smoke ≤ 60 dtk</span></td><td>20 uji pytest untuk <code>quantize.py</code> (±5 detik); dibungkus <code>project/tests/test_quantize.py</code> agar ikut <code>pytest project/tests</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Perintah dan keluaran nyata setiap skrip ada di <code>code/README.md</code>. Tidak ada skrip yang melatih model; satu-satunya "training" adalah murid mainan 18 parameter, yang juga berjalan di lab.</p>
+  <div class="fn-ref" data-fns="torch.round,numpy.round,numpy.clip,torch.clamp,torch.Tensor.amax,torch.Tensor.detach,torch.Tensor.backward,torch.nn.functional.kl_div,torch.log_softmax,torch.nn.functional.linear,torch.nn.functional.cross_entropy,torch.optim.AdamW,torch.set_num_threads,torch.no_grad"></div>
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 38.1 — Hitung tangan lalu buktikan</h3>
+    <div class="meta">±20 menit · kertas, lalu Python</div>
+    <p>Kuantisasi \(x\) = (0,12; −0,80; 0,33; 1,45; −0,07; 0,60) secara asimetris dan simetris pada 4 bit. Untuk masing-masing hitung \(s\), \(z\), kode \(q\), \(\hat x\), dan galat maksimum, lalu bandingkan galat itu dengan \(s/2\). Periksa jawabanmu dengan <code>python kuantisasi_dari_nol.py --x 0.12,-0.80,0.33,1.45,-0.07,0.60 --bits 4</code>.</p>
+    <p>Pertanyaan tambahan: nilai mana yang menjadi tepat 0? Mengapa skala simetris lebih besar daripada asimetris untuk vektor ini?</p>
+    <div class="accept"><b>Kriteria selesai:</b> \(s\), \(z\), dan \(q\) hitunganmu sama persis dengan keluaran skrip, dan kedua galat maksimum tidak melebihi \(s/2\).</div>
+    <details class="deep"><summary>Petunjuk <span class="badge">buka setelah mencoba</span></summary><p>Asimetris: \(s = (1{,}45 - (-0{,}80))/15 = 0{,}15\) dan \(z = \mathrm{round}(0{,}80/0{,}15) = \mathrm{round}(5{,}33) = 5\). Simetris: \(s = 1{,}45/7\). Sisanya ikuti tabel di bagian kuantisasi seragam.</p></details>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 38.2 — Merancang campuran presisi sendiri (mini <code>--target-bpw</code>)</h3>
+    <div class="meta">±30 menit · Python, inferensi CPU beberapa detik</div>
+    <p>Jalankan <code>sensitivity_scan(ref, ids, bits=3, granularity="tensor")</code> dari <code>llm_mini/quantize.py</code> pada model 260K. Lalu buat skema campuran: tensor paling peka (<code>emb</code> dan semua <code>wk</code>) 8 bit per kanal, sisanya 4 bit per kanal. Caranya: dua kali <code>quantize_model</code> dengan <code>skip</code>, mis. <code>quantize_model(ref, 4, skip=("emb", "wk"))</code> lalu hasilnya dikuantisasi 8 bit dengan <code>skip=("wq", "wv", "wo", "w1", "w2", "w3")</code>.</p>
+    <p>Hitung bpw rata-rata yang ditimbang jumlah elemen (kode + 16 bit skala per baris) dan KL-nya. Bandingkan dengan 4 bit seragam dan 5 bit seragam per kanal. Apakah campuran mengalahkan skema seragam pada bpw yang sebanding?</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel tiga baris (bpw, KL, perplexity) dan satu kalimat kesimpulan yang didukung angkanya, termasuk bila hasilnya tidak sesuai dugaan.</div>
+    <details class="deep"><summary>Kunci <span class="badge">buka setelah mencoba</span></summary><p>Angka dari mesin kursus (3 cerita evaluasi lab): campuran 4,880 bpw → KL 0,136, perplexity 4,21; 4 bit seragam 4,217 bpw → KL 0,222; 5 bit seragam 5,217 bpw → KL 0,041. Campuran memang lebih baik daripada 4 bit seragam, tetapi per bit tambahan, menaikkan semua tensor ke 5 bit jauh lebih efektif. Pada model mungil ini kepekaan tersebar di banyak tensor, jadi melindungi dua jenis tensor saja tidak cukup. Itulah alasan alat seperti <code>--target-bpw</code> menilai semua tensor dan memilih tipe per tensor, bukan memakai heuristik tetap.</p></details>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 38.3 — Temperature dan jumlah data</h3>
+    <div class="meta">±20 menit · lab distilasi dan Python</div>
+    <p>Di lab "Murid Meniru Guru", catat akurasi akhir label keras, soft label T = 1, dan soft label T = 4. Lalu jalankan <code>python distilasi_mainan.py --n 40</code> (240 titik latih, bukan 24) dan bandingkan. Kapan keunggulan soft label mengecil, dan mengapa?</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel akurasi untuk 24 dan 240 titik, dan penjelasan dua kalimat yang memakai kata "informasi per contoh".</div>
+  </div>
+  <div class="callout key">
+    <p>Selftest modul (<code>VAI.m38.selftest()</code>, 71 baris) menguji setiap lab terhadap vektor uji riset: rumus kuantisasi, paritas kode \(q\) dengan Python, KL dan perplexity model 260K, kepekaan per tensor, histogram dan kisi, serta training distilasi mainan.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Memori bobot = parameter × bit per bobot ÷ 8. Llama 3.1 8B: 16,06 GB dalam BF16, 4,91 GB dalam Q4_K_M (4,8944 bpw, rasio 3,27×, bukan 4×).</li>
+      <li>Kuantisasi seragam: \(q = \mathrm{clip}(\mathrm{round}(x/s) + z)\), \(\hat x = s(q - z)\), galat ≤ \(s/2\); setiap bit tambahan membagi dua skala.</li>
+      <li>Granularitas sama pentingnya dengan bit: pada model 260K, 4 bit per tensor merusak (perplexity 36,7) sedangkan 4 bit per kanal hanya menggeser (4,50).</li>
+      <li>Kepekaan tidak merata (rasio ±50× antar tensor), karena itu rilis 2026 memakai presisi per jenis modul (gpt-oss: expert MXFP4, sisanya BF16) dan llama.cpp mengukur degrade-one delta-KL.</li>
+      <li>Bobot menumpuk di dekat nol, jadi kisi yang rapat di tengah (NF4, FP4 E2M1) membuang lebih sedikit informasi; skala per blok kecil menolong lebih banyak lagi.</li>
+      <li>GGUF adalah format berkas; Q4_K_M adalah campuran tipe. Model ternary (log₂3 ≈ 1,58 bit) harus dilatih ternary sejak awal.</li>
+      <li>Distilasi mentransfer perilaku, bukan bobot: \(T^2\,\mathrm{KL}\) antara soft label guru dan murid. Vendor 2026 mendokumentasikan dan menangkis distilasi tanpa izin.</li>
+      <li>Ukur dampak dengan KL ke model asli dan tugasmu sendiri, bukan hanya perplexity; baca klaim "tanpa kehilangan mutu" dengan menanyakan: diukur dengan apa, pada data apa, dan apakah datanya sama dengan data kalibrasi.</li>
+    </ul>
+  </div>
+  <p>Berikutnya: <a href="../m39-inference-serving/index.html#s-anatomi-latensi">M39</a> memakai hasil modul ini untuk melayani model: batching, KV cache berhalaman, dan mesin inferensi yang membaca format-format di atas.</p>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Enam soal adalah soal hitungan: siapkan kalkulator.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Judul, kanal, durasi, dan izin embed dicek dengan <code>tools/yt-verify.mjs</code> pada 26 Des 2026. Video pertama paling dekat dengan isi modul.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Paper bertanda "Cara membaca" adalah lima bacaan terpenting modul ini.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/lm.js"></script>
+<script src="../../assets/models/stories260k.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

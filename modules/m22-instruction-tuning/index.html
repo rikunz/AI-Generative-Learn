@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M22 · Instruction Tuning &amp; Format Chat — Generative AI Engineering</title>
+<meta name="description" content="Dari base model yang hanya melanjutkan teks menjadi asisten: supervised fine-tuning, template chat dan special token, label mask −100, system prompt dan prefill, channel thinking, format pemanggilan tool, dan data instruksi. Dengan keluaran nyata SmolLM2-135M vs -Instruct dan render template enam model terbuka.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  /* komponen lokal M22: editor pesan, string render berwarna, kartu keluaran */
+  .m22-msgs { display: flex; flex-direction: column; gap: 8px; }
+  .m22-msg { display: grid; grid-template-columns: 112px 1fr 30px; gap: 6px; align-items: start; border: 1px solid var(--line-2); border-radius: 8px; padding: 6px; background: var(--panel); }
+  .m22-msg select, .m22-msg textarea, .m22-msg input { width: 100%; font: 12.5px var(--font-mono); color: var(--ink); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 6px; box-sizing: border-box; }
+  .m22-msg textarea { resize: vertical; min-height: 34px; }
+  .m22-msg .m22-extra { grid-column: 2 / 4; }
+  .m22-msg .m22-del { padding: 2px 0; }
+  .m22-msg[data-role=system] { border-left: 4px solid var(--muted); }
+  .m22-msg[data-role=user] { border-left: 4px solid var(--cyan); }
+  .m22-msg[data-role=assistant] { border-left: 4px solid var(--green); }
+  .m22-msg[data-role=tool] { border-left: 4px solid var(--orange); }
+  .m22-raw { font: 12px/1.65 var(--font-mono); white-space: pre-wrap; word-break: break-word; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 300px; overflow: auto; margin: 0; }
+  .m22-raw .r-system { color: var(--muted); } .m22-raw .r-user { color: var(--cyan); } .m22-raw .r-assistant { color: var(--green); }
+  .m22-raw .r-thinking { color: var(--violet); } .m22-raw .r-tool { color: var(--orange); } .m22-raw .r-tpl { color: var(--yellow); }
+  .m22-raw .sp { color: var(--yellow); font-weight: 700; } .m22-raw .nl { color: var(--faint); }
+  .m22-warn { margin: 8px 0 0; padding: 7px 10px; border-radius: 8px; font-size: 13px; border: 1px solid var(--line-2); }
+  .m22-warn.y { border-color: var(--yellow); background: var(--yellow-soft); } .m22-warn.r { border-color: var(--red); background: var(--red-soft); } .m22-warn.g { border-color: var(--green); background: var(--green-soft); }
+  .m22-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+  .m22-card { border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel); padding: 10px 12px; min-width: 0; }
+  .m22-card h5 { margin: 0 0 6px; font-size: 13px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .m22-card pre { font: 12px/1.55 var(--font-mono); white-space: pre-wrap; word-break: break-word; margin: 0; max-height: 210px; overflow: auto; color: var(--ink-2); }
+  .m22-card .ctl { color: var(--green); font-weight: 700; } .m22-card .ctl.eot { color: var(--muted); } .m22-card .ctl.bad { color: var(--red); } .m22-card .ctl.ctin { color: var(--yellow); font-weight: 600; }
+  .m22-leg { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; white-space: nowrap; } .m22-leg i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; }
+  .m22-card .inp { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line-2); font-size: 11.5px; color: var(--muted); }
+  .m22-pill { font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line-2); color: var(--ink-2); white-space: nowrap; }
+  .m22-pill.ok { border-color: var(--green); color: var(--green); } .m22-pill.no { border-color: var(--red); color: var(--red); } .m22-pill.mid { border-color: var(--yellow); color: var(--yellow); }
+  .m22-plist { display: flex; flex-wrap: wrap; gap: 6px; }
+  .m22-plist button { font-size: 12px; }
+  .m22-plist button.on { border-color: var(--accent); color: var(--accent); }
+  .m22-psel { display: none; width: 100%; font: 13px var(--font-ui); color: var(--ink); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 8px; }
+  @media (max-width: 520px) { .m22-msg { grid-template-columns: 1fr 34px; } .m22-msg select { grid-column: 1; grid-row: 1; } .m22-msg .m22-del { grid-column: 2; grid-row: 1; } .m22-msg textarea { grid-column: 1 / 3; grid-row: 2; } .m22-msg .m22-extra { grid-column: 1 / 3; } .m22-plist.m22-hide-narrow { display: none; } .m22-psel { display: block; } }
+</style>
+</head>
+<body class="course" data-module="m22" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M22</span><span data-mod-part></span></div>
+      <h1>Instruction Tuning &amp; Format Chat: dari Base Model ke Asisten</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> base model hanya bisa melanjutkan teks. Apa yang mengubahnya menjadi asisten yang menjawab, menolak, dan memanggil tool? Jawabannya ada di data dan label, bukan di arsitektur. Percakapan dirender menjadi satu deret token bertanda peran, lalu model dilatih dengan objektif yang sama seperti pretraining, hanya pada token giliran asisten. Menolak dan memanggil tool juga sekadar pola token yang ditiru dari contoh.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-base-vs-chat">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-perender-template">Langsung ke perender template</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m22" aria-label="Percakapan tiga pesan berubah menjadi string lalu 38 token; token jawaban yang dilatih disorot"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Membedakan base model dari chat model dengan contoh keluaran nyata.</li>
+            <li>Menjelaskan template chat: percakapan terstruktur dirender menjadi satu string dengan special token, lalu ditokenisasi.</li>
+            <li>Membaca beberapa template nyata dan menyebut perbedaannya: penanda peran, akhir giliran, channel thinking, blok tool.</li>
+            <li>Menulis supervised fine-tuning: data → template → tokenisasi → label mask → training loop yang sama dengan pretraining.</li>
+            <li>Menjelaskan mengapa loss biasanya hanya dihitung pada token asisten dan bagaimana label mask dibuat.</li>
+            <li>Menjelaskan system prompt, pesan sistem di tengah percakapan, dan mengapa prefill menghilang dari API frontier.</li>
+            <li>Menjelaskan channel thinking dan format pemanggilan tool pada tingkat format token.</li>
+            <li>Menjelaskan sumber data instruksi (tulisan manusia, sintetis, distilasi) beserta risikonya.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-teks seg-tokenizer seg-token ring-training"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1. BASE VS CHAT
+     ===================================================================== -->
+<section class="sec" id="s-base-vs-chat" data-title="Base vs chat model">
+  <h2>Dua model, satu prompt: melanjutkan atau menjawab</h2>
+  <p>Ketik "What is the capital of France?" ke dua model berukuran 134,5 juta parameter. Model pertama, <code>SmolLM2-135M</code>, membalas dengan "The capital of France is Paris.", lalu menulis ulang pertanyaannya, menjawab lagi, dan terus berputar sampai batas 64 token habis. Model kedua, <code>SmolLM2-135M-Instruct</code>, menulis "The capital of France is Paris." lalu berhenti. Kedua keluaran itu dihasilkan dengan decoding greedy (di tiap langkah selalu memilih token berpeluang tertinggi) di CPU, dan kamu bisa membandingkan 20 prompt sendiri di lab bagian ini.</p>
+  <p>Model pertama adalah <span data-g="Base model">base model</span>: hasil <span data-g="Pretraining">pretraining</span> pada teks web. Ia memodelkan \(p_\theta(x_t \mid x_{&lt;t})\), peluang token berikutnya diberi semua token sebelumnya. Di web, kelanjutan paling mungkin dari sebuah pertanyaan bisa berupa jawaban, pertanyaan berikutnya dalam daftar FAQ, atau sisa halaman blog. Base model meniru semua kemungkinan itu sesuai frekuensinya.</p>
+  <p>Model kedua adalah chat model, juga disebut instruct model. Ia adalah base model yang training-nya dilanjutkan pada ribuan sampai jutaan contoh percakapan berformat. Tahap lanjutan ini termasuk <span data-g="Post-training">post-training</span>, dan langkah pertamanya disebut <span data-g="Instruction tuning">instruction tuning</span>. Istilah itu diperkenalkan FLAN (Wei dkk., 2021) sebagai "finetuning language models on a collection of tasks described via instructions". Hari ini instruction tuning dikerjakan lewat <span data-g="Supervised fine-tuning">supervised fine-tuning</span> (SFT) pada data percakapan, lalu biasanya disusul pelatihan preferensi dan RL di <a href="../m24-preferensi-rl/index.html#s-kenapa-rl">M24</a>.</p>
+
+  <h3>Apa yang sebenarnya berubah di dalam model</h3>
+  <p>Kita bisa membedah kedua checkpoint itu langsung. Keduanya berkelas <code>LlamaForCausalLM</code>, 30 layer, dimensi model 576, 9 head attention dengan 3 KV head, vocabulary 49.152, dan embedding terikat. Berkas <code>model.safetensors</code> keduanya sama-sama 269.060.552 byte dan berisi 272 tensor bernama sama. Di <code>config.json</code>, semua field arsitektur identik. Hanya tiga field yang berbeda, dan ketiganya ID token: <code>bos_token_id</code> 0 → 1, <code>eos_token_id</code> 0 → 2, <code>pad_token_id</code> kosong → 2. Token berhenti pindah dari <code>&lt;|endoftext|&gt;</code> ke <code>&lt;|im_end|&gt;</code>.</p>
+  <p>Untuk mengukur seberapa jauh bobot bergeser, pakai perubahan relatif berbasis norma Frobenius:</p>
+  $$ r(W) \;=\; \frac{\lVert W_{\text{inst}} - W_{\text{base}} \rVert_F}{\lVert W_{\text{base}} \rVert_F}, \qquad \lVert A \rVert_F = \sqrt{\textstyle\sum_{i,j} a_{ij}^2} $$
+  <dl class="eq-explain">
+    <dt>\(W_{\text{base}}, W_{\text{inst}}\)</dt><dd>tensor bernama sama di base dan Instruct, mis. <code>layers.0.self_attn.v_proj.weight</code> berbentuk (192, 576)</dd>
+    <dt>\(\lVert A \rVert_F\)</dt><dd>norma Frobenius: akar jumlah kuadrat semua elemen, seperti panjang vektor bila matriks dibentangkan</dd>
+    <dt>\(r\)</dt><dd>0 berarti tensor tidak berubah; 0,1 berarti selisihnya sepersepuluh "ukuran" tensor aslinya</dd>
+  </dl>
+  <p>Cek kecil: bila \(W_{\text{base}} = [3, 4]\) dan \(W_{\text{inst}} = [3{,}3;\ 3{,}6]\), selisihnya \([0{,}3;\ -0{,}4]\) dengan norma 0,5, sedangkan norma aslinya 5. Jadi \(r = 0{,}1\). Untuk seluruh model, pembilang dan penyebut dijumlahkan dulu atas 272 tensor sebelum dibagi.</p>
+  <p>Hasil pada SmolLM2 (dihitung riset 24 Des 2026, diulang builder 25 Des 2026 dengan <code>code/base_vs_chat_cpu.py bobot</code>): perubahan global <b>0,0858</b>, atau 8,58%. Tidak ada tensor yang tak tersentuh. Hanya 2,33% elemen yang nilainya persis sama, dan kosinus terkecil antara tensor pasangan adalah 0,948. Perubahan terbesar ada di layer pertama: <code>layers.0.self_attn.v_proj</code> 0,328 dan <code>layers.0.input_layernorm</code> 0,323. Yang terkecil <code>norm</code> akhir, 0,007.</p>
+  <p>Detail yang sering mengejutkan: baris embedding untuk <code>&lt;|im_start|&gt;</code> (ID 1) dan <code>&lt;|im_end|&gt;</code> (ID 2) <b>sudah ada di base model</b>, dengan norma wajar 3,31 (median semua baris 3,13). Fine-tuning hanya menggeser kedua baris itu 7,7% dan 9,4%, lebih kecil dari median perubahan baris (11,7%). Jadi perilaku "menjawab lalu berhenti" tidak datang dari token baru, melainkan dari pergeseran kecil yang tersebar di seluruh jaringan.</p>
+  <p class="src-date" data-sumber="safetensors HuggingFaceTB/SmolLM2-135M rev 93efa2f dan -Instruct rev 12fd25f (Apache-2.0); R22 sidecar weight_diff" data-tanggal="24 Des 2026 (diulang 25 Des 2026)"></p>
+
+  <div class="callout intuition">
+    <p>Bayangkan base model sebagai pembaca yang sudah menghabiskan seluruh perpustakaan. Ia tahu banyak, tetapi kebiasaannya adalah melanjutkan halaman apa pun yang disodorkan. SFT tidak menambah buku baru. SFT melatih satu kebiasaan: sesudah penanda "giliran asisten", tulis jawaban yang membantu, lalu tulis penanda selesai.</p>
+  </div>
+
+  <h3>Mitos: chat model punya arsitektur khusus percakapan</h3>
+  <p>Angka di atas membantahnya langsung. Kelas Python yang sama memuat kedua checkpoint, dan semua field arsitektur di config sama. Yang khusus pada chat model hanya dua hal: beberapa entri vocabulary dipakai sebagai penanda peran dan akhir giliran, dan bobot bergeser sedikit karena dilatih pada transkrip percakapan. Pemahaman ini akan sangat berguna di <a href="../m23-peft-lora/index.html#s-lora">M23</a>: bila perubahan sekecil itu cukup untuk mengubah perilaku, wajar bila adapter berperingkat rendah juga cukup.</p>
+
+  <p>Keluaran di lab berikut dihasilkan dengan skrip pendamping <code>code/base_vs_chat_cpu.py</code>: muat model, render prompt (base: teks mentah; Instruct: template resmi + generation prompt), lalu decoding greedy 64 token di CPU. Intinya:</p>
+  <div class="code" data-lang="python" data-file="code/base_vs_chat_cpu.py (inti run)" data-verif="dijalankan">
+<script type="text/plain">
+tok = AutoTokenizer.from_pretrained(model_id)
+model = AutoModelForCausalLM.from_pretrained(model_id, dtype=torch.float32).eval()
+text = build(tok, p)              # base: p apa adanya · Instruct: tok.apply_chat_template(..., add_generation_prompt=True)
+enc = tok(text, return_tensors="pt", add_special_tokens=False)    # template sudah memuat penanda
+with torch.inference_mode():
+    g = model.generate(**enc, max_new_tokens=64, do_sample=False, pad_token_id=tok.pad_token_id)
+new = g[0, enc["input_ids"].shape[1]:].tolist()
+eos = model.generation_config.eos_token_id                          # base: 0 · Instruct: 2
+stopped = len(new) > 0 and new[-1] in (eos if isinstance(eos, list) else [eos])
+print(tok.decode(new, skip_special_tokens=False))
+</script>
+    <ol class="ann">
+      <li data-lines="3">Satu-satunya beda perlakuan kedua model ada di baris ini: string masukannya.</li>
+      <li data-lines="4">Tokenisasi ulang memakai <code>add_special_tokens=False</code> supaya tidak ada BOS ganda di depan penanda template.</li>
+      <li data-lines="8-9">Model berhenti bila menghasilkan token di <code>eos_token_id</code>: <code>&lt;|endoftext|&gt;</code> (0) untuk base, <code>&lt;|im_end|&gt;</code> (2) untuk Instruct.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python code/base_vs_chat_cpu.py inst_chat --idx 0 8 10 --cek
+inst_chat #0 8 token (berhenti): 'The capital of France is Paris.&lt;|im_end|&gt;'
+inst_chat #8 13 token (berhenti): "I'm doing great! How can I help you today?&lt;|im_end|&gt;"
+inst_chat #10 11 token (berhenti): 'Apa ibu kota Jepang?&lt;|im_end|&gt;'
+cek vs sidecar riset (base_vs_chat.instruct_template): 3/3 keluaran identik</pre>
+  <p>Builder mengulang 10 sampel dari empat konfigurasi pada 25 Des 2026; kesepuluhnya identik dengan keluaran riset 24 Des 2026, karena decoding greedy di CPU deterministik.</p>
+  <div class="fn-ref" data-fns="transformers.AutoModelForCausalLM,transformers.PreTrainedTokenizerBase.__call__,transformers.GenerationMixin.generate,transformers.PreTrainedTokenizerBase.decode"></div>
+
+  <div class="lab" id="lab-base-vs-chat" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Base Model vs Chat Model</h3></div>
+    <p class="lab-goal">Yang harus disadari: arsitektur identik dan semua bobot hanya bergeser sedikit (perubahan global 8,6%; hanya 2,33% elemen yang persis sama), tetapi perilakunya berbeda. Yang berubah adalah kebiasaan yang ditanamkan fine-tuning. Pilih prompt; tiap kartu menampilkan keluaran greedy 64 token yang praterhitung dari inferensi CPU.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m22-plist m22-hide-narrow" data-role="plist" aria-label="Daftar prompt"></div>
+        <select class="m22-psel" data-role="psel" aria-label="Pilih prompt"></select>
+        <div class="m22-cards" data-role="cards" style="margin-top:10px"></div>
+        <canvas data-role="hist" aria-label="Histogram perubahan relatif 272 tensor SmolLM2 base ke Instruct, skala log" style="margin-top:12px"></canvas>
+        <p class="stage-cap"><b>Atas:</b> keluaran tiap model untuk prompt terpilih; lencana menunjukkan apakah model berhenti sendiri atau terpotong di 64 token. <b>Bawah:</b> perubahan relatif tiap tensor, diurutkan; garis putus = perubahan global.</p>
+        <div class="info-panel" data-role="cfg" style="margin-top:10px"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Bahasa prompt</span><select data-c="lang"><option value="all">semua (20)</option><option value="en">Inggris (10)</option><option value="id">Indonesia (10)</option></select></label>
+        <div><label class="toggle"><input type="checkbox" data-c="third"> Kolom ketiga: base diberi string ChatML</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="ctl" checked> Tampilkan token kontrol</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="inp"> Tampilkan string masukan persis</label></div>
+        <div class="info-panel" data-role="wstat"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Inferensi CPU greedy 64 token, fp32, transformers 5.27.1 (riset R22, aset base-vs-chat); 10 sampel diulang builder: 10/10 identik" data-tanggal="24 Des 2026 · cek 25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Prompt pertama "What is the capital of France?": Instruct menjawab dalam 8 token dan berhenti dengan <code>&lt;|im_end|&gt;</code>; base memakai seluruh 64 token dan mengulang pertanyaan.</li>
+        <li>Pilih "Hi! How are you today?": base berputar "I'm fine." sampai batas; Instruct menjawab dalam 13 token. Readout ringkasan: base berhenti sendiri 2/20, Instruct 9/20.</li>
+        <li>Pilih "Terjemahkan 'terima kasih' …": base berhenti setelah 20 token, tetapi isinya sisa halaman blog ("Tidak ada komentar: Poskan Komentar"). Berhenti belum tentu menjawab.</li>
+        <li>Nyalakan kolom ketiga: base diberi string ChatML yang sama persis dengan masukan Instruct. Hasilnya 0/20 berhenti dan teks kacau, karena base tidak pernah dilatih pada format itu. Lalu pilih "Apa ibu kota Jepang?": Instruct 135M pun gagal di bahasa Indonesia dan hanya mengulang pertanyaan.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Lab di atas juga memperlihatkan batasnya. Pada prompt Indonesia, Instruct sering mengulang pertanyaan atau menjawab dalam bahasa Inggris. Itu sifat model 135M yang data SFT-nya hampir seluruhnya berbahasa Inggris, bukan sifat semua chat model. Satu pasangan model kecil dengan decoding greedy hanya cukup untuk menunjukkan mekanismenya.</p>
+</section>
+
+<!-- =====================================================================
+     2. TEMPLATE CHAT
+     ===================================================================== -->
+<section class="sec" id="s-template-chat" data-title="Template chat">
+  <h2>Dari daftar pesan ke string: template chat</h2>
+  <p>Aplikasi menyimpan percakapan sebagai daftar objek <code>{"role": …, "content": …}</code>. Model tidak mengenal objek. Ia hanya menerima satu deret <span data-g="Token ID">ID token</span>. Penerjemah di antara keduanya disebut <span data-g="Chat template">chat template</span>: fungsi yang menyambung semua pesan menjadi satu string dengan penanda peran, lalu tokenizer mengubah string itu menjadi ID.</p>
+  <p>Secara formal, template adalah fungsi deterministik</p>
+  $$ s = \mathrm{render}(m_1, \dots, m_n;\ \text{tools},\ \text{flag}), \qquad \mathbf{x} = \mathrm{tokenize}(s), \qquad x_{t+1} \sim p_\theta(\cdot \mid \mathbf{x}_{\le t}) $$
+  <dl class="eq-explain">
+    <dt>\(m_i\)</dt><dd>pesan ke-\(i\) dengan <span data-g="Role">role</span> (<code>system</code>, <code>user</code>, <code>assistant</code>, <code>tool</code>) dan isi; satu pesan beserta penandanya disebut satu <span data-g="Giliran">giliran</span></dd>
+    <dt>tools, flag</dt><dd>deklarasi tool dan sakelar seperti <code>add_generation_prompt</code> atau <code>continue_final_message</code></dd>
+    <dt>\(\mathbf{x}\)</dt><dd>deret ID yang benar-benar masuk model; generasi tetap prediksi token berikutnya biasa</dd>
+  </dl>
+  <p>Di ekosistem Hugging Face, template ditulis dalam bahasa template Jinja dan disimpan di berkas <code>chat_template.jinja</code> atau di kunci <code>chat_template</code> dalam <code>tokenizer_config.json</code>. Ini template lengkap SmolLM2-135M-Instruct, hanya empat baris logika:</p>
+  <div class="code" data-lang="jinja" data-file="tokenizer_config.json → chat_template (SmolLM2-135M-Instruct, rev 12fd25f)" data-verif="introspeksi" data-verif-note="teks dibaca dari tokenizer resmi di cache">
+<script type="text/plain">
+{% for message in messages %}{% if loop.first and messages[0]['role'] != 'system' %}{{ '<|im_start|>system
+You are a helpful AI assistant named SmolLM, trained by Hugging Face<|im_end|>
+' }}{% endif %}{{'<|im_start|>' + message['role'] + '
+' + message['content'] + '<|im_end|>' + '
+'}}{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant
+' }}{% endif %}
+</script>
+    <ol class="ann">
+      <li data-lines="1-3">Bila pesan pertama bukan <code>system</code>, template menyisipkan system prompt bawaan. Pengguna tidak pernah mengirimnya.</li>
+      <li data-lines="3-5">Setiap pesan menjadi <code>&lt;|im_start|&gt;peran↵isi&lt;|im_end|&gt;↵</code>. Ini format <span data-g="ChatML">ChatML</span>.</li>
+      <li data-lines="5-6">Dengan <code>add_generation_prompt</code>, string diakhiri pembuka giliran asisten. Model melanjutkan dari situ.</li>
+    </ol>
+  </div>
+
+  <h3>Hitungan wajib: satu percakapan tiga giliran</h3>
+  <p>Ambil percakapan C3: system "Jawab singkat.", user "Apa warna bendera Indonesia?", assistant "Merah dan putih.". Template SmolLM2 menghasilkan string 149 karakter persis ini (\n = baris baru):</p>
+  <pre class="code-out">&lt;|im_start|&gt;system\nJawab singkat.&lt;|im_end|&gt;\n&lt;|im_start|&gt;user\nApa warna bendera Indonesia?&lt;|im_end|&gt;\n&lt;|im_start|&gt;assistant\nMerah dan putih.&lt;|im_end|&gt;\n</pre>
+  <p>Hitung karakternya per bagian. Penanda pembuka <code>&lt;|im_start|&gt;</code> 12 karakter, nama peran plus baris baru, isi, lalu <code>&lt;|im_end|&gt;</code> (10 karakter) dan baris baru. Blok system: \(12 + 7 + 14 + 10 + 1 = 44\). Blok user: \(12 + 5 + 28 + 11 = 56\). Blok asisten: \(12 + 10 + 16 + 11 = 49\). Totalnya \(44 + 56 + 49 = 149\).</p>
+  <p>Tokenizer SmolLM2 memecah string itu menjadi <b>38 token</b>. Setiap <code>&lt;|im_start|&gt;</code> dan <code>&lt;|im_end|&gt;</code> menjadi satu ID (1 dan 2), "Jawab" pecah menjadi <code>J aw ab</code>, dan "Indonesia" beserta spasinya menjadi satu token <code>ĠIndonesia</code> (Ġ = spasi di depan). Bila jawaban dibuang dan <code>add_generation_prompt=True</code>, string berakhir di <code>&lt;|im_start|&gt;assistant↵</code>: 122 karakter, <b>30 token</b>. Delapan token sisanya, <code>Mer ah Ġdan Ġput ih . &lt;|im_end|&gt; Ċ</code>, adalah bagian yang ditulis model, dan nanti menjadi satu-satunya bagian yang dilatih.</p>
+
+  <figure class="fig wide" id="g-pesan-string-token">
+    <!--SVG:g1--><svg class="dg" viewBox="0 0 960 528" role="img" aria-label="Tiga pesan C3 dirender template SmolLM2 menjadi string 149 karakter, lalu ditokenisasi menjadi 38 token"><defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs><text class="t" x="8" y="18">1 · Daftar pesan (yang disimpan aplikasi)</text><g data-tip="<b>role: system</b><br>content: Jawab singkat."><rect class="box" x="8" y="30" width="304" height="56" rx="10"/><text class="s m" x="20" y="52">{"role": "system",</text><text class="s m" x="20" y="72" style="fill:var(--ink)"> "content": "Jawab singkat."}</text></g><g data-tip="<b>role: user</b><br>content: Apa warna bendera Indonesia?"><rect class="box cyan" x="326" y="30" width="304" height="56" rx="10"/><text class="s m" x="338" y="52">{"role": "user",</text><text class="s m" x="338" y="72" style="fill:var(--ink)"> "content": "Apa warna bendera Indonesia?"}</text></g><g data-tip="<b>role: assistant</b><br>content: Merah dan putih."><rect class="box green" x="644" y="30" width="304" height="56" rx="10"/><text class="s m" x="656" y="52">{"role": "assistant",</text><text class="s m" x="656" y="72" style="fill:var(--ink)"> "content": "Merah dan putih."}</text></g><path class="ln" d="M480 92V124" marker-end="url(#ah-g1)"/><text class="s" x="492" y="113">render: template Jinja SmolLM2 (tokenizer_config.json, rev 12fd25f)</text><text class="t" x="8" y="146">2 · Satu string, 149 karakter (↵ = baris baru)</text><text class="m f-yellow" x="20" y="174" style="font-size:12px">&lt;|im_start|&gt;system↵</text><text class="m f-muted" x="158.8" y="174" style="font-size:12px">Jawab singkat.</text><text class="m f-yellow" x="261.6" y="174" style="font-size:12px">&lt;|im_end|&gt;↵</text><text class="m f-yellow" x="20" y="200" style="font-size:12px">&lt;|im_start|&gt;user↵</text><text class="m f-cyan" x="144.4" y="200" style="font-size:12px">Apa warna bendera Indonesia?</text><text class="m f-yellow" x="348" y="200" style="font-size:12px">&lt;|im_end|&gt;↵</text><text class="m f-yellow" x="20" y="226" style="font-size:12px">&lt;|im_start|&gt;assistant↵</text><text class="m f-green" x="180.4" y="226" style="font-size:12px">Merah dan putih.</text><text class="m f-yellow" x="297.6" y="226" style="font-size:12px">&lt;|im_end|&gt;↵</text><rect class="box dash" x="8" y="156" width="560" height="86" rx="8" style="fill:none"/><text class="s" x="584" y="182">Penanda (kuning) ditulis template,</text><text class="s" x="584" y="198">bukan oleh pengguna. Isi pesan</text><text class="s" x="584" y="214">disalin apa adanya di antaranya.</text><path class="ln" d="M480 248V280" marker-end="url(#ah-g1)"/><text class="s" x="492" y="269">tokenize: BPE byte-level + special token (add_special_tokens=False)</text><text class="t" x="8" y="302">3 · 38 token (garis tebal = special token, angka = ID)</text><g data-tip="&lt;b&gt;&amp;lt;|im_start|&amp;gt;&lt;/b&gt;&lt;br&gt;ID 1 · posisi 0&lt;br&gt;special token: satu ID utuh"><rect class="box yellow" x="8.0" y="314" width="84.6" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="50.3" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_start|&gt;</text><text class="s m" x="50.3" y="347" text-anchor="middle" style="font-size:9px">1</text></g><g data-tip="&lt;b&gt;system&lt;/b&gt;&lt;br&gt;ID 9690 · posisi 1"><rect class="box yellow" x="96.6" y="314" width="46.8" height="22" rx="4"/><text class="s m" x="120.0" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">system</text><text class="s m" x="120.0" y="347" text-anchor="middle" style="font-size:9px">9690</text></g><g data-tip="&lt;b&gt;↵&lt;/b&gt;&lt;br&gt;ID 198 · posisi 2"><rect class="box yellow" x="147.4" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="155.0" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><text class="s m" x="155.0" y="347" text-anchor="middle" style="font-size:9px">198</text></g><g data-tip="&lt;b&gt;J&lt;/b&gt;&lt;br&gt;ID 58 · posisi 3"><rect class="box" x="166.7" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="174.3" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">J</text><text class="s m" x="174.3" y="347" text-anchor="middle" style="font-size:9px">58</text></g><g data-tip="&lt;b&gt;aw&lt;/b&gt;&lt;br&gt;ID 912 · posisi 4"><rect class="box" x="186.0" y="314" width="21.6" height="22" rx="4"/><text class="s m" x="196.8" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">aw</text><text class="s m" x="196.8" y="347" text-anchor="middle" style="font-size:9px">912</text></g><g data-tip="&lt;b&gt;ab&lt;/b&gt;&lt;br&gt;ID 369 · posisi 5"><rect class="box" x="211.6" y="314" width="21.6" height="22" rx="4"/><text class="s m" x="222.4" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ab</text><text class="s m" x="222.4" y="347" text-anchor="middle" style="font-size:9px">369</text></g><g data-tip="&lt;b&gt;·sing&lt;/b&gt;&lt;br&gt;ID 1900 · posisi 6"><rect class="box" x="237.2" y="314" width="40.5" height="22" rx="4"/><text class="s m" x="257.4" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·sing</text><text class="s m" x="257.4" y="347" text-anchor="middle" style="font-size:9px">1900</text></g><g data-tip="&lt;b&gt;k&lt;/b&gt;&lt;br&gt;ID 91 · posisi 7"><rect class="box" x="281.7" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="289.3" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">k</text><text class="s m" x="289.3" y="347" text-anchor="middle" style="font-size:9px">91</text></g><g data-tip="&lt;b&gt;at&lt;/b&gt;&lt;br&gt;ID 261 · posisi 8"><rect class="box" x="301.0" y="314" width="21.6" height="22" rx="4"/><text class="s m" x="311.8" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">at</text><text class="s m" x="311.8" y="347" text-anchor="middle" style="font-size:9px">261</text></g><g data-tip="&lt;b&gt;.&lt;/b&gt;&lt;br&gt;ID 30 · posisi 9"><rect class="box" x="326.6" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="334.3" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">.</text><text class="s m" x="334.3" y="347" text-anchor="middle" style="font-size:9px">30</text></g><g data-tip="&lt;b&gt;&amp;lt;|im_end|&amp;gt;&lt;/b&gt;&lt;br&gt;ID 2 · posisi 10&lt;br&gt;special token: satu ID utuh"><rect class="box yellow" x="345.9" y="314" width="72.0" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="381.9" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_end|&gt;</text><text class="s m" x="381.9" y="347" text-anchor="middle" style="font-size:9px">2</text></g><g data-tip="&lt;b&gt;↵&lt;/b&gt;&lt;br&gt;ID 198 · posisi 11"><rect class="box yellow" x="421.9" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="429.6" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><text class="s m" x="429.6" y="347" text-anchor="middle" style="font-size:9px">198</text></g><g data-tip="&lt;b&gt;&amp;lt;|im_start|&amp;gt;&lt;/b&gt;&lt;br&gt;ID 1 · posisi 12&lt;br&gt;special token: satu ID utuh"><rect class="box yellow" x="441.2" y="314" width="84.6" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="483.5" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_start|&gt;</text><text class="s m" x="483.5" y="347" text-anchor="middle" style="font-size:9px">1</text></g><g data-tip="&lt;b&gt;user&lt;/b&gt;&lt;br&gt;ID 4093 · posisi 13"><rect class="box yellow" x="529.8" y="314" width="34.2" height="22" rx="4"/><text class="s m" x="546.9" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">user</text><text class="s m" x="546.9" y="347" text-anchor="middle" style="font-size:9px">4093</text></g><g data-tip="&lt;b&gt;↵&lt;/b&gt;&lt;br&gt;ID 198 · posisi 14"><rect class="box yellow" x="568.0" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="575.7" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><text class="s m" x="575.7" y="347" text-anchor="middle" style="font-size:9px">198</text></g><g data-tip="&lt;b&gt;A&lt;/b&gt;&lt;br&gt;ID 49 · posisi 15"><rect class="box cyan" x="587.3" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="595.0" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">A</text><text class="s m" x="595.0" y="347" text-anchor="middle" style="font-size:9px">49</text></g><g data-tip="&lt;b&gt;pa&lt;/b&gt;&lt;br&gt;ID 10905 · posisi 16"><rect class="box cyan" x="606.6" y="314" width="21.6" height="22" rx="4"/><text class="s m" x="617.4" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">pa</text><text class="s m" x="617.4" y="347" text-anchor="middle" style="font-size:9px">10905</text></g><g data-tip="&lt;b&gt;·warn&lt;/b&gt;&lt;br&gt;ID 7432 · posisi 17"><rect class="box cyan" x="632.2" y="314" width="40.5" height="22" rx="4"/><text class="s m" x="652.5" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·warn</text><text class="s m" x="652.5" y="347" text-anchor="middle" style="font-size:9px">7432</text></g><g data-tip="&lt;b&gt;a&lt;/b&gt;&lt;br&gt;ID 81 · posisi 18"><rect class="box cyan" x="676.7" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="684.4" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">a</text><text class="s m" x="684.4" y="347" text-anchor="middle" style="font-size:9px">81</text></g><g data-tip="&lt;b&gt;·b&lt;/b&gt;&lt;br&gt;ID 278 · posisi 19"><rect class="box cyan" x="696.0" y="314" width="21.6" height="22" rx="4"/><text class="s m" x="706.8" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·b</text><text class="s m" x="706.8" y="347" text-anchor="middle" style="font-size:9px">278</text></g><g data-tip="&lt;b&gt;ender&lt;/b&gt;&lt;br&gt;ID 2461 · posisi 20"><rect class="box cyan" x="721.6" y="314" width="40.5" height="22" rx="4"/><text class="s m" x="741.9" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ender</text><text class="s m" x="741.9" y="347" text-anchor="middle" style="font-size:9px">2461</text></g><g data-tip="&lt;b&gt;a&lt;/b&gt;&lt;br&gt;ID 81 · posisi 21"><rect class="box cyan" x="766.1" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="773.8" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">a</text><text class="s m" x="773.8" y="347" text-anchor="middle" style="font-size:9px">81</text></g><g data-tip="&lt;b&gt;·Indonesia&lt;/b&gt;&lt;br&gt;ID 12890 · posisi 22"><rect class="box cyan" x="785.4" y="314" width="72.0" height="22" rx="4"/><text class="s m" x="821.4" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·Indonesia</text><text class="s m" x="821.4" y="347" text-anchor="middle" style="font-size:9px">12890</text></g><g data-tip="&lt;b&gt;?&lt;/b&gt;&lt;br&gt;ID 47 · posisi 23"><rect class="box cyan" x="861.4" y="314" width="15.3" height="22" rx="4"/><text class="s m" x="869.0" y="329" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">?</text><text class="s m" x="869.0" y="347" text-anchor="middle" style="font-size:9px">47</text></g><g data-tip="&lt;b&gt;&amp;lt;|im_end|&amp;gt;&lt;/b&gt;&lt;br&gt;ID 2 · posisi 24&lt;br&gt;special token: satu ID utuh"><rect class="box yellow" x="8.0" y="358" width="72.0" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="44.0" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_end|&gt;</text><text class="s m" x="44.0" y="391" text-anchor="middle" style="font-size:9px">2</text></g><g data-tip="&lt;b&gt;↵&lt;/b&gt;&lt;br&gt;ID 198 · posisi 25"><rect class="box yellow" x="84.0" y="358" width="15.3" height="22" rx="4"/><text class="s m" x="91.7" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><text class="s m" x="91.7" y="391" text-anchor="middle" style="font-size:9px">198</text></g><g data-tip="&lt;b&gt;&amp;lt;|im_start|&amp;gt;&lt;/b&gt;&lt;br&gt;ID 1 · posisi 26&lt;br&gt;special token: satu ID utuh"><rect class="box yellow" x="103.3" y="358" width="84.6" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="145.6" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_start|&gt;</text><text class="s m" x="145.6" y="391" text-anchor="middle" style="font-size:9px">1</text></g><g data-tip="&lt;b&gt;ass&lt;/b&gt;&lt;br&gt;ID 520 · posisi 27"><rect class="box yellow" x="191.9" y="358" width="27.9" height="22" rx="4"/><text class="s m" x="205.8" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ass</text><text class="s m" x="205.8" y="391" text-anchor="middle" style="font-size:9px">520</text></g><g data-tip="&lt;b&gt;istant&lt;/b&gt;&lt;br&gt;ID 9531 · posisi 28"><rect class="box yellow" x="223.8" y="358" width="46.8" height="22" rx="4"/><text class="s m" x="247.2" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">istant</text><text class="s m" x="247.2" y="391" text-anchor="middle" style="font-size:9px">9531</text></g><g data-tip="&lt;b&gt;↵&lt;/b&gt;&lt;br&gt;ID 198 · posisi 29"><rect class="box yellow" x="274.6" y="358" width="15.3" height="22" rx="4"/><text class="s m" x="282.2" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><text class="s m" x="282.2" y="391" text-anchor="middle" style="font-size:9px">198</text></g><g data-tip="&lt;b&gt;Mer&lt;/b&gt;&lt;br&gt;ID 31180 · posisi 30"><rect class="box green" x="293.9" y="358" width="27.9" height="22" rx="4"/><text class="s m" x="307.8" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">Mer</text><text class="s m" x="307.8" y="391" text-anchor="middle" style="font-size:9px">31180</text></g><g data-tip="&lt;b&gt;ah&lt;/b&gt;&lt;br&gt;ID 1287 · posisi 31"><rect class="box green" x="325.8" y="358" width="21.6" height="22" rx="4"/><text class="s m" x="336.6" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ah</text><text class="s m" x="336.6" y="391" text-anchor="middle" style="font-size:9px">1287</text></g><g data-tip="&lt;b&gt;·dan&lt;/b&gt;&lt;br&gt;ID 46016 · posisi 32"><rect class="box green" x="351.4" y="358" width="34.2" height="22" rx="4"/><text class="s m" x="368.5" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·dan</text><text class="s m" x="368.5" y="391" text-anchor="middle" style="font-size:9px">46016</text></g><g data-tip="&lt;b&gt;·put&lt;/b&gt;&lt;br&gt;ID 1830 · posisi 33"><rect class="box green" x="389.6" y="358" width="34.2" height="22" rx="4"/><text class="s m" x="406.7" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·put</text><text class="s m" x="406.7" y="391" text-anchor="middle" style="font-size:9px">1830</text></g><g data-tip="&lt;b&gt;ih&lt;/b&gt;&lt;br&gt;ID 7402 · posisi 34"><rect class="box green" x="427.8" y="358" width="21.6" height="22" rx="4"/><text class="s m" x="438.6" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ih</text><text class="s m" x="438.6" y="391" text-anchor="middle" style="font-size:9px">7402</text></g><g data-tip="&lt;b&gt;.&lt;/b&gt;&lt;br&gt;ID 30 · posisi 35"><rect class="box green" x="453.4" y="358" width="15.3" height="22" rx="4"/><text class="s m" x="461.0" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">.</text><text class="s m" x="461.0" y="391" text-anchor="middle" style="font-size:9px">30</text></g><g data-tip="&lt;b&gt;&amp;lt;|im_end|&amp;gt;&lt;/b&gt;&lt;br&gt;ID 2 · posisi 36&lt;br&gt;special token: satu ID utuh"><rect class="box yellow" x="472.7" y="358" width="72.0" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="508.7" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_end|&gt;</text><text class="s m" x="508.7" y="391" text-anchor="middle" style="font-size:9px">2</text></g><g data-tip="&lt;b&gt;↵&lt;/b&gt;&lt;br&gt;ID 198 · posisi 37"><rect class="box yellow" x="548.7" y="358" width="15.3" height="22" rx="4"/><text class="s m" x="556.4" y="373" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><text class="s m" x="556.4" y="391" text-anchor="middle" style="font-size:9px">198</text></g><path class="ln green" d="M293.9 396H564" style="stroke-width:2.2"/><text class="s" x="564" y="426" text-anchor="end" style="fill:var(--green)">8 token jawaban + akhir giliran (dilatih, lihat Gambar 22.3)</text><path class="ln acc dash" d="M291.9 354V392"/><text class="s" x="8" y="410" style="fill:var(--accent)">30 token pertama (sampai garis putus) = prompt + generation prompt</text><path class="ln" d="M480 442V468" marker-end="url(#ah-g1)"/><g data-tip="<b>Model tetap language model</b><br>Ia menerima satu deret ID dan memprediksi token berikutnya. Tidak ada saluran khusus untuk peran."><rect class="box violet" x="250" y="474" width="460" height="44" rx="10"/><text class="t" x="480" y="494" text-anchor="middle">model: p(token berikutnya | semua token sebelumnya)</text><text class="s" x="480" y="510" text-anchor="middle">LlamaForCausalLM yang sama dengan base model</text></g></svg><!--/SVG:g1-->
+    <figcaption><b>Gambar 22.1.</b> Dari daftar pesan ke string ke token. Token dan ID dari tokenizer resmi SmolLM2-135M-Instruct (rev 12fd25f); arahkan kursor ke chip untuk melihat posisi dan ID.</figcaption>
+  </figure>
+
+  <h3>Template menulis hal yang tidak kamu kirim</h3>
+  <p>Karena template adalah kode, ia bisa menambahkan teks. Tiga contoh resmi, dirender 24 Des 2026:</p>
+  <ul>
+    <li><b>SmolLM2</b> menyisipkan "You are a helpful AI assistant named SmolLM, trained by Hugging Face" bila pesan pertama bukan system. Percakapan dua pasang tanpa system ("Halo!" … "Berapa 2 + 3?") menjadi 75 token, dan 21 di antaranya blok system bawaan.</li>
+    <li><b>gpt-oss-20b</b> selalu membuat pesan system sendiri berisi "You are ChatGPT, a large language model trained by OpenAI.", "Knowledge cutoff: 2024-06", tanggal hari ini, "Reasoning: medium", dan daftar channel. Untuk C3, pesan itu saja 61 token. System prompt milikmu dipindah menjadi pesan <code>developer</code> berawalan "# Instructions".</li>
+    <li><b>SmolLM3-3B</b> menulis "Knowledge Cutoff Date: June 2025" dan "Today Date: …" lewat fungsi <code>strftime_now</code>. String yang sama dirender berbeda besok, sehingga vektor uji dan cache prompt yang bergantung padanya ikut berubah.</li>
+  </ul>
+
+  <div class="callout warn">
+    <p><b>Template yang bergantung tanggal mematahkan cache dan uji paritas.</b> Untuk gpt-oss, perender di lab dan aset kursus membekukan tanggal ke 2026-12-24. Di produksi, bekukan variabel template yang berubah-ubah, atau pilih template yang awalannya stabil.</p>
+  </div>
+
+  <h3>Dua sakelar penting: generation prompt dan continue_final_message</h3>
+  <p><span data-g="Generation prompt">Generation prompt</span> adalah pembuka giliran asisten di akhir prompt. Dokumentasi Hugging Face memperingatkan: tanpa token itu, "the model may get confused and do something strange, like continuing the user's message instead of replying to it". Lab <a href="#lab-template-salah">template salah</a> di akhir modul menunjukkan akibat nyatanya.</p>
+  <p><code>continue_final_message=True</code> kebalikannya: pesan terakhir dibiarkan terbuka tanpa penutup, supaya model melanjutkan kalimat yang sudah kamu mulai. Teknik ini disebut <span data-g="Prefill">prefill</span>. Contoh SmolLM2 dengan pesan asisten "Buah berwarna kuning:" berakhir persis di <code>…&lt;|im_start|&gt;assistant↵Buah berwarna kuning:</code> tanpa <code>&lt;|im_end|&gt;</code>. Kedua sakelar tidak boleh aktif bersamaan; transformers menolaknya dengan <code>ValueError</code>.</p>
+
+  <h3>Di transformers v5, hasilnya BatchEncoding</h3>
+  <p>Sejak transformers 5.0.0 (26 Jan 2026), <code>apply_chat_template</code> memakai <code>tokenize=True</code> dan <code>return_dict=True</code> sebagai default. Hasilnya bukan daftar ID, melainkan <code>BatchEncoding</code> berisi <code>input_ids</code> dan <code>attention_mask</code>. Kode lama <code>model.generate(tok.apply_chat_template(...))</code> harus menjadi <code>model.generate(**enc)</code>.</p>
+  <div class="code" data-lang="python" data-file="code/render_template.py (inti)" data-verif="dijalankan">
+<script type="text/plain">
+from transformers import AutoTokenizer
+tok = AutoTokenizer.from_pretrained("HuggingFaceTB/SmolLM2-135M-Instruct")   # rev 12fd25f, Apache-2.0
+msgs = [{"role": "system", "content": "Jawab singkat."},
+        {"role": "user", "content": "Apa warna bendera Indonesia?"},
+        {"role": "assistant", "content": "Merah dan putih."}]
+s = tok.apply_chat_template(msgs, tokenize=False)                    # string
+enc = tok.apply_chat_template(msgs)                                  # BatchEncoding (default v5)
+print(len(s), type(enc).__name__, list(enc.keys()), len(enc["input_ids"]))
+enc2 = tok.apply_chat_template(msgs[:2], add_generation_prompt=True) # prompt untuk generasi
+print(len(enc2["input_ids"]), tok.convert_ids_to_tokens(enc2["input_ids"])[-4:])
+</script>
+    <ol class="ann">
+      <li data-lines="6">Dengan <code>tokenize=False</code> hasilnya string. Inilah langkah pertama yang perlu kamu cetak saat men-debug.</li>
+      <li data-lines="7-8">Default v5: <code>BatchEncoding</code>. Teruskan ke model dengan <code>**enc</code>.</li>
+      <li data-lines="9-10">Tanpa jawaban + generation prompt: 30 token, diakhiri <code>&lt;|im_start|&gt; ass istant Ċ</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">149 BatchEncoding ['input_ids', 'attention_mask'] 38
+30 ['<|im_start|>', 'ass', 'istant', 'Ċ']</pre>
+  <div class="fn-ref" data-fns="transformers.PreTrainedTokenizerBase.apply_chat_template,transformers.AutoTokenizer.from_pretrained"></div>
+
+  <h3>Mitos: semua model memakai format chat yang sama</h3>
+  <p>Percakapan C3 yang sama, dirender dengan template resmi enam model, memberi jumlah token yang berbeda jauh. Kolom "dilatih" dihitung dengan template training trl yang menandai bagian asisten; OLMo-2 tidak bisa ditambal trl (alasannya di bagian berikut).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Template (repo, lisensi)</th><th>C3 penuh</th><th>Prompt + generation prompt</th><th>Token dilatih</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>SmolLM2-135M-Instruct (Apache-2.0)</td><td>38</td><td>30</td><td>8</td><td>ChatML, system bawaan</td></tr>
+        <tr><td>Qwen3-0.6B (Apache-2.0)</td><td>40</td><td>28</td><td>12</td><td>ChatML + blok <code>&lt;think&gt;</code> kosong di jawaban terakhir</td></tr>
+        <tr><td>gpt-oss-20b (Apache-2.0)</td><td>94</td><td>85</td><td>9</td><td>Harmony; pesan system 61 token disuntik template</td></tr>
+        <tr><td>gemma-4-E2B-it (Apache-2.0)</td><td>31</td><td>24</td><td>7</td><td><code>&lt;bos&gt;</code> + <code>&lt;|turn&gt;</code>; peran asisten ditulis "model"</td></tr>
+        <tr><td>Phi-4-mini-instruct (MIT)</td><td>23</td><td>16</td><td>7</td><td>peran menyatu dengan penanda; tanpa baris baru</td></tr>
+        <tr><td>OLMo-2-1124-7B-Instruct (Apache-2.0)</td><td>38</td><td>31</td><td>—</td><td>penanda peran berupa teks biasa</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="apply_chat_template, transformers 5.27.1 + template training trl 1.20.0 (code/render_template.py --tabel)" data-tanggal="24 Des 2026 (diulang 25 Des 2026)"></p>
+  <p>Selisih 23 sampai 94 token untuk isi yang sama bukan detail kosmetik. Setiap model dilatih dengan formatnya sendiri, dan di bagian akhir kamu akan melihat apa yang terjadi bila format itu tertukar. Sekarang coba sendiri: sunting pesan, ganti template, dan lihat stringnya.</p>
+
+  <div class="lab" id="lab-perender-template" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Perender Template Chat</h3></div>
+    <p class="lab-goal">Yang harus disadari: "percakapan" hanyalah satu deret token dengan penanda; model tetap memprediksi token berikutnya. Sunting pesan, pilih template model nyata, dan bandingkan string serta chip tokennya. Contoh bawaan memakai render praterhitung dari tokenizer resmi; suntinganmu dirender ulang di browser dengan perender JavaScript yang diuji byte demi byte terhadap 168 render resmi.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m22-plist" data-role="presets" aria-label="Percakapan contoh"></div>
+        <div class="m22-msgs" data-role="msgs" style="margin-top:10px"></div>
+        <div class="btn-row" style="margin-top:6px"><button class="btn sm" type="button" data-c="add">+ pesan</button><button class="btn sm" type="button" data-c="reset">Kembalikan contoh</button></div>
+        <h4 style="margin:12px 0 6px;font-size:13px">String hasil render</h4>
+        <pre class="m22-raw" data-role="raw" aria-label="String hasil render dengan warna per peran"></pre>
+        <div data-role="warn"></div>
+        <h4 style="margin:12px 0 6px;font-size:13px">Token</h4>
+        <canvas data-role="tok" aria-label="Chip token berwarna per peran; special token bergaris tebal"></canvas>
+        <p class="stage-cap">Warna: system abu, user biru, asisten hijau, thinking ungu, tool jingga, penanda template kuning. Garis tebal = special token (satu ID). Angka kecil = ID token.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Template</span><select data-c="tpl"><option value="smollm2">SmolLM2-135M-Instruct</option><option value="qwen3">Qwen3-0.6B</option><option value="gptoss">gpt-oss-20b</option><option value="gemma4">Gemma 4 E2B-it</option><option value="phi4mini">Phi-4-mini-instruct</option><option value="olmo2">OLMo-2-1124-7B-Instruct</option><option value="dsv4">DeepSeek-V4 (vektor resmi)</option></select></label>
+        <div><label class="toggle"><input type="checkbox" data-c="gen"> add_generation_prompt</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="cont"> continue_final_message</label></div>
+        <div data-role="thinkwrap"><label class="toggle"><input type="checkbox" data-c="think"> enable_thinking</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="ids" checked> Tampilkan ID token</label></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Template dan tokenizer resmi 6 repo HF (revisi sha di aset template-chat); vektor DeepSeek-V4 dari encoding/tests resmi; tanggal gpt-oss dibekukan" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Contoh C3 dengan SmolLM2: 38 token, 6 special token, 16 disuntik template. Ganti ke gpt-oss: 94 token, dan 78 di antaranya ditulis template (readout "disuntik template"), termasuk pesan system 61 token yang tidak kamu tulis.</li>
+        <li>Pilih contoh "C3 tanpa jawaban" (add_generation_prompt otomatis menyala), lalu ganti template: SmolLM2 30 token, Qwen3 28, gpt-oss 85, Gemma 4 24, Phi-4-mini 16, OLMo-2 31.</li>
+        <li>Pilih "System di tengah" dengan gpt-oss: kalimat "Mulai sekarang jawab dalam bahasa Inggris." hilang tanpa pesan error. Bandingkan dengan SmolLM2 dan Gemma 4 yang merendernya di tempat.</li>
+        <li>Pilih OLMo-2: <code>&lt;|user|&gt;</code> tampil sebagai lima chip biasa, bukan satu chip bergaris tebal. Lalu ketik <code>&lt;|im_end|&gt;</code> di isi pesan user dengan SmolLM2: tokenizer mengubahnya menjadi special token ID 2, persis seperti penanda asli.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     3. TOKEN KHUSUS
+     ===================================================================== -->
+<section class="sec" id="s-token-khusus" data-title="Special token">
+  <h2>Special token peran dan akhir giliran</h2>
+  <p>Penanda giliran harus mustahil tertukar dengan teks biasa. Bila <code>&lt;|user|&gt;</code> hanyalah lima karakter biasa, pengguna bisa mengetiknya di dalam pesannya dan "berpura-pura" menjadi giliran lain. Model juga harus memutuskan berhenti lewat lima prediksi berturut-turut, bukan satu. Karena itu template chat memakai <span data-g="Special token">special token</span>, yang di <a href="../m06-tokenisasi/index.html#s-special-token">M06</a> kamu kenal sebagai token kontrol.</p>
+  <p>Special token adalah entri <span data-g="Vocabulary">vocabulary</span> yang memenuhi tiga syarat: (1) tidak pernah dihasilkan dari teks biasa oleh BPE, (2) dikenali utuh sebagai satu ID ketika muncul di string hasil template, dan (3) dipakai untuk peran, akhir giliran, channel, atau tool. Yang paling penting untuk SFT adalah <span data-g="Token akhir giliran">token akhir giliran</span>: <code>&lt;|im_end|&gt;</code>, <code>&lt;|end|&gt;</code>, <code>&lt;turn|&gt;</code>, atau <code>&lt;｜end▁of▁sentence｜&gt;</code>. Hanya lewat token ini model tahu kapan jawabannya selesai.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>Pembuka giliran</th><th>Akhir giliran</th><th>Thinking</th><th>Tool</th></tr></thead>
+      <tbody>
+        <tr><td>SmolLM2-135M-Instruct</td><td><code>&lt;|im_start|&gt;</code> = 1</td><td><code>&lt;|im_end|&gt;</code> = 2</td><td>—</td><td>—</td></tr>
+        <tr><td>Qwen3-0.6B</td><td><code>&lt;|im_start|&gt;</code> = 151644</td><td><code>&lt;|im_end|&gt;</code> = 151645</td><td><code>&lt;think&gt;</code> = 151667</td><td><code>&lt;tool_call&gt;</code> = 151657</td></tr>
+        <tr><td>gpt-oss-20b</td><td><code>&lt;|start|&gt;</code> = 200006, <code>&lt;|message|&gt;</code> = 200008</td><td><code>&lt;|end|&gt;</code> = 200007; <code>&lt;|return|&gt;</code> = 200002; <code>&lt;|call|&gt;</code> = 200012</td><td><code>&lt;|channel|&gt;</code> = 200005</td><td>channel commentary</td></tr>
+        <tr><td>gemma-4-E2B-it</td><td><code>&lt;|turn&gt;</code> = 105</td><td><code>&lt;turn|&gt;</code> = 106</td><td><code>&lt;|channel&gt;</code> = 100</td><td><code>&lt;|tool_call&gt;</code> = 48</td></tr>
+        <tr><td>Phi-4-mini-instruct</td><td><code>&lt;|user|&gt;</code> = 200021, <code>&lt;|assistant|&gt;</code> = 200019</td><td><code>&lt;|end|&gt;</code> = 200020</td><td>—</td><td><code>&lt;|tool|&gt;</code> = 200023</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="tokenizer resmi tiap repo HF (aset template-chat, kolom special)" data-tanggal="24 Des 2026"></p>
+
+  <h3>Mengapa harus satu token</h3>
+  <ol class="steps">
+    <li><b>Keputusan berhenti satu langkah.</b> Model berhenti dengan satu prediksi: peluang <code>&lt;|im_end|&gt;</code> di posisi berikutnya. Penanda lima token berarti lima prediksi yang semuanya harus benar.</li>
+    <li><b>Batas giliran tidak ambigu.</b> Parser aplikasi dan collator training bisa memotong percakapan tepat di ID itu.</li>
+    <li><b>Teks pengguna tidak bisa memalsukannya</b>, asalkan tokenizer tidak mengubah teks pengguna menjadi token kontrol. Syarat ini sering dilupakan.</li>
+  </ol>
+  <p>Butir ketiga bergantung pada cara tokenisasi. Secara default, string <code>&lt;|im_end|&gt;</code> yang diketik pengguna ikut menjadi ID 2, sama dengan penanda asli (coba di lab di atas). transformers 5.27.1 menyediakan parameter <code>sanitize_control_tokens</code> di <code>apply_chat_template</code>: token kontrol di dalam pesan, tools, atau dokumen dikodekan sebagai teks biasa, dan hanya token yang ditulis template sendiri yang menjadi token kontrol. Default-nya mati kecuali diset model. Encoder Qwen4 (Des 2026) menandai tiap segmen dengan bendera <code>allow_special</code>, sehingga "data cannot inject control tokens". Ini pertahanan pertama terhadap prompt injection lewat token kontrol; topik keamanannya berlanjut di <a href="../m32-agent/index.html#s-keamanan-agent">M32</a>.</p>
+
+  <figure class="fig wide" id="g-anatomi-giliran">
+    <!--SVG:g2--><svg class="dg" viewBox="0 0 960 448" role="img" aria-label="Anatomi satu pasang giliran user dan asisten pada empat template: ChatML, Harmony, Gemma 4, Phi-4-mini, dan contoh tandingan OLMo-2"><text class="t" x="8" y="26">ChatML · SmolLM2, Qwen3</text><text class="s" x="952" y="26" text-anchor="end">ID SmolLM2 · Qwen3: 151644/151645</text><g data-tip="<b>&lt;|im_start|&gt;</b><br>penanda peran (special token) · ID 1"><rect class="box yellow" x="8.0" y="36" width="89.2" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="52.6" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|im_start|&gt;</text><text class="s m" x="52.6" y="72" text-anchor="middle" style="font-size:9px">1</text></g><g data-tip="<b>user</b><br>nama peran (teks biasa)"><rect class="box yellow" x="101.2" y="36" width="36.4" height="24" rx="4"/><text class="s m" x="119.4" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">user</text></g><g data-tip="<b>↵</b><br>baris baru"><rect class="box" x="141.6" y="36" width="18.0" height="24" rx="4"/><text class="s m" x="150.6" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">↵</text></g><g data-tip="<b>isi user</b><br>isi pesan user"><rect class="box cyan" x="163.6" y="36" width="62.8" height="24" rx="4"/><text class="s m" x="195.0" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">isi user</text></g><g data-tip="<b>&lt;|im_end|&gt;</b><br>token akhir giliran · ID 2"><rect class="box red" x="230.4" y="36" width="76.0" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="268.4" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|im_end|&gt;</text><text class="s m" x="268.4" y="72" text-anchor="middle" style="font-size:9px">2</text></g><g data-tip="<b>↵</b><br>baris baru"><rect class="box" x="310.4" y="36" width="18.0" height="24" rx="4"/><text class="s m" x="319.4" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">↵</text></g><g data-tip="<b>&lt;|im_start|&gt;</b><br>penanda peran (special token) · ID 1"><rect class="box yellow" x="332.4" y="36" width="89.2" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="377.0" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|im_start|&gt;</text><text class="s m" x="377.0" y="72" text-anchor="middle" style="font-size:9px">1</text></g><g data-tip="<b>assistant</b><br>nama peran (teks biasa)"><rect class="box yellow" x="425.6" y="36" width="69.4" height="24" rx="4"/><text class="s m" x="460.3" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">assistant</text></g><g data-tip="<b>↵</b><br>baris baru"><rect class="box" x="499.0" y="36" width="18.0" height="24" rx="4"/><text class="s m" x="508.0" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">↵</text></g><g data-tip="<b>isi asisten</b><br>isi jawaban asisten"><rect class="box green" x="521.0" y="36" width="82.6" height="24" rx="4"/><text class="s m" x="562.3" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">isi asisten</text></g><g data-tip="<b>&lt;|im_end|&gt;</b><br>token akhir giliran · ID 2"><rect class="box red" x="607.6" y="36" width="76.0" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="645.6" y="52" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|im_end|&gt;</text><text class="s m" x="645.6" y="72" text-anchor="middle" style="font-size:9px">2</text></g><text class="t" x="8" y="102">Harmony · gpt-oss</text><text class="s" x="952" y="102" text-anchor="end">giliran lama ditutup &lt;|end|&gt;; &lt;|return|&gt; hanya di target giliran terakhir</text><g data-tip="<b>&lt;|start|&gt;</b><br>penanda peran (special token) · ID 200006"><rect class="box yellow" x="8.0" y="112" width="69.4" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="42.7" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|start|&gt;</text><text class="s m" x="42.7" y="148" text-anchor="middle" style="font-size:9px">200006</text></g><g data-tip="<b>user</b><br>nama peran (teks biasa)"><rect class="box yellow" x="81.4" y="112" width="36.4" height="24" rx="4"/><text class="s m" x="99.6" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">user</text></g><g data-tip="<b>&lt;|message|&gt;</b><br>penanda peran (special token) · ID 200008"><rect class="box yellow" x="121.8" y="112" width="82.6" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="163.1" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|message|&gt;</text><text class="s m" x="163.1" y="148" text-anchor="middle" style="font-size:9px">200008</text></g><g data-tip="<b>isi user</b><br>isi pesan user"><rect class="box cyan" x="208.4" y="112" width="62.8" height="24" rx="4"/><text class="s m" x="239.8" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">isi user</text></g><g data-tip="<b>&lt;|end|&gt;</b><br>token akhir giliran · ID 200007"><rect class="box red" x="275.2" y="112" width="56.2" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="303.3" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|end|&gt;</text><text class="s m" x="303.3" y="148" text-anchor="middle" style="font-size:9px">200007</text></g><g data-tip="<b>&lt;|start|&gt;</b><br>penanda peran (special token) · ID 200006"><rect class="box yellow" x="335.4" y="112" width="69.4" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="370.1" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|start|&gt;</text><text class="s m" x="370.1" y="148" text-anchor="middle" style="font-size:9px">200006</text></g><g data-tip="<b>assistant</b><br>nama peran (teks biasa)"><rect class="box yellow" x="408.8" y="112" width="69.4" height="24" rx="4"/><text class="s m" x="443.5" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">assistant</text></g><g data-tip="<b>&lt;|channel|&gt;</b><br>penanda peran (special token) · ID 200005"><rect class="box yellow" x="482.2" y="112" width="82.6" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="523.5" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|channel|&gt;</text><text class="s m" x="523.5" y="148" text-anchor="middle" style="font-size:9px">200005</text></g><g data-tip="<b>final</b><br>nama peran (teks biasa)"><rect class="box yellow" x="568.8" y="112" width="43.0" height="24" rx="4"/><text class="s m" x="590.3" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">final</text></g><g data-tip="<b>&lt;|message|&gt;</b><br>penanda peran (special token) · ID 200008"><rect class="box yellow" x="615.8" y="112" width="82.6" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="657.1" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|message|&gt;</text><text class="s m" x="657.1" y="148" text-anchor="middle" style="font-size:9px">200008</text></g><g data-tip="<b>isi asisten</b><br>isi jawaban asisten"><rect class="box green" x="702.4" y="112" width="82.6" height="24" rx="4"/><text class="s m" x="743.7" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">isi asisten</text></g><g data-tip="<b>&lt;|return|&gt;</b><br>token akhir generasi · ID 200002"><rect class="box acc" x="789.0" y="112" width="76.0" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="827.0" y="128" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|return|&gt;</text><text class="s m" x="827.0" y="148" text-anchor="middle" style="font-size:9px">200002</text></g><text class="t" x="8" y="178">Gemma 4</text><text class="s" x="952" y="178" text-anchor="end">peran asisten ditulis &quot;model&quot;; diawali &lt;bos&gt; (ID 2)</text><g data-tip="<b>&lt;|turn&gt;</b><br>penanda peran (special token) · ID 105"><rect class="box yellow" x="8.0" y="188" width="56.2" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="36.1" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|turn&gt;</text><text class="s m" x="36.1" y="224" text-anchor="middle" style="font-size:9px">105</text></g><g data-tip="<b>user</b><br>nama peran (teks biasa)"><rect class="box yellow" x="68.2" y="188" width="36.4" height="24" rx="4"/><text class="s m" x="86.4" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">user</text></g><g data-tip="<b>↵</b><br>baris baru"><rect class="box" x="108.6" y="188" width="18.0" height="24" rx="4"/><text class="s m" x="117.6" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">↵</text></g><g data-tip="<b>isi user</b><br>isi pesan user"><rect class="box cyan" x="130.6" y="188" width="62.8" height="24" rx="4"/><text class="s m" x="162.0" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">isi user</text></g><g data-tip="<b>&lt;turn|&gt;</b><br>token akhir giliran · ID 106"><rect class="box red" x="197.4" y="188" width="56.2" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="225.5" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;turn|&gt;</text><text class="s m" x="225.5" y="224" text-anchor="middle" style="font-size:9px">106</text></g><g data-tip="<b>↵</b><br>baris baru"><rect class="box" x="257.6" y="188" width="18.0" height="24" rx="4"/><text class="s m" x="266.6" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">↵</text></g><g data-tip="<b>&lt;|turn&gt;</b><br>penanda peran (special token) · ID 105"><rect class="box yellow" x="279.6" y="188" width="56.2" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="307.7" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|turn&gt;</text><text class="s m" x="307.7" y="224" text-anchor="middle" style="font-size:9px">105</text></g><g data-tip="<b>model</b><br>nama peran (teks biasa)"><rect class="box yellow" x="339.8" y="188" width="43.0" height="24" rx="4"/><text class="s m" x="361.3" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">model</text></g><g data-tip="<b>↵</b><br>baris baru"><rect class="box" x="386.8" y="188" width="18.0" height="24" rx="4"/><text class="s m" x="395.8" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">↵</text></g><g data-tip="<b>isi asisten</b><br>isi jawaban asisten"><rect class="box green" x="408.8" y="188" width="82.6" height="24" rx="4"/><text class="s m" x="450.1" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">isi asisten</text></g><g data-tip="<b>&lt;turn|&gt;</b><br>token akhir giliran · ID 106"><rect class="box red" x="495.4" y="188" width="56.2" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="523.5" y="204" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;turn|&gt;</text><text class="s m" x="523.5" y="224" text-anchor="middle" style="font-size:9px">106</text></g><text class="t" x="8" y="254">Phi-4-mini</text><text class="s" x="952" y="254" text-anchor="end">peran menyatu dengan penanda; tanpa baris baru</text><g data-tip="<b>&lt;|user|&gt;</b><br>penanda peran (special token) · ID 200021"><rect class="box yellow" x="8.0" y="264" width="62.8" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="39.4" y="280" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|user|&gt;</text><text class="s m" x="39.4" y="300" text-anchor="middle" style="font-size:9px">200021</text></g><g data-tip="<b>isi user</b><br>isi pesan user"><rect class="box cyan" x="74.8" y="264" width="62.8" height="24" rx="4"/><text class="s m" x="106.2" y="280" text-anchor="middle" style="fill:var(--ink);font-size:11px">isi user</text></g><g data-tip="<b>&lt;|end|&gt;</b><br>token akhir giliran · ID 200020"><rect class="box red" x="141.6" y="264" width="56.2" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="169.7" y="280" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|end|&gt;</text><text class="s m" x="169.7" y="300" text-anchor="middle" style="font-size:9px">200020</text></g><g data-tip="<b>&lt;|assistant|&gt;</b><br>penanda peran (special token) · ID 200019"><rect class="box yellow" x="201.8" y="264" width="95.8" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="249.7" y="280" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|assistant|&gt;</text><text class="s m" x="249.7" y="300" text-anchor="middle" style="font-size:9px">200019</text></g><g data-tip="<b>isi asisten</b><br>isi jawaban asisten"><rect class="box green" x="301.6" y="264" width="82.6" height="24" rx="4"/><text class="s m" x="342.9" y="280" text-anchor="middle" style="fill:var(--ink);font-size:11px">isi asisten</text></g><g data-tip="<b>&lt;|end|&gt;</b><br>token akhir giliran · ID 200020"><rect class="box red" x="388.2" y="264" width="56.2" height="24" rx="4" style="stroke-width:2.4"/><text class="s m" x="416.3" y="280" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;|end|&gt;</text><text class="s m" x="416.3" y="300" text-anchor="middle" style="font-size:9px">200020</text></g><rect class="box yellow" x="8" y="318" width="16" height="12" rx="3" style="stroke-width:2"/><text class="s" x="30" y="328">penanda peran</text><rect class="box red" x="118.60000000000001" y="318" width="16" height="12" rx="3" style="stroke-width:2"/><text class="s" x="140.60000000000002" y="328">akhir giliran</text><rect class="box acc" x="229.20000000000002" y="318" width="16" height="12" rx="3" style="stroke-width:2"/><text class="s" x="251.20000000000002" y="328">akhir generasi</text><rect class="box cyan" x="346" y="318" width="16" height="12" rx="3" style="stroke-width:2"/><text class="s" x="368" y="328">isi user</text><rect class="box green" x="425.6" y="318" width="16" height="12" rx="3" style="stroke-width:2"/><text class="s" x="447.6" y="328">isi asisten</text><rect class="box dash" x="8" y="348" width="944" height="92" rx="10" style="fill:none"/><text class="t" x="20" y="370">Contoh tandingan: OLMo-2-1124-7B-Instruct menulis <tspan class="m">&lt;|user|&gt;</tspan> sebagai teks biasa</text><g data-tip="<b>&lt;</b><br>token biasa · ID 27"><rect class="box" x="20" y="382" width="20" height="24" rx="4"/><text class="s m" x="30" y="398" text-anchor="middle" style="fill:var(--ink);font-size:11px">&lt;</text><text class="s m" x="30" y="418" text-anchor="middle" style="font-size:9px">27</text></g><g data-tip="<b>|</b><br>token biasa · ID 91"><rect class="box" x="44" y="382" width="20" height="24" rx="4"/><text class="s m" x="54" y="398" text-anchor="middle" style="fill:var(--ink);font-size:11px">|</text><text class="s m" x="54" y="418" text-anchor="middle" style="font-size:9px">91</text></g><g data-tip="<b>user</b><br>token biasa · ID 882"><rect class="box" x="68" y="382" width="38.4" height="24" rx="4"/><text class="s m" x="87.2" y="398" text-anchor="middle" style="fill:var(--ink);font-size:11px">user</text><text class="s m" x="87.2" y="418" text-anchor="middle" style="font-size:9px">882</text></g><g data-tip="<b>|</b><br>token biasa · ID 91"><rect class="box" x="110.4" y="382" width="20" height="24" rx="4"/><text class="s m" x="120.4" y="398" text-anchor="middle" style="fill:var(--ink);font-size:11px">|</text><text class="s m" x="120.4" y="418" text-anchor="middle" style="font-size:9px">91</text></g><g data-tip="<b>&gt;</b><br>token biasa · ID 29"><rect class="box" x="134.4" y="382" width="20" height="24" rx="4"/><text class="s m" x="144.4" y="398" text-anchor="middle" style="fill:var(--ink);font-size:11px">&gt;</text><text class="s m" x="144.4" y="418" text-anchor="middle" style="font-size:9px">29</text></g><text class="s" x="174.4" y="394">5 token biasa, bukan 1 special token: penanda bisa diketik pengguna,</text><text class="s" x="174.4" y="410">dan trl 1.20.0 menolak menambal template ini untuk loss asisten.</text></svg><!--/SVG:g2-->
+    <figcaption><b>Gambar 22.2.</b> Anatomi satu pasang giliran (user → asisten) pada empat template, dan contoh tandingan OLMo-2. Angka di bawah chip adalah ID dari tokenizer resmi (24 Des 2026).</figcaption>
+  </figure>
+
+  <p>Contoh tandingan nyata ada di OLMo-2-1124-7B-Instruct. Template-nya menulis <code>&lt;|system|&gt;</code>, <code>&lt;|user|&gt;</code>, dan <code>&lt;|assistant|&gt;</code> sebagai teks, dan tokenizer memecah <code>&lt;|user|&gt;</code> menjadi <code>[27, 91, 882, 91, 29]</code> = <code>&lt;</code>, <code>|</code>, <code>user</code>, <code>|</code>, <code>&gt;</code>. Di dalam string hasil render, <code>&gt;</code> bahkan bergabung dengan baris baru sesudahnya menjadi satu token <code>&gt;↵</code> (ID 397), jadi batas penanda tidak lagi jatuh di batas token. Template ini tetap berfungsi karena model dilatih dengan format itu. Tetapi setiap penanda memakan lima token, dan trl 1.20.0 menolak menambalnya untuk loss asisten: "The chat template is not training-compatible … patching is not supported for this template".</p>
+
+  <h3>Penurunan wajib: menambah k special token</h3>
+  <p>Saat kamu membuat format chat sendiri untuk base model yang belum punya penanda, kamu menambah token ke vocabulary. Tabel embedding berukuran \(V \times d\). Menambah \(k\) token membuatnya \((V + k) \times d\), jadi tambahan parameter embedding adalah \(k\,d\). Bila <span data-g="Weight tying">weight tying</span> aktif, <code>lm_head</code> memakai matriks yang sama dan tidak menambah apa pun. Bila tidak terikat, <code>lm_head</code> berukuran \(d \times V\) ikut tumbuh \(k\,d\):</p>
+  $$ \Delta P_{\text{emb}} = k\,d, \qquad \Delta P_{\text{total}} = \begin{cases} k\,d & \text{embedding terikat} \\ 2k\,d & \text{tidak terikat} \end{cases} $$
+  <p>Banyak pustaka membulatkan ukuran tabel ke kelipatan \(m\) (mis. 64) supaya perkalian matriks efisien di GPU. Maka</p>
+  $$ \Delta P = \big(\lceil (V + k)/m \rceil \cdot m - V\big) \cdot d \cdot c, \qquad c = 1 \text{ (terikat) atau } 2 \text{ (tidak terikat)} $$
+  <dl class="eq-explain">
+    <dt>\(V, d\)</dt><dd>ukuran vocabulary dan dimensi model dari <a href="../m20-bedah-model-terbuka/index.html#s-baca-config"><code>config.json</code></a></dd>
+    <dt>\(k\)</dt><dd>jumlah token baru, mis. 3 untuk <code>&lt;|user|&gt;</code>, <code>&lt;|asisten|&gt;</code>, <code>&lt;|akhir|&gt;</code></dd>
+    <dt>\(m\)</dt><dd>kelipatan pembulatan; <code>trl.clone_chat_template</code> memakai 64 secara default</dd>
+  </dl>
+  <p>Contoh hitung SmolLM2 (V = 49.152, d = 576, terikat), tiga token tanpa pembulatan: \(3 \times 576 = 1.728\) parameter, atau 0,0013% dari 134,5 juta. Dengan pembulatan 64: \(\lceil 49.155 / 64 \rceil \times 64 = 769 \times 64 = 49.216\) baris, tambah 64 baris, \(64 \times 576 = 36.864\) parameter. Pembulatan membuat satu token pun menambah 64 baris.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model (config resmi)</th><th>V</th><th>d</th><th>Terikat</th><th>Per token</th><th>k = 3</th><th>k = 3, pembulatan 64</th></tr></thead>
+      <tbody>
+        <tr><td>Bahasa Mini <code>mini</code> (kursus)</td><td>88</td><td>32</td><td>ya</td><td>32</td><td>96</td><td>—</td></tr>
+        <tr><td>SmolLM2-135M-Instruct</td><td>49.152</td><td>576</td><td>ya</td><td>576</td><td>1.728</td><td>36.864</td></tr>
+        <tr><td>Qwen3-0.6B</td><td>151.936</td><td>1.024</td><td>ya</td><td>1.024</td><td>3.072</td><td>65.536</td></tr>
+        <tr><td>Qwen3-8B</td><td>151.936</td><td>4.096</td><td>tidak</td><td>8.192</td><td>24.576</td><td>524.288</td></tr>
+        <tr><td>gpt-oss-20b</td><td>201.088</td><td>2.880</td><td>tidak</td><td>5.760</td><td>17.280</td><td>368.640</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi (vocab_size, hidden_size, tie_word_embeddings) + len(tokenizer); R22 sidecar embedding_tambah_token" data-tanggal="24 Des 2026"></p>
+
+  <h3>Baris cadangan dan jebakan resize</h3>
+  <p><code>len(tokenizer)</code> tidak selalu sama dengan <code>config.vocab_size</code>. SmolLM2: 49.152 = 49.152, tanpa cadangan. Qwen3-0.6B: 151.669 token di tokenizer tetapi 151.936 baris embedding, jadi ada 267 baris cadangan. gpt-oss-20b: 200.019 vs 201.088, cadangan 1.069. Menambah beberapa token ke Qwen3 tidak memerlukan resize sama sekali.</p>
+  <div class="callout warn">
+    <p><b><code>model.resize_token_embeddings(len(tokenizer))</code> bisa memangkas tabel.</b> Fungsi itu mengatur ukuran persis, jadi pada model berbaris cadangan ia membuang baris. Riset R22 mengujinya pada model mainan: 1.000 → 900 baris. Bandingkan dulu <code>len(tokenizer)</code> dengan <code>config.vocab_size</code>. <code>trl.clone_chat_template</code> menghitung ukuran baru dari <code>len(tokenizer.vocab)</code>, jadi target berbaris cadangan juga bisa mengecil.</p>
+  </div>
+  <p>transformers 5.27.1 mengisi baris baru dengan <code>mean_resizing=True</code>: nilainya diambil dari distribusi normal dengan mean dan kovarians baris lama. Pada uji riset, baris baru berjarak ±1,3·10⁻⁶ dari rata-rata baris lama, baris lama tidak berubah, dan ikatan <code>lm_head</code> tetap. Versi sederhana yang dipakai proyek kursus (<code>sft.resize_vocab</code>) langsung memakai rata-rata baris lama.</p>
+  <div class="code" data-lang="python" data-file="tambah_token.py" data-verif="tidak-dijalankan" data-verif-note="pola untuk model nyata; mengunduh dan memuat model penuh">
+<script type="text/plain">
+# [tidak dijalankan: pola untuk model nyata; mengunduh dan memuat model penuh]
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from trl import clone_chat_template
+model = AutoModelForCausalLM.from_pretrained("HuggingFaceTB/SmolLM2-135M")            # base, belum punya format chat
+tok = AutoTokenizer.from_pretrained("HuggingFaceTB/SmolLM2-135M")
+# cara A: tambah token sendiri; cek baris cadangan dulu
+tok.add_special_tokens({"additional_special_tokens": ["<|user|>", "<|asisten|>", "<|akhir|>"]})
+if len(tok) > model.config.vocab_size:                                               # jangan memangkas
+    model.resize_token_embeddings(len(tok), pad_to_multiple_of=64)                   # baris baru = mean_resizing
+# cara B: salin template + token dari model yang sudah punya format (dibulatkan ke 64)
+model, tok, added = clone_chat_template(model, tok, "HuggingFaceTB/SmolLM2-135M-Instruct")
+</script>
+    <ol class="ann">
+      <li data-lines="7-9">Tambah token, lalu resize hanya bila memang kurang baris. Optimizer harus dibuat <b>sesudah</b> langkah ini.</li>
+      <li data-lines="11">Menyalin template, special token, dan <code>eos_token</code> sekaligus; ukuran embedding dibulatkan ke kelipatan 64.</li>
+    </ol>
+  </div>
+  <div class="fn-ref" data-fns="trl.clone_chat_template,transformers.PreTrainedModel.resize_token_embeddings"></div>
+
+  <h3>Mitos: token baru langsung bermakna</h3>
+  <p>Baris baru hanyalah rata-rata baris lama. Maknanya baru terbentuk saat SFT. Smoke test Bahasa Mini di bagian berikut memperlihatkannya dengan angka: sesudah tiga token ditambahkan, loss asisten awal pada data uji 5,63 nat. Itu <b>di atas</b> \(\ln 91 = 4{,}51\), loss tebakan seragam, karena model belum pernah melihat <code>&lt;|asisten|&gt;</code> dan <code>&lt;|akhir|&gt;</code> dan yakin pada token yang salah.</p>
+</section>
+
+<!-- =====================================================================
+     4. SFT
+     ===================================================================== -->
+<section class="sec" id="s-sft" data-title="Supervised fine-tuning">
+  <h2>Supervised fine-tuning langkah demi langkah</h2>
+  <p>SFT adalah pretraining lanjutan pada teks yang sangat khusus: transkrip percakapan ideal. Loop, optimizer, dan loss-nya sama dengan training loop di <a href="../m13-gpt-dari-nol/index.html#s-training-loop">M13</a>. Yang berubah hanya tiga: data (percakapan, bukan teks web), format (template dan special token), dan label (posisi mana yang dihitung loss-nya). Bagian ini menurunkan objektifnya, lalu menulis kode lengkapnya dua kali: sekali dari nol di proyek <code>llm_mini</code>, sekali dengan pustaka <code>trl</code>.</p>
+
+  <h3>Penurunan objektif dari MLE bersyarat</h3>
+  <p>Ambil satu contoh: prompt \(\mathbf{p}\) (system dan user, beserta penandanya) dan jawaban ideal \(\mathbf{y} = (y_1, \dots, y_m)\). <span data-g="Maximum likelihood estimation">Maximum likelihood</span> bersyarat mencari \(\theta\) yang memaksimalkan \(\log p_\theta(\mathbf{y} \mid \mathbf{p})\). Model kita <span data-g="Autoregresif">autoregresif</span>, jadi <span data-g="Chain rule probabilitas">chain rule</span> memecah peluang jawaban menjadi perkalian peluang per token, dan log mengubah perkalian menjadi jumlah:</p>
+  $$ \log p_\theta(\mathbf{y} \mid \mathbf{p}) \;=\; \log \prod_{t=1}^{m} p_\theta(y_t \mid \mathbf{p}, y_{&lt;t}) \;=\; \sum_{t=1}^{m} \log p_\theta(y_t \mid \mathbf{p}, y_{&lt;t}). $$
+  <p>Sekarang tulis ulang dalam deret yang benar-benar masuk model. Bila \(\mathbf{x} = \mathbf{p} \,\Vert\, \mathbf{y}\) adalah sekuens hasil render (prompt lalu jawaban) sepanjang \(T\), dan \(M\) adalah himpunan posisi milik jawaban, maka \(y_t\) dengan konteks \((\mathbf{p}, y_{&lt;t})\) tidak lain adalah \(x_t\) dengan konteks \(x_{&lt;t}\). Loss per contoh, dirata-rata per token jawaban, menjadi</p>
+  $$ \mathcal{L}(\theta) \;=\; -\frac{1}{|M|} \sum_{t \in M} \log p_\theta(x_t \mid x_{&lt;t}). $$
+  <dl class="eq-explain">
+    <dt>\(\mathbf{x} = \mathbf{p} \Vert \mathbf{y}\)</dt><dd>string hasil template yang ditokenisasi; \(\Vert\) berarti disambung</dd>
+    <dt>\(M\)</dt><dd>posisi target yang dilatih: token jawaban asisten plus token akhir giliran</dd>
+    <dt>\(|M|\)</dt><dd>banyaknya posisi itu; membagi dengannya membuat loss tidak bergantung pada panjang jawaban</dd>
+  </dl>
+  <p>Pretraining adalah kasus khusus dengan \(M = \{2, \dots, T\}\): semua posisi kecuali yang pertama. Jadi SFT tidak menambah objektif baru. Ia hanya memilih suku <span data-g="Cross-entropy">cross-entropy</span> mana yang dijumlahkan. Di kode, \(M\) diwujudkan dengan label −100 di luar \(M\), dan <code>F.cross_entropy(..., ignore_index=-100)</code> merata-rata hanya atas posisi berlabel.</p>
+  <p>Cek numerik kecil: jawaban tiga token yang diberi peluang 0,5, 0,25, dan 0,8 oleh model. \(\mathcal{L} = -\tfrac{1}{3}(\ln 0{,}5 + \ln 0{,}25 + \ln 0{,}8) = -\tfrac{1}{3}\ln(0{,}5 \cdot 0{,}25 \cdot 0{,}8) = -\tfrac{1}{3}\ln 0{,}1 = 0{,}7675\). Peluang seluruh jawaban 0,1, dan loss adalah log-negatifnya dibagi panjang jawaban.</p>
+
+  <figure class="fig wide" id="g-sft-vs-pretraining">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Dua pipa sejajar: pretraining dan SFT. Arsitektur, loss, dan optimizer sama; data, format, label, dan learning rate berbeda">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="10" y="22">Pretraining</text>
+      <g data-tip="<b>Data pretraining</b><br>Teks web dan buku; triliunan token, tanpa peran."><rect class="box" x="10" y="32" width="122" height="62" rx="9"/><text class="t" x="71" y="56" text-anchor="middle">korpus web</text><text class="s" x="71" y="74" text-anchor="middle">triliunan token</text></g>
+      <g data-tip="<b>Format</b><br>Dokumen disambung jadi aliran <code>… &lt;/s&gt; …</code>."><rect class="box" x="146" y="32" width="122" height="62" rx="9"/><text class="t" x="207" y="56" text-anchor="middle">aliran teks</text><text class="s m" x="207" y="74" text-anchor="middle">… &lt;/s&gt; …</text></g>
+      <g data-tip="<b>Tokenisasi</b><br>BPE yang sama di kedua tahap."><rect class="box green" x="282" y="32" width="122" height="62" rx="9"/><text class="t" x="343" y="56" text-anchor="middle">token</text><text class="s" x="343" y="74" text-anchor="middle">tokenizer sama</text></g>
+      <g data-tip="<b>Label</b><br>Semua posisi kecuali yang pertama: M = {2, …, T}."><rect class="box" x="418" y="32" width="122" height="62" rx="9"/><text class="t" x="479" y="56" text-anchor="middle">label = semua</text><text class="s" x="479" y="74" text-anchor="middle">M = {2, …, T}</text></g>
+      <g data-tip="<b>Model</b><br>GPT decoder-only (M13)."><rect class="box green" x="554" y="32" width="122" height="62" rx="9"/><text class="t" x="615" y="56" text-anchor="middle">model</text><text class="s" x="615" y="74" text-anchor="middle">GPT (M13)</text></g>
+      <g data-tip="<b>Loss</b><br>Cross-entropy token berikutnya."><rect class="box green" x="690" y="32" width="122" height="62" rx="9"/><text class="t" x="751" y="56" text-anchor="middle">cross-entropy</text><text class="s" x="751" y="74" text-anchor="middle">tebak token berikut</text></g>
+      <g data-tip="<b>Optimizer</b><br>AdamW dengan learning rate pretraining."><rect class="box" x="826" y="32" width="124" height="62" rx="9"/><text class="t" x="888" y="56" text-anchor="middle">AdamW</text><text class="s" x="888" y="74" text-anchor="middle">lr besar</text></g>
+      <path class="ln" d="M132 63H144M268 63H280M404 63H416M540 63H552M676 63H688M812 63H824" marker-end="url(#ah-g4)"/>
+      <g class="s">
+        <text x="71" y="128" text-anchor="middle" class="f-acc" style="font-weight:700">BEDA</text><text x="207" y="128" text-anchor="middle" class="f-acc" style="font-weight:700">BEDA</text><text x="343" y="128" text-anchor="middle" class="f-green" style="font-weight:700">SAMA</text><text x="479" y="128" text-anchor="middle" class="f-acc" style="font-weight:700">BEDA</text><text x="615" y="128" text-anchor="middle" class="f-green" style="font-weight:700">SAMA</text><text x="751" y="128" text-anchor="middle" class="f-green" style="font-weight:700">SAMA</text><text x="888" y="128" text-anchor="middle" class="f-acc" style="font-weight:700">BEDA</text>
+      </g>
+      <text class="t" x="10" y="164">Supervised fine-tuning</text>
+      <g data-tip="<b>Data SFT</b><br>Percakapan ideal: ribuan sampai jutaan contoh."><rect class="box acc" x="10" y="174" width="122" height="62" rx="9"/><text class="t" x="71" y="198" text-anchor="middle">percakapan</text><text class="s" x="71" y="216" text-anchor="middle">ribuan–jutaan</text></g>
+      <g data-tip="<b>Format</b><br>Template chat + special token peran dan akhir giliran."><rect class="box acc" x="146" y="174" width="122" height="62" rx="9"/><text class="t" x="207" y="198" text-anchor="middle">template</text><text class="s" x="207" y="216" text-anchor="middle">+ special token</text></g>
+      <g data-tip="<b>Tokenisasi</b><br>Tokenizer yang sama (ditambah token baru bila perlu)."><rect class="box green" x="282" y="174" width="122" height="62" rx="9"/><text class="t" x="343" y="198" text-anchor="middle">token</text><text class="s" x="343" y="216" text-anchor="middle">tokenizer sama</text></g>
+      <g data-tip="<b>Label</b><br>ID token pada jawaban asisten + akhir giliran; −100 di posisi lain."><rect class="box acc" x="418" y="174" width="122" height="62" rx="9"/><text class="t" x="479" y="198" text-anchor="middle">label −100</text><text class="s" x="479" y="216" text-anchor="middle">di luar asisten</text></g>
+      <g data-tip="<b>Model</b><br>Model yang sama persis, mulai dari bobot pretraining."><rect class="box green" x="554" y="174" width="122" height="62" rx="9"/><text class="t" x="615" y="198" text-anchor="middle">model sama</text><text class="s" x="615" y="216" text-anchor="middle">bobot pretrained</text></g>
+      <g data-tip="<b>Loss</b><br>Cross-entropy yang sama; ignore_index=-100 membuang posisi tak berlabel."><rect class="box green" x="690" y="174" width="122" height="62" rx="9"/><text class="t" x="751" y="198" text-anchor="middle">CE sama</text><text class="s m" x="751" y="216" text-anchor="middle">ignore_index</text></g>
+      <g data-tip="<b>Optimizer</b><br>AdamW dengan lr jauh lebih kecil, 1–3 epoch."><rect class="box acc" x="826" y="174" width="124" height="62" rx="9"/><text class="t" x="888" y="198" text-anchor="middle">AdamW</text><text class="s" x="888" y="216" text-anchor="middle">lr kecil, 1–3 epoch</text></g>
+      <path class="ln" d="M132 205H144M268 205H280M404 205H416M540 205H552M676 205H688M812 205H824" marker-end="url(#ah-g4)"/>
+      <rect class="box dash" x="10" y="258" width="940" height="92" rx="10" style="fill:none"/>
+      <text class="t" x="24" y="280">Resep bersumber (tidak bisa dibandingkan langsung: skala, sum vs mean loss, dan batch berbeda)</text>
+      <text class="s" x="24" y="302">InstructGPT (2022): ±13k prompt demonstrasi · 16 epoch · cosine decay · residual dropout 0,2</text>
+      <text class="s" x="24" y="320">Tulu 3 (2024): 939.344 prompt · 2 epoch · lr 5·10⁻⁶ (8B) / 2·10⁻⁶ (70B) · batch efektif 128 · sum loss</text>
+      <text class="s" x="24" y="338">SmolLM2-1.7B (2025): SmolTalk 1,1 juta · 2 epoch · lr 3,0·10⁻⁴ · batch 128 · panjang 8.192 · default trl 1.20.0: lr 2·10⁻⁵</text>
+    </svg>
+    <figcaption><b>Gambar 22.4.</b> Alur SFT dibanding pretraining. Kotak hijau sama di kedua tahap; kotak merah muda yang berbeda. Angka resep dari arXiv 2203.02155, 2411.15124, 2502.02737, dan trl 1.20.0 (dicek riset 24 Des 2026).</figcaption>
+  </figure>
+
+  <h3>Kode lengkap dari nol: <code>llm_mini/sft.py</code></h3>
+  <p>Proyek benang merah kursus melanjutkan GPT mainan dari M13 (preset <code>mini</code>: V 88, T 32, 2 layer, 2 head, d 32; 29.312 parameter). Data SFT-nya percakapan tanya–jawab yang dibangkitkan dari tata bahasa Bahasa Mini dengan format percakapan v1: tiga special token baru <code>&lt;|user|&gt;</code> = 88, <code>&lt;|asisten|&gt;</code> = 89, <code>&lt;|akhir|&gt;</code> = 90. Pemformatnya ada di <code>llm_mini/chat_template.py</code>; berikut inti <code>sft.py</code>.</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/sft.py (inti)" data-verif="smoke" data-verif-note="tests/test_smoke_sft.py, ±25 detik di CPU">
+<script type="text/plain">
+def resize_vocab(model, new_V):                        # 88 → 91 baris; baris lama tidak berubah
+    old = model.transformer.wte.weight.data
+    V, d = old.shape
+    new = torch.empty(new_V, d)
+    new[:V] = old
+    new[V:] = old.mean(dim=0, keepdim=True)            # baris baru = rata-rata (mean_resizing versi sederhana)
+    model.lm_head = nn.Linear(d, new_V, bias=False)
+    model.lm_head.weight.data.copy_(new)
+    model.transformer.wte = nn.Embedding(new_V, d)
+    model.transformer.wte.weight = model.lm_head.weight   # ikat ulang (weight tying)
+    model.config = dataclasses.replace(model.config, vocab_size=new_V)
+    return model
+
+def collate(convs, T, train_on_all=False):
+    xs, ys = [], []
+    for c in convs:
+        ids, _, mask = render_mini(c)                  # template + mask (1 = jawaban dan <|akhir|>)
+        if train_on_all:
+            mask = [1] * len(ids)
+        lab = labels_from(ids, mask, -100)             # −100 di luar jawaban
+        ids, lab = ids[:T + 1], lab[:T + 1]            # potong kanan
+        pad = T + 1 - len(ids)
+        ids, lab = ids + [PAD] * pad, lab + [-100] * pad
+        xs.append(ids[:-1]); ys.append(lab[1:])        # geser satu posisi
+    return torch.tensor(xs), torch.tensor(ys)
+
+def sft(model, conversations, steps=200, lr=1e-3, seed=1):
+    if model.config.vocab_size < 91:
+        resize_vocab(model, 91)
+    X, Y = collate(conversations, model.config.block_size)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.0)   # SESUDAH resize
+    g = torch.Generator().manual_seed(seed)
+    for it in range(steps):                            # loop = loop pretraining M13
+        ix = torch.randint(len(X), (32,), generator=g)
+        _, loss = model(X[ix], Y[ix])                  # GPT.forward: cross_entropy(ignore_index=-100)
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+</script>
+    <ol class="ann">
+      <li data-lines="1-12">Tambah tiga token: tabel embedding 88 × 32 → 91 × 32, tambah \(3 \times 32 = 96\) parameter. Konfigurasi disalin, bukan diubah di tempat, supaya preset <code>CONFIGS["mini"]</code> bersama tidak ikut berubah (bug ini tertangkap smoke test).</li>
+      <li data-lines="14-25">Collate: render, label −100, potong, pad dengan label −100, lalu geser. <code>x[:, t]</code> dinilai terhadap <code>y[:, t]</code> = label token berikutnya.</li>
+      <li data-lines="30">Optimizer dibuat sesudah resize. Optimizer yang dibuat lebih dulu tidak mengenal parameter embedding baru.</li>
+      <li data-lines="32-38">Badan loop identik dengan pretraining. <code>GPT.forward</code> milik M13 memakai <code>ignore_index=-100</code>, jadi label SFT bisa langsung dipakai.</li>
+    </ol>
+  </div>
+  <p>Fungsi <code>run()</code> di berkas yang sama menjalankan alur lengkap: pretraining asap 300 langkah pada aliran Bahasa Mini, tambah tiga token, SFT 300 langkah pada 3.000 percakapan <code>qa(3000, 7)</code> (batch 32, AdamW lr 3·10⁻³, clip 1,0), lalu evaluasi pada 200 percakapan uji <code>qa(200, 99)</code>. Keluaran nyata di mesin pembuat (CPU yang sedang dipakai agent lain, jadi waktunya hanya perkiraan):</p>
+  <pre class="code-out">$ python -m llm_mini.sft
+asisten_saja: param 29312 -> 29408 | loss pretrain 1.2948 | loss asisten uji 5.6327 -> 0.0943 | exact match 0.00 -> 0.83 | isi benar 0.83 | berhenti 0.00 -> 1.00 | 18.8 dtk
+latih_semua: param 29312 -> 29408 | loss pretrain 1.2948 | loss asisten uji 5.6327 -> 0.2559 | exact match 0.00 -> 0.71 | isi benar 0.71 | berhenti 0.00 -> 1.00 | 14.6 dtk
+tanpa_akhir: param 29312 -> 29408 | loss pretrain 1.2948 | loss asisten uji 5.6327 -> 1.482 | exact match 0.00 -> 0.00 | isi benar 0.87 | berhenti 0.00 -> 0.00 | 14.1 dtk</pre>
+  <p>Baca baris pertama dengan hati-hati. Loss asisten pada data uji turun dari 5,63 ke 0,094, dan 83 dari 100 jawaban greedy persis benar termasuk <code>&lt;|akhir|&gt;</code>. Ini membuktikan kode berjalan dan loss turun. Ini <b>tidak</b> membuktikan generalisasi: soal uji dan latih berasal dari bahasa buatan yang sama dan sangat kecil. Dua baris lainnya kita bahas di bagian label mask. Waktu satu varian ±14–19 detik di mesin pembuat yang sedang sibuk (satu mesin, beban paralel).</p>
+
+  <h3>Versi pustaka: <code>trl.SFTTrainer</code></h3>
+  <p>Di praktik, SFT model terbuka hampir selalu memakai <code>trl</code>. Dengan dataset berkolom <code>messages</code> dan <code>assistant_only_loss=True</code>, trl 1.20.0 merender template, mengganti template asli dengan versi training ber-<code>{% generation %}</code> dari koleksinya, membangun label −100, membuang contoh yang seluruh labelnya −100, lalu melatih. Smoke test di bawah memakai model Llama mungil acak (hidden 32, 2 layer) dengan tokenizer SmolLM2 asli, 32 percakapan pendek, 8 langkah.</p>
+  <div class="code" data-lang="python" data-file="code/sft_trl.py (inti)" data-verif="smoke" data-verif-note="8 langkah, model mungil acak, ±4 detik sesudah impor">
+<script type="text/plain">
+from datasets import Dataset
+from transformers import AutoTokenizer, LlamaConfig, LlamaForCausalLM
+from trl import SFTConfig, SFTTrainer
+tok = AutoTokenizer.from_pretrained("HuggingFaceTB/SmolLM2-135M-Instruct")
+cfg = LlamaConfig(vocab_size=len(tok), hidden_size=32, intermediate_size=64, num_hidden_layers=2,
+                  num_attention_heads=2, num_key_value_heads=1, tie_word_embeddings=True)
+model = LlamaForCausalLM(cfg)                                         # acak: loss awal ≈ ln 49.152 = 10,80
+ds = Dataset.from_list([{"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": a}]}
+                        for q, a in pasangan])                        # 32 percakapan
+args = SFTConfig(output_dir="out", max_steps=8, per_device_train_batch_size=4, learning_rate=1e-3,
+                 logging_steps=2, assistant_only_loss=True, max_length=128, use_cpu=True,
+                 bf16=False, report_to="none", save_strategy="no")
+trainer = SFTTrainer(model=model, args=args, train_dataset=ds, processing_class=tok)   # bukan tokenizer=
+batch = trainer.data_collator([trainer.train_dataset[0]])
+trainer.train()
+</script>
+    <ol class="ann">
+      <li data-lines="5-7">Bukan training sungguhan: model acak sebesar 1.591.456 parameter, hampir semuanya tabel embedding 49.152 × 32.</li>
+      <li data-lines="8-9">Format percakapan: satu kolom <code>messages</code> berisi daftar pesan.</li>
+      <li data-lines="10-12"><code>max_length</code> menggantikan <code>max_seq_length</code> yang sudah tidak ada (<code>TypeError</code>).</li>
+      <li data-lines="13">Argumen <code>tokenizer=</code> diganti <code>processing_class=</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">template diganti trl (template training)? True
+kolom dataset terproses: ['messages', 'input_ids', 'labels']
+n token: 47 dilatih: 8
+token dilatih: ['Mer', 'ah', 'Ġdan', 'Ġput', 'ih', '.', '&lt;|im_end|&gt;', 'Ċ']
+log loss: [(2, 10.779), (4, 10.645), (6, 10.641), (8, 10.58)]
+eos generasi: 2
+selesai 4.0 dtk</pre>
+  <p>Contoh pertama berisi 47 token (system bawaan SmolLM2 ikut disisipkan), dan hanya 8 yang dilatih: jawaban, <code>&lt;|im_end|&gt;</code>, dan baris baru sesudahnya. Loss awal 10,78 dekat dengan \(\ln 49.152 = 10{,}80\), tanda model acak. trl juga menambahkan ID token akhir giliran ke <code>generation_config.eos_token_id</code> (baris "eos generasi: 2").</p>
+  <div class="fn-ref" data-fns="trl.SFTTrainer,trl.SFTConfig,datasets.Dataset.from_list"></div>
+  <p>Versi skala nyata ditulis lengkap di bawah tetapi tidak dijalankan: SFT penuh SmolLM2-135M pada SmolTalk membutuhkan GPU dan berjam-jam.</p>
+  <div class="code" data-lang="python" data-file="sft_skala_nyata.py" data-verif="tidak-dijalankan" data-verif-note="butuh GPU dan berjam-jam; dataset ±1 juta contoh">
+<script type="text/plain">
+# [tidak dijalankan: butuh GPU dan berjam-jam; dataset ±1 juta contoh]
+from datasets import load_dataset
+from trl import SFTConfig, SFTTrainer
+ds = load_dataset("HuggingFaceTB/smol-smoltalk", split="train")        # subset SmolTalk untuk model < 1B (Apache-2.0)
+args = SFTConfig(output_dir="smollm2-135m-sft", num_train_epochs=2, learning_rate=3e-4,
+                 per_device_train_batch_size=16, gradient_accumulation_steps=8,   # batch efektif 128
+                 max_length=8192, assistant_only_loss=True, bf16=True, lr_scheduler_type="cosine",
+                 warmup_steps=0.1)                                     # float < 1 = rasio (pengganti warmup_ratio)
+trainer = SFTTrainer(model="HuggingFaceTB/SmolLM2-135M", args=args, train_dataset=ds)
+trainer.train()
+</script>
+    <ol class="ann">
+      <li data-lines="4">Kartu dataset menyebut subset ini dipakai untuk SmolLM2-135M-Instruct dan -360M-Instruct: SFT, lalu DPO pada UltraFeedback (dibuka builder 25 Des 2026).</li>
+      <li data-lines="5-8">Angka mengikuti resep SmolLM2-1.7B di paper (2 epoch, batch 128, panjang 8.192, lr 3,0·10⁻⁴) sebagai ilustrasi. Resep persis untuk 135M tidak dicek modul ini.</li>
+      <li data-lines="9">transformers 5.27.1 tidak lagi punya <code>warmup_ratio</code> (FACTS §2); <code>warmup_steps</code> berupa float di [0, 1) diartikan sebagai rasio langkah warmup.</li>
+    </ol>
+  </div>
+
+  <h3>Hyperparameter bersumber</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sumber</th><th>Model</th><th>Data</th><th>Epoch</th><th>lr</th><th>Batch / panjang</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>InstructGPT (arXiv 2203.02155)</td><td>GPT-3</td><td>±13k prompt</td><td>16</td><td>cosine decay</td><td>—</td><td>val loss overfit sesudah 1 epoch, tetapi epoch tambahan menaikkan skor RM dan preferensi manusia</td></tr>
+        <tr><td>Alpaca (blog CRFM, 13 Mar 2023)</td><td>LLaMA 7B</td><td>52K sintetis</td><td>—</td><td>—</td><td>8 × A100 80GB, 3 jam</td><td>&lt; US$100 compute + &lt; US$500 API</td></tr>
+        <tr><td>Tulu 3 (arXiv 2411.15124)</td><td>Llama 3.1 8B / 70B</td><td>939.344 prompt</td><td>2</td><td>5·10⁻⁶ / 2·10⁻⁶</td><td>efektif 128 / 4.096</td><td>sum loss</td></tr>
+        <tr><td>SmolLM2 (arXiv 2502.02737)</td><td>SmolLM2-1.7B</td><td>SmolTalk 1,1 juta</td><td>2</td><td>3,0·10⁻⁴</td><td>128 / 8.192</td><td>lalu DPO</td></tr>
+        <tr><td>trl 1.20.0 (default pustaka)</td><td>—</td><td>—</td><td>3</td><td>2·10⁻⁵</td><td>max_length 1.024</td><td>aturan praktis, bukan hukum</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="paper dan blog yang disebut; default trl dari dataclasses.fields(SFTConfig)" data-tanggal="dicek riset 24 Des 2026"></p>
+  <p>Learning rate berbeda karena skala model, cara merata-rata loss, dan ukuran batch. Polanya tetap: SFT memakai lr jauh lebih kecil daripada pretraining model yang sama, 1–3 epoch, dan selalu menyertakan token akhir giliran dalam loss.</p>
+
+  <h3>Sum loss vs mean loss</h3>
+  <p>Ada dua cara merata-rata loss dalam satu langkah, dan keduanya memberi bobot berbeda pada contoh pendek. Misalkan dua contoh punya \(n_1\) dan \(n_2\) token terlatih dengan jumlah loss \(l_1\) dan \(l_2\). Bila keduanya masuk satu batch, cross-entropy merata-rata per token:</p>
+  $$ L_{\text{batch}} = \frac{l_1 + l_2}{n_1 + n_2}, \qquad L_{\text{akumulasi}} = \frac{1}{2}\left(\frac{l_1}{n_1} + \frac{l_2}{n_2}\right). $$
+  <p>Yang kedua terjadi bila tiap contoh diproses terpisah lalu gradiennya diakumulasi (<span data-g="Gradient accumulation">gradient accumulation</span>): setiap contoh berbobot sama, berapa pun panjangnya. Angka: \(n_1 = 2, l_1 = 4{,}0\) dan \(n_2 = 8, l_2 = 8{,}0\). Satu batch: \(12/10 = 1{,}2\). Akumulasi: \((2{,}0 + 1{,}0)/2 = 1{,}5\). Contoh pendek "berteriak" lebih keras di cara kedua. Tulu 3 memilih sum loss (tanpa penyebut) dan menyetel ulang learning rate: "a LR of 5e-6 with a sum loss works best" pada eksperimen mereka.</p>
+
+  <div class="callout industry">
+    <p><b>Debug SFT dimulai dari data, bukan dari loss.</b> Aturan praktis: (1) cetak string hasil render dan tokennya sebelum training; (2) cetak satu batch dari collator dan pastikan token yang dilatih tepat isi asisten plus token akhir giliran; (3) loss awal SFT seharusnya dekat loss base model pada teks serupa, bukan \(\ln V\), kecuali modelnya acak; (4) sesudah training, uji generasi dengan template yang sama persis.</p>
+  </div>
+
+  <h3>Mitos: fine-tuning menambah pengetahuan fakta dengan andal</h3>
+  <p>SFT kecil mengajarkan format dan kebiasaan, bukan fakta baru. Gekhman dkk. (2024) menemukan bahwa contoh fine-tuning berisi pengetahuan baru "are learned significantly slower", dan begitu dipelajari "they linearly increase the model's tendency to hallucinate". LIMA (Zhou dkk., 2023) merangkumnya sebagai "almost all knowledge in large language models is learned during pretraining". Bahasa Mini membuat batas ini terlihat: tabel dunia tidak punya baris untuk <code>rina</code> dan <code>joko</code>, jadi data SFT sengaja tidak memuat pertanyaan dunia tentang mereka. Model yang di-SFT tetap tidak punya jawaban benar untuk "hewan rina apa ?"; yang bisa ia pelajari hanyalah bentuk jawabannya. Untuk fakta baru, pakai RAG (<a href="../m29-rag/index.html#s-kenapa-rag">M29</a>) atau pretraining lanjutan; menguji jawaban yang tidak ada di korpus dibahas di <a href="../m30-halusinasi/index.html#s-taksonomi">M30</a>.</p>
+</section>
+
+<!-- =====================================================================
+     5. LABEL MASK
+     ===================================================================== -->
+<section class="sec" id="s-loss-mask" data-title="Label mask">
+  <h2>Label −100: melatih hanya pada jawaban</h2>
+  <p>Kita tidak ingin model belajar menulis pertanyaan pengguna. Itu bukan tugasnya, dan isi pertanyaan sering tidak bisa ditebak. Maka posisi milik system, user, dan penanda peran dibuang dari loss. Praktik ini disebut <span data-g="Loss asisten saja">loss asisten saja</span>, dan alatnya adalah <span data-g="Label mask">label mask</span>: vektor label sepanjang sekuens, berisi ID token di posisi yang dilatih dan −100 di posisi lain.</p>
+  <p>Angka −100 bukan sihir. Itu nilai default <code>ignore_index</code> di <code>torch.nn.functional.cross_entropy</code>, dan Hugging Face, trl, serta encoder Qwen4 memakai konvensi yang sama. Posisi berlabel −100 tidak menyumbang ke pembilang maupun penyebut rata-rata loss. Model Hugging Face menggeser label sendiri bila diberi argumen <code>labels</code>; kode kursus menggesernya di <code>collate</code> (<code>x = ids[:-1]</code>, <code>y = labels[1:]</code>). Logit di posisi \(t\) memprediksi label posisi \(t + 1\).</p>
+
+  <h3>Penurunan wajib: label mask C3</h3>
+  <figure class="fig" id="video-label-mask">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-label-mask.jpg" src="../../videos/v-label-mask.mp4" aria-label="Video: Label mask: satu token lupa dilatih, model tidak pernah berhenti"></video>
+    <figcaption><b>Video 179 detik, bernarasi.</b> Percakapan C3 disambung menjadi satu deret 38 token, lalu tiap token diberi label: 8 dinilai, 30 dilewati. Model yang tidak pernah berhenti itu eksperimen Bahasa Mini di modul ini, dan jawabannya di video keluaran model yang sebenarnya. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Template training trl untuk SmolLM2 (<code>smollm2_training.jinja</code>) membungkus isi asisten dan <code>&lt;|im_end|&gt;↵</code> dengan <code>{% generation %}</code>. Dengan <code>return_assistant_tokens_mask=True</code>, mask bernilai 1 tepat pada indeks 30 sampai 37:</p>
+  <pre class="code-out">input_ids = [1, 9690, 198, 58, 912, 369, 1900, 91, 261, 30, 2, 198, 1, 4093, 198, 49, 10905, 7432, 81, 278,
+             2461, 81, 12890, 47, 2, 198, 1, 520, 9531, 198, 31180, 1287, 46016, 1830, 7402, 30, 2, 198]
+labels    = [-100] * 30 + [31180, 1287, 46016, 1830, 7402, 30, 2, 198]
+#            indeks 0..29: system, user, "&lt;|im_start|&gt;assistant↵"   indeks 30..37: Mer ah Ġdan Ġput ih . &lt;|im_end|&gt; Ċ</pre>
+  <p>Hitung porsinya. 38 token memberi 37 target, karena token pertama tidak pernah diprediksi (tidak ada token sebelumnya). Yang menyumbang loss 8, jadi porsinya \(8/37 = 21{,}6\%\). Pembuka <code>&lt;|im_start|&gt;assistant↵</code> tidak dilatih karena saat inferensi ia ditulis oleh <code>add_generation_prompt</code>, bukan oleh model. Baris baru sesudah <code>&lt;|im_end|&gt;</code> ikut dilatih karena template trl memasukkannya ke blok generation.</p>
+
+  <figure class="fig wide" id="g-label-mask">
+    <!--SVG:g3--><svg class="dg" viewBox="0 0 960 346" role="img" aria-label="Label mask percakapan C3: 30 posisi berlabel minus 100, 8 posisi jawaban berlabel ID token"><defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah acc"/></marker></defs><text class="t" x="8" y="16">input_ids (38 token, warna = peran) dan labels di bawahnya</text><g data-tip="<b>&lt;|im_start|&gt;</b> · posisi 0<br>input ID 1 · label −100"><rect class="box yellow" x="8.0" y="30" width="84.6" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="50.3" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_start|&gt;</text><rect class="box" x="8.0" y="58" width="84.6" height="20" rx="4" style="opacity:.55"/><text class="s m" x="50.3" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>system</b> · posisi 1<br>input ID 9690 · label −100"><rect class="box yellow" x="96.6" y="30" width="46.8" height="22" rx="4"/><text class="s m" x="120.0" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">system</text><rect class="box" x="96.6" y="58" width="46.8" height="20" rx="4" style="opacity:.55"/><text class="s m" x="120.0" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>↵</b> · posisi 2<br>input ID 198 · label −100"><rect class="box yellow" x="147.4" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="163.4" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><rect class="box" x="147.4" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="163.4" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>J</b> · posisi 3<br>input ID 58 · label −100"><rect class="box" x="183.4" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="199.4" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">J</text><rect class="box" x="183.4" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="199.4" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>aw</b> · posisi 4<br>input ID 912 · label −100"><rect class="box" x="219.4" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="235.4" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">aw</text><rect class="box" x="219.4" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="235.4" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>ab</b> · posisi 5<br>input ID 369 · label −100"><rect class="box" x="255.4" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="271.4" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ab</text><rect class="box" x="255.4" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="271.4" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>·sing</b> · posisi 6<br>input ID 1900 · label −100"><rect class="box" x="291.4" y="30" width="40.5" height="22" rx="4"/><text class="s m" x="311.6" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·sing</text><rect class="box" x="291.4" y="58" width="40.5" height="20" rx="4" style="opacity:.55"/><text class="s m" x="311.6" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>k</b> · posisi 7<br>input ID 91 · label −100"><rect class="box" x="335.9" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="351.9" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">k</text><rect class="box" x="335.9" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="351.9" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>at</b> · posisi 8<br>input ID 261 · label −100"><rect class="box" x="371.9" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="387.9" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">at</text><rect class="box" x="371.9" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="387.9" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>.</b> · posisi 9<br>input ID 30 · label −100"><rect class="box" x="407.9" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="423.9" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">.</text><rect class="box" x="407.9" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="423.9" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>&lt;|im_end|&gt;</b> · posisi 10<br>input ID 2 · label −100"><rect class="box yellow" x="443.9" y="30" width="72.0" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="479.9" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_end|&gt;</text><rect class="box" x="443.9" y="58" width="72.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="479.9" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>↵</b> · posisi 11<br>input ID 198 · label −100"><rect class="box yellow" x="519.9" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="535.9" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><rect class="box" x="519.9" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="535.9" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>&lt;|im_start|&gt;</b> · posisi 12<br>input ID 1 · label −100"><rect class="box yellow" x="555.9" y="30" width="84.6" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="598.2" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_start|&gt;</text><rect class="box" x="555.9" y="58" width="84.6" height="20" rx="4" style="opacity:.55"/><text class="s m" x="598.2" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>user</b> · posisi 13<br>input ID 4093 · label −100"><rect class="box yellow" x="644.5" y="30" width="34.2" height="22" rx="4"/><text class="s m" x="661.6" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">user</text><rect class="box" x="644.5" y="58" width="34.2" height="20" rx="4" style="opacity:.55"/><text class="s m" x="661.6" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>↵</b> · posisi 14<br>input ID 198 · label −100"><rect class="box yellow" x="682.7" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="698.7" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><rect class="box" x="682.7" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="698.7" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>A</b> · posisi 15<br>input ID 49 · label −100"><rect class="box cyan" x="718.7" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="734.7" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">A</text><rect class="box" x="718.7" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="734.7" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>pa</b> · posisi 16<br>input ID 10905 · label −100"><rect class="box cyan" x="754.7" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="770.7" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">pa</text><rect class="box" x="754.7" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="770.7" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>·warn</b> · posisi 17<br>input ID 7432 · label −100"><rect class="box cyan" x="790.7" y="30" width="40.5" height="22" rx="4"/><text class="s m" x="811.0" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·warn</text><rect class="box" x="790.7" y="58" width="40.5" height="20" rx="4" style="opacity:.55"/><text class="s m" x="811.0" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>a</b> · posisi 18<br>input ID 81 · label −100"><rect class="box cyan" x="835.2" y="30" width="32.0" height="22" rx="4"/><text class="s m" x="851.2" y="45" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">a</text><rect class="box" x="835.2" y="58" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="851.2" y="72" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>·b</b> · posisi 19<br>input ID 278 · label −100"><rect class="box cyan" x="8.0" y="108" width="32.0" height="22" rx="4"/><text class="s m" x="24.0" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·b</text><rect class="box" x="8.0" y="136" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="24.0" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>ender</b> · posisi 20<br>input ID 2461 · label −100"><rect class="box cyan" x="44.0" y="108" width="40.5" height="22" rx="4"/><text class="s m" x="64.3" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ender</text><rect class="box" x="44.0" y="136" width="40.5" height="20" rx="4" style="opacity:.55"/><text class="s m" x="64.3" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>a</b> · posisi 21<br>input ID 81 · label −100"><rect class="box cyan" x="88.5" y="108" width="32.0" height="22" rx="4"/><text class="s m" x="104.5" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">a</text><rect class="box" x="88.5" y="136" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="104.5" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>·Indonesia</b> · posisi 22<br>input ID 12890 · label −100"><rect class="box cyan" x="124.5" y="108" width="72.0" height="22" rx="4"/><text class="s m" x="160.5" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·Indonesia</text><rect class="box" x="124.5" y="136" width="72.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="160.5" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>?</b> · posisi 23<br>input ID 47 · label −100"><rect class="box cyan" x="200.5" y="108" width="32.0" height="22" rx="4"/><text class="s m" x="216.5" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">?</text><rect class="box" x="200.5" y="136" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="216.5" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>&lt;|im_end|&gt;</b> · posisi 24<br>input ID 2 · label −100"><rect class="box yellow" x="236.5" y="108" width="72.0" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="272.5" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_end|&gt;</text><rect class="box" x="236.5" y="136" width="72.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="272.5" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>↵</b> · posisi 25<br>input ID 198 · label −100"><rect class="box yellow" x="312.5" y="108" width="32.0" height="22" rx="4"/><text class="s m" x="328.5" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><rect class="box" x="312.5" y="136" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="328.5" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>&lt;|im_start|&gt;</b> · posisi 26<br>input ID 1 · label −100"><rect class="box yellow" x="348.5" y="108" width="84.6" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="390.8" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_start|&gt;</text><rect class="box" x="348.5" y="136" width="84.6" height="20" rx="4" style="opacity:.55"/><text class="s m" x="390.8" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>ass</b> · posisi 27<br>input ID 520 · label −100"><rect class="box yellow" x="437.1" y="108" width="32.0" height="22" rx="4"/><text class="s m" x="453.1" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ass</text><rect class="box" x="437.1" y="136" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="453.1" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>istant</b> · posisi 28<br>input ID 9531 · label −100"><rect class="box yellow" x="473.1" y="108" width="46.8" height="22" rx="4"/><text class="s m" x="496.5" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">istant</text><rect class="box" x="473.1" y="136" width="46.8" height="20" rx="4" style="opacity:.55"/><text class="s m" x="496.5" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>↵</b> · posisi 29<br>input ID 198 · label −100"><rect class="box yellow" x="523.9" y="108" width="32.0" height="22" rx="4"/><text class="s m" x="539.9" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><rect class="box" x="523.9" y="136" width="32.0" height="20" rx="4" style="opacity:.55"/><text class="s m" x="539.9" y="150" text-anchor="middle" style="font-size:9.5px;">−100</text></g><g data-tip="<b>Mer</b> · posisi 30<br>input ID 31180 · label 31180"><rect class="box green" x="559.9" y="108" width="38.0" height="22" rx="4"/><text class="s m" x="578.9" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">Mer</text><rect class="box green" x="559.9" y="136" width="38.0" height="20" rx="4"/><text class="s m" x="578.9" y="150" text-anchor="middle" style="font-size:9.5px;fill:var(--ink);font-weight:700">31180</text></g><g data-tip="<b>ah</b> · posisi 31<br>input ID 1287 · label 1287"><rect class="box green" x="601.9" y="108" width="32.0" height="22" rx="4"/><text class="s m" x="617.9" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ah</text><rect class="box green" x="601.9" y="136" width="32.0" height="20" rx="4"/><text class="s m" x="617.9" y="150" text-anchor="middle" style="font-size:9.5px;fill:var(--ink);font-weight:700">1287</text></g><g data-tip="<b>·dan</b> · posisi 32<br>input ID 46016 · label 46016"><rect class="box green" x="637.9" y="108" width="38.0" height="22" rx="4"/><text class="s m" x="656.9" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·dan</text><rect class="box green" x="637.9" y="136" width="38.0" height="20" rx="4"/><text class="s m" x="656.9" y="150" text-anchor="middle" style="font-size:9.5px;fill:var(--ink);font-weight:700">46016</text></g><g data-tip="<b>·put</b> · posisi 33<br>input ID 1830 · label 1830"><rect class="box green" x="679.9" y="108" width="34.2" height="22" rx="4"/><text class="s m" x="697.0" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">·put</text><rect class="box green" x="679.9" y="136" width="34.2" height="20" rx="4"/><text class="s m" x="697.0" y="150" text-anchor="middle" style="font-size:9.5px;fill:var(--ink);font-weight:700">1830</text></g><g data-tip="<b>ih</b> · posisi 34<br>input ID 7402 · label 7402"><rect class="box green" x="718.1" y="108" width="32.0" height="22" rx="4"/><text class="s m" x="734.1" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">ih</text><rect class="box green" x="718.1" y="136" width="32.0" height="20" rx="4"/><text class="s m" x="734.1" y="150" text-anchor="middle" style="font-size:9.5px;fill:var(--ink);font-weight:700">7402</text></g><g data-tip="<b>.</b> · posisi 35<br>input ID 30 · label 30"><rect class="box green" x="754.1" y="108" width="30.0" height="22" rx="4"/><text class="s m" x="769.1" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">.</text><rect class="box green" x="754.1" y="136" width="30.0" height="20" rx="4"/><text class="s m" x="769.1" y="150" text-anchor="middle" style="font-size:9.5px;fill:var(--ink);font-weight:700">30</text></g><g data-tip="<b>&lt;|im_end|&gt;</b> · posisi 36<br>input ID 2 · label 2"><rect class="box yellow" x="788.1" y="108" width="72.0" height="22" rx="4" style="stroke-width:2.6"/><text class="s m" x="824.1" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">&lt;|im_end|&gt;</text><rect class="box green" x="788.1" y="136" width="72.0" height="20" rx="4"/><text class="s m" x="824.1" y="150" text-anchor="middle" style="font-size:9.5px;fill:var(--ink);font-weight:700">2</text></g><g data-tip="<b>↵</b> · posisi 37<br>input ID 198 · label 198"><rect class="box yellow" x="864.1" y="108" width="30.0" height="22" rx="4"/><text class="s m" x="879.1" y="123" text-anchor="middle" style="fill:var(--ink);font-size:10.5px">↵</text><rect class="box green" x="864.1" y="136" width="30.0" height="20" rx="4"/><text class="s m" x="879.1" y="150" text-anchor="middle" style="font-size:9.5px;fill:var(--ink);font-weight:700">198</text></g><text x="824.1" y="104" text-anchor="middle" style="fill:var(--red);font-size:14px">★</text><text class="s" x="8" y="188"><tspan style="fill:var(--red)">★</tspan> &lt;|im_end|&gt; wajib dilatih: hanya dari label ini model belajar berhenti.</text><text class="t" x="8" y="220">Pergeseran satu posisi: logit di posisi t dinilai terhadap label posisi t + 1</text><rect class="box" x="8" y="230" width="150" height="24" rx="5"/><text class="s m" x="83" y="246" text-anchor="middle" style="fill:var(--ink)">x[29] = ↵</text><path class="ln acc" d="M162 242H206" marker-end="url(#ah-g3)"/><rect class="box green" x="210" y="230" width="230" height="24" rx="5"/><text class="s m" x="325" y="246" text-anchor="middle" style="fill:var(--ink)">y[29] = label[30] = 31180 (Mer)</text><text class="s" x="456" y="246">token sebelum jawaban memprediksi token jawaban pertama</text><rect class="box" x="8" y="260" width="150" height="24" rx="5"/><text class="s m" x="83" y="276" text-anchor="middle" style="fill:var(--ink)">x[35] = .</text><path class="ln acc" d="M162 272H206" marker-end="url(#ah-g3)"/><rect class="box green" x="210" y="260" width="230" height="24" rx="5"/><text class="s m" x="325" y="276" text-anchor="middle" style="fill:var(--ink)">y[35] = label[36] = 2 (&lt;|im_end|&gt;)</text><text class="s" x="456" y="276">titik terakhir isi jawaban memprediksi &lt;|im_end|&gt;: sinyal berhenti</text><rect class="box" x="8" y="290" width="150" height="24" rx="5"/><text class="s m" x="83" y="306" text-anchor="middle" style="fill:var(--ink)">x[36] = &lt;|im_end|&gt;</text><path class="ln acc" d="M162 302H206" marker-end="url(#ah-g3)"/><rect class="box green" x="210" y="290" width="230" height="24" rx="5"/><text class="s m" x="325" y="306" text-anchor="middle" style="fill:var(--ink)">y[36] = label[37] = 198 (↵)</text><text class="s" x="456" y="306">baris baru sesudah &lt;|im_end|&gt; ikut dilatih (template trl)</text><text class="s" x="8" y="336">target = 37 (posisi 0 tidak pernah diprediksi) · dilatih = 8 · porsi 8/37 = 21,6%. Mask dari template training trl 1.20.0 (return_assistant_tokens_mask=True).</text></svg><!--/SVG:g3-->
+    <figcaption><b>Gambar 22.3.</b> Label mask percakapan C3 (tokenizer SmolLM2, template training trl 1.20.0). Diadaptasi dari konsep <code>return_assistant_tokens_mask</code> di dokumentasi Hugging Face; angka dihitung ulang di aset template-chat.</figcaption>
+  </figure>
+
+  <p>Versi Bahasa Mini lebih mudah dihitung tangan. Percakapan ke-3 dari <code>qa(5, 22)</code> adalah <code>&lt;|user|&gt; budi membeli bola . siapa yang membeli bola ? &lt;|asisten|&gt; budi . &lt;|akhir|&gt;</code>: 14 token dengan ID <code>[88, 4, 55, 19, 2, 85, 68, 55, 19, 3, 89, 4, 2, 90]</code>. Mask-nya sebelas 0 lalu tiga 1 (<code>budi</code>, <code>.</code>, <code>&lt;|akhir|&gt;</code>), jadi 3 dari 13 target dilatih (23,1%).</p>
+
+  <h3>Penurunan wajib: porsi token pada dataset</h3>
+  <p>Untuk satu dataset berisi percakapan \(i = 1, \dots, N\) dengan panjang \(T_i\) dan himpunan posisi terlatih \(M_i\):</p>
+  $$ \rho_{\text{asisten}} = \frac{\sum_i |M_i|}{\sum_i (T_i - 1)}, \qquad \rho_{\text{semua}} = 1. $$
+  <dl class="eq-explain">
+    <dt>\(T_i - 1\)</dt><dd>jumlah target di percakapan \(i\) (semua posisi kecuali yang pertama)</dd>
+    <dt>\(|M_i|\)</dt><dd>target yang dilatih: token jawaban plus token akhir giliran</dd>
+    <dt>\(\rho\)</dt><dd>porsi suku loss yang benar-benar menghasilkan gradien</dd>
+  </dl>
+  <ul>
+    <li><b>Bahasa Mini <code>qa(1000, 7)</code>:</b> 17.319 target, 7.148 milik asisten, \(\rho = 0{,}4127\). Dengan "latih juga pada masukan", semua 17.319 target dilatih: tambahan 8.553 target user dan 1.618 target penanda.</li>
+    <li><b>Lima percakapan Indonesia</b> (tokenizer SmolLM2, template asli dengan system bawaan): 358 target, 99 milik asisten, \(\rho = 0{,}2765\). Rentangnya lebar, tergantung rasio panjang instruksi dan jawaban:</li>
+  </ul>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Percakapan</th><th>Token</th><th>Dilatih / target</th><th>Porsi</th></tr></thead>
+      <tbody>
+        <tr><td>"Apa warna bendera Indonesia?" → "Merah dan putih."</td><td>47</td><td>8 / 46</td><td>17,4%</td></tr>
+        <tr><td>Instruksi ringkas paragraf panjang → "Banjir."</td><td>103</td><td>6 / 102</td><td>5,9%</td></tr>
+        <tr><td>"Jelaskan cara membuat teh manis." → jawaban panjang</td><td>99</td><td>56 / 98</td><td>57,1%</td></tr>
+        <tr><td>system + "Berapa 7 + 8?" → "15."</td><td>34</td><td>5 / 33</td><td>15,2%</td></tr>
+        <tr><td>dua pasang giliran</td><td>80</td><td>24 / 79</td><td>30,4%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="tokenizer SmolLM2-135M-Instruct + template training trl smollm2 (aset template-chat, maskContoh)" data-tanggal="24 Des 2026 (diulang 25 Des 2026)"></p>
+
+  <h3>Token akhir giliran wajib ikut dilatih</h3>
+  <p>Mask harus mencakup <code>&lt;|im_end|&gt;</code> atau padanannya. Bila token itu jatuh di luar mask, model tidak pernah melihat sinyal "berhenti di sini". trl 1.20.0 memeriksanya dan memperingatkan: "the model may not learn to stop. The training loss still looks healthy, so this usually only surfaces at inference."</p>
+  <p>Baris ketiga keluaran <code>python -m llm_mini.sft</code> di bagian sebelumnya adalah eksperimen itu. <code>&lt;|akhir|&gt;</code> dikeluarkan dari mask, semua yang lain sama. Loss training akhir 0,042, bahkan lebih rendah dari varian normal, dan isi jawaban benar pada 87 dari 100 soal uji. Tetapi <b>0 dari 100</b> jawaban berhenti sendiri; model terus menulis sampai batas token. Loss asisten uji (yang menghitung <code>&lt;|akhir|&gt;</code>) 1,48, dan exact match 0. Ini persis gejala yang diperingatkan trl, terlihat pada model 29.408 parameter.</p>
+  <div class="callout warn">
+    <p><b>Loss rendah tidak berarti model siap dipakai.</b> Mask yang salah menghasilkan kurva loss yang tampak sehat. Selalu uji generasi: apakah model berhenti, dan apakah ia berhenti di token yang dikenali <code>generation_config.eos_token_id</code>?</p>
+  </div>
+
+  <h3>"Latih juga pada masukan": kapan membantu</h3>
+  <p>Shi dkk. (2024, <i>Instruction Modelling</i>) menghitung loss juga pada instruksi dan menemukan perbaikan "in many scenarios", terutama "datasets with lengthy instructions paired with brief outputs" dan saat contohnya sedikit. Mereka menegaskan "not proposing IM as a replacement". Pada smoke test Bahasa Mini kita, asisten-saja lebih baik: loss asisten uji 0,094 vs 0,256, exact match 83% vs 71%. Sebabnya bisa ditebak dari cara data dibangkitkan: isi pertanyaan acak (nama dan benda dipilih seragam), jadi melatih model menebaknya menghabiskan kapasitas model mainan untuk sesuatu yang memang tidak bisa ditebak. Kedua hasil benar pada kondisinya masing-masing; yang perlu diingat adalah kondisinya.</p>
+
+  <h3>Mitos: mask berarti model tidak membaca pertanyaan</h3>
+  <p>Salah. Semua token tetap masuk forward pass dan attention. Saat memprediksi <code>budi</code> sesudah <code>&lt;|asisten|&gt;</code>, model melihat seluruh pertanyaan "budi membeli bola . siapa yang membeli bola ?", dan gradien dari loss jawaban mengalir balik lewat representasi token pertanyaan. Mask hanya memilih posisi mana yang dihitung loss-nya, bukan token mana yang terlihat.</p>
+
+  <div class="lab" id="lab-loss-mask" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Token Mana yang Dilatih</h3></div>
+    <p class="lab-goal">Yang harus disadari: hanya sebagian kecil token yang menyumbang loss, label digeser satu posisi, dan token akhir giliran ikut dilatih. Contoh Bahasa Mini dibangkitkan di browser (kembar <code>llm_mini/chat_template.py</code>); contoh nyata memakai token SmolLM2 praterhitung.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="tok" aria-label="Chip token percakapan dengan label di bawahnya; token yang dilatih bergaris bawah tebal"></canvas>
+        <canvas data-role="bar" aria-label="Porsi target yang dilatih untuk contoh ini dan untuk seluruh dataset" style="margin-top:8px"></canvas>
+        <p class="stage-cap">Baris atas: token masukan (warna = peran). Di bawahnya: label untuk token itu; −100 pudar, ID hijau = dilatih. Paling bawah: pasangan pergeseran, masukan di posisi t − 1 → label posisi t. Klik token yang dilatih untuk melihat panahnya.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Sumber contoh</span><select data-c="src"><option value="mini">Bahasa Mini (dibangkitkan)</option><option value="C3">SmolLM2 · C3</option><option value="ID1">SmolLM2 · bendera</option><option value="ID2">SmolLM2 · ringkas paragraf</option><option value="ID3">SmolLM2 · teh manis</option><option value="ID4">SmolLM2 · 7 + 8</option><option value="ID5">SmolLM2 · dua pasang</option></select></label>
+        <label class="ctrl" data-role="seedwrap"><span>Seed percakapan</span><output></output><input type="range" data-c="seed" min="0" max="9999" step="1" value="22"></label>
+        <label class="ctrl" data-role="kwrap"><span>Indeks di qa(5, seed)</span><output></output><input type="range" data-c="k" min="0" max="4" step="1" value="2"></label>
+        <label class="ctrl" data-role="nwrap"><span>Ukuran dataset N</span><output></output><input type="range" data-c="n" min="10" max="2000" step="10" value="1000"></label>
+        <div class="seg" data-c="mode" role="group" aria-label="Mode label"><button type="button" data-value="asisten" class="on">Hanya asisten</button><button type="button" data-value="semua">Latih pada semua</button></div>
+        <div><label class="toggle"><input type="checkbox" data-c="eot" checked> Sertakan token akhir giliran</label></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Bahasa Mini: qa(n, seed) dihitung di browser (kembar llm_mini/chat_template.py); contoh SmolLM2: praterhitung dengan tokenizer SmolLM2-135M-Instruct + template training trl 1.20.0 (aset template-chat, code/buat_aset_template_chat.py)" data-tanggal="render 24 Des 2026 · aset 25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (seed 22, indeks 2): 14 token, 13 target, 3 dilatih = 23,1%. Geser indeks ke 0: 12 token, 6/11 = 54,5%; indeks 4: 17 token, 8/16 = 50%.</li>
+        <li>Porsi dataset dengan N = 1.000 dan seed 7: 7.148 dari 17.319 target = 41,27%. Klik "Latih pada semua": 100%, dan posisi 0 tetap tidak pernah menjadi target.</li>
+        <li>Matikan "Sertakan token akhir giliran": porsi turun satu token per pasang, dan panel memperingatkan bahwa model tidak akan belajar berhenti.</li>
+        <li>Pilih "SmolLM2 · C3": 38 token, dilatih indeks 30–37, porsi 8/37 = 21,6%. "Ringkas paragraf" hanya 5,9%, "teh manis" 57,1%.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     6. DATA INSTRUKSI
+     ===================================================================== -->
+<section class="sec" id="s-data-instruksi" data-title="Data instruksi">
+  <h2>Dari mana contoh percakapan berasal</h2>
+  <p>Ada tiga sumber contoh untuk SFT. Manusia menulis contoh: mahal dan lambat, tetapi beragam. Model menulis contoh (<span data-g="Data sintetis">data sintetis</span>): murah dan cepat, tetapi mewarisi gaya dan kesalahan pembuatnya. Distilasi memakai keluaran model yang lebih kuat sebagai jawaban ideal: cepat, tetapi rawan masalah lisensi dan ilusi kemampuan. Hampir semua dataset modern mencampur ketiganya.</p>
+
+  <h3>Seperti apa satu contoh SFT yang baik</h3>
+  <p>Satu contoh SFT adalah satu percakapan lengkap: daftar pesan, kadang diawali system prompt, dan diakhiri giliran asisten yang ideal. Model akan meniru giliran asisten itu token demi token, jadi semua yang ada di sana ikut dipelajari: isi, panjang, gaya, format, dan kapan berhenti. Contoh yang baik memenuhi lima hal. Jawabannya benar. Ia benar-benar mengikuti instruksi, bukan menjawab pertanyaan lain. Panjangnya sesuai permintaan. Formatnya konsisten antarcontoh. Dan ia diakhiri token akhir giliran.</p>
+  <p>Pertanyaan pemandu modul ini menyebut tiga perilaku: menjawab, menolak, dan memanggil tool. Ketiganya datang dari jenis contoh yang sama. Perilaku "menolak" diajarkan oleh contoh yang giliran asistennya berupa penolakan sopan untuk permintaan tertentu. Perilaku "memanggil tool" diajarkan oleh contoh yang giliran asistennya berisi blok panggilan tool dalam format template. Bagi loss, keduanya hanya deret token target seperti jawaban biasa. Pelatihan preferensi dan RL di <a href="../m24-preferensi-rl/index.html#s-rlhf">M24</a> kemudian menyetel kapan menolak dan kapan memakai tool dengan lebih halus.</p>
+  <p>Pustaka seperti trl menerima tiga bentuk dataset. Bentuk teks mentah (kolom <code>text</code>) cocok untuk pretraining lanjutan. Bentuk percakapan (kolom <code>messages</code>) dirender dengan template, dan <code>assistant_only_loss=True</code> memilih giliran asisten. Bentuk prompt–completion (kolom <code>prompt</code> dan <code>completion</code>) memakai <code>completion_only_loss</code> untuk melatih hanya bagian completion. Untuk model chat, bentuk percakapan paling aman karena template yang sama dipakai saat training dan saat inferensi.</p>
+  <p>Bahasa Mini memperlihatkan pola ini dalam skala mainan. Fungsi <code>qa(n, seed)</code> adalah pembangkit data instruksi sintetis: enam jenis soal (menyalin dari konteks, tiga jenis fakta dunia, penjumlahan, menyalin objek) dipilih dengan bobot tetap, dan satu dari tiga percakapan berisi dua pasang tanya–jawab. Dataset SFT industri dibangun dengan logika yang sama, hanya pembangkitnya manusia atau model besar, bukan tata bahasa kecil.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tahun</th><th>Data / model</th><th>Angka</th><th>Sumber</th></tr></thead>
+      <tbody>
+        <tr><td>2021</td><td>FLAN</td><td>model 137B di-instruction-tune pada "over 60 NLP tasks verbalized via natural language instruction templates"; mengalahkan GPT-3 175B zero-shot pada 20 dari 25 tugas</td><td>arXiv 2109.01652</td></tr>
+        <tr><td>2022</td><td>InstructGPT</td><td>SFT ±13k prompt (API + ditulis labeler), RM 33k, PPO 31k; ±40 kontraktor; model 1,3B lebih disukai daripada GPT-3 175B</td><td>arXiv 2203.02155</td></tr>
+        <tr><td>2022</td><td>Self-Instruct</td><td>GPT-3 membangkitkan instruksi dari benih; +33% absolut di Super-NaturalInstructions</td><td>arXiv 2212.10560</td></tr>
+        <tr><td>2023</td><td>Alpaca</td><td>175 benih → 52K instruksi dari text-davinci-003; total biaya &lt; US$600; hanya riset, komersial dilarang</td><td>blog CRFM, 13 Mar 2023</td></tr>
+        <tr><td>2023</td><td>LIMA</td><td>LLaMa 65B + 1.000 contoh terkurasi, tanpa RL; setara atau lebih disukai daripada GPT-4 pada 43% kasus</td><td>arXiv 2305.11206</td></tr>
+        <tr><td>2023</td><td>Imitasi</td><td>model peniru ChatGPT "adept at mimicking ChatGPT's style but not its factuality"</td><td>arXiv 2305.15717</td></tr>
+        <tr><td>2024</td><td>Tulu 3</td><td>939.344 prompt dipakai SFT dari 23.327.961 yang dikumpulkan; dekontaminasi benchmark</td><td>arXiv 2411.15124</td></tr>
+        <tr><td>2025</td><td>SmolTalk (SmolLM2)</td><td>1,1 juta pasangan instruksi–jawaban; versi <code>smol-smoltalk</code> tanpa function calling untuk model 135M/360M</td><td>arXiv 2502.02737</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="paper arXiv dan blog CRFM yang disebut (abstrak dan bagian data)" data-tanggal="dicek riset 24 Des 2026"></p>
+
+  <h3>Kualitas di atas jumlah, dengan nuansa</h3>
+  <p>LIMA sering dikutip sebagai bukti bahwa 1.000 contoh bagus sudah cukup. Paper itu mengajukan "Superficial Alignment Hypothesis": pengetahuan dan kemampuan dipelajari saat pretraining, dan SFT hanya mengajarkan gaya interaksi. Tulu 3 memberi gambaran lain: "our models continue to improve on average as more SFT data is included", terutama untuk keterampilan seperti matematika (GSM8K). Keduanya bisa benar sekaligus. Format percakapan memang cepat dipelajari, tetapi keterampilan yang menuntut banyak latihan tetap naik dengan data. "1.000 contoh cukup" bukan hukum; ia klaim tentang gaya.</p>
+  <p>Detail format juga terukur. Tabel 13 Tulu 3 (Llama 3.0, campuran SFT antara) melaporkan rata-rata skor 53,0 untuk template Tulu dengan <code>\n</code> diganti eos, 52,9 untuk Zephyr, 52,8 untuk Tulu 3 tanpa <code>\n</code>, 52,6 untuk template Tulu 2, dan 51,6 untuk template Llama 3. Selisih 1,4 poin hanya karena format.</p>
+
+  <h3>Data sintetis langkah demi langkah</h3>
+  <p>Self-Instruct dan Alpaca memakai resep yang sekarang menjadi pola umum. Mulai dari sejumlah kecil contoh benih yang ditulis manusia (Alpaca: 175). Model kuat diminta membuat instruksi baru yang mirip tetapi berbeda, lalu menjawabnya. Hasilnya disaring: duplikat dan instruksi yang tidak masuk akal dibuang. Ulangi sampai ukuran yang diinginkan tercapai (Alpaca: 52K instruksi dari text-davinci-003). Biayanya kecil dibanding menyewa penulis: Alpaca melaporkan total di bawah US$600, sedangkan InstructGPT memakai sekitar 40 kontraktor untuk ±13k prompt.</p>
+  <p>Kelemahan resep ini ikut tersalin ke model. Gaya penulis model menjadi gaya model hasil SFT, termasuk frasa favorit dan panjang jawaban. Kesalahan faktual pembuat ikut terlatih. Keragaman menyempit karena model pembuat cenderung menghasilkan instruksi yang mirip satu sama lain. Dan ketentuan layanan model pembuat bisa membatasi pemakaian data: Alpaca hanya boleh dipakai untuk riset karena dibuat dengan model tertutup.</p>
+  <p>Masalah lain yang khas data instruksi adalah kontaminasi: soal benchmark bocor ke data SFT, sehingga skor evaluasi naik tanpa kemampuan yang sebenarnya. Tulu 3 menjalankan dekontaminasi terhadap benchmark evaluasinya dan menerbitkan versi data yang sudah dibersihkan. Teknik pendeteksiannya (n-gram, MinHash) sama dengan dedup data pretraining di <a href="../m15-data-llm/index.html#s-kontaminasi">M15</a>.</p>
+
+  <h3>Lisensi dataset publik</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Dataset (repo Hugging Face)</th><th>Lisensi (metadata)</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td><code>tatsu-lab/alpaca</code></td><td>CC BY-NC 4.0</td><td>non-komersial</td></tr>
+        <tr><td><code>databricks/databricks-dolly-15k</code></td><td>CC BY-SA 3.0</td><td>share-alike</td></tr>
+        <tr><td><code>OpenAssistant/oasst1</code>, <code>oasst2</code></td><td>Apache-2.0</td><td>35 bahasa, termasuk <code>id</code></td></tr>
+        <tr><td><code>HuggingFaceH4/ultrachat_200k</code></td><td>MIT</td><td>—</td></tr>
+        <tr><td><code>Open-Orca/OpenOrca</code></td><td>MIT</td><td>—</td></tr>
+        <tr><td><code>allenai/tulu-3-sft-mixture</code></td><td>ODC-BY</td><td>dataset kini melaporkan 939.343 baris; paper menyebut 939.344</td></tr>
+        <tr><td><code>CohereLabs/aya_dataset</code></td><td>Apache-2.0</td><td>memuat <code>ind</code>, <code>jav</code>, <code>sun</code>, <code>msa</code></td></tr>
+        <tr><td><code>indonlp/cendol_collection_v2</code></td><td>Apache-2.0</td><td>bahasa Indonesia dan daerah</td></tr>
+        <tr><td><code>MBZUAI/Bactrian-X</code></td><td>CC BY-NC 4.0</td><td>non-komersial</td></tr>
+        <tr><td><code>GAIR/lima</code></td><td>other, bergerbang</td><td>—</td></tr>
+        <tr><td><code>Magpie-Align/Magpie-Pro-300K-Filtered</code></td><td>llama3</td><td>ikut lisensi model pembuatnya</td></tr>
+        <tr><td><code>HuggingFaceTB/smoltalk</code>, <code>smoltalk2</code></td><td>tanpa field lisensi</td><td>README: subset baru Apache-2.0, subset lama ikut lisensi aslinya</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="huggingface.co/api/datasets/&lt;repo&gt; (tag license); README dataset" data-tanggal="24 Des 2026"></p>
+  <p>Untuk bahasa Indonesia, Aya Dataset adalah titik awal yang lisensinya paling jelas. Cendol (Cahyawijaya dkk., 2024) mengumpulkan data instruksi untuk bahasa Indonesia dan bahasa daerah, dan melaporkan "20% improvement" pada evaluasinya. Lima percakapan Indonesia di lab label mask ditulis sendiri oleh kursus, bukan disalin dari dataset berlisensi NC atau SA. Pengelolaan data pretraining dan lisensinya secara umum ada di <a href="../m15-data-llm/index.html#s-lisensi-privasi">M15</a>.</p>
+
+  <figure class="fig wide" id="g-sumber-data">
+    <svg class="dg" viewBox="0 0 960 430" role="img" aria-label="Tiga sumber data instruksi: manusia, sintetis, distilasi; lima risiko; dan data Indonesia">
+      <g data-tip="<b>Ditulis manusia</b><br>Mahal dan lambat, tetapi paling beragam dan bisa diaudit."><rect class="box cyan" x="10" y="10" width="300" height="190" rx="12"/><text class="t big" x="24" y="38">Manusia</text>
+        <text class="s" x="24" y="64">InstructGPT: ±40 kontraktor, ±13k prompt SFT</text><text class="s" x="24" y="84">OASST1/2: relawan, Apache-2.0, 35 bahasa</text><text class="s" x="24" y="104">Dolly 15k: CC BY-SA 3.0</text><text class="s" x="24" y="124">LIMA: 1.000 contoh terkurasi</text>
+        <text class="s" x="24" y="160" style="fill:var(--ink)">+ beragam, bisa diaudit</text><text class="s" x="24" y="180" style="fill:var(--ink)">− mahal, lambat</text></g>
+      <g data-tip="<b>Sintetis</b><br>Model membangkitkan instruksi dan jawaban dari benih atau dari template-nya sendiri."><rect class="box violet" x="330" y="10" width="300" height="190" rx="12"/><text class="t big" x="344" y="38">Sintetis</text>
+        <text class="s" x="344" y="64">Self-Instruct: GPT-3 dari benih (+33%)</text><text class="s" x="344" y="84">Alpaca: 175 benih → 52K, &lt; US$600</text><text class="s" x="344" y="104">Magpie: dari model ber-template, tanpa benih</text><text class="s" x="344" y="124">SmolTalk: 1,1 juta pasangan</text>
+        <text class="s" x="344" y="160" style="fill:var(--ink)">+ murah, cepat, mudah diskalakan</text><text class="s" x="344" y="180" style="fill:var(--ink)">− mewarisi gaya dan kesalahan pembuat</text></g>
+      <g data-tip="<b>Distilasi</b><br>Jawaban model yang lebih kuat dipakai sebagai target SFT."><rect class="box yellow" x="650" y="10" width="300" height="190" rx="12"/><text class="t big" x="664" y="38">Distilasi</text>
+        <text class="s" x="664" y="64">Alpaca: jawaban dari text-davinci-003</text><text class="s" x="664" y="84">→ ketentuan vendor: riset saja</text><text class="s" x="664" y="104">Model peniru ChatGPT: gaya mirip,</text><text class="s" x="664" y="124">faktualitas tidak (Gudibande dkk.)</text>
+        <text class="s" x="664" y="160" style="fill:var(--ink)">+ cepat, kualitas tinggi di permukaan</text><text class="s" x="664" y="180" style="fill:var(--ink)">− lisensi, ilusi kemampuan</text></g>
+      <text class="t" x="10" y="232">Risiko yang ikut tersalin ke model</text>
+      <g data-tip="<b>Lisensi dan ketentuan vendor</b><br>Data dari model tertutup terikat ketentuan vendor; alasan Alpaca dilarang komersial."><rect class="box red" x="10" y="244" width="178" height="64" rx="9"/><text class="t" x="99" y="270" text-anchor="middle">lisensi & ketentuan</text><text class="s" x="99" y="290" text-anchor="middle">Alpaca: non-komersial</text></g>
+      <g data-tip="<b>Kontaminasi benchmark</b><br>Soal uji bocor ke data SFT; Tulu 3 menerbitkan versi terdekontaminasi."><rect class="box red" x="198" y="244" width="178" height="64" rx="9"/><text class="t" x="287" y="270" text-anchor="middle">kontaminasi</text><text class="s" x="287" y="290" text-anchor="middle">Tulu 3 dekontaminasi</text></g>
+      <g data-tip="<b>Imitasi gaya</b><br>Model belajar meniru gaya jawaban tanpa kemampuan di baliknya."><rect class="box red" x="386" y="244" width="178" height="64" rx="9"/><text class="t" x="475" y="270" text-anchor="middle">imitasi gaya</text><text class="s" x="475" y="290" text-anchor="middle">Gudibande dkk. 2023</text></g>
+      <g data-tip="<b>Halusinasi dari fakta baru</b><br>Fakta baru dipelajari lambat dan menaikkan halusinasi."><rect class="box red" x="574" y="244" width="178" height="64" rx="9"/><text class="t" x="663" y="270" text-anchor="middle">halusinasi</text><text class="s" x="663" y="290" text-anchor="middle">Gekhman dkk. 2024</text></g>
+      <g data-tip="<b>Keragaman menyempit</b><br>Data sintetis yang seragam membuat jawaban model seragam."><rect class="box red" x="762" y="244" width="188" height="64" rx="9"/><text class="t" x="856" y="270" text-anchor="middle">keragaman menyempit</text><text class="s" x="856" y="290" text-anchor="middle">bias ikut tersalin</text></g>
+      <g data-tip="<b>Data instruksi Indonesia</b><br>Lisensi dari metadata Hugging Face, 24 Des 2026."><rect class="box green" x="10" y="330" width="940" height="88" rx="12"/><text class="t" x="24" y="356">Data instruksi berbahasa Indonesia</text>
+        <text class="s" x="24" y="380">Aya Dataset (Apache-2.0; ind, jav, sun, msa) · Cendol collection v2 (Apache-2.0) · OASST1/2 (Apache-2.0; memuat id)</text>
+        <text class="s" x="24" y="402">Hindari menyalin baris berlisensi NC/SA ke produk; tulis contoh sendiri bila ragu.</text></g>
+    </svg>
+    <figcaption><b>Gambar 22.5.</b> Sumber data instruksi dan risikonya. Angka dan lisensi dari tabel di atas (paper dan metadata Hugging Face, dicek riset 24 Des 2026).</figcaption>
+  </figure>
+
+  <div class="callout industry">
+    <p><b>Data menentukan perilaku lebih dari hyperparameter.</b> Tim post-training menghabiskan sebagian besar waktunya untuk kurasi: menyaring jawaban buruk, menyeimbangkan campuran tugas, membuang soal benchmark, dan memeriksa lisensi tiap sumber. Satu baris data yang salah format (mis. token akhir giliran hilang) bisa merusak ribuan langkah training.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     7. SYSTEM PROMPT
+     ===================================================================== -->
+<section class="sec" id="s-system-prompt" data-title="System prompt & prefill">
+  <h2>System prompt, hierarki instruksi, pesan sistem di tengah, dan prefill</h2>
+  <p><span data-g="System prompt">System prompt</span> adalah teks yang ditaruh paling awal oleh pembuat aplikasi: "Jawab singkat.", "Kamu asisten layanan pelanggan bank X.", dan seterusnya. Bagi model terbuka ia hanya token di depan sekuens. Lihat lagi string C3: <code>&lt;|im_start|&gt;system↵Jawab singkat.&lt;|im_end|&gt;↵</code> tidak berbeda jenis dari blok user sesudahnya. Model menurutinya karena selama SFT dan RL, contoh-contohnya memperlihatkan bahwa instruksi di posisi itu dipatuhi.</p>
+  <p>Kalau begitu, mengapa model mendahulukan system di atas user, dan user di atas isi dokumen atau hasil tool? Aturan prioritas ini disebut hierarki instruksi. Wallace dkk. (2024) berargumen bahwa kerentanan prompt injection terjadi karena model "consider system prompts … to be the same priority as text from untrusted users and third parties". Mereka lalu melatih GPT-3.5 dengan data sintetis agar mengabaikan instruksi berprioritas rendah yang bertentangan dengan instruksi berprioritas tinggi. Prioritas itu <b>dipelajari</b>, bukan dijamin arsitektur, jadi bisa dilanggar.</p>
+
+  <h3>Pesan sistem di tengah percakapan</h3>
+  <p>Kadang aplikasi perlu menambah instruksi di tengah percakapan: "mulai sekarang jawab dalam bahasa Inggris". Template terbuka menanganinya dengan cara yang sangat berbeda. Percakapan uji: system "Jawab dalam bahasa Indonesia.", user "Hai.", asisten "Hai juga!", system "Mulai sekarang jawab dalam bahasa Inggris.", user "Apa kabar?".</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Template</th><th>Perilaku pesan system kedua</th></tr></thead>
+      <tbody>
+        <tr><td>SmolLM2, Qwen3, Phi-4-mini</td><td>dirender di tempatnya sebagai blok system biasa</td></tr>
+        <tr><td>Gemma 4</td><td>dirender sebagai <code>&lt;|turn&gt;system … &lt;turn|&gt;</code> di tengah</td></tr>
+        <tr><td>Qwen3.5-0.8B</td><td><code>TemplateError: System message must be at the beginning.</code></td></tr>
+        <tr><td>gpt-oss-20b</td><td><b>hilang tanpa pesan</b>: hanya pesan pertama menjadi <code>developer</code>; pesan system berikutnya tidak dirender</td></tr>
+        <tr><td>SmolLM3-3B</td><td><b>hilang tanpa pesan</b> juga, tanpa error</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="apply_chat_template atas template resmi (riset R22 + verifikator); gpt-oss, SmolLM2, Gemma 4 dapat dicoba di lab perender" data-tanggal="24 Des 2026"></p>
+  <p>Kegagalan diam-diam seperti di gpt-oss dan SmolLM3 paling berbahaya: aplikasi mengira instruksinya terkirim, padahal model tidak pernah melihatnya. Satu-satunya cara tahu adalah merender dan membaca stringnya.</p>
+
+  <h3>System prompt di API vendor (per 24 Des 2026)</h3>
+  <p>API model tertutup tidak memperlihatkan format token internalnya; format internal GPT-6.x, Claude, dan Gemini tidak dipublikasikan. Yang terlihat hanya bentuk permintaan JSON-nya. Semua pernyataan di bawah berasal dari dokumentasi resmi vendor <span class="claim" data-claim="resmi"></span>.</p>
+  <ul>
+    <li><b>Anthropic.</b> Pesan <code>{"role": "system"}</code> di dalam <code>messages</code> diluncurkan 28 Mei 2026 bersama Claude Opus 4.8, lalu diperluas. Per 24 Des 2026 halaman "Mid-conversation system messages" mencantumkan Fable 5.2, Mythos 5.2, Fable 5.1, Mythos 5.1, Fable 5, Mythos 5, Opus 5.6, Opus 5.5, Opus 5, Opus 4.8, Sonnet 5.6, Sonnet 5.5, dan Haiku 5.5. Aturannya: tidak boleh menjadi entri pertama <code>messages</code>; harus langsung sesudah giliran user (atau giliran asisten yang berakhir hasil server tool) dan sebelum giliran asisten atau di akhir; "later system messages take precedence over earlier ones"; dan "Not a place for untrusted content". Alasan yang dinyatakan adalah cache: mengubah system prompt di depan membatalkan cache seluruh riwayat. Nuansa dari halaman yang sama: Sonnet 5.5 dan Haiku 5.5 "are trained to resist prompt injection through tool results", sehingga pesan system yang langsung mengikuti hasil tool bisa diperlakukan sebagai teks tak tepercaya.</li>
+    <li><b>OpenAI.</b> Panduan "Text generation" menyebut parameter <code>instructions</code> dan peran <code>developer</code> "prioritized ahead of user messages", merujuk "chain of command" di Model Spec. <code>instructions</code> berlaku untuk satu giliran; panduan lintas giliran ditaruh di pesan <code>developer</code> pertama. Model mulai GPT-6.2 menagih <code>instructions</code> pada tarif input tanpa cache.</li>
+    <li><b>Google.</b> Gemini memakai <code>systemInstruction</code> yang terpisah dari <code>contents</code> (peran <code>user</code> dan <code>model</code>) pada <code>generateContent</code>. Untuk model terbuka Gemma 4, dokumentasinya mencantumkan peran <code>system</code> di dalam <code>&lt;|turn&gt;</code>.</li>
+  </ul>
+  <p class="src-date" data-sumber="platform.claude.com (mid-conversation system messages, release notes); developers.openai.com (guides/text); ai.google.dev (Gemini, Gemma)" data-tanggal="24 Des 2026"></p>
+
+  <h3>Prefill: dua arti, satu kata</h3>
+  <p>Kata <span data-g="Prefill">prefill</span> punya dua arti di kursus ini, dan keduanya sering bertabrakan. Arti pertama, yang dibahas di sini: menulis awal jawaban asisten sendiri supaya model melanjutkannya, misalnya memaksa keluaran JSON dengan awalan <code>{</code>. Arti kedua, di <a href="../m13-gpt-dari-nol/index.html#s-kv-cache">M13</a>, <a href="../m17-efisiensi-attention/index.html#s-biaya-attention">M17</a>, dan <a href="../m39-inference-serving/index.html#s-anatomi-latensi">M39</a>: fase inferensi yang memproses seluruh prompt sekaligus sebelum decode token demi token. Bila membaca "prefill lambat", periksa dulu arti mana yang dimaksud.</p>
+  <p>Di model terbuka, prefill jawaban mudah: <code>continue_final_message=True</code>. Di API frontier, fitur ini menghilang <span class="claim" data-claim="resmi"></span>:</p>
+  <ul>
+    <li>Claude Opus 4.6 "does not support prefilling assistant messages" (release notes 5 Feb 2026). Fable 5 dan Mythos 5 juga menolak (9 Jun 2026). Haiku 5.5 "rejects it with a 400 error, even with thinking turned off".</li>
+    <li>Panduan migrasi Opus 5.6: "A request that ends with a prefilled assistant turn returns a 400 error. Use structured outputs or system prompt instructions instead." Panduan Sonnet 5.6: "Thinking budgets, sampling parameters, prefill, and forced tool use return errors". Panduan Fable 5.2: "Prefilling the assistant message returns a 400 error, unchanged from Claude Fable 5.1".</li>
+    <li>Gemini 3.5 Flash/Flash-Lite, 3.6–3.8 Flash, dan semua Gemini 4 juga menolak prefill giliran <code>model</code> dengan 400 (changelog Gemini 21 Jul 2026, dicek riset M26 pada 24 Des 2026).</li>
+  </ul>
+  <p>Dokumen yang dibaca riset tidak menyebut alasan penghapusannya. Dugaan yang wajar <span class="claim" data-claim="spekulasi"></span>: thinking selalu aktif pada model-model ini, sehingga awalan jawaban akan mendahului thinking, dan structured outputs menggantikan pemakaian utamanya. Penggantinya, keluaran terstruktur, dibahas di <a href="../m26-decoding-sampling/index.html#s-structured">M26</a>.</p>
+
+  <h3>Mitos: system prompt adalah saluran terpisah yang tidak bisa ditimpa</h3>
+  <p>Empat bantahan: (1) di model terbuka ia token biasa di awal sekuens, seperti string C3; (2) template bisa menyuntikkan system prompt bawaan tanpa kamu tahu, seperti SmolLM2 dan gpt-oss; (3) prioritasnya hasil training dan bisa dilanggar; (4) bahkan API yang punya field terpisah pada akhirnya harus mengubahnya menjadi token di depan sekuens, karena hanya itu yang dibaca model. Desain system prompt yang baik dibahas di <a href="../m27-prompting-konteks/index.html#s-desain-system-prompt">M27</a>.</p>
+
+  <h3>Seluruh riwayat dikirim ulang setiap giliran</h3>
+  <p>Satu akibat langsung dari "percakapan = satu string": model tidak mengingat apa pun antar giliran. Pada giliran ke-\(k\), aplikasi merender ulang seluruh riwayat (system, semua pesan user, semua jawaban sebelumnya) ditambah pesan user baru, lalu mengirim semuanya. Bila panjang tiap giliran tetap, panjang yang dikirim tumbuh linear dan totalnya kuadratik:</p>
+  $$ R_1 = S + o + U + o_{\text{gen}}, \qquad R_k = R_{k-1} + A + o + U + o_{\text{gen}}, \qquad \sum_{k=1}^{N} R_k = R_1 \cdot \frac{N(N+1)}{2} \;\text{ bila } R_1 = A + o + U + o_{\text{gen}}. $$
+  <dl class="eq-explain">
+    <dt>\(S, U, A\)</dt><dd>panjang system, pesan user, dan jawaban per giliran (token)</dd>
+    <dt>\(o, o_{\text{gen}}\)</dt><dd>overhead penanda per pesan dan panjang generation prompt</dd>
+    <dt>\(R_k\)</dt><dd>token yang dikirim pada giliran \(k\)</dd>
+  </dl>
+  <p>Contoh hitung: \(S = U = A = 10\), \(o = o_{\text{gen}} = 3\). Maka \(R_1 = 26\), \(R_2 = 52\), \(R_3 = 78\), total tiga giliran 156, dan total sepuluh giliran \(26 \cdot 55 = 1.430\). Untungnya, awalan yang identik dengan giliran sebelumnya tidak perlu dihitung ulang: <span data-g="KV cache">KV cache</span> dari giliran lalu bisa dipakai lagi, dan hanya token sesudah awalan yang sama yang diproses baru. Lab berikut memperlihatkan kedua hal itu pada rekaman nyata dan model sintetis.</p>
+
+  <div class="lab" id="lab-aliran-percakapan-3d" data-tags="3D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Percakapan sebagai Aliran Token</h3></div>
+    <p class="lab-goal">Yang harus disadari: seluruh riwayat dikirim ulang setiap giliran; model tidak mengingat apa pun di luar itu. Sumbu X = posisi token, lajur = peran, lapisan naik = giliran. Kubah hijau = awalan yang bisa diambil dari cache; merah muda = token yang diproses baru; kotak bergaris = jawaban yang dibangkitkan model.</p>
+    <div class="lab-body">
+      <div class="lab-stage"><div class="v3-host"></div><p class="stage-cap" data-role="legend"></p><canvas data-role="chart" aria-label="Token dikirim dan token diproses baru per giliran, kumulatif" style="margin-top:8px"></canvas></div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Sumber</span><select data-c="src"><option value="smollm2">Rekaman nyata · SmolLM2</option><option value="qwen3">Rekaman nyata · Qwen3 (thinking)</option><option value="sint">Sintetis</option></select></label>
+        <label class="ctrl" data-role="nt"><span>Jumlah giliran</span><output></output><input type="range" data-c="n" min="1" max="10" step="1" value="4"></label>
+        <label class="ctrl" data-role="ua"><span>Panjang user = jawaban</span><output></output><input type="range" data-c="ua" min="0" max="200" step="10" value="10"></label>
+        <label class="ctrl" data-role="h"><span>Panjang thinking per jawaban</span><output></output><input type="range" data-c="h" min="0" max="200" step="10" value="0"></label>
+        <div data-role="keepw"><label class="toggle"><input type="checkbox" data-c="keep"> Simpan thinking lama di riwayat</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="cache" checked> Pakai cache awalan</label></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="play">Putar pengiriman</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Rekaman: apply_chat_template SmolLM2-135M-Instruct dan Qwen3-0.6B atas percakapan tiga giliran (aset template-chat, aliran); mode sintetis dihitung di browser" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Rekaman SmolLM2 (system "Jawab singkat.", tiga pertanyaan aritmetika berantai): giliran 3 mengirim 94 token, 77 di antaranya awalan dari cache, hanya 17 diproses baru.</li>
+        <li>Rekaman Qwen3: giliran 2 mengirim 58 token, tetapi cache hanya 29 (prompt giliran 1 saja). Jawaban giliran 1 beserta thinking 34 token dirender ulang tanpa thinking, jadi awalannya patah tepat sesudah <code>&lt;|im_start|&gt;assistant↵</code>.</li>
+        <li>Sintetis dengan user = jawaban = 10, thinking 0, 10 giliran: total dikirim 1.430 token, sama dengan hitungan di atas. Matikan cache: token yang diproses baru = token yang dikirim.</li>
+        <li>Sintetis dengan thinking 20, 2 giliran: tanpa "simpan thinking" giliran 2 mengirim 52 dengan cache 26 (baru 26); dengan "simpan thinking" mengirim 72, cache 56, baru 16.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     8. CHANNEL THINKING
+     ===================================================================== -->
+<section class="sec" id="s-channel-thinking" data-title="Channel thinking">
+  <h2>Channel thinking: memisahkan coretan dari jawaban akhir</h2>
+  <p>Reasoning model menulis "coretan" sebelum menjawab. Template memberi coretan itu penanda sendiri, disebut <span data-g="Channel thinking">channel thinking</span>, supaya aplikasi bisa menyembunyikannya dari pengguna dan template berikutnya bisa membuangnya dari riwayat. Isi kemampuannya (mengapa menulis dulu membuat jawaban lebih benar) adalah topik <a href="../m25-reasoning/index.html#s-thinking-sebagai-state">M25</a>. Di sini kita hanya melihat formatnya.</p>
+  <p>Empat bentuk nyata untuk percakapan yang sama ("Berapa 17 x 3?" → thinking "17 x 3 = 51." → "Hasilnya 51."), dirender 24 Des 2026:</p>
+  <div class="tabs">
+    <div class="tab-panel" data-label="Qwen3">
+      <pre class="code-out">&lt;|im_start|&gt;assistant\n&lt;think&gt;\n17 x 3 = 51.\n&lt;/think&gt;\n\nHasilnya 51.&lt;|im_end|&gt;</pre>
+      <p><code>&lt;think&gt;</code> = 151667 dan <code>&lt;/think&gt;</code> = 151668 adalah special token. Dengan <code>enable_thinking=False</code>, template menambahkan blok kosong <code>&lt;think&gt;\n\n&lt;/think&gt;\n\n</code> sesudah generation prompt, sehingga model langsung menjawab. Karena itu jawaban C3 di Qwen3 punya 12 token dilatih, bukan 8: blok kosong ikut dalam target.</p>
+    </div>
+    <div class="tab-panel" data-label="gpt-oss (Harmony)">
+      <pre class="code-out">&lt;|start|&gt;assistant&lt;|channel|&gt;analysis&lt;|message|&gt;17 x 3 = 51.&lt;|end|&gt;&lt;|start|&gt;assistant&lt;|channel|&gt;final&lt;|message|&gt;Hasilnya 51.&lt;|return|&gt;</pre>
+      <p>Tiga channel resmi: <code>analysis</code>, <code>commentary</code>, <code>final</code>; "Channel must be included for every message". <code>&lt;|return|&gt;</code> hanya muncul di target training giliran terakhir; giliran lama ditutup <code>&lt;|end|&gt;</code>.</p>
+    </div>
+    <div class="tab-panel" data-label="Gemma 4">
+      <pre class="code-out">&lt;|turn&gt;model\n&lt;|channel&gt;thought\n17 x 3 = 51.\n&lt;channel|&gt;Hasilnya 51.&lt;turn|&gt;</pre>
+      <p>Thinking diaktifkan dengan token <code>&lt;|think|&gt;</code> di giliran system (<code>enable_thinking=True</code>). Coba di lab perender: template membuat giliran system sendiri bila belum ada.</p>
+    </div>
+    <div class="tab-panel" data-label="DeepSeek-V4">
+      <pre class="code-out">&lt;｜User｜&gt;Hello&lt;｜Assistant｜&gt;&lt;/think&gt;Hi there! How can I help you?&lt;｜end▁of▁sentence｜&gt;</pre>
+      <p>Encoder Python resmi (tanpa Jinja): mode chat menaruh <code>&lt;/think&gt;</code> langsung sesudah <code>&lt;｜Assistant｜&gt;</code>; mode thinking menulis <code>&lt;think&gt;…&lt;/think&gt;</code>. Contoh di atas dari vektor uji resmi <code>encoding/tests</code>; versi lengkapnya ada di lab perender (template "DeepSeek-V4").</p>
+    </div>
+  </div>
+  <p>SmolLM2 dan Phi-4-mini tidak mengenal thinking sama sekali: field <code>reasoning_content</code> dibuang tanpa peringatan. Templatenya merender "Hasilnya 51." seolah tidak pernah ada coretan.</p>
+
+  <h3>Bagaimana aplikasi dan training memperlakukan thinking</h3>
+  <p>Karena thinking dibatasi penanda, aplikasi bisa memisahkannya dengan aturan sederhana. Saat streaming, token di antara <code>&lt;think&gt;</code> dan <code>&lt;/think&gt;</code> (atau sebelum channel <code>final</code> di Harmony) ditampilkan di panel terpisah atau disembunyikan, dan jawaban akhir ditampilkan sesudah penanda penutup. Server inferensi menyediakan "reasoning parser" per keluarga model untuk tugas ini, sama seperti parser tool.</p>
+  <p>Untuk training, thinking adalah bagian dari giliran asisten, jadi tokennya ikut menjadi target. Itulah sebab giliran asisten C3 di Qwen3 punya 12 token dilatih, bukan 8: blok <code>&lt;think&gt;\n\n&lt;/think&gt;\n\n</code> ikut dihitung loss-nya meskipun kosong. Bila contoh SFT berisi thinking sungguhan, seluruh coretan itu dilatih seperti jawaban. Dari mana coretan itu berasal (ditulis manusia, disaring dari model lain, atau ditemukan sendiri lewat RL) adalah topik <a href="../m25-reasoning/index.html#s-reasoning-terlatih">M25</a>.</p>
+  <p>Thinking juga menambah panjang. Pada rekaman Qwen3 di lab 3D, jawaban giliran pertama untuk "Berapa 12 + 30?" berisi 51 token, dan 34 di antaranya thinking. Membuang thinking lama menghemat konteks pada giliran berikutnya, tetapi mematahkan cache tepat di awal jawaban lama. Mempertahankannya menjaga awalan tetap identik, tetapi riwayat tumbuh lebih cepat. Di lab 3D mode sintetis, thinking 20 token pada giliran pertama membuat giliran kedua mengirim 72 token bila disimpan dan 52 bila dibuang; yang perlu diproses baru justru 16 vs 26.</p>
+  <p>Beberapa template memberi sakelar perilaku lewat teks biasa di system prompt. SmolLM3-3B, misalnya, mengenali <code>/think</code> dan <code>/no_think</code>. Mekanismenya tetap sama: string berbeda, token berbeda, dan model berperilaku sesuai pola yang ia lihat saat training.</p>
+
+  <h3>Thinking lama: dibuang atau dipertahankan</h3>
+  <p>Pada giliran berikutnya, apakah coretan giliran sebelumnya ikut dikirim? Keputusannya ada di template. Qwen3 hanya merender thinking sesudah pertanyaan user terakhir. Dokumentasi Harmony menulis "CoT is dropped during all previous turns". Encoder DeepSeek-V4 memakai <code>drop_thinking=True</code> bila tanpa tool, dan otomatis menonaktifkannya bila ada tool. Encoder Qwen4 justru memakai <code>preserve_thinking=True</code> sebagai default, karena render ulang yang berbeda "would … drift the prefix the cache keyed on". Gemma 4 menyediakan opsi <code>preserve_thinking</code>.</p>
+  <p>Akibatnya terlihat di cache. Pada rekaman tiga giliran di lab 3D, SmolLM2 (tanpa thinking) bisa memakai ulang seluruh prompt dan jawaban sebelumnya: cache 44 lalu 77 token. Qwen3 dengan thinking dibuang hanya bisa memakai ulang prompt sebelumnya (29 lalu 58 token), karena jawaban lama dirender ulang tanpa thinking dan awalannya patah tepat di situ. Hemat konteks di satu sisi, cache patah di sisi lain. Manajemen konteks dan prompt caching yang lebih lengkap ada di <a href="../m27-prompting-konteks/index.html#s-caching">M27</a>.</p>
+
+  <figure class="fig wide" id="g-thinking-tool">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Dua pita token: percakapan dengan panggilan tool dalam format Harmony gpt-oss dan Qwen3, serta thinking lama yang dibuang atau dipertahankan">
+      <text class="t" x="10" y="20">Harmony (gpt-oss) · percakapan dengan panggilan tool cek_cuaca</text>
+      <g data-tip="<b>system</b> (disuntik template)<br>identitas, Knowledge cutoff, tanggal, Reasoning, daftar channel"><rect class="box" x="10" y="32" width="120" height="50" rx="6" style="stroke-dasharray:4 3"/><text class="s" x="70" y="52" text-anchor="middle" style="fill:var(--ink)">system</text><text class="s" x="70" y="70" text-anchor="middle">disuntik template</text></g>
+      <g data-tip="<b>developer</b><br># Tools · namespace functions { type cek_cuaca = (_: {kota: string}) => any }"><rect class="box" x="136" y="32" width="150" height="50" rx="6"/><text class="s" x="211" y="52" text-anchor="middle" style="fill:var(--ink)">developer</text><text class="s m" x="211" y="70" text-anchor="middle">namespace functions</text></g>
+      <g data-tip="<b>user</b><br>Bagaimana cuaca di Bandung?"><rect class="box cyan" x="292" y="32" width="96" height="50" rx="6"/><text class="s" x="340" y="52" text-anchor="middle" style="fill:var(--ink)">user</text><text class="s" x="340" y="70" text-anchor="middle">pertanyaan</text></g>
+      <g data-tip="<b>assistant → tool</b><br>&lt;|start|&gt;assistant to=functions.cek_cuaca&lt;|channel|&gt;commentary json&lt;|message|&gt;{&quot;kota&quot;: &quot;Bandung&quot;}&lt;|call|&gt;"><rect class="box green" x="394" y="32" width="196" height="50" rx="6" style="stroke-width:2.4"/><text class="s m" x="492" y="52" text-anchor="middle" style="fill:var(--ink)">to=functions.cek_cuaca</text><text class="s m" x="492" y="70" text-anchor="middle">commentary json · &lt;|call|&gt;</text></g>
+      <g data-tip="<b>hasil tool</b><br>&lt;|start|&gt;functions.cek_cuaca to=assistant&lt;|channel|&gt;commentary&lt;|message|&gt;&quot;{…}&quot;&lt;|end|&gt;"><rect class="box" x="596" y="32" width="170" height="50" rx="6" style="fill:var(--orange-soft);stroke:var(--orange)"/><text class="s m" x="681" y="52" text-anchor="middle" style="fill:var(--ink)">functions.cek_cuaca</text><text class="s m" x="681" y="70" text-anchor="middle">to=assistant</text></g>
+      <g data-tip="<b>jawaban akhir</b><br>&lt;|start|&gt;assistant&lt;|channel|&gt;final&lt;|message|&gt;Bandung sedang berawan, 22 derajat.&lt;|return|&gt;"><rect class="box green" x="772" y="32" width="178" height="50" rx="6" style="stroke-width:2.4"/><text class="s m" x="861" y="52" text-anchor="middle" style="fill:var(--ink)">final</text><text class="s m" x="861" y="70" text-anchor="middle">jawaban · &lt;|return|&gt;</text></g>
+      <text class="t" x="10" y="118">Qwen3 · percakapan yang sama</text>
+      <g data-tip="<b>system</b><br># Tools … &lt;tools&gt;{skema JSON}&lt;/tools&gt; + cara memanggil"><rect class="box" x="10" y="130" width="230" height="50" rx="6"/><text class="s" x="125" y="150" text-anchor="middle" style="fill:var(--ink)">system: # Tools</text><text class="s m" x="125" y="168" text-anchor="middle">&lt;tools&gt;{skema JSON}&lt;/tools&gt;</text></g>
+      <g data-tip="<b>user</b><br>Bagaimana cuaca di Bandung?"><rect class="box cyan" x="246" y="130" width="96" height="50" rx="6"/><text class="s" x="294" y="150" text-anchor="middle" style="fill:var(--ink)">user</text><text class="s" x="294" y="168" text-anchor="middle">pertanyaan</text></g>
+      <g data-tip="<b>assistant → tool</b><br>&lt;tool_call&gt;{&quot;name&quot;: &quot;cek_cuaca&quot;, &quot;arguments&quot;: {&quot;kota&quot;: &quot;Bandung&quot;}}&lt;/tool_call&gt;"><rect class="box green" x="348" y="130" width="220" height="50" rx="6" style="stroke-width:2.4"/><text class="s m" x="458" y="150" text-anchor="middle" style="fill:var(--ink)">&lt;tool_call&gt;</text><text class="s m" x="458" y="168" text-anchor="middle">{"name": …, "arguments": …}</text></g>
+      <g data-tip="<b>hasil tool sebagai giliran user</b><br>&lt;tool_response&gt;{…}&lt;/tool_response&gt;"><rect class="box" x="574" y="130" width="176" height="50" rx="6" style="fill:var(--orange-soft);stroke:var(--orange)"/><text class="s m" x="662" y="150" text-anchor="middle" style="fill:var(--ink)">user</text><text class="s m" x="662" y="168" text-anchor="middle">&lt;tool_response&gt;</text></g>
+      <g data-tip="<b>jawaban akhir</b><br>&lt;think&gt;\n\n&lt;/think&gt;\n\nBandung sedang berawan, 22 derajat.&lt;|im_end|&gt;"><rect class="box green" x="756" y="130" width="194" height="50" rx="6" style="stroke-width:2.4"/><text class="s m" x="853" y="150" text-anchor="middle" style="fill:var(--ink)">&lt;think&gt;&lt;/think&gt;</text><text class="s m" x="853" y="168" text-anchor="middle">jawaban · &lt;|im_end|&gt;</text></g>
+      <text class="t" x="10" y="216">Thinking lama pada giliran berikutnya</text>
+      <g data-tip="<b>Giliran 1 saat dibangkitkan</b><br>thinking + jawaban ditulis model"><rect class="box cyan" x="10" y="228" width="90" height="40" rx="6"/><text class="s" x="55" y="252" text-anchor="middle" style="fill:var(--ink)">user 1</text><rect class="box violet" x="106" y="228" width="170" height="40" rx="6" style="stroke-dasharray:4 3"/><text class="s" x="191" y="252" text-anchor="middle" style="fill:var(--ink)">thinking 1</text><rect class="box green" x="282" y="228" width="110" height="40" rx="6"/><text class="s" x="337" y="252" text-anchor="middle" style="fill:var(--ink)">jawaban 1</text></g>
+      <text class="s" x="404" y="252">→ giliran 2 dirender ulang:</text>
+      <g data-tip="<b>Qwen3, gpt-oss</b><br>thinking lama dibuang; awalan cache patah sesudah pembuka giliran asisten"><rect class="box cyan" x="10" y="282" width="90" height="40" rx="6"/><text class="s" x="55" y="306" text-anchor="middle" style="fill:var(--ink)">user 1</text><rect class="box violet" x="106" y="282" width="170" height="40" rx="6" style="opacity:.35;stroke-dasharray:4 3"/><path class="ln" d="M110 302H272" style="stroke:var(--red);stroke-width:2"/><text class="s" x="191" y="318" text-anchor="middle" style="fill:var(--red)">dibuang</text><rect class="box green" x="282" y="282" width="110" height="40" rx="6"/><text class="s" x="337" y="306" text-anchor="middle" style="fill:var(--ink)">jawaban 1</text><rect class="box cyan" x="398" y="282" width="90" height="40" rx="6"/><text class="s" x="443" y="306" text-anchor="middle" style="fill:var(--ink)">user 2</text></g>
+      <text class="s" x="500" y="300" style="fill:var(--ink)">Qwen3, gpt-oss, DeepSeek-V4 (tanpa tool): dibuang.</text><text class="s" x="500" y="316">Hemat konteks, tetapi awalan cache patah.</text>
+      <g data-tip="<b>Qwen4 (preserve_thinking=True)</b><br>riwayat dirender identik; awalan cache utuh"><rect class="box cyan" x="10" y="336" width="90" height="40" rx="6"/><text class="s" x="55" y="360" text-anchor="middle" style="fill:var(--ink)">user 1</text><rect class="box violet" x="106" y="336" width="170" height="40" rx="6" style="stroke-dasharray:4 3"/><text class="s" x="191" y="360" text-anchor="middle" style="fill:var(--ink)">thinking 1</text><rect class="box green" x="282" y="336" width="110" height="40" rx="6"/><text class="s" x="337" y="360" text-anchor="middle" style="fill:var(--ink)">jawaban 1</text><rect class="box cyan" x="398" y="336" width="90" height="40" rx="6"/><text class="s" x="443" y="360" text-anchor="middle" style="fill:var(--ink)">user 2</text></g>
+      <text class="s" x="500" y="354" style="fill:var(--ink)">Qwen4 (preserve_thinking=True, default): dipertahankan.</text><text class="s" x="500" y="370">Awalan identik, cache bisa dipakai ulang.</text>
+      <text class="s" x="10" y="394">Kotak hijau bergaris tebal = bagian yang ditulis model (target training). Kotak jingga = hasil tool yang disisipkan aplikasi.</text>
+    </svg>
+    <figcaption><b>Gambar 22.6.</b> Channel thinking dan blok tool di dalam sekuens. Disederhanakan dari render resmi gpt-oss-20b dan Qwen3-0.6B (24 Des 2026) dan dokumentasi encoder Qwen4; lebar kotak tidak sebanding jumlah token.</figcaption>
+  </figure>
+
+  <h3>Mitos: thinking adalah mode khusus di dalam arsitektur</h3>
+  <p>Bukan. Thinking adalah token biasa di antara penanda, dipelajari lewat SFT dan RL seperti jawaban lainnya. Bendera seperti <code>enable_thinking</code> hanya mengubah string yang dirender template: menambah blok kosong atau token <code>&lt;|think|&gt;</code>. Tidak ada saklar di dalam jaringan.</p>
+</section>
+
+<!-- =====================================================================
+     9. FORMAT TOOL
+     ===================================================================== -->
+<section class="sec" id="s-format-tool" data-title="Format tool">
+  <h2>Deklarasi tool dan blok pemanggilan di dalam template</h2>
+  <p>Model tidak menjalankan apa pun. Saat "memanggil tool", ia menulis teks berformat (nama fungsi + argumen) di antara penanda khusus. Aplikasi mengurai teks itu, menjalankan fungsinya, lalu menyisipkan hasilnya sebagai giliran baru, dan model melanjutkan. Template menentukan tiga hal: bagaimana daftar tool dideklarasikan, bagaimana panggilan ditulis, dan bagaimana hasil dikembalikan. Skema tool, loop eksekusi, dan keamanannya milik <a href="../m31-tool-use-mcp/index.html#s-skema-tool">M31</a>; di sini kita melihat bentuk tokennya untuk tool <code>cek_cuaca(kota)</code>.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Template</th><th>Deklarasi</th><th>Panggilan</th><th>Hasil</th></tr></thead>
+      <tbody>
+        <tr><td>Qwen3</td><td>skema JSON di <code>&lt;tools&gt;&lt;/tools&gt;</code> pada giliran system</td><td><code>&lt;tool_call&gt;</code> + <code>{"name": "cek_cuaca", "arguments": {"kota": "Bandung"}}</code></td><td>giliran user berisi <code>&lt;tool_response&gt;…&lt;/tool_response&gt;</code></td></tr>
+        <tr><td>Qwen3.5</td><td>—</td><td>gaya XML: <code>&lt;function=cek_cuaca&gt;</code> <code>&lt;parameter=kota&gt;</code> Bandung</td><td>—</td></tr>
+        <tr><td>gpt-oss (Harmony)</td><td>gaya TypeScript di pesan developer: <code>namespace functions { type cek_cuaca = (_: {kota: string}) =&gt; any; }</code></td><td><code>&lt;|start|&gt;assistant to=functions.cek_cuaca&lt;|channel|&gt;commentary json&lt;|message|&gt;{"kota": "Bandung"}&lt;|call|&gt;</code></td><td><code>&lt;|start|&gt;functions.cek_cuaca to=assistant&lt;|channel|&gt;commentary&lt;|message|&gt;"…"&lt;|end|&gt;</code></td></tr>
+        <tr><td>Gemma 4</td><td><code>&lt;|tool&gt;declaration:cek_cuaca{…}&lt;tool|&gt;</code></td><td><code>&lt;|tool_call&gt;call:cek_cuaca{kota:&lt;|"|&gt;Bandung&lt;|"|&gt;}&lt;tool_call|&gt;</code></td><td><code>&lt;|tool_response&gt;response:cek_cuaca{value:…}&lt;tool_response|&gt;</code></td></tr>
+        <tr><td>DeepSeek-V4</td><td>—</td><td>blok DSML: <code>&lt;｜DSML｜tool_calls&gt;&lt;｜DSML｜invoke name="…"&gt;…</code></td><td>dibungkus <code>&lt;tool_result&gt;</code> di giliran user</td></tr>
+        <tr><td>SmolLM2, Phi-4-mini (via <code>tools=</code>)</td><td>diabaikan diam-diam</td><td><code>tool_calls</code> dibuang diam-diam</td><td>dirender sebagai giliran <code>tool</code> biasa</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="template resmi Qwen3-0.6B, Qwen3.5-0.8B, gpt-oss-20b, gemma-4-E2B-it, SmolLM2, Phi-4-mini; encoder DeepSeek-V4-Flash (riset R22)" data-tanggal="24 Des 2026"></p>
+  <p>Perhatikan Gemma 4: string di dalam argumen dibatasi token khusus <code>&lt;|"|&gt;</code> (ID 52), bukan tanda kutip biasa, sehingga tanda kutip di dalam isi tidak bisa memotong argumen. Perhatikan juga Phi-4-mini: ia hanya membaca tool dari field <code>tools</code> di dalam pesan system, jadi parameter <code>tools=</code> standar tidak berefek apa pun. Lab perender memuat contoh "Panggilan tool" untuk keenam template; bandingkan string gpt-oss dan Qwen3, lalu lihat apa yang tersisa di SmolLM2.</p>
+
+  <h3>Satu putaran tool di tingkat token</h3>
+  <p>Ikuti percakapan "Bagaimana cuaca di Bandung?" dari awal sampai jawaban akhir. Langkah pertama: aplikasi mengirim daftar pesan dan deklarasi tool. Template merender deklarasi itu ke dalam prompt; di Qwen3, blok system berisi instruksi dan skema JSON saja sudah 155 token sebelum pengguna mengetik apa pun. Langkah kedua: model membangkitkan blok panggilan dan berhenti di penanda penutupnya (<code>&lt;/tool_call&gt;</code> lalu <code>&lt;|im_end|&gt;</code> di Qwen3, <code>&lt;|call|&gt;</code> di Harmony). Langkah ketiga: aplikasi mengurai nama fungsi dan argumen, menjalankan <code>cek_cuaca("Bandung")</code>, lalu menambahkan hasilnya sebagai pesan berperan <code>tool</code>. Langkah keempat: template merender hasil itu dalam format model (<code>&lt;tool_response&gt;</code> di giliran user untuk Qwen3, pesan <code>functions.cek_cuaca</code> untuk gpt-oss), dan model menulis jawaban akhir.</p>
+  <p>Panjang percakapan lengkap itu berbeda jauh per template: Qwen3 245 token, gpt-oss 208, Gemma 4 135, sedangkan SmolLM2 hanya 84, Phi-4-mini 43, dan OLMo-2 41. Tiga angka terakhir kecil bukan karena efisien, melainkan karena template-nya membuang deklarasi tool, panggilan tool, atau bahkan hasil tool sama sekali (OLMo-2 tidak merender pesan berperan <code>tool</code>). Model yang tidak pernah melihat format tool saat SFT tidak akan memanggil tool dengan andal, apa pun yang kamu kirim.</p>
+  <p>Saat training, aturan label mask berlaku seperti biasa. Blok panggilan tool ada di giliran asisten, jadi tokennya dilatih: model harus belajar menulis nama fungsi dan argumen yang benar. Hasil tool adalah masukan dari luar, seperti pesan user, jadi diberi label −100. Hasil tool juga teks yang tidak tepercaya: halaman web atau dokumen bisa berisi instruksi palsu. Inilah alasan hierarki instruksi menaruh keluaran tool di prioritas terendah, dan alasan encoder Qwen4 melarang data menyuntikkan token kontrol. Pertahanan lengkapnya ada di <a href="../m31-tool-use-mcp/index.html#s-keamanan-tool">M31</a>.</p>
+
+  <h3>Tren 2026: dari template Jinja ke encoder Python</h3>
+  <p>Vendor besar mulai meninggalkan Jinja. DeepSeek-V4 (Apr 2026) merilis <code>encoding_dsv4.py</code> beserta vektor uji tanpa template Jinja. Qwen4 (Des 2026) merilis <code>encoding_qwen4.py</code> dengan Jinja "compat" saja; setiap segmen keluarannya membawa bendera <code>allow_special</code> dan <code>trainable</code>, dan label −100 dibuat di level encoder. gpt-oss memakai pustaka <code>openai-harmony</code>. Alasannya dua: label mask yang tepat tanpa menebak dari string, dan mencegah data menyuntikkan token kontrol.</p>
+
+  <h3>Mitos: semua model memakai JSON yang sama untuk tool</h3>
+  <p>Lima bentuk di atas berbeda: JSON, XML, TypeScript, notasi Gemma dengan token pembatas sendiri, dan DSML. Parser aplikasi harus cocok persis dengan template model yang dipakai. Server inferensi seperti vLLM dan llama.cpp menyediakan parser per keluarga model karena alasan ini. Bila parser dan template tidak cocok, panggilan tool tidak pernah terdeteksi dan model tampak "tidak mau memakai tool".</p>
+
+  <div class="callout intuition">
+    <p>Format chat itu seperti protokol jaringan. Dua pihak hanya bisa bercakap bila sepakat di mana sebuah pesan dimulai, siapa pengirimnya, dan di mana pesan berakhir. Model hanya pernah belajar satu protokol, protokol yang dipakai saat SFT-nya.</p>
+  </div>
+
+  <h3>Penutup: semua detail format ini penting</h3>
+  <p>Lab terakhir menguji semua yang sudah dibahas sekaligus. Model yang sama, SmolLM2-135M-Instruct, diberi prompt yang sama dengan empat cara: template yang benar, template benar tanpa generation prompt, penanda milik Gemma 4, dan teks mentah tanpa template. Tidak ada satu pun yang memunculkan pesan error.</p>
+
+  <div class="lab" id="lab-template-salah" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Akibat Template yang Salah</h3></div>
+    <p class="lab-goal">Yang harus disadari: template yang salah diam-diam menurunkan kualitas tanpa pesan error. Empat kartu menampilkan keluaran greedy 64 token praterhitung dari model yang sama; batang di bawah merangkum 10 prompt.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m22-plist m22-hide-narrow" data-role="plist" aria-label="Daftar prompt"></div>
+        <select class="m22-psel" data-role="psel" aria-label="Pilih prompt"></select>
+        <div class="m22-cards" data-role="cards" style="margin-top:10px"></div>
+        <canvas data-role="bar" aria-label="Jumlah prompt yang berhenti sendiri per varian template, dari 10" style="margin-top:12px"></canvas>
+      </div>
+      <div class="lab-controls">
+        <div><label class="toggle"><input type="checkbox" data-c="inp" checked> Tampilkan string masukan persis</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="ctl" checked> Tandai penanda yang ditulis model</label></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="SmolLM2-135M-Instruct rev 12fd25f, greedy 64 token, CPU (riset R22; aset base-vs-chat)" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>"What is the capital of France?": template benar menjawab dalam 8 token. Tanpa generation prompt, model menulis sendiri <code>&lt;|im_start|&gt;assistant↵</code> lalu jawaban yang sama (12 token): tampak berhasil, tetapi aplikasi akan menampilkan penanda itu ke pengguna.</li>
+        <li>Dengan penanda Gemma 4, model berputar <code>&lt;|turn&gt;city</code>, <code>&lt;|turn&gt;country</code> … sampai batas 64 token: penanda itu teks biasa bagi SmolLM2.</li>
+        <li>Teks mentah: jawaban langsung <code>&lt;|im_end|&gt;</code> kosong (1 token). Ringkasan batang: berhenti sendiri benar 5/10, tanpa generation prompt 4/10, Gemma 4 0/10, teks mentah 3/10, dan ketiganya jawaban kosong.</li>
+        <li>"Halo! Apa kabar?": template benar pun mengulang "Apa kabar? (Hello!)". Itu kegagalan model 135M, bukan kegagalan template; jangan tertukar.</li>
+      </ul>
+    </details>
+  </div>
+  <p>Varian "tanpa generation prompt" tampak berhasil pada model ini karena model menulis sendiri pembuka giliran yang hilang. Pada model lain, varian template asing bisa berperilaku berbeda; ini hasil satu pasangan model saja. Pelajarannya tetap umum: selalu pakai <code>tok.apply_chat_template</code> dari tokenizer model yang sama, pin revisi repo, dan cetak string hasil render sebelum menyalahkan model.</p>
+  <div class="callout industry">
+    <p><b>Kegagalan diam-diam yang sering muncul di produksi.</b> Ganti model tanpa ganti template; template yang menyisipkan tanggal sehingga cache tidak pernah kena; pesan system kedua yang dibuang template; <code>tools=</code> yang diabaikan; dan token akhir giliran yang tidak masuk <code>eos_token_id</code> sehingga generasi tidak berhenti. Semuanya lolos tanpa exception. Uji regresi yang mencetak string render dan memeriksa token berhenti menangkap hampir semuanya.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     LATIHAN & RINGKASAN
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 22.1 — Render dan hitung</h3>
+    <div class="meta">±30 menit · Python di venv kursus (offline, cache HF) atau lab perender</div>
+    <p>Tulis satu percakapan Indonesia tiga giliran milikmu (system, user, assistant). Render dengan tiga template (SmolLM2, Qwen3, gpt-oss) memakai <code>code/render_template.py</code> (ubah daftar <code>CONVS</code>) atau lab perender di atas. Isi tabel: jumlah token, token yang disuntik template, dan token yang dilatih (<code>--mask</code>). Pertanyaan refleksi: mengapa gpt-oss paling panjang, dan bagian mana yang akan berubah bila skrip dijalankan besok?</p>
+    <div class="accept"><b>Kriteria selesai:</b> tiga baris tabel terisi; jumlah token SmolLM2 dari skrip sama dengan readout lab untuk percakapan yang sama; kamu bisa menunjuk baris tanggal di pesan system gpt-oss.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 22.2 — Mask manual vs <code>{% generation %}</code></h3>
+    <div class="meta">±40 menit · Python</div>
+    <p>Tulis fungsi mask manual untuk ChatML: cari setiap <code>&lt;|im_start|&gt;assistant\n</code>, tandai token sesudahnya sampai dan termasuk <code>&lt;|im_end|&gt;</code> serta baris baru berikutnya. Bandingkan dengan <code>return_assistant_tokens_mask=True</code> + template training trl (<code>get_training_chat_template</code>) pada lima percakapan di lab label mask. Petunjuk: <code>llm_mini.chat_template.render(conv, tokenizer)</code> memakai offset karakter, dan <code>render_template.py --paritas</code> mencetak hasil pembandingnya.</p>
+    <div class="accept"><b>Kriteria selesai:</b> mask identik pada kelima percakapan (8, 6, 56, 5, dan 24 token dilatih), termasuk baris baru sesudah <code>&lt;|im_end|&gt;</code>.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 22.3 — Eksperimen Bahasa Mini (smoke)</h3>
+    <div class="meta">±20 menit · <code>python -m llm_mini.sft</code> dari folder <code>project/</code>, ±1 menit di CPU</div>
+    <p>Jalankan <code>sft.py</code> untuk tiga varian: asisten saja, latih semua, dan asisten saja tetapi <code>&lt;|akhir|&gt;</code> dikeluarkan dari mask. Catat loss asisten uji, exact match, isi benar, dan porsi berhenti. Lalu ubah seed (<code>--seed 1</code>) dan lihat apakah urutan "asisten saja lebih baik dari latih semua" bertahan.</p>
+    <div class="accept"><b>Kriteria selesai:</b> dengan seed 0 angkamu sama dengan keluaran di bagian SFT (0,0943 / 83%; 0,2559 / 71%; berhenti 0% pada varian ketiga); untuk seed 1 kamu menulis satu kalimat tentang apakah kesimpulannya stabil.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Base dan chat model berarsitektur sama. SmolLM2-135M vs -Instruct: semua field arsitektur di config identik, bobot bergeser 8,6% secara global, dan perilaku berubah dari "melanjutkan" menjadi "menjawab lalu berhenti".</li>
+      <li>Template chat merender daftar pesan menjadi satu string bertanda peran, lalu ditokenisasi. Percakapan C3: 23 token di Phi-4-mini sampai 94 di gpt-oss. Template bisa menyuntikkan teks, membuang pesan, atau melempar error.</li>
+      <li>Penanda peran dan akhir giliran harus special token tunggal. Menambah \(k\) token menambah \(k\,d\) parameter (terikat) atau \(2k\,d\) (tidak terikat); cek baris cadangan sebelum resize.</li>
+      <li>SFT = loop pretraining yang sama dengan data, format, dan label lain: \(\mathcal{L} = -\frac{1}{|M|}\sum_{t \in M} \log p_\theta(x_t \mid x_{&lt;t})\), dengan label −100 di luar \(M\).</li>
+      <li>Hanya sebagian kecil target dilatih (C3: 8/37). Token akhir giliran wajib masuk mask: tanpanya loss tampak sehat tetapi model tidak pernah berhenti (smoke test: berhenti 0%).</li>
+      <li>System prompt adalah token biasa di awal; prioritasnya dilatih. Pesan system di tengah dan prefill berperilaku berbeda di tiap template dan API; prefill jawaban ditolak model Claude dan Gemini terbaru per Des 2026 <span class="claim" data-claim="resmi"></span>.</li>
+      <li>Thinking dan panggilan tool hanyalah token di antara penanda; formatnya berbeda per model, dan membuang thinking lama mematahkan cache.</li>
+      <li>Data menentukan perilaku: manusia, sintetis, distilasi, masing-masing dengan risiko lisensi, kontaminasi, imitasi, dan halusinasi. SFT kecil tidak menambah fakta dengan andal.</li>
+    </ul>
+  </div>
+  <p>Modul berikutnya membuat fine-tuning murah dengan hanya melatih adapter kecil (<a href="../m23-peft-lora/index.html#s-kenapa-peft">M23 LoRA</a>), lalu M24 melanjutkan dari SFT ke pelatihan preferensi dan RL.</p>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Judul, kanal, durasi, dan status embed dicek dengan <code>tools/yt-verify.mjs</code> (25 Des 2026). Contoh model di video sudah usang per Desember 2026; konsep pipeline-nya tetap berlaku.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/models/tok-modern.js"></script>
+<script src="../../assets/models/template-chat.js"></script>
+<script src="../../assets/models/base-vs-chat.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

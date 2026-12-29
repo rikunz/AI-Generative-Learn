@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Loss pertama sudah bisa ditebak</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-loss-awal" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M13</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script>window.VAI = { registerModule(kode, isi) { this[kode] = isi; } };</script>
+<script src="../../../modules/m13-gpt-dari-nol/data.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="data.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, kotak, garis, bulat, alur, panah, pil, campur, grafik, penutup, seg, lerp, clamp, id, lebar } = Papan, DT = window.DATA;
+/* Warna tetap: kuning = tebakan (ln V), merah muda = hasil ukur, hijau = jawaban benar dan daerah sehat, merah = bug, biru muda = pilihan (token). */
+const TEBAK = C.yel, UKUR = C.acc, BENAR = C.gre, BUG = C.red, PILIHAN = C.cyan, NAIK = '#ff8a4c', TURUN = C.cyan;
+
+/* ---------- hitungan ---------- */
+const K = DT.kecil, G2 = DT.gpt2, V = K.V, LN = Math.log(V), LN2 = Math.log(G2.V), J = DT.jawaban, YAKIN = DT.besar.indexOf(Math.max(...DT.besar)), LAB = VAI.m13.lab, rb = (v) => id(v, 0).replace(/\B(?=(\d{3})+(?!\d))/g, '.'), persen = (v, d = 2) => id(100 * v, d) + '%';
+const NAIKKALI = Math.exp(0.5), TURUNKALI = Math.exp(-0.5), RATA = (NAIKKALI + TURUNKALI) / 2, TAMBAH = G2.sigma ** 2 / 2, LANGKAH = LAB.jadwal[0].langkah;
+window.UJI = { lnKecil: LN, terukurKecil: K.terukur, satuPerV: 1 / V, peluangBuku: DT.normal[J], pangkat: [1, 2, 3, 4, 5].map((n) => Math.exp(n)), lnGPT2: LN2, terukurGPT2: G2.terukur, selisihGPT2: G2.terukur - LN2, eNaikSetengah: NAIKKALI, eTurunSetengah: TURUNKALI, rataRataPengali: RATA, sigmaGPT2: G2.sigma, sigmaKuadratPer2: TAMBAH, rumusGPT2: LN2 + TAMBAH, bobot50x: { loss: K.besar, yakinPada: DT.vocab[YAKIN], peluang: DT.besar[YAKIN], peluangBuku: DT.besar[J] }, tidakDigeser: G2.bocor, batasSehatKecil: [LN - 0.5, LN + 1], batasSehatGPT2: [LN2 - 0.5, LN2 + 1], langkahNanoGPT: LANGKAH, lab: { langkah0: LAB.rekaman.train[0], ln88: LAB.rekaman.lnV } };
+
+/* ---------- alat gambar ---------- */
+const lalu = (u) => clamp(1 - 2 * u), baru = (u) => clamp(2 * u - 1), kata = (s, x, y, o = {}) => txt(s, x, y, { a: 'center', w: 800, ...o }), hex = (s) => [1, 3, 5].map((k) => parseInt(s.slice(k, k + 2), 16));
+const ISI = (() => { const b = atob(DT.bobot); return Array.from({ length: b.length }, (_, i) => ((b.charCodeAt(i) << 24) >> 24) / 127); })(), POS = hex(C.acc), NEG = hex(C.cyan);
+/** 88 × 16 bobot acak sebagai gambar; kali = pengali bobotnya */
+const petaBobot = (kali) => { const cv = document.createElement('canvas'); cv.width = V; cv.height = 16; const c = cv.getContext('2d'), d = c.createImageData(V, 16); for (let j = 0; j < 16; j++) for (let i = 0; i < V; i++) { const v = clamp(ISI[i * 16 + j] * kali, -1, 1), u = Math.pow(Math.abs(v), 0.8), q = v < 0 ? NEG : POS, o = 4 * (j * V + i); [20, 25, 36].forEach((a, k) => { d.data[o + k] = lerp(a, q[k], u); }); d.data[o + 3] = 255; } c.putImageData(d, 0, 0); return cv; }, NORMAL = petaBobot(0.75), BESAR = petaBobot(37.5);
+/** 50.257 titik kecil, 290 per baris; tiap petak 10 × 10 = 100 pilihan */
+const MEDAN = (() => { const cv = document.createElement('canvas'); cv.width = 290; cv.height = 174; const c = cv.getContext('2d'), d = c.createImageData(290, 174); for (let k = 0; k < 290 * 174; k++) { const o = 4 * k, a = (k % 290) % 10 === 9 || Math.floor(k / 290) % 10 === 9 ? 0.18 : 0.72 + 0.28 * ((k * 7919) % 13) / 12; if (k < G2.V) { d.data[o] = 62 * a; d.data[o + 1] = 199 * a; d.data[o + 2] = 233 * a; d.data[o + 3] = 255; } } c.putImageData(d, 0, 0); return cv; })();
+const peta = (cv, x, y, w, h, al = 1) => redup(al, () => { g.save(); g.imageSmoothingEnabled = false; g.drawImage(cv, x, y, w, h); g.restore(); kotak(x - 2, y - 2, w + 4, h + 4, { tepi: C.line, lw: 3, r: 4 }); });
+const token = (s, x, y, w, { col = C.ink, tepi = PILIHAN, isi = '#10222b', al = 1, h = 74, sz = 40, putus } = {}) => redup(al, () => { kotak(x - w / 2, y - h / 2, w, h, { isi, tepi, r: 14, lw: 4, putus }); kata(s, x, y + sz * 0.35, { sz, col, w: 750, maks: w - 20 }); });
+const centang = (x, y, k = 1, al = 1) => alur([[x - 15 * k, y], [x - 4 * k, y + 12 * k], [x + 17 * k, y - 14 * k]], { col: BENAR, lw: 8, al }), silang = (x, y, k = 1, al = 1) => redup(al, () => { garis(x - 13 * k, y - 13 * k, x + 13 * k, y + 13 * k, { col: BUG, lw: 8 }); garis(x + 13 * k, y - 13 * k, x - 13 * k, y + 13 * k, { col: BUG, lw: 8 }); });
+
+/* ---------- 0–23 meteran loss di kanan: skalanya sama sepanjang video ---------- */
+const MX = 1560, YL = (v) => 772 - (v * 508) / 17;
+lapis(0, 23, (t) => {
+  const ada = p(0, 0.1, 0.5), tb = pada(1, 'empat', 0.5), kunci = [[-1, LN], [saat(12, 'sepuluh') - 0.1, LN2], [S(17) - 0.2, LN], [saat(23, 'Di') - 0.1, LN2]], ukur = [[saat(2, 'empat') - 0.1, K.terukur], [saat(13, 'sebelas') - 0.1, G2.terukur], [S(17) - 0.2, K.terukur], [saat(19, 'melonjak') - 0.1, K.besar], [S(21) - 0.3, K.terukur], [saat(23, 'Di') - 0.1, G2.terukur], [saat(23, 'sembilan') - 0.1, G2.bocor]];
+  const jejak = (A, awal) => A.reduce((v, [a, b]) => lerp(v, b, seg(t, a, a + 0.8)), awal), P = jejak(kunci, LN), M = jejak(ukur, 0), sembunyi = Math.min(seg(t, S(12) - 0.4, S(12)), 1 - seg(t, saat(13, 'sebelas') - 0.15, saat(13, 'sebelas'))), terlihat = pada(2, 'empat', 0.3) * (1 - sembunyi), sehat = pada(20, 'lebih', 0.5), bahaya = t >= S(18) - 0.2 && t < S(21) - 0.2 && M > P + 1 ? 1 : t >= saat(23, 'sembilan') && M < P - 0.5 ? 1 : 0;
+  redup(ada, () => { kotak(1316, 228, 508, 574, { isi: '#0e121a', tepi: C.line, r: 24 }); txt('loss langkah pertama', 1570, 262, { sz: 26, a: 'center', col: C.ink2, al: 1 }); });
+  redup(ada, () => { const atas = YL(17) + 14; kotak(MX - 22, atas, 44, YL(0) - atas, { isi: '#1a2030', tepi: '#59637a', r: 10, lw: 3 }); for (let v = 0; v <= 16; v += 4) { garis(MX - 22, YL(v), MX + 22, YL(v), { col: '#59637a', lw: 2 }); txt(String(v), MX + 34, YL(v) + 8, { sz: 22, col: C.mut, al: Math.abs(YL(v) - YL(P)) < 26 ? 0 : 1 }); }
+    redup(sehat, () => { kotak(MX - 20, YL(P + 1), 40, YL(P - 0.5) - YL(P + 1), { isi: BENAR, r: 4, al: 0.75 }); }); });
+  // tebakan: garis putus-putus ke kanan
+  redup(ada * tb, () => { garis(MX - 40, YL(P), 1812, YL(P), { col: TEBAK, lw: 4, putus: true }); txt(id(P, 2), 1808, YL(P) - 14, { sz: 46, w: 800, a: 'right', col: TEBAK }); txt('tebakan', 1808, YL(P) + 32, { sz: 25, a: 'right', col: TEBAK }); });
+  // hasil ukur: penunjuk dari kiri
+  redup(ada * terlihat, () => { const y = YL(M), col = bahaya ? BUG : UKUR; kotak(MX - 14, y, 28, YL(0) - y, { isi: col, r: 6, al: 0.5 * (1 - sehat) + 0.2 }); g.fillStyle = col; g.beginPath(); g.moveTo(MX - 24, y); g.lineTo(MX - 54, y - 17); g.lineTo(MX - 54, y + 17); g.closePath(); g.fill(); const dekat = clamp(M, 0.9, 15.6); txt(id(M, 2), MX - 66, YL(dekat) + 8, { sz: 46, w: 800, a: 'right', col }); txt('terukur', MX - 66, YL(dekat) + 40, { sz: 25, a: 'right', col }); });
+  redup(sehat * (1 - seg(t, S(21) - 0.5, S(21) - 0.2)), () => { txt('daerah sehat', MX - 52, YL(P + 0.25) + 9, { sz: 28, w: 700, a: 'right', col: BENAR }); });
+});
+
+/* ---------- 0–3 ditebak, lalu diukur ---------- */
+judul('Ditebak sebelum dijalankan', 0, 3);
+lapis(0, 3, (t) => {
+  const jalan = pada(2, 'jalankan', 0.8), cocok = pada(2, 'Cocok', 0.4), kunci = pada(3, 'berapa', 0.5);
+  redup(p(0, 0, 0.25), () => { kotak(96, 228, 1186, 300, { isi: '#0e121a', tepi: jalan > 0.02 && jalan < 1 ? UKUR : '#59637a', r: 24, lw: 5 }); txt('model yang baru dibuat', 130, 278, { sz: 32, w: 750 }); txt('langkah ke-0', 1248, 278, { sz: 30, a: 'right', col: C.mut }); peta(NORMAL, 132, 302, 1114, 150); txt('bobot: angka di dalam model, semuanya masih acak', 130, 500, { sz: 30, col: C.ink2, al: pada(0, 'bobotnya', 0.5) }); if (jalan > 0 && jalan < 1) garis(132 + 1114 * jalan, 296, 132 + 1114 * jalan, 458, { col: C.ink, lw: 6 }); });
+  [[96, 'tebakan', id(LN, 2), `ln ${V} = ${id(LN, 4)}`, TEBAK, pada(1, 'empat', 0.4), '#2a220d', pada(1, 'nilai', 0.5)], [702, 'hasil ukur', id(K.terukur, 2), `terukur ${id(K.terukur, 4)}`, UKUR, pada(2, 'empat', 0.4), '#2b1526', pada(2, 'jalankan', 0.5)]].forEach(([x, a, b, c, col, u, isi, buka], k) => redup(Math.max(0.3 * p(0, 0.5, 0.8), buka), () => { kotak(x, 552, 580, 246, { isi, tepi: col, r: 24, lw: 5 }); txt(a, x + 34, 602, { sz: 34, w: 700, col }); txt(b, x + 34, 716, { sz: 124, w: 800, al: u }); txt(k ? c : `ln ${V} = ${id(LN, 4)}`, x + 34, 770, { sz: 32, col: k ? C.ink2 : campur('#c3cad7', TEBAK, kunci), w: 700, al: u }); }));
+  centang(1200, 660, 2, cocok);
+  pil(`dari ${V} pilihan`, 540, 591, { sz: 30, col: TEBAK, tepi: TEBAK, isi: '#0b0d12', pad: 20, al: kunci });
+});
+
+/* ---------- 4–6 delapan puluh delapan pilihan yang hampir rata ---------- */
+const PB = 1174 / V, BX = (k) => 96 + k * PB, KON = (y, al = 1) => redup(al, () => { ['budi', 'membeli'].forEach((s, k) => token(s, 206 + k * 236, y, 216)); token('?', 666, y, 160, { col: UKUR, tepi: UKUR, isi: '#2b1526', putus: 1 }); });
+/** 88 batang; nilai(k) = tinggi 0..1 dari H */
+const batang88 = (y1, H, nilai, { col = () => PILIHAN, al = 1 } = {}) => redup(al, () => { for (let k = 0; k < V; k++) { const h = Math.max(2, H * nilai(k)); kotak(BX(k) + 2, y1 - h, PB - 4, h, { isi: col(k), r: 3 }); } });
+judul('88 pilihan, hampir sama rata', 4, 6);
+lapis(4, 6, (t) => {
+  const y1 = 688, H = 320, maks = 0.02, kotakAda = seg(t, S(4) - 0.35, S(4) + 0.1), isi = pada(5, 'semua', 1.1), benar = pada(6, 'jawaban', 0.4), satu = pada(6, 'seperdelapan', 0.5);
+  KON(272, kotakAda); txt('kata berikutnya apa?', 780, 285, { sz: 34, col: C.ink2, al: kotakAda });
+  redup(kotakAda, () => { for (let k = 0; k < V; k++) { const u = seg(t, S(4) - 0.2 + 0.014 * k, S(4) + 0.2 + 0.014 * k); kotak(BX(k) + 2, y1 - H, PB - 4, H, { isi: '#1b2333', r: 3, al: u }); } garis(96, y1, 1270, y1, { col: C.mut, lw: 3 }); txt('peluang', 96, 350, { sz: 24, col: C.mut }); txt('2%', 1270, 350, { sz: 24, col: C.mut, a: 'right' }); });
+  batang88(y1, H, (k) => (DT.normal[k] / maks) * seg(isi, (0.5 * k) / V, 0.5 + (0.5 * k) / V), { col: (k) => (k === J ? campur(PILIHAN, BENAR, benar) : campur(PILIHAN, '#1f5566', benar)) });
+  redup(satu, () => { const y = y1 - (H / V) / maks; garis(96, y, 1270, y, { col: TEBAK, lw: 4, putus: true }); pil(`1 ÷ ${V} = ${persen(1 / V)}`, 1100, y - 40, { sz: 34, col: TEBAK, tepi: TEBAK, isi: '#0b0d12', pad: 24 }); });
+  redup(benar, () => { const x = BX(J) + PB / 2, y = y1 - (H * DT.normal[J]) / maks; panah(x, y - 78, x, y - 8, { col: BENAR, lw: 6 }); pil(`jawaban benar: buku, ${persen(DT.normal[J])}`, Math.max(x, 96 + 230), y - 104, { sz: 32, col: BENAR, tepi: BENAR, isi: '#0b0d12', pad: 24 }); });
+  redup(kotakAda, () => { txt(`${V} pilihan, misalnya:`, 96, 736, { sz: 28, w: 700, col: C.ink2 }); txt(DT.vocab.filter((s) => /^[a-z]{3,}$/.test(s)).filter((_, k) => k % 6 === 0).slice(0, 11).join(', ') + ' …', 390, 736, { sz: 28, col: C.mut, maks: 880 }); });
+});
+
+/* ---------- 7–11 dari peluang ke loss, lalu logaritma dihitung dengan tangan ---------- */
+Kit.title('Seberapa kaget modelnya?', S(7) - 0.35, S(9) - 0.25);
+Kit.title('Dua koma tujuh dua pangkat berapa?', S(9) - 0.25, S(12) - 0.45);
+lapis(7, 8, (t) => redup(1 - seg(t, S(9) - 0.5, S(9) - 0.2), () => {
+  const Q = grafik({ x: 176, y: 290, w: 1080, h: 400, xr: [0, 1], yr: [-0.45, 6], xt: [[0, '0%'], [0.25, '25%'], [0.5, '50%'], [0.75, '75%'], [1, '100%']], yt: [[0, '0'], [2, '2'], [4, '4'], [6, '6']], xl: 'peluang untuk jawaban yang benar', yl: 'loss = seberapa kaget', sz: 24, al: seg(t, S(7) - 0.35, S(7) + 0.1) }), f = (v) => -Math.log(Math.max(v, 1e-4)), K2 = Array.from({ length: 240 }, (_, k) => { const v = Math.pow(1 - k / 239, 2.2) * 0.9975 + 0.0025; return [v, f(v)]; });
+  Q.kurva(K2, { col: UKUR, lw: 8, u: pada(7, 'loss', 2.2) });
+  const a = pada(8, 'seratus', 0.4), geser = seg(t, saat(8, 'Makin') - 0.1, E(8) - 0.1), v = Math.exp(-LN * geser), x = Q.X(v), y = Q.Y(f(v)); redup(a, () => { garis(x, y, x, Q.Y(0), { col: C.mut, lw: 3, putus: true }); bulat(x, y, 17, { isi: C.bg, tepi: C.ink, lw: 7 }); const kiri = v > 0.55; txt2([[geser > 0.995 ? `1 ÷ ${V}` : persen(v, v > 0.1 ? 0 : 1), C.ink], ['  →  loss ', C.mut], [geser < 0.002 ? '0' : id(f(v), 2), UKUR]], x + (kiri ? -10 : 34), y - lerp(24, 64, seg(v, 0.3, 0.6)), { sz: 40, w: 800, a: kiri ? 'right' : 'left' }); });
+}));
+lapis(9, 11, (t) => redup(seg(t, S(9) - 0.2, S(9) + 0.15), () => {
+  const Q = grafik({ x: 176, y: 316, w: 1080, h: 392, xr: [0, 5.35], yr: [0, 160], xt: [0, 1, 2, 3, 4, 5].map((v) => [v, String(v)]), yt: [[0, '0'], [50, '50'], [100, '100'], [150, '150']], xl: 'pangkat', sz: 24 }), n4 = pada(10, 'lima', 0.4), n5 = pada(10, 'seratus', 0.4), cari = pada(9, 'delapan', 0.6), antara = pada(11, 'antara', 0.7), ketemu = pada(11, 'empat', 0.4), nama = pada(11, 'logaritma', 0.5), ujung = 3 * pada(9, 'Dua', 2.4) + seg(t, saat(10, 'empat') - 0.1, saat(10, 'empat') + 0.6) + seg(t, saat(10, 'Pangkat', 2) - 0.1, saat(10, 'Pangkat', 2) + 0.8);
+  // kalimat hitungannya di atas grafik
+  const YF = 266; redup(p(9, 0.05, 0.3) * lalu(nama), () => txt2([[id(Math.E, 2), C.ink], ['  pangkat  ', C.mut], [ketemu > 0.5 ? id(LN, 2) : '?', TEBAK], ['  =  ', C.mut], [String(V), PILIHAN]], 176, YF, { sz: 58, w: 800 })); redup(p(9, 0.3, 0.5) * lalu(ketemu), () => txt(`2,72 itu tepatnya ${id(Math.E, 5)}…`, 1256, YF, { sz: 30, a: 'right', col: C.mut })); redup(baru(nama), () => txt2([[`ln ${V} = ${id(LN, 2)}`, TEBAK], ['     ln = logaritma natural', C.ink2]], 176, YF, { sz: 58, w: 800 }));
+  redup(cari, () => { garis(Q.X(0), Q.Y(V), Q.X(lerp(5.35, LN, antara)), Q.Y(V), { col: PILIHAN, lw: 4, putus: true }); txt(String(V), Q.X(0) + 14, Q.Y(V) - 14, { sz: 34, w: 800, col: PILIHAN }); });
+  Q.kurva(Array.from({ length: 200 }, (_, k) => { const v = (5.05 * k) / 199; return [v, Math.exp(v)]; }), { col: UKUR, lw: 7, u: Math.min(1, ujung / 5.05 + (ujung >= 5 ? 0.02 : 0)) });
+  [1, 2, 3, 4, 5].forEach((n) => { const u = n < 4 ? seg(ujung, n - 0.15, n + 0.05) : n === 4 ? n4 : n5, nilai = Math.exp(n); redup(u, () => { bulat(Q.X(n), Q.Y(nilai), 13, { isi: n > 3 ? C.ink : '#8b95a9' }); const s = id(nilai, n < 3 ? 1 : 0); if (n > 3) pil(`pangkat ${n} = ${s}`, Q.X(n) - (n === 5 ? 170 : 178), Q.Y(nilai) - (n === 5 ? 2 : 24), { sz: 34, isi: '#0b0d12', tepi: C.ink2, pad: 20, al: 1 - 0.55 * ketemu }); else txt(s, Q.X(n), Q.Y(nilai) - 24, { sz: 28, a: 'center', col: C.ink2 }); }); });
+  redup(antara, () => { garis(Q.X(LN), Q.Y(V), Q.X(LN), Q.Y(lerp(V, 0, ketemu)), { col: TEBAK, lw: 5 }); bulat(Q.X(LN), Q.Y(V), 16, { isi: TEBAK }); }); redup(ketemu, () => pil(id(LN, 2), Q.X(LN), Q.Y(0) - 36, { sz: 44, col: C.bg, isi: TEBAK, tepi: TEBAK, w: 800, pad: 20 }));
+}));
+
+/* ---------- 12–16 pada ukuran GPT-2 hasilnya sedikit di atas ---------- */
+judul('Seukuran GPT-2: sedikit di atas', 12, 16);
+lapis(12, 16, (t) => {
+  const pergi = seg(t, S(14) - 0.45, S(14)), n = Math.round(Math.exp(lerp(Math.log(V), Math.log(G2.V), pada(12, 'GPT-2', 1.6))));
+  redup(1 - pergi, () => { const u = pada(12, 'GPT-2', 1.6), FX = 740, FY = 280, SZ = 1.83; redup(seg(t, S(12) - 0.35, S(12)), () => { g.save(); g.imageSmoothingEnabled = false; g.beginPath(); g.rect(FX, FY, 290 * SZ, Math.max(11 * SZ, 174 * SZ * u)); g.clip(); g.globalAlpha *= Math.max(0.02, u); g.drawImage(MEDAN, FX, FY, 290 * SZ, 174 * SZ); g.restore(); kotak(FX - 1, FY - 1, 8 * SZ + 3, 11 * SZ + 3, { isi: C.ink, r: 2 }); panah(FX + 96, FY - 8, FX + 24, FY + 6, { col: C.ink, lw: 4, kepala: 12 }); txt('88 pilihan tadi', FX + 106, FY - 4, { sz: 28, w: 700 }); txt('satu petak kecil = 100 pilihan', FX + 290 * SZ, FY + 174 * SZ + 36, { sz: 26, a: 'right', col: C.mut, al: u }); });
+    redup(seg(t, S(12) - 0.35, S(12)), () => { txt('banyaknya pilihan', 96, 272, { sz: 34, col: C.ink2 }); txt(rb(n), 96, 396, { sz: 140, w: 800, col: PILIHAN }); }); redup(pada(12, 'Tebakannya', 0.5), () => txt2([['tebakan:  ', C.mut], [`ln ${rb(G2.V)} = `, C.ink2], [id(LN2, 2), TEBAK]], 96, 510, { sz: 46, w: 800, al: 1 })); redup(pada(13, 'Hasil', 0.4), () => txt2([['terukur:  ', C.mut], [id(G2.terukur, 2), UKUR]], 96, 600, { sz: 46, w: 800, al: 1 })); redup(pada(13, 'sedikit', 0.4), () => txt2([['selisih:  ', C.mut], ['+' + id(G2.terukur - LN2, 1), C.ink]], 96, 690, { sz: 46, w: 800 })); });
+  // skor awal: naik turun di sekitar nol
+  redup(seg(t, S(14) - 0.02, S(14) + 0.3), () => { const y0 = 372, sk = 92, w = 1174 / DT.skor.length; kotak(96, 234, 1186, 262, { isi: '#10141d', tepi: C.line, r: 18 }); garis(108, y0, 1270, y0, { col: C.mut, lw: 3 }); txt('60 dari 50.257 skor awal (asli)', 120, 270, { sz: 26, col: C.mut }); txt('naik', 1264, 270, { sz: 28, w: 700, col: NAIK, a: 'right', al: pada(14, 'naik', 0.4) }); txt('turun', 1264, 484, { sz: 28, w: 700, col: TURUN, a: 'right', al: pada(14, 'turun', 0.4) }); DT.skor.forEach((v, k) => { const u = seg(t, S(14) + 0.02 * k, S(14) + 0.5 + 0.02 * k), h = v * sk * u; kotak(108 + k * w, Math.min(y0, y0 - h), w - 7, Math.max(3, Math.abs(h)), { isi: v > 0 ? NAIK : TURUN, r: 4 }); }); });
+  [[96, 'naik 0,5', NAIKKALI, NAIK, pada(15, 'Naik', 0.4), pada(15, 'satu', 0.4)], [702, 'turun 0,5', TURUNKALI, TURUN, pada(15, 'Turun', 0.4), pada(15, 'nol', 0.4)]].forEach(([x, a, v, col, u, w]) => redup(Math.max(0.25 * seg(t, S(14) + 0.4, S(14) + 1), u), () => { kotak(x, 516, 580, 122, { isi: C.panel, tepi: col, r: 20, lw: 4 }); txt(a, x + 30, 592, { sz: 40, w: 750, col }); panah(x + 238, 577, x + 306, 577, { col: C.mut, lw: 5 }); txt(`× ${id(v, 2)}`, x + 548, 600, { sz: 68, w: 800, a: 'right', al: w }); }));
+  redup(pada(16, 'Rata-ratanya', 0.4), () => { kotak(96, 656, 1186, 142, { isi: '#2b1526', tepi: UKUR, r: 20, lw: 4 }); txt2([['rata-rata  ', C.ink2], [`(${id(NAIKKALI, 2)} + ${id(TURUNKALI, 2)}) ÷ 2 = `, C.mut], [id(RATA, 2), C.ink], ['   lebih dari 1', UKUR]], 126, 708, { sz: 38, w: 750, al: pada(16, 'lebih', 0.4) }); txt2([['skor asli:  ', C.ink2], [`${id(LN2, 4)} + `, C.mut], [id(TAMBAH, 4), UKUR], [' = ', C.mut], [id(LN2 + TAMBAH, 4), C.ink], ['     terukur ', C.mut], [id(G2.terukur, 4), UKUR]], 126, 772, { sz: 34, w: 700, al: pada(16, 'loss-nya', 0.4) }); });
+});
+
+/* ---------- 17–20 satu hal diubah: bobot awal lima puluh kali lebih besar ---------- */
+judul('Terlalu tinggi: periksa bobot awal', 17, 20);
+lapis(17, 20, (t) => {
+  const kali = pada(17, 'lima', 0.9), u = seg(t, saat(18, 'mendadak') - 0.2, saat(18, 'mendadak') + 1.1), y1 = 742, H = 300, ada = seg(t, S(17) - 0.35, S(17) + 0.05), salah = pada(18, 'salah', 0.4);
+  redup(ada, () => { peta(NORMAL, 98, 238, 500, 90); txt('bobot awal: simpangan 0,02', 98, 366, { sz: 28, col: C.ink2 }); }); redup(Math.max(0.2 * ada, kali), () => { panah(620, 283, 756, 283, { col: BUG, lw: 6, u: Math.max(kali, 0.999 * (kali < 0.01 ? 1 : kali)) }); kata('× 50', 686, 262, { sz: 40, col: BUG }); peta(BESAR, 780, 238, 500, 90, Math.max(0.15, kali)); txt('simpangan 1: lupa diatur', 780, 366, { sz: 28, col: C.ink2 }); });
+  redup(ada, () => { garis(96, y1, 1270, y1, { col: C.mut, lw: 3 }); txt('peluang 88 pilihan sesudah “budi membeli”', 96, 420, { sz: 28, col: C.mut }); txt(u < 0.5 ? 'puncak grafik 2%' : 'puncak grafik 100%', 1270, 420, { sz: 28, a: 'right', col: C.mut }); garis(96, y1 - H, 1270, y1 - H, { col: C.line, lw: 2 }); });
+  batang88(y1, H, (k) => lerp(DT.normal[k] / 0.02, DT.besar[k], u), { al: ada, col: (k) => (k === YAKIN ? campur(PILIHAN, BUG, u) : k === J ? campur(PILIHAN, BENAR, u) : PILIHAN) });
+  redup(seg(u, 0.6, 1), () => { const x = BX(YAKIN) + PB / 2; const kanan = x < 640; txt2([[DT.vocab[YAKIN] + '  ', BUG], [persen(DT.besar[YAKIN]), C.ink]], x + (kanan ? 22 : -22), y1 - H + 52, { sz: 52, w: 800, a: kanan ? 'left' : 'right' }); txt('kata yang baru saja dibaca', x + (kanan ? 22 : -22), y1 - H + 96, { sz: 28, col: C.ink2, a: kanan ? 'left' : 'right' }); });
+  redup(seg(u, 0.8, 1), () => txt(`${V - 1} pilihan lain berbagi ${persen(1 - DT.besar[YAKIN])}`, 1270, y1 - 24, { sz: 30, a: 'right', col: C.ink2 }));
+  redup(salah, () => { const x = BX(J) + PB / 2; panah(x, y1 - 84, x, y1 - 10, { col: BENAR, lw: 6 }); pil('jawaban benar: buku, nyaris 0%', Math.max(x, 96 + 24 + lebar('jawaban benar: buku, nyaris 0%', 32, 650) / 2), y1 - 112, { sz: 32, col: BENAR, tepi: BENAR, isi: '#0b0d12', pad: 24 }); });
+  redup(Math.min(pada(19, 'melonjak', 0.4), 1 - seg(t, S(20) - 0.3, S(20))), () => { txt2([['loss pertama:  ', C.ink2], [id(LN, 2), TEBAK], ['  →  ', C.mut], [id(K.besar, 2), BUG]], 683, 794, { sz: 44, w: 800, a: 'center' }); });
+  redup(pada(20, 'lebih', 0.4), () => txt2([['di atas tebakan + 1  →  ', C.ink2], ['periksa bobot awal', BUG]], 683, 794, { sz: 40, w: 800, a: 'center' }));
+});
+
+/* ---------- 21–23 kebalikannya: kunci jawabannya bocor ---------- */
+judul('Terlalu rendah: jawabannya bocor', 21, 23);
+lapis(21, 23, (t) => {
+  const W = 168, X = (k) => 292 + W / 2 + k * W, ada = seg(t, S(21) - 0.35, S(21) + 0.05), geser = pada(22, 'digeser', 0.9), lihat = pada(23, 'sedang', 0.5), Yx = 324, Yy = 470;
+  redup(ada, () => { txt('yang dibaca', 96, Yx + 11, { sz: 32, w: 700, col: C.ink2 }); txt('kunci jawaban', 96, Yy + 11, { sz: 28, w: 700, col: BENAR }); txt('satu kolom = satu soal: baca yang atas, tebak yang bawah', 292, 254, { sz: 28, col: C.mut }); });
+  for (let k = 0; k < 6; k++) { const s = DT.kalimat[k]; if (lihat > 0) kotak(X(k) - W / 2 + 4, Yx - 52, W - 8, Yy - Yx + 104, { isi: '#3a1620', r: 18, al: lihat }); token(s, X(k), Yx, W - 22, { sz: 30, al: ada }); }
+  g.save(); g.beginPath(); g.rect(292, Yy - 60, 6 * W, 120); g.clip(); for (let k = 0; k < 7; k++) token(DT.kalimat[k], X(k - 1) + W * geser, Yy, W - 22, { sz: 30, tepi: campur(BENAR, BUG, geser), isi: geser > 0.5 ? '#2a1218' : '#0f1f1a', al: ada * (k === 0 ? seg(geser, 0.45, 0.9) : k === 6 ? 1 - seg(geser, 0.1, 0.55) : 1) }); g.restore();
+  for (let k = 0; k < 6; k++) { panah(X(k), Yx + 42, X(k), Yy - 44, { col: geser > 0.5 ? BUG : BENAR, lw: 5, al: ada * 0.9, kepala: 13 }); }
+  redup(ada * (1 - seg(t, S(22) - 0.35, S(22))), () => { txt('model yang belum belajar, peluangnya rata', 683, 620, { sz: 38, w: 700, a: 'center', col: C.ink2 }); txt2([['jadi loss-nya ', C.ink2], ['di sekitar tebakan', TEBAK], [', tidak jauh di bawahnya', C.ink2]], 683, 680, { sz: 38, w: 700, a: 'center', al: pada(21, 'Model', 0.5) }); });
+  redup(Math.min(pada(22, 'bocor', 0.4), 1), () => { pil(geser > 0.5 ? 'lupa digeser: atas dan bawah sama!' : 'di bawah tebakan − 0,5: cari yang bocor', 683, 606, { sz: 40, col: '#ffc4cb', tepi: BUG, isi: '#2a1218', pad: 34 }); });
+  redup(pada(23, 'Di', 0.5), () => { txt('seukuran GPT-2, belum dilatih', 683, 694, { sz: 30, a: 'center', col: C.mut }); txt2([['digeser: ', C.ink2], [id(G2.terukur, 2), UKUR], ['      lupa digeser: ', C.ink2], [id(G2.bocor, 2), pada(23, 'sembilan', 0.3) > 0.5 ? BUG : '#0b0d12']], 683, 760, { sz: 50, w: 800, a: 'center' }); });
+});
+
+/* ---------- 24–25 satu langkah dibanding empat hari ---------- */
+judul('Satu langkah, sebelum empat hari', 24, 25);
+lapis(24, 25, (t) => {
+  const X0 = 330, W = 1494, Y0 = 296, DY = 52, isi = pada(24, 'Melatih', 3.6), satu = pada(25, 'satu', 0.5), akhir = pada(25, 'hari', 0.5), ada = seg(t, S(24) - 0.35, S(24) + 0.05);
+  redup(ada, () => { for (let d = 0; d < 4; d++) { txt(`hari ${d + 1}`, X0 + (W * (d + 0.5)) / 4, 272, { sz: 32, w: 700, a: 'center', col: d === 3 && akhir > 0.5 ? BUG : C.ink2 }); if (d) garis(X0 + (W * d) / 4, 284, X0 + (W * d) / 4, Y0 + 8 * DY, { col: C.line, lw: 3 }); } for (let k = 0; k < 8; k++) { const y = Y0 + k * DY; txt(`GPU ${k + 1}`, X0 - 24, y + 32, { sz: 30, a: 'right', col: C.mut }); kotak(X0, y, W, DY - 12, { isi: '#141926', r: 8 }); kotak(X0, y, Math.max(5, W * isi), DY - 12, { isi: campur('#141821', C.vio, 0.62), r: 8, al: 1 - 0.55 * satu }); } });
+  redup(ada, () => txt('melatih GPT-2 124M dengan nanoGPT: 8 GPU A100, ±4 hari (README)', X0, 748, { sz: 30, col: C.ink2, al: pada(24, 'Melatih', 0.5) * (1 - satu) }));
+  redup(satu, () => { garis(X0 + 3, Y0 - 10, X0 + 3, Y0 + 8 * DY + 4, { col: BENAR, lw: 9 }); panah(X0 + 130, 744, X0 + 14, Y0 + 8 * DY + 8, { col: BENAR, lw: 6 }); txt2([['cek loss awal: 1 langkah', BENAR], [`  dari ${rb(LANGKAH)}`, C.ink2]], X0 + 146, 766, { sz: 44, w: 800 }); });
+  redup(akhir, () => { kotak(X0 + 0.75 * W + 6, Y0 - 6, 0.25 * W - 6, 8 * DY, { tepi: BUG, lw: 6, r: 14 }); pil('bug baru ketahuan di sini?', X0 + 0.875 * W - 48, Y0 + 4 * DY - 6, { sz: 32, col: '#ffc4cb', tepi: BUG, isi: '#2a1218', pad: 20 }); });
+});
+
+penutup(26, [[26, `Loss awal ≈ ln (banyaknya pilihan)`, 'logaritma'], [26, 'Terlalu tinggi: periksa bobot awal', 'tinggi'], [26, 'Terlalu rendah: cari jawaban yang bocor', 'rendah']], 'Coba di M13: GPT Mainan Belajar');
+lapis(27, 28, () => txt2([['langkah 0:  loss ', C.mut], [id(LAB.rekaman.train[0], 4), UKUR], ['      garis ln 88 = ', C.mut], [id(LAB.rekaman.lnV, 3), TEBAK]], 960, 804, { sz: 34, w: 700, a: 'center', al: pada(27, 'baca', 0.5) }));
+Kit.done();
+</script>
+</body>
+</html>

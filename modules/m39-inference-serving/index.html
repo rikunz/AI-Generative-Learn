@@ -1,0 +1,1374 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M39 · Inference Engine &amp; Serving — Generative AI Engineering</title>
+<meta name="description" content="Menyajikan LLM ke banyak pengguna: anatomi latensi (TTFT, TPOT), batas lebar pita memori, continuous batching, KV cache berhalaman, prefix caching, speculative decoding di server, mesin inferensi 2026 dan platformnya, perangkat keras, API streaming, perencanaan kapasitas dan biaya, serta observability.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .lab .m39-adv summary { cursor: pointer; font-weight: 600; color: var(--ink-2); font-size: 14px; }
+  .lab .m39-adv[open] { display: grid; gap: 10px; }
+  .lab .m39-adv[open] > summary { margin-bottom: 2px; }
+  .lab .lab-stage > .info-panel { margin-top: 12px; }
+  .m39-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .m39-tbl th, .m39-tbl td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .m39-tbl th:first-child, .m39-tbl td:first-child { text-align: left; white-space: normal; }
+  .m39-tbl td.m39-win { color: var(--green); font-weight: 650; }
+  .m39-os { display: inline-block; font: 600 10.5px/1.6 var(--font-mono); padding: 0 5px; margin: 1px 2px 1px 0; border-radius: 5px; border: 1px solid var(--line-2); color: var(--ink-2); }
+  .m39-os.on { border-color: var(--green); color: var(--green); }
+  .m39-os.no { border-color: var(--red); color: var(--red); }
+  .m39-mesin .m39-filter { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 4px 0 10px; }
+  .m39-mesin td { vertical-align: top; }
+  .m39-mesin .m39-arsip td { opacity: .6; }
+  .m39-mesin .small { font-size: 12.5px; }
+  .dg .m39-padbox { stroke: var(--line-2); stroke-width: 1; }
+  .dg .m39-wait { fill: none; stroke: var(--yellow); stroke-width: 1.2; stroke-dasharray: 4 3; }
+  .dg .m39-hatch-v { stroke: var(--violet); stroke-width: 1.2; }
+  .dg .m39-hatch-g { stroke: var(--muted); stroke-width: 1; opacity: .7; }
+  .dg .m39-faded { opacity: .45; }
+  .dg .m39-badge { fill: none; stroke: var(--line-2); stroke-width: 1; }
+  .dg .m39-badge.on { stroke: var(--green); }
+  .dg .m39-badge.no { stroke: var(--red); }
+  .dg .m39-bt { font: 600 9.5px var(--font-mono); fill: var(--ink-2); }
+  .dg .m39-bt.on { fill: var(--green); } .dg .m39-bt.no { fill: var(--red); }
+  .dg .m39-slo { stroke: var(--red); stroke-width: 1.2; stroke-dasharray: 5 4; fill: none; }
+  .dg .m39-spark { fill: none; stroke-width: 1.8; }
+  .dg .m39-panel { fill: var(--panel-2); stroke: var(--line); stroke-width: 1; }
+</style>
+</head>
+<body class="course" data-module="m39" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M39</span><span data-mod-part></span></div>
+      <h1>Inference Engine &amp; Serving</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> satu GPU, seribu pengguna, dan tiap pengguna ingin jawaban mulai mengalir dalam setengah detik. Bagaimana caranya? Jawabannya ada di lapisan yang mengelilingi model: <span data-g="Mesin inferensi">mesin inferensi</span> yang mengatur antrean, mengisi slot batch di setiap langkah, membagi memori KV cache per halaman, memakai ulang awalan prompt, lalu mengalirkan token lewat HTTP. Modul ini membedah lapisan itu dengan angka yang bisa dihitung ulang: waktu sampai token pertama, waktu per token, lebar pita memori, utilisasi, dan biaya per juta token.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-anatomi-latensi">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-continuous-batching">Langsung ke simulator batching</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m39" aria-label="Linimasa nyata dua permintaan dengan prompt 794 token di laptop kursus: panggilan pertama menunggu 4,09 detik sebelum token pertama, panggilan ulang dengan prefix cache hanya 0,04 detik; keduanya lalu mengalirkan 58 token sekitar 27 milidetik per token"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>9 tujuan</small></h3>
+          <ol>
+            <li>Memecah latensi menjadi waktu sampai token pertama dan waktu per token berikutnya, dan menyebut penentu masing-masing.</li>
+            <li>Menjelaskan mengapa inferensi LLM sering dibatasi lebar pita memori, dan apa akibatnya bagi batching.</li>
+            <li>Menjelaskan continuous batching dan pengaruhnya pada throughput dan latensi.</li>
+            <li>Menjelaskan pengelolaan KV cache berhalaman dan prefix caching di sisi server.</li>
+            <li>Menjelaskan percepatan di sisi server: speculative decoding dengan draft model atau draft head, kuantisasi, kompilasi.</li>
+            <li>Memilih mesin inferensi untuk skenario tertentu (server GPU, laptop, perangkat tepi, browser) berdasarkan fitur dan platform.</li>
+            <li>Menulis server streaming minimal yang kompatibel dengan format API umum.</li>
+            <li>Merencanakan kapasitas: throughput, utilisasi, persentil latensi, biaya per juta token.</li>
+            <li>Menyebut metrik yang wajib dipantau.</li>
+          </ol>
+        </div>
+        <div data-anatomy="ring-inferensi seg-sampling"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- 1 =================================================================== -->
+<section class="sec" id="s-anatomi-latensi" data-title="Anatomi latensi">
+  <h2>Anatomi latensi: prefill, decode, TTFT, TPOT</h2>
+  <p>Kirim pertanyaan ke sebuah chatbot, lalu perhatikan dua hal. Berapa lama sampai kata pertama muncul? Seberapa cepat kata-kata berikutnya mengalir? Pengguna merasakan keduanya sebagai "cepat" atau "lambat". Di dalam server, keduanya ditentukan oleh dua fase kerja yang wataknya berbeda. Memisahkan dua fase itu adalah langkah pertama memahami serving.</p>
+  <p>Peta anatomi di atas menyorot sampling dan lingkar inferensi. Di modul-modul sebelumnya kamu mengikuti satu token menembus model. Di sini model dianggap kotak hitam yang sudah benar, dan pertanyaannya bergeser: bagaimana kotak itu dipakai bergantian oleh banyak pengguna, dengan antrean, memori, dan jaringan di sekelilingnya.</p>
+
+  <h3>Dua fase dalam satu permintaan</h3>
+  <p>Fase pertama adalah <span data-g="Prefill">prefill</span>. Model menjalankan satu forward pass atas seluruh token prompt yang belum ada di cache. Hasilnya dua: <span data-g="KV cache">KV cache</span> untuk semua posisi prompt, dan logit untuk token keluaran pertama. Karena ratusan sampai ribuan token diproses sekaligus, operasi utamanya perkalian matriks dengan matriks. GPU punya cukup pekerjaan untuk semua inti hitungnya, sehingga fase ini dibatasi compute. Kata "prefill" juga dipakai untuk awalan jawaban yang ditulis sendiri di API; arti itu dibahas di <a href="../m22-instruction-tuning/index.html#s-system-prompt">M22</a>. Di modul ini artinya selalu fase inferensi.</p>
+  <p>Fase kedua adalah <span data-g="Fase decode">decode</span>. Model menghasilkan satu token per urutan per langkah, dan token itu menjadi masukan langkah berikutnya. Setiap langkah membaca seluruh bobot model dan seluruh KV cache urutan itu, tetapi hanya mengerjakan satu token. Operasi utamanya perkalian matriks dengan vektor. Inti hitung banyak menunggu data datang dari memori, sehingga fase ini dibatasi lebar pita memori. Bagian berikutnya menurunkan batas itu dengan angka.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan juru masak yang harus membaca seluruh pesanan dulu, lalu menyajikan hidangan satu sendok demi satu sendok. Membaca pesanan bisa dilakukan sekaligus dan cepat per kata, tetapi pesanan yang sangat panjang tetap butuh waktu: itulah prefill. Menyajikan per sendok lambat karena setiap sendok menunggu sendok sebelumnya: itulah decode. Pelanggan yang lapar paling peduli kapan sendok pertama datang.</p>
+  </div>
+
+  <h3>Empat angka latensi</h3>
+  <p>Server dan benchmark memakai empat ukuran. Keempatnya diukur dari sudut pandang klien, kecuali disebut lain.</p>
+  <ul>
+    <li><b><span data-g="TTFT">TTFT</span></b> (time to first token): selang dari permintaan dikirim sampai token pertama diterima. Isinya jaringan, antrean, template dan tokenisasi, serta prefill token yang belum ter-cache.</li>
+    <li><b><span data-g="TPOT">TPOT</span></b> (time per output token): rata-rata jeda antar token sesudah token pertama, \(\mathrm{TPOT} = (t_{\text{terakhir}} - t_{\text{pertama}})/(n-1)\). Ditentukan fase decode.</li>
+    <li><b><span data-g="ITL">ITL</span></b> (inter-token latency): jeda individual antara dua token berurutan. TPOT adalah rata-ratanya; distribusi ITL menentukan apakah stream terasa halus atau tersendat.</li>
+    <li><b><span data-g="Latensi end-to-end">Latensi end-to-end</span></b>: dari permintaan dikirim sampai token terakhir diterima.</li>
+  </ul>
+  <p>Paper DistServe memakai pasangan TTFT untuk prefill dan TPOT untuk decode. Aturan benchmark MLPerf Inference mendefinisikannya dengan kalimat yang sama: TTFT "measures the latency of the first token", TPOT "measures the average interval between all the tokens generated".</p>
+
+  <h3>Rumus latensi total dan penurunannya</h3>
+  <p>Token pertama tiba pada saat TTFT. Setiap token sesudahnya butuh satu langkah decode. Untuk \(n\) token keluaran, tersisa \(n - 1\) langkah. Jadi:</p>
+  $$T_{\text{total}} \;\approx\; \mathrm{TTFT} + (n_{\text{keluaran}} - 1)\cdot \mathrm{TPOT}$$
+  <p>TTFT sendiri bisa dipecah. Prefill hanya mengerjakan token yang belum ada di cache, dengan kecepatan tertentu dalam token per detik:</p>
+  $$\mathrm{TTFT} \;\approx\; t_0 + \frac{P\,(1-c)}{S_{\text{prefill}}}$$
+  <dl class="eq-explain">
+    <dt>\(t_0\)</dt><dd>jaringan + antrean + template (detik); di server yang sepi biasanya puluhan milidetik, di server yang penuh bisa detik</dd>
+    <dt>\(P\)</dt><dd>panjang prompt dalam token</dd>
+    <dt>\(c\)</dt><dd>porsi prompt yang sudah ter-cache (0 sampai 1); bagian ini tidak perlu di-prefill ulang</dd>
+    <dt>\(S_{\text{prefill}}\)</dt><dd>kecepatan prefill (token/dtk); bergantung pada model, GPU, dan beban</dd>
+    <dt>\(n_{\text{keluaran}}\)</dt><dd>jumlah token yang dihasilkan; untuk model reasoning \(= n_{\text{thinking}} + n_{\text{jawaban}}\)</dd>
+    <dt>\(\mathrm{TPOT}\)</dt><dd>detik per token saat decode; kebalikannya, \(1/\mathrm{TPOT}\), adalah token/dtk yang dirasakan satu pengguna</dd>
+  </dl>
+  <p><b>Cek kecil.</b> Prompt 500 token, tanpa cache, prefill 5.000 token/dtk, \(t_0\) = 50 ms: prefill = 500 / 5.000 = 0,10 dtk, jadi TTFT = 0,05 + 0,10 = 0,15 dtk. Untuk 200 token keluaran dengan TPOT 20 ms: \(0{,}15 + 199 \times 0{,}02 = 0{,}15 + 3{,}98 = 4{,}13\) dtk.</p>
+  <p>Tabel di bawah menghitung empat beban kerja dengan asumsi yang sama. Asumsinya ilustratif (orde besaran GPU pusat data untuk model sekitar 8B), tetapi hitungannya persis.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Beban kerja</th><th>P</th><th>c</th><th>thinking</th><th>jawaban</th><th>TTFT</th><th>jawaban pertama</th><th>total</th></tr></thead>
+      <tbody>
+        <tr><td>Chat singkat</td><td>500</td><td>0</td><td>0</td><td>200</td><td>0,05 + 0,10 = <b>0,15 dtk</b></td><td>0,15 dtk</td><td>0,15 + 199 × 0,02 = <b>4,13 dtk</b></td></tr>
+        <tr><td>RAG panjang</td><td>20.000</td><td>0</td><td>0</td><td>300</td><td>0,05 + 4,00 = <b>4,05 dtk</b></td><td>4,05 dtk</td><td>4,05 + 299 × 0,02 = <b>10,03 dtk</b></td></tr>
+        <tr><td>RAG panjang, 90% ter-cache</td><td>20.000</td><td>0,9</td><td>0</td><td>300</td><td>0,05 + 0,40 = <b>0,45 dtk</b></td><td>0,45 dtk</td><td><b>6,43 dtk</b></td></tr>
+        <tr><td>Reasoning</td><td>2.000</td><td>0</td><td>4.000</td><td>500</td><td><b>0,45 dtk</b></td><td>0,45 + 4.000 × 0,02 = <b>80,45 dtk</b></td><td>0,45 + 4.499 × 0,02 = <b>90,43 dtk</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small muted">Asumsi ilustratif: \(S_{\text{prefill}}\) = 5.000 token/dtk, TPOT = 20 ms, \(t_0\) = 50 ms. Keempat baris adalah vektor uji Lab 39.1 dan dihitung ulang di <code>VAI.m39.selftest()</code>.</p>
+  <p>Perhatikan baris pertama dan kedua. TPOT-nya sama, jadi token per detik sesudah token pertama sama persis. Tetapi pengguna RAG menunggu 4 detik dalam keheningan sebelum apa pun muncul. Baris ketiga memperlihatkan obatnya: bila 90% prompt sudah ada di cache, TTFT turun sembilan kali. Baris keempat lebih ekstrem: model reasoning dengan kecepatan 50 token/dtk membuat pengguna menunggu 80 detik sebelum jawaban pertama terlihat.</p>
+
+  <h3>Cek dengan pengukuran nyata</h3>
+  <p>Rumus di atas diuji di laptop pembuat kursus (Intel i7-12700H, 4 thread, RAM LPDDR5-4800) dengan mesin <code>llama-server</code> dari llama.cpp build b13683 dan model Qwen3-0.6B terkuantisasi Q4_0. Prompt 794 token dikirim; 68 token awalnya kebetulan sudah ada di cache dari permintaan sebelumnya, jadi 726 token di-prefill pada 177,9 token/dtk = 4,081 dtk. Ditambah 58 langkah decode × 27,75 ms = 1,610 dtk, rumus meramalkan total 5,690 dtk. Klien mengukur TTFT 4,095 dtk dan total 5,674 dtk. Rumusnya cocok dalam 0,3% <span class="claim" data-claim="terukur"></span>. Pengukuran ulang dua hari kemudian, saat mesin lebih sepi, memberi prefill 236,5 token/dtk dan TPOT ±22,5 ms; rumus meramalkan 4,37 dtk, klien mengukur 4,36 dtk.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Skenario (Qwen3-0.6B Q4_0, llama-server b13683)</th><th>TTFT</th><th>TPOT</th><th>Catatan dari server</th></tr></thead>
+      <tbody>
+        <tr><td>prompt 90 token, 40 keluaran</td><td>0,42 dtk</td><td>16,4 ms</td><td>prefill 209 token/dtk; decode 61 token/dtk</td></tr>
+        <tr><td>prompt 794 token (726 baru)</td><td>4,09 dtk</td><td>27,7 ms</td><td>prefill 178 token/dtk</td></tr>
+        <tr><td>prompt 3.098 token (2.326 baru)</td><td>20,92 dtk</td><td>67,2 ms</td><td>prefill 111 token/dtk</td></tr>
+        <tr><td>prompt yang sama diulang (90 / 794 / 3.098)</td><td>0,02 / 0,04 / 0,09 dtk</td><td>sama</td><td>prefix cache: hanya 1 token dihitung ulang</td></tr>
+        <tr><td>thinking mati, 96 token</td><td>0,40 dtk</td><td>17,5 ms</td><td>selesai 2,04 dtk</td></tr>
+        <tr><td>thinking hidup, 381 token</td><td>0,24 dtk (jawaban 6,71 dtk)</td><td>19,3 ms</td><td>340 token thinking sebelum jawaban</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Pengukuran riset M39: llama-server b13683, Qwen3-0.6B-Q4_0.gguf (Apache-2.0), 4 thread, greedy; mesin dipakai bersama agent lain (derau ±20%)" data-tanggal="24 Des 2026"></p>
+  <p>Pengukuran ulang dengan <code>code/mesin_cpu_contoh.py</code> pada 26 Des 2026 memberi TTFT 0,32 / 3,08 / 15,59 dtk untuk tiga panjang prompt, 0,04–0,07 dtk untuk prompt yang diulang, dan jawaban pertama thinking di detik 5,38. Waktunya 25–35% lebih cepat karena mesin lebih sepi, sedangkan semua hitungan token identik. Angka CPU di modul ini karena itu dibaca sebagai rentang (satu mesin, beban paralel).</p>
+  <p>Dua hal lain terlihat di tabel. Kecepatan prefill turun dari 209 ke 111 token/dtk saat prompt memanjang, karena biaya attention tumbuh dengan panjang konteks. TPOT juga naik dari 16 ke 67 ms, karena setiap langkah decode membaca KV cache yang makin besar. Rumus latensi tetap benar; yang berubah adalah nilai \(S_{\text{prefill}}\) dan TPOT itu sendiri.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Linimasa nyata satu permintaan: prefill 4,08 detik lalu 58 langkah decode sampai 5,69 detik; panel bawah: dengan thinking, token pertama 0,24 detik tetapi jawaban pertama baru 6,71 detik">
+      <defs>
+        <pattern id="m39-hv" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#a68cff" stroke-width="2.2"/></pattern>
+        <marker id="m39-ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      </defs>
+      <text class="t" x="70" y="22">Permintaan A: prompt 794 token (68 sudah ter-cache), 59 token keluaran</text>
+      <text class="s" x="70" y="38">sumbu waktu dalam detik · angka diukur server llama-server di laptop kursus</text>
+      <g data-tip="<b>Antre + jaringan</b><br>Di laptop yang sepi hanya ±0,01 dtk. Di server yang penuh bagian ini bisa mendominasi TTFT."><rect x="70" y="56" width="3" height="66" class="f-muted"/><text class="s" x="76" y="64">antre + jaringan ±0,01 dtk</text></g>
+      <g data-tip="<b>Prefill</b><br>726 token baru diproses dalam satu forward pass: 4.080,9 ms pada 177,9 token/dtk. 68 token awal diambil dari prefix cache."><rect x="73" y="72" width="581.9" height="50" rx="6" class="box cyan"/><text class="t" x="364" y="93" text-anchor="middle">prefill: 726 token baru + 68 dari cache</text><text class="s" x="364" y="111" text-anchor="middle">paralel · dibatasi compute · 177,9 token/dtk · 4,08 dtk</text></g>
+      <line x1="654.9" y1="48" x2="654.9" y2="132" class="ln acc dash"/>
+      <text class="s f-acc" x="650" y="46" text-anchor="end" font-weight="700">TTFT ≈ 4,08 dtk (klien: 4,09)</text>
+      <g data-tip="<b>Decode</b><br>58 langkah, satu token per langkah, rata-rata 27,75 ms per token (36 token/dtk). Tiap langkah membaca seluruh bobot dan KV cache."><!--@G1_DECODE--><rect x="655.3" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="659.3" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="663.3" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="667.3" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="671.2" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="675.2" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="679.2" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="683.2" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="687.1" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="691.1" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="695.1" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="699.1" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="703.1" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="707" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="711" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="715" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="719" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="722.9" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="726.9" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="730.9" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="734.9" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="738.9" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="742.8" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="746.8" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="750.8" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="754.8" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="758.7" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="762.7" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="766.7" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="770.7" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="774.7" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="778.6" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="782.6" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="786.6" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="790.6" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="794.5" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="798.5" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="802.5" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="806.5" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="810.5" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="814.4" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="818.4" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="822.4" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="826.4" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="830.3" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="834.3" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="838.3" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="842.3" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="846.2" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="850.2" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="854.2" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="858.2" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="862.2" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="866.1" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="870.1" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="874.1" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="878.1" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><rect x="882" y="96" width="3.1" height="26" rx="0.8" class="f-acc" opacity="0.9"/><!--/@G1_DECODE--></g>
+      <text class="s" x="660" y="88">decode: 58 langkah · serial · dibatasi memori</text>
+      <line x1="885.6" y1="92" x2="885.6" y2="132" class="ln dash"/>
+      <text class="s" x="930" y="60" text-anchor="end">selesai 5,69 dtk (klien 5,67)</text>
+      <g data-tip="<b>TPOT</b><br>Jarak antar kotak decode = 27,75 ms. 1 / TPOT = 36 token/dtk untuk pengguna ini."><path d="M 700 126 v 6 h 7.95 v -6" class="ln acc"/><text class="s f-acc" x="712" y="136">TPOT = jarak antar kotak = 27,75 ms</text></g>
+      <line x1="70" y1="140" x2="930" y2="140" class="ln"/>
+      <!--@G1_TICKS--><line x1="70" y1="140" x2="70" y2="145" class="ln"/><text class="s m" x="70" y="158" text-anchor="middle">0</text><line x1="213.3" y1="140" x2="213.3" y2="145" class="ln"/><text class="s m" x="213.3" y="158" text-anchor="middle">1</text><line x1="356.7" y1="140" x2="356.7" y2="145" class="ln"/><text class="s m" x="356.7" y="158" text-anchor="middle">2</text><line x1="500" y1="140" x2="500" y2="145" class="ln"/><text class="s m" x="500" y="158" text-anchor="middle">3</text><line x1="643.3" y1="140" x2="643.3" y2="145" class="ln"/><text class="s m" x="643.3" y="158" text-anchor="middle">4</text><line x1="786.7" y1="140" x2="786.7" y2="145" class="ln"/><text class="s m" x="786.7" y="158" text-anchor="middle">5</text><line x1="930" y1="140" x2="930" y2="145" class="ln"/><text class="s m" x="930" y="158" text-anchor="middle">6</text><!--/@G1_TICKS-->
+      <text class="t" x="70" y="192">Permintaan B: thinking hidup (prompt 39 token, 381 token keluaran)</text>
+      <text class="s" x="70" y="208">skala lain: 0–8 dtk</text>
+      <g data-tip="<b>Token pertama tiba cepat</b><br>Token reasoning pertama 0,24 dtk sesudah permintaan dikirim. Tetapi isinya thinking, bukan jawaban."><rect x="70" y="222" width="19.4" height="40" rx="3" class="box cyan"/><line x1="95.6" y1="214" x2="95.6" y2="270" class="ln acc dash"/><text class="s f-acc" x="100" y="276">token pertama 0,24 dtk</text></g>
+      <g data-tip="<b>340 token thinking</b><br>Dihasilkan dengan kecepatan decode biasa (±19 ms per token), tetapi tidak ditampilkan sebagai jawaban."><rect x="95.6" y="222" width="696.2" height="40" rx="3" fill="url(#m39-hv)" opacity="0.55"/><rect x="95.6" y="222" width="696.2" height="40" rx="3" class="box violet dash" fill="none"/><text class="t" x="443" y="247" text-anchor="middle">340 token thinking (tidak terlihat sebagai jawaban)</text></g>
+      <g data-tip="<b>Jawaban</b><br>36 token jawaban mulai 6,71 dtk dan selesai 7,47 dtk."><rect x="791.8" y="222" width="81.6" height="40" rx="3" class="box acc"/><line x1="791.8" y1="214" x2="791.8" y2="270" class="ln acc dash"/><text class="s f-acc" x="787" y="212" text-anchor="end" font-weight="700">jawaban pertama 6,71 dtk</text><text class="s" x="878" y="246">7,47</text></g>
+      <line x1="70" y1="292" x2="930" y2="292" class="ln"/>
+      <!--@G1B_TICKS--><line x1="70" y1="292" x2="70" y2="297" class="ln"/><text class="s m" x="70" y="310" text-anchor="middle">0</text><line x1="177.5" y1="292" x2="177.5" y2="297" class="ln"/><text class="s m" x="177.5" y="310" text-anchor="middle">1</text><line x1="285" y1="292" x2="285" y2="297" class="ln"/><text class="s m" x="285" y="310" text-anchor="middle">2</text><line x1="392.5" y1="292" x2="392.5" y2="297" class="ln"/><text class="s m" x="392.5" y="310" text-anchor="middle">3</text><line x1="500" y1="292" x2="500" y2="297" class="ln"/><text class="s m" x="500" y="310" text-anchor="middle">4</text><line x1="607.5" y1="292" x2="607.5" y2="297" class="ln"/><text class="s m" x="607.5" y="310" text-anchor="middle">5</text><line x1="715" y1="292" x2="715" y2="297" class="ln"/><text class="s m" x="715" y="310" text-anchor="middle">6</text><line x1="822.5" y1="292" x2="822.5" y2="297" class="ln"/><text class="s m" x="822.5" y="310" text-anchor="middle">7</text><line x1="930" y1="292" x2="930" y2="297" class="ln"/><text class="s m" x="930" y="310" text-anchor="middle">8</text><!--/@G1B_TICKS-->
+    </svg>
+    <figcaption><b>Gambar 39.1.</b> Prefill dan decode pada sumbu waktu, dengan angka terukur di laptop kursus (24 Des 2026). Atas: prompt 794 token; TTFT hampir seluruhnya prefill. Bawah: thinking hidup; token pertama tiba dalam 0,24 detik, tetapi jawaban pertama baru di detik 6,71. Konsep dua fase diadaptasi dari Sarathi-Serve (arXiv 2403.02310) dan DistServe (arXiv 2401.09670).</figcaption>
+  </figure>
+
+  <h3>Thinking: token keluaran yang tidak terlihat</h3>
+  <p>Model reasoning menghasilkan <span data-g="Token thinking">token thinking</span> sebelum jawaban (<a href="../m25-reasoning/index.html#s-thinking-sebagai-state">M25</a>). Bagi server, token itu sama dengan token keluaran lain: dihasilkan satu per langkah dengan TPOT yang sama, memakan slot batch dan KV cache, dan ditagih. Bagi pengguna, token itu bisa tidak terlihat. Bila thinking disembunyikan, jawaban pertama baru tampil pada</p>
+  $$t_{\text{jawaban pertama}} = \mathrm{TTFT} + n_{\text{thinking}}\cdot \mathrm{TPOT}.$$
+  <p>Pengukuran di laptop memperlihatkannya. Pertanyaan yang sama dijawab dalam 2,04 detik dengan thinking mati. Dengan thinking hidup, token pertama malah tiba lebih cepat (0,24 dtk), tetapi jawaban pertama baru muncul di detik 6,71 karena 340 token thinking harus selesai dulu. Antarmuka yang menampilkan ringkasan thinking mengubah apa yang dirasakan pengguna, tetapi tidak mengubah kerja server.</p>
+
+  <div class="callout warn">
+    <p><b>"TTFT = waktu prefill" hanya benar di dalam server yang sepi.</b> TTFT yang dirasakan klien juga memuat antrean, jaringan, template, tokenisasi, dan warm-up. Prototipe server di bagian API streaming mencatat TTFT server 1,8 ms untuk model mainan, sementara klien mengukur 172,6 ms untuk permintaan pertama karena koneksi dan pemanasan (prototipe riset: 3 ms vs 281 ms). Saat beban tinggi, antrean sering jauh lebih besar daripada prefill.</p>
+  </div>
+
+  <p>Lab berikut menjalankan rumus yang sama. Lima preset menyalin baris tabel di atas, termasuk preset laptop kursus yang angkanya diukur.</p>
+
+  <div class="lab" id="lab-waterfall-latensi" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Waterfall Latensi</h3></div>
+    <p class="lab-goal">Yang harus disadari: pengguna merasakan TTFT dan jawaban pertama, bukan token per detik. Prompt panjang dan thinking memperlambat jawaban pertama walau kecepatan decode sama, dan cache memotong bagian prefill.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Batang waktu per skenario: overhead, prefill, thinking, jawaban, dengan penanda TTFT dan jawaban pertama"></canvas>
+        <p class="stage-cap">Segmen: <b>abu</b> antre + jaringan · <b>cyan</b> prefill · <b>ungu berarsir</b> thinking (tidak terlihat pengguna) · <b>merah muda</b> jawaban. Garis tegak: TTFT dan jawaban pertama.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset</span><select data-c="preset"><option value="chat">Chat singkat</option><option value="rag">RAG panjang</option><option value="ragc">RAG + cache 90%</option><option value="reason">Reasoning</option><option value="laptop">Laptop kursus (terukur)</option><option value="custom" hidden>Isian sendiri</option></select></label>
+        <label class="ctrl"><span>Panjang prompt P (token)</span><output data-o="P"></output><input type="range" data-c="P" min="0" max="5.3" step="0.01" value="2.7"></label>
+        <label class="ctrl"><span>Porsi prompt ter-cache c</span><output data-o="c"></output><input type="range" data-c="c" min="0" max="100" step="1" value="0"></label>
+        <label class="ctrl"><span>Token thinking</span><output data-o="think"></output><input type="range" data-c="think" min="0" max="20000" step="10" value="0"></label>
+        <label class="ctrl"><span>Token jawaban</span><output data-o="ans"></output><input type="range" data-c="ans" min="1" max="4000" step="1" value="200"></label>
+        <details class="m39-adv">
+          <summary>Kecepatan mesin dan overhead</summary>
+          <label class="ctrl"><span>Kecepatan prefill (token/dtk)</span><output data-o="S"></output><input type="range" data-c="S" min="2" max="4.7" step="0.01" value="3.7"></label>
+          <label class="ctrl"><span>TPOT (ms per token)</span><output data-o="tpot"></output><input type="range" data-c="tpot" min="1" max="200" step="0.05" value="20"></label>
+          <label class="ctrl"><span>Antre + jaringan (ms)</span><output data-o="ovh"></output><input type="range" data-c="ovh" min="0" max="2000" step="5" value="50"></label>
+          <label class="toggle"><input type="checkbox" data-c="sum"> Thinking ditampilkan sebagai ringkasan</label>
+        </details>
+        <label class="ctrl"><span>Tampilan</span><select data-c="view"><option value="all">Bandingkan preset (log)</option><option value="one">Skenario ini (linear)</option></select></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-role="src" data-sumber="Preset laptop: llama-server b13683, Qwen3-0.6B Q4_0, prompt 794 token (68 ter-cache), 59 token, prefill 177,9 token/dtk, TPOT 27,75 ms (angka server); preset lain: asumsi ilustratif R39 §2.1" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Preset <b>Chat singkat</b>: TTFT 0,15 dtk, total 4,13 dtk. Ganti ke <b>RAG panjang</b>: TPOT tetap 20 ms, tetapi TTFT melompat ke 4,05 dtk dan total 10,03 dtk.</li>
+        <li>Dari RAG panjang, geser porsi ter-cache ke 90% (atau pilih preset <b>RAG + cache 90%</b>): token tak-ter-cache tinggal 2.000, TTFT 0,45 dtk, total 6,43 dtk.</li>
+        <li>Preset <b>Reasoning</b>: kecepatan decode 50 token/dtk, tetapi jawaban pertama baru terlihat di 80,45 dtk dan selesai 90,43 dtk. Centang "thinking ditampilkan sebagai ringkasan": isi pertama terlihat pada TTFT 0,45 dtk, total tidak berubah.</li>
+        <li>Preset <b>Laptop kursus</b>: rumus memberi TTFT 4,08 dtk dan total 5,69 dtk; klien mengukur 4,095 dan 5,674 dtk. Geser c ke 100%: TTFT tinggal overhead (0 dtk di rumus). Di mesin nyata satu token terakhir tetap dihitung ulang, seperti <code>cache_n 3097</code> dari 3.098 token.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Mengukur sendiri di CPU</h3>
+  <p>Skrip pendamping <code>code/benchmark_latensi.py</code> mengukur TTFT dan TPOT dengan loop prefill/decode manual pada model kecil SmolLM2-135M-Instruct (134.515.008 parameter, fp32) memakai transformers. Loop manual dipakai agar dua fase terukur terpisah: satu forward atas seluruh prompt untuk prefill, lalu satu forward per token dengan cache untuk decode.</p>
+  <!--@KODE_BENCH--><div class="code" data-lang="python" data-file="code/benchmark_latensi.py (inti)" data-verif="dijalankan" data-verif-note="SmolLM2-135M-Instruct fp32 di CPU, 4 thread, ±1 menit">
+<script type="text/plain">
+torch.set_num_threads(4)
+model = AutoModelForCausalLM.from_pretrained("HuggingFaceTB/SmolLM2-135M-Instruct", dtype=torch.float32).eval()
+
+def ukur(model, prompt_len, batch, n_new, seed=0):
+    ids = torch.randint(100, 40000, (batch, prompt_len), generator=torch.Generator().manual_seed(seed))
+    with torch.inference_mode():
+        t0 = time.perf_counter()
+        out = model(input_ids=ids, use_cache=True)                    # prefill: seluruh prompt sekaligus
+        nxt = out.logits[:, -1].argmax(-1, keepdim=True)
+        ttft = time.perf_counter() - t0
+        cache = getattr(out, "cache", None) or out.past_key_values
+        langkah = []
+        for _ in range(n_new - 1):                                    # decode: satu token per langkah
+            t1 = time.perf_counter()
+            out = model(input_ids=nxt, cache=cache, use_cache=True)   # 5.27.1: argumen `cache=`, bukan past_key_values
+            nxt = out.logits[:, -1].argmax(-1, keepdim=True)
+            cache = getattr(out, "cache", None) or out.past_key_values
+            langkah.append(time.perf_counter() - t1)
+    return {"ttft": ttft, "tpot": sum(langkah) / len(langkah)}
+</script>
+    <ol class="ann">
+      <li data-lines="5">Prompt berupa ID acak dengan seed tetap, supaya panjangnya persis dan hasilnya bisa diulang.</li>
+      <li data-lines="8-10">TTFT di sini = satu forward atas seluruh prompt + argmax token pertama. Tanpa jaringan dan antrean, jadi ini batas bawah TTFT yang dirasakan klien.</li>
+      <li data-lines="15">Di transformers 5.27.1, argumen <code>past_key_values</code> deprecated ("will be removed in version 5.40.0"); forward menerima <code>cache=</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">transformers 5.27.1 | torch 2.16.0+cpu | thread 4
+HuggingFaceTB/SmolLM2-135M-Instruct: 134,515,008 parameter, 538,060,032 byte fp32 → batas lebar pita laptop 76,8 GB/s ≈ 142.7 token/dtk
+
+-- panjang prompt (B = 1, 32 token baru, median 3 ulangan)
+L=   32 B=1 : TTFT    70.4 ms ( 454.6 token/dtk prefill)  TPOT  30.02 ms  (rentang TPOT 26.7–30.8)
+L=  128 B=1 : TTFT   196.9 ms ( 650.2 token/dtk prefill)  TPOT  29.98 ms  (rentang TPOT 28.8–30.3)
+L=  512 B=1 : TTFT   770.5 ms ( 664.5 token/dtk prefill)  TPOT  28.80 ms  (rentang TPOT 28.4–28.8)
+L= 1024 B=1 : TTFT  1821.8 ms ( 562.1 token/dtk prefill)  TPOT  35.62 ms  (rentang TPOT 31.4–51.0)
+
+-- ukuran batch (prompt 64 token, 32 token baru, median 3 ulangan)
+L=   64 B= 1: TTFT   130.2 ms  TPOT  27.02 ms  agregat   37.0 token/dtk  per pengguna  37.0 token/dtk
+L=   64 B= 4: TTFT   355.2 ms  TPOT  38.28 ms  agregat  104.5 token/dtk  per pengguna  26.1 token/dtk
+L=   64 B= 8: TTFT   750.3 ms  TPOT  48.28 ms  agregat  165.7 token/dtk  per pengguna  20.7 token/dtk
+L=   64 B=16: TTFT  1524.0 ms  TPOT  60.47 ms  agregat  264.6 token/dtk  per pengguna  16.5 token/dtk</pre>
+  <p>Keluaran nyata, 26 Des 2026 (satu mesin, beban paralel; baris progres pemuatan bobot dihilangkan). TTFT tumbuh hampir linear dengan panjang prompt, sedangkan TPOT hampir tidak berubah sampai 512 token: dua fase dengan watak berbeda, terlihat langsung. Bagian batch memperlihatkan kompromi yang dibahas di bagian berikutnya: dari B = 1 ke B = 16 throughput agregat naik 7,2× (37,0 → 264,6 token/dtk) sementara TPOT tiap pengguna naik 2,2× (27,0 → 60,5 ms). Riset dua hari sebelumnya mengukur 32,6 → 269,9 token/dtk pada konfigurasi yang sama; selisihnya derau beban mesin. Bahkan B = 1 hanya mencapai ±26% batas lebar pita 142,7 token/dtk: transformers dalam mode eager di CPU jauh dari optimal.</p><!--/@KODE_BENCH-->
+  <div class="fn-ref" data-fns="torch.set_num_threads,transformers.AutoModelForCausalLM,torch.randint,torch.Generator,torch.inference_mode"></div>
+</section>
+
+<!-- 2 =================================================================== -->
+<section class="sec" id="s-batching" data-title="Batching">
+  <h2>Mengapa batching hampir gratis: decode, memori, dan continuous batching</h2>
+  <p>Satu GPU melayani banyak pengguna dengan memproses banyak urutan dalam satu langkah. Bagian ini menjawab dua pertanyaan. Mengapa menambah urutan ke batch hampir tidak memperlambat langkah decode? Dan bagaimana mengatur urutan masuk dan keluar dari batch agar permintaan pendek tidak menunggu permintaan panjang?</p>
+
+  <h3>Decode dibatasi lebar pita memori</h3>
+  <p>Untuk menghasilkan satu token, GPU harus membaca <i>seluruh</i> bobot model dari memori HBM ke inti hitung. Untuk satu urutan, setiap bobot yang dibaca hanya dipakai untuk satu perkalian–tambah. Inti hitung lebih cepat daripada aliran data, jadi sebagian besar waktu ia menunggu. Kondisi ini disebut memory-bound; konsep <span data-g="Bandwidth memori">lebar pita memori</span> dimiliki <a href="../m17-efisiensi-attention/index.html#s-biaya-attention">M17</a>.</p>
+  <p>Batas atasnya bisa diturunkan. Misalkan model dense dengan \(N\) parameter, masing-masing \(b\) byte, di perangkat dengan lebar pita \(BW\) byte/dtk. Satu langkah decode minimal membaca \(Nb\) byte bobot, ditambah KV cache konteks sepanjang \(L\) token dengan \(k\) byte per token (rumus \(k\) diturunkan di <a href="../m17-efisiensi-attention/index.html#s-kv-cache-memori">M17</a>). Waktu langkah tidak mungkin lebih kecil dari waktu membaca semua byte itu:</p>
+  $$t_{\text{langkah}} \;\ge\; \frac{Nb + Lk}{BW} \quad\Longrightarrow\quad \text{token/dtk per urutan} \;\le\; \frac{BW}{Nb + Lk} \;\approx\; \frac{BW}{Nb}\ \ \text{(konteks pendek)}$$
+  <dl class="eq-explain">
+    <dt>\(N, b\)</dt><dd>jumlah parameter dan byte per parameter (bf16 = 2, FP8 = 1, Q4 ≈ 0,56)</dd>
+    <dt>\(BW\)</dt><dd>lebar pita memori perangkat (H100 SXM: 3,35 TB/s)</dd>
+    <dt>\(L, k\)</dt><dd>panjang konteks dan byte KV cache per token (Llama 3.1 8B bf16: 131.072 byte)</dd>
+  </dl>
+  <p><b>Cek numerik.</b> Llama 3.1 8B punya 8.030.261.248 parameter. Dalam bf16 bobotnya 16,06 GB. Di H100 SXM: \(3{,}35\cdot 10^{12} / 16{,}06 \cdot 10^{9} = 208{,}6\) token/dtk. Itu batas atas untuk satu pengguna, bukan janji.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kasus (batch 1, konteks pendek)</th><th>byte dibaca per token</th><th>batas token/dtk (perkiraan)</th></tr></thead>
+      <tbody>
+        <tr><td>Llama 3.1 8B bf16 @ H100 SXM 3,35 TB/s</td><td>16,06 GB</td><td><b>208,6</b></td></tr>
+        <tr><td>sama, @ H200 4,8 TB/s</td><td>16,06 GB</td><td>298,9</td></tr>
+        <tr><td>sama, @ B200 8 TB/s</td><td>16,06 GB</td><td>498,1</td></tr>
+        <tr><td>Llama 3.1 8B FP8 @ H100 SXM</td><td>8,03 GB</td><td>417,2</td></tr>
+        <tr><td>Llama 3.1 8B ±4,5 bit @ Apple M5 Max 614 GB/s</td><td>4,52 GB</td><td>135,9</td></tr>
+        <tr><td>Qwen3-0.6B Q4_0 (berkas 428.970.080 B) @ laptop 76,8 GB/s</td><td>0,43 GB</td><td>179,0 (terukur <b>61–71</b>)</td></tr>
+        <tr><td>SmolLM2-135M fp32 (538.060.032 B) @ laptop 76,8 GB/s</td><td>0,54 GB</td><td>142,7 (terukur 21–37)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Lebar pita: nvidia.com, apple.com; laptop: Win32_PhysicalMemory (4.800 MT/s × 16 byte); parameter Llama 3.1 8B: config.json + safetensors; hitungan R39 sims.py" data-tanggal="24 Des 2026"></p>
+  <p>Laptop memberi pelajaran tentang kejujuran rumus. Qwen3-0.6B terukur 61–71 token/dtk pada prompt pendek (dua pengukuran), hanya 34–40% dari batas 179. Saat konteks memanjang dari 90 ke 3.098 token, TPOT naik dari 16,4 ke 67,2 ms. KV Qwen3-0.6B adalah 2 × 28 layer × 8 KV head × 128 dimensi × 2 byte = 114.688 byte per token, jadi pada 3.098 token setiap langkah membaca ±355 MB KV di samping 429 MB bobot. Argumen lebar pita meramalkan kenaikan ±1,8×, padahal terukur ±4,1×. Sisanya berasal dari komputasi attention di CPU dan detail implementasi. Rumus lebar pita adalah batas bawah waktu, bukan model lengkap.</p>
+
+  <h3>Batch: bobot dibaca sekali untuk semua urutan</h3>
+  <p>Sekarang proses \(B\) urutan dalam satu langkah. Bobot cukup dibaca sekali dan dipakai bersama oleh semua urutan, tetapi KV cache tiap urutan dibaca sendiri-sendiri. Satu token butuh sekitar \(2N\) <span data-g="FLOPs">FLOP</span> (dua FLOP per parameter matriks, <a href="../m12-blok-transformer/index.html#s-hitung-parameter">M12</a>), sehingga waktu langkah dibatasi oleh yang lebih lambat dari dua hal:</p>
+  $$t_{\text{langkah}} \;\ge\; \max\!\Big(\underbrace{\frac{Nb + B\,L\,k}{BW}}_{\text{memori}},\ \underbrace{\frac{2NB}{F}}_{\text{compute}}\Big), \qquad \text{token/dtk agregat} \;\le\; \frac{B}{t_{\text{langkah}}}$$
+  <p>dengan \(F\) = FLOP/dtk puncak perangkat. Rasio FLOP terhadap byte yang dibaca disebut <span data-g="Intensitas aritmetika">intensitas aritmetika</span>: \(2NB/(Nb + BLk)\). Tanpa KV dan dalam bf16 (\(b = 2\)) nilainya kira-kira \(B\) FLOP per byte. Perangkat punya <i>ridge point</i>, yaitu FLOP/dtk dibagi byte/dtk. H100 SXM: 989 TFLOPS bf16 dense ÷ 3,35 TB/s = <b>295 FLOP/byte</b>. Decode baru dibatasi compute bila \(B \gtrsim 295\), dan itu pun hanya bila KV tidak ikut membesar.</p>
+  <p>Tabel berikut menghitung <i>roofline</i>, yaitu batas atas throughput dari dua plafon tadi (FLOP/s puncak dan lebar pita memori), untuk Llama 3.1 8B bf16 di H100 pada konteks 2.000 token. Angkanya batas atas dari rumus di atas, bukan pengukuran.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>B</th><th>KV dibaca per langkah</th><th>waktu langkah = TPOT</th><th>token/dtk agregat</th><th>intensitas (FLOP/byte)</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>0,26 GB</td><td>4,87 ms</td><td>205</td><td>0,98</td></tr>
+        <tr><td>8</td><td>2,10 GB</td><td>5,42 ms</td><td>1.476</td><td>7,1</td></tr>
+        <tr><td>32</td><td>8,39 GB</td><td>7,30 ms</td><td>4.385</td><td>21,0</td></tr>
+        <tr><td>64</td><td>16,78 GB</td><td>9,80 ms</td><td>6.529</td><td>31,3</td></tr>
+        <tr><td>128</td><td>33,55 GB</td><td>14,81 ms</td><td>8.643</td><td>41,4</td></tr>
+        <tr><td>256</td><td>67,11 GB</td><td>24,83 ms</td><td>10.311</td><td>49,4 (KV + bobot 83 GB &gt; 80 GB HBM: <b>tidak muat</b>)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Tiga pelajaran keluar dari tabel itu. Pertama, batching menaikkan throughput agregat 50 kali dari B = 1 ke B = 256, sementara TPOT tiap pengguna hanya naik 5 kali. Itulah arti "batching hampir gratis". Kedua, pada konteks panjang pembacaan KV ikut membesar, sehingga decode tetap memory-bound bahkan di B = 256 (intensitas 49, jauh di bawah 295). Ketiga, yang menghentikan batch lebih besar adalah kapasitas HBM, bukan compute.</p>
+  <p>Untuk model <span data-g="Mixture of Experts">Mixture of Experts</span> pada batch 1, ganti \(N\) dengan parameter aktif: hanya expert terpilih yang dibaca. Pada batch besar hampir semua expert tersentuh oleh salah satu token, sehingga byte yang dibaca mendekati parameter total. Ini aturan praktis, bukan rumus eksak; <a href="../m19-mixture-of-experts/index.html#s-serving-moe">M19</a> menghitung berapa expert tersentuh untuk B = 1, 16, dan 64.</p>
+
+  <h3>Kompromi throughput–latensi, terukur di laptop</h3>
+  <p>Batching menaikkan <span data-g="Throughput">throughput</span> agregat, tetapi setiap pengguna merasakan langkah yang lebih lambat. Laptop kursus memperlihatkannya dengan llama-server yang diberi empat slot (<code>-np 4</code>), 96 token per permintaan:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>permintaan serentak</th><th>throughput agregat</th><th>TPOT per pengguna</th><th>TTFT</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>51,1 token/dtk</td><td>18,0 ms</td><td>0,17 dtk</td></tr>
+        <tr><td>2</td><td>63,0 token/dtk</td><td>28,8 ms</td><td>0,31 dtk</td></tr>
+        <tr><td>4</td><td>95,9 token/dtk</td><td>36,0–38,9 ms</td><td>0,28–0,58 dtk</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Pengukuran riset M39: llama-server b13683 -np 4, Qwen3-0.6B Q4_0, 96 token per permintaan, ignore_eos, greedy; derau ±20%" data-tanggal="24 Des 2026"></p>
+  <p>Pengukuran ulang 26 Des (mesin lebih sepi) memberi 66,9 / 83,4 / 127,2 token/dtk agregat dengan TPOT 13,8 / 21,8 / 27,2–30,2 ms: angka mutlak berbeda, kompromi yang sama. Pola itu juga muncul dengan transformers (SmolLM2-135M fp32, prompt 64 token, skrip di bagian sebelumnya): B = 1 memberi 32,6–37,0 token/dtk dengan TPOT 27–31 ms; B = 16 memberi 264,6–269,9 token/dtk dengan TPOT 59–60 ms. TTFT naik dari ±0,13 ke ±1,5–1,65 detik, karena 16 prefill dijalankan bersamaan.</p>
+  <div class="callout warn">
+    <p><b>"Batch lebih besar selalu lebih baik" itu keliru.</b> Batch yang lebih besar menaikkan throughput sampai memori KV habis, tetapi setiap pengguna merasakan TPOT yang lebih lambat (laptop: 18 → 36–39 ms; roofline H100: 4,9 → 24,8 ms), dan pada batch statis TTFT memburuk drastis. Batas yang benar ditentukan SLO, misalnya "TPOT p95 ≤ 50 ms", bukan "sebesar mungkin".</p>
+  </div>
+
+  <h3>Dari batch statis ke continuous batching</h3>
+  <figure class="fig" id="video-continuous-batching">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-continuous-batching.jpg" src="../../videos/v-continuous-batching.mp4" aria-label="Video: Continuous batching: berhenti menunggu yang paling lama"></video>
+    <figcaption><b>Video 186 detik, bernarasi.</b> Enam permintaan yang sama dijalankan langkah demi langkah di empat slot: selesai di langkah 16 dengan batch statis, di langkah 9 dengan continuous batching. Jadwalnya dihitung simulator yang sama dengan Gambar 39.2 dan lab di bawah ini. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Cara paling sederhana adalah <span data-g="Batch statis">batch statis</span>: ambil hingga \(B_{\max}\) permintaan, jalankan sampai <i>semuanya</i> selesai, baru ambil batch berikutnya. Masalahnya, panjang keluaran berbeda-beda. Urutan yang sudah selesai tetap memakan slot sampai yang terpanjang selesai (padding), dan permintaan baru menunggu di luar. Gejala ini disebut <span data-g="Head-of-line blocking">head-of-line blocking</span>: permintaan pendek tertahan di belakang permintaan panjang.</p>
+  <p><span data-g="Continuous batching">Continuous batching</span> mengambil keputusan di setiap iterasi. Urutan yang selesai langsung keluar, dan slotnya diisi permintaan yang antre pada langkah berikutnya. Orca (Yu dkk., OSDI 2022) memperkenalkan dua ide ini: <i>iteration-level scheduling</i>, dan <i>selective batching</i>, yaitu hanya mem-batch operasi yang bisa digabung, karena attention tiap urutan punya panjang berbeda. Paper itu melaporkan 36,9× throughput dibanding NVIDIA FasterTransformer pada latensi yang sama untuk GPT-3 175B <span class="claim" data-claim="resmi"></span>.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 470" role="img" aria-label="Dua diagram Gantt 4 slot: batch statis selesai di langkah 16 dengan slot menganggur, continuous batching selesai di langkah 9">
+      <defs>
+        <pattern id="m39-pad" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#8a93a6" opacity="0.18"/><line x1="0" y1="0" x2="0" y2="7" stroke="#8a93a6" stroke-width="2" opacity="0.6"/></pattern>
+      </defs>
+      <text class="t" x="20" y="24">Batch statis (Bmax = 4): batch berikutnya menunggu batch ini selesai</text>
+      <text class="s m" x="96" y="60" text-anchor="end">slot 0</text><text class="s m" x="96" y="96" text-anchor="end">slot 1</text><text class="s m" x="96" y="132" text-anchor="end">slot 2</text><text class="s m" x="96" y="168" text-anchor="end">slot 3</text>
+      <!--@G2_STATIC--><g data-tip="<b>Permintaan A</b><br>3 token; tiba langkah 0, token pertama langkah 1, selesai langkah 3."><rect x="111" y="40" width="148" height="30" rx="4" class="box cyan"/><text class="t" x="185" y="60" text-anchor="middle">A</text></g><g data-tip="<b>Permintaan B</b><br>9 token; tiba langkah 0, token pertama langkah 1, selesai langkah 9."><rect x="111" y="76" width="448" height="30" rx="4" class="box violet"/><text class="t" x="335" y="96" text-anchor="middle">B</text></g><g data-tip="<b>Permintaan C</b><br>4 token; tiba langkah 0, token pertama langkah 1, selesai langkah 4."><rect x="111" y="112" width="198" height="30" rx="4" class="box green"/><text class="t" x="210" y="132" text-anchor="middle">C</text></g><g data-tip="<b>Permintaan D</b><br>2 token; tiba langkah 0, token pertama langkah 1, selesai langkah 2."><rect x="111" y="148" width="98" height="30" rx="4" class="box yellow"/><text class="t" x="160" y="168" text-anchor="middle">D</text></g><rect x="211" y="148" width="348" height="30" rx="4" fill="url(#m39-pad)" class="m39-padbox" data-tip="<b>Slot 3 menganggur</b><br>D sudah selesai di langkah 2, tetapi batch statis baru selesai di langkah 9."/><rect x="261" y="40" width="298" height="30" rx="4" fill="url(#m39-pad)" class="m39-padbox" data-tip="<b>Slot 0 menganggur</b><br>A sudah selesai di langkah 3, tetapi batch statis baru selesai di langkah 9."/><rect x="311" y="112" width="248" height="30" rx="4" fill="url(#m39-pad)" class="m39-padbox" data-tip="<b>Slot 2 menganggur</b><br>C sudah selesai di langkah 4, tetapi batch statis baru selesai di langkah 9."/><g data-tip="<b>Permintaan E</b><br>7 token; tiba langkah 2, token pertama langkah 10, selesai langkah 16."><rect x="561" y="40" width="348" height="30" rx="4" class="box acc"/><text class="t" x="735" y="60" text-anchor="middle">E</text></g><g data-tip="<b>Permintaan F</b><br>5 token; tiba langkah 3, token pertama langkah 10, selesai langkah 14."><rect x="561" y="76" width="248" height="30" rx="4" class="box red"/><text class="t" x="685" y="96" text-anchor="middle">F</text></g><rect x="811" y="76" width="98" height="30" rx="4" fill="url(#m39-pad)" class="m39-padbox" data-tip="<b>Slot 1 menganggur</b><br>F sudah selesai di langkah 14, tetapi batch statis baru selesai di langkah 16."/><rect x="211" y="184" width="348" height="10" rx="3" class="m39-wait"/><text class="s" x="565" y="193">E menunggu 7 langkah</text><rect x="261" y="198" width="298" height="10" rx="3" class="m39-wait"/><text class="s" x="565" y="207">F menunggu 6 langkah</text><!--/@G2_STATIC-->
+      <text class="t f-acc" x="940" y="24" text-anchor="end">selesai semua: langkah 16</text>
+      <text class="t" x="20" y="254">Continuous batching (Bmax = 4): slot kosong diisi di iterasi berikutnya</text>
+      <text class="s m" x="96" y="290" text-anchor="end">slot 0</text><text class="s m" x="96" y="326" text-anchor="end">slot 1</text><text class="s m" x="96" y="362" text-anchor="end">slot 2</text><text class="s m" x="96" y="398" text-anchor="end">slot 3</text>
+      <!--@G2_CONT--><g data-tip="<b>Permintaan A</b><br>3 token; tiba langkah 0, token pertama langkah 1, selesai langkah 3."><rect x="111" y="270" width="148" height="30" rx="4" class="box cyan"/><text class="t" x="185" y="290" text-anchor="middle">A</text></g><g data-tip="<b>Permintaan B</b><br>9 token; tiba langkah 0, token pertama langkah 1, selesai langkah 9."><rect x="111" y="306" width="448" height="30" rx="4" class="box violet"/><text class="t" x="335" y="326" text-anchor="middle">B</text></g><g data-tip="<b>Permintaan C</b><br>4 token; tiba langkah 0, token pertama langkah 1, selesai langkah 4."><rect x="111" y="342" width="198" height="30" rx="4" class="box green"/><text class="t" x="210" y="362" text-anchor="middle">C</text></g><g data-tip="<b>Permintaan D</b><br>2 token; tiba langkah 0, token pertama langkah 1, selesai langkah 2."><rect x="111" y="378" width="98" height="30" rx="4" class="box yellow"/><text class="t" x="160" y="398" text-anchor="middle">D</text></g><g data-tip="<b>Permintaan E</b><br>7 token; tiba langkah 2, token pertama langkah 3, selesai langkah 9."><rect x="211" y="378" width="348" height="30" rx="4" class="box acc"/><text class="t" x="385" y="398" text-anchor="middle">E</text></g><g data-tip="<b>Permintaan F</b><br>5 token; tiba langkah 3, token pertama langkah 4, selesai langkah 8."><rect x="261" y="270" width="248" height="30" rx="4" class="box red"/><text class="t" x="385" y="290" text-anchor="middle">F</text></g><!--/@G2_CONT-->
+      <text class="t f-acc" x="940" y="254" text-anchor="end">selesai semua: langkah 9</text>
+      <line x1="110" y1="436" x2="910" y2="436" class="ln"/>
+      <text class="s m" x="110" y="452" text-anchor="middle">0</text><text class="s m" x="210" y="452" text-anchor="middle">2</text><text class="s m" x="310" y="452" text-anchor="middle">4</text><text class="s m" x="410" y="452" text-anchor="middle">6</text><text class="s m" x="510" y="452" text-anchor="middle">8</text><text class="s m" x="610" y="452" text-anchor="middle">10</text><text class="s m" x="710" y="452" text-anchor="middle">12</text><text class="s m" x="810" y="452" text-anchor="middle">14</text><text class="s m" x="910" y="452" text-anchor="middle">16</text>
+      <text class="s" x="510" y="468" text-anchor="middle">langkah decode (1 langkah = 1 token untuk setiap slot aktif)</text>
+      <rect x="640" y="296" width="14" height="12" rx="2" fill="url(#m39-pad)" class="m39-padbox"/><text class="s" x="660" y="306">slot menganggur (padding)</text>
+      <rect x="640" y="318" width="14" height="10" rx="2" class="m39-wait"/><text class="s" x="660" y="327">menunggu di antrean</text>
+      <text class="s" x="640" y="352">Panjang keluaran A–F: 3, 9, 4, 2, 7, 5</text>
+      <text class="s" x="640" y="368">Tiba: A–D langkah 0, E langkah 2, F langkah 3</text>
+      <text class="s" x="640" y="390">Rata-rata waktu selesai sejak tiba:</text>
+      <text class="s" x="640" y="406">statis (3+9+4+2+14+11)/6 = <tspan class="f-acc" font-weight="700">7,17</tspan> langkah</text>
+      <text class="s" x="640" y="422">continuous (3+9+4+2+7+5)/6 = <tspan class="f-acc" font-weight="700">5,00</tspan> langkah</text>
+    </svg>
+    <figcaption><b>Gambar 39.2.</b> Batch statis vs continuous untuk enam permintaan yang sama. Gambar dibangkitkan dari simulator Lab 39.2 dengan waktu iterasi 1 langkah dan tanpa biaya prefill (<code>SIM.batching.run(…, {iterMs: () =&gt; 1})</code>), jadi angka "selesai" keluar dari kode. Diadaptasi dari konsep iteration-level scheduling Orca (Yu dkk., OSDI 2022).</figcaption>
+  </figure>
+
+  <p>Hitungan tangan untuk Gambar 39.2. Statis: batch A–D selesai di langkah 9 karena B butuh 9 token; E dan F baru masuk sesudahnya dan E butuh 7 langkah lagi, jadi semua selesai di langkah 16. Continuous: D selesai di langkah 2 sehingga E langsung masuk dan selesai di 2 + 7 = 9; A selesai di langkah 3 sehingga F masuk dan selesai di 3 + 5 = 8; C selesai di 4 dan B di 9. Semua selesai di langkah 9, dan waktu selesai rata-rata sejak tiba turun dari 7,17 ke 5,0 langkah.</p>
+
+  <h3>Chunked prefill, prefill–decode terpisah, dan goodput</h3>
+  <p>Continuous batching menyisakan satu masalah. Saat permintaan baru masuk, prefill-nya yang panjang ikut dijalankan di iterasi yang sama dengan decode pengguna lain, dan langkah itu menjadi lambat. Pengguna yang sedang membaca stream merasakan jeda (ITL melonjak). Ada dua jalan keluar dengan filosofi berlawanan.</p>
+  <ul>
+    <li><b><span data-g="Chunked prefill">Chunked prefill</span></b> memotong prefill panjang menjadi potongan berukuran hampir sama dan mencampurnya dengan langkah decode ("stall-free scheduling"). Sarathi-Serve (Agrawal dkk., OSDI 2024) melaporkan kapasitas layanan 2,6× lebih tinggi untuk Mistral-7B di satu A100 dan hingga 3,7× untuk Yi-34B di dua A100, dibanding vLLM pada masanya <span class="claim" data-claim="resmi"></span>.</li>
+    <li><b><span data-g="Disaggregated serving">Disaggregated serving</span></b> menjalankan prefill dan decode di GPU berbeda, lalu mengirim KV cache dari satu ke yang lain. DistServe (OSDI 2024) melaporkan 7,4× lebih banyak permintaan atau SLO 12,6× lebih ketat; Splitwise melaporkan 1,4× throughput dengan biaya 20% lebih rendah; Mooncake, platform serving Kimi, melaporkan 75% lebih banyak permintaan pada beban nyata <span class="claim" data-claim="resmi"></span>.</li>
+  </ul>
+  <p>DistServe juga memperkenalkan ukuran yang lebih jujur daripada throughput: <span data-g="Goodput">goodput</span>, yaitu laju permintaan yang <i>memenuhi</i> SLO TTFT dan TPOT sekaligus. Server yang menerima semua permintaan bisa punya throughput tinggi sementara sebagian besar penggunanya menunggu terlalu lama. Goodput menghitung hanya yang dilayani dengan baik.</p>
+
+  <p>Lab berikut menjalankan aturan batch statis dan continuous pada 50–400 permintaan acak. Model waktu iterasinya ilustratif: <code>8,0 + 0,1·n_seq + 0,03·token_prefill</code> ms, dipilih agar berorde sama dengan GPU kelas H100 untuk model ±8B (decode ±8 ms per langkah). Angka ini asumsi, bukan pengukuran.</p>
+
+  <div class="lab" id="lab-continuous-batching" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Simulator Continuous Batching</h3></div>
+    <p class="lab-goal">Yang harus disadari: mengisi slot kosong begitu ada yang selesai menaikkan throughput tanpa membuat permintaan pendek menunggu yang panjang. Batch statis juga jenuh: di atas laju tertentu, menambah beban hanya menambah antrean.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="gantt" aria-label="Diagram Gantt slot terhadap waktu untuk batch statis dan continuous; warna per permintaan, abu berarsir untuk slot menganggur"></canvas>
+        <div class="stage-grid">
+          <canvas data-role="thr" aria-label="Throughput terhadap laju kedatangan untuk kedua kebijakan"></canvas>
+          <canvas data-role="p95" aria-label="TTFT persentil 95 terhadap laju kedatangan, sumbu log"></canvas>
+        </div>
+        <div class="info-panel" data-role="tbl"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Laju kedatangan λ (permintaan/dtk)</span><output></output><input type="range" data-c="lam" min="1" max="200" step="1" value="20"></label>
+        <label class="ctrl"><span>Ukuran batch maksimum Bmax</span><output></output><input type="range" data-c="bmax" min="1" max="128" step="1" value="32"></label>
+        <label class="ctrl"><span>Tampilkan Gantt</span><select data-c="pol"><option value="both">keduanya</option><option value="static">statis</option><option value="continuous">continuous</option></select></label>
+        <details class="m39-adv">
+          <summary>Seed dan jumlah permintaan</summary>
+          <label class="ctrl"><span>Seed</span><output></output><input type="range" data-c="seed" min="1" max="50" step="1" value="7"></label>
+          <label class="ctrl"><span>Jumlah permintaan n</span><output></output><input type="range" data-c="n" min="50" max="400" step="10" value="200"></label>
+        </details>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="light">Beban ringan (λ 5, seed 11, Bmax 16)</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (λ 20, Bmax 32, seed 7, n 200): throughput statis 702,45 vs continuous 1.180,22 token/dtk (1,68×), dan TTFT rata-rata 4.246,30 vs 16,70 ms (254× lebih kecil). Di Gantt statis, perhatikan pita abu berarsir: slot yang sudah selesai tetapi masih menunggu anggota batch terpanjang.</li>
+        <li>Naikkan λ ke 60 lalu 120: throughput statis tetap 702,45 karena sudah jenuh (menambah beban hanya menambah antrean, TTFT rata-rata 7.562,50 lalu 8.391,54 ms). Continuous naik ke 2.066,80 lalu 2.136,80 token/dtk, dengan TTFT p95 1.244,43 lalu 2.699,60 ms.</li>
+        <li>Klik "Beban ringan": throughput hampir sama (346,71 vs 348,99) karena dibatasi laju kedatangan, tetapi TTFT p95 2.214,28 ms vs 19,09 ms.</li>
+        <li>Geser Bmax ke 1: kedua kebijakan identik (throughput 122,98, TTFT rata-rata 55.265,19 ms). Continuous batching baru berguna bila ada slot untuk diisi.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Simulator yang sama ada sebagai skrip Python <code>code/simulasi_batching.py</code>, port langsung dari aturan di atas. Keluarannya identik dengan readout lab sampai dua desimal, karena keduanya memakai generator acak mulberry32 yang sama (<code>project/llm_mini/rng.py</code> dan <code>SIM.rng</code>).</p>
+  <!--@KODE_SIM--><div class="code" data-lang="python" data-file="code/simulasi_batching.py (inti)" data-verif="dijalankan" data-verif-note="pustaka standar + llm_mini.rng, &lt; 1 detik">
+<script type="text/plain">
+def sim_continuous(reqs, bmax):
+    reqs = [dict(x) for x in reqs]
+    q, t, n, run, done = 0, 0.0, len(reqs), [], 0
+    while done < n:
+        if not run and q < n and reqs[q]["arr"] > t:
+            t = float(reqs[q]["arr"])                     # mesin menganggur: lompat ke kedatangan berikutnya
+        new = []
+        while q < n and len(run) + len(new) < bmax and reqs[q]["arr"] <= t:
+            new.append(reqs[q]); q += 1                   # isi slot kosong SETIAP iterasi
+        t += iter_ms(len(run) + len(new), sum(x["p"] for x in new))
+        for x in run:                                     # yang berjalan maju satu token
+            x["g"] += 1
+            if x["g"] == x["o"]:
+                x["last"] = t; done += 1
+        for x in new:                                     # yang baru masuk: prefill → token pertama
+            x["first"], x["g"] = t, 1
+            if x["o"] == 1:
+                x["last"] = t; done += 1
+        run = [x for x in run + new if x["g"] < x["o"]]   # yang selesai keluar dari batch
+    return summarize(reqs, t)
+</script>
+    <ol class="ann">
+      <li data-lines="8-9">Perbedaan satu-satunya dengan batch statis: admisi terjadi di setiap iterasi selama ada slot kosong.</li>
+      <li data-lines="10">Waktu iterasi ilustratif: <code>8,0 + 0,1·n_seq + 0,03·token_prefill</code> ms.</li>
+      <li data-lines="20">Urutan yang selesai keluar dan slotnya langsung tersedia untuk iterasi berikutnya.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python code/simulasi_batching.py --semua
+Rng(7).uniform() pertama = 0.011704753153
+8 permintaan pertama (seed 7, λ 20): [(0, 23, 218), (37, 61, 13), (77, 98, 11), (149, 74, 17), (167, 76, 32), (181, 115, 11), (189, 48, 27), (193, 119, 23)]
+…
+seed 7, λ 20/dtk, Bmax 32, n 200
+  statis     : throughput    702.45 tok/dtk | TTFT rata-rata   4246.30 ms | TTFT p95   7484.02 ms | latensi p95   8556.85 ms | selesai  20.84 dtk
+  continuous : throughput   1180.22 tok/dtk | TTFT rata-rata     16.70 ms | TTFT p95     22.89 ms | latensi p95   2358.63 ms | selesai  12.40 dtk
+  rasio throughput 1.68×, TTFT rata-rata 254.3× lebih kecil
+…
+seed 11, λ 5/dtk, Bmax 16, n 200
+  statis     : throughput    346.71 tok/dtk | TTFT rata-rata   1131.72 ms | TTFT p95   2214.28 ms | latensi p95   3452.68 ms | selesai  35.30 dtk
+  continuous : throughput    348.99 tok/dtk | TTFT rata-rata     14.40 ms | TTFT p95     19.09 ms | latensi p95   1894.26 ms | selesai  35.07 dtk
+  rasio throughput 1.01×, TTFT rata-rata 78.6× lebih kecil
+
+kasus tepi Bmax 1 (identik): 122.98 122.98 TTFT rata-rata 55265.19 ms
+Gambar 39.2: selesai statis 16 vs continuous 9 langkah; rata-rata selesai 7.17 vs 5.00</pre><!--/@KODE_SIM-->
+</section>
+
+<!-- 3 =================================================================== -->
+<section class="sec" id="s-kv-berhalaman" data-title="KV cache berhalaman">
+  <h2>KV cache berhalaman: memori dibagi per halaman, bukan per lorong panjang</h2>
+  <p>Bagian sebelumnya menyimpulkan bahwa batch dihentikan oleh kapasitas memori, bukan compute. Maka cara mengelola memori KV cache langsung menentukan berapa pengguna bisa dilayani bersamaan. Masalahnya: KV cache tumbuh satu entri per token, dan panjang akhirnya tidak diketahui saat permintaan masuk.</p>
+  <div class="callout intuition">
+    <p>Sistem lama memesan ruang bersambung sepanjang panjang maksimum untuk setiap permintaan. Itu seperti restoran yang memesankan 20 kursi berjajar untuk setiap tamu, karena siapa tahu rombongannya datang. Kebanyakan tamu datang berdua. Kursi kosong yang sudah dipesan tidak bisa diberikan ke tamu lain, dan sisa kursi di antara pesanan sering terlalu pendek untuk rombongan berikutnya.</p>
+  </div>
+
+  <h3>Berapa besar KV cache per permintaan</h3>
+  <p>Rumus byte KV per token, \(2 \cdot n_{\text{layer}} \cdot n_{\text{kv}} \cdot d_{\text{head}} \cdot \text{byte}\), diturunkan di <a href="../m17-efisiensi-attention/index.html#s-kv-cache-memori">M17</a>. Dua contoh: paper PagedAttention memakai OPT-13B, dengan 2 × 5.120 × 40 × 2 byte = <b>800 KB per token</b>; satu permintaan 2.048 token butuh ±1,6 GB. Llama 3.1 8B (32 layer, 8 KV head, dimensi head 128, bf16) butuh 2 × 32 × 8 × 128 × 2 = 131.072 byte per token, jadi 262 MB untuk konteks 2.000 token. Kalikan dengan puluhan pengguna serentak, dan KV cache cepat menyaingi ukuran bobot.</p>
+  <p>Pengukuran paper PagedAttention (Kwon dkk., SOSP 2023): sistem serving sebelumnya hanya memakai <b>20,4%–38,2%</b> memori KV-nya untuk menyimpan token sungguhan <span class="claim" data-claim="resmi"></span>. Sisanya terbuang dalam tiga bentuk.</p>
+  <ol class="steps">
+    <li><b>Pemesanan.</b> Slot yang dipesan untuk token masa depan. Selama jawaban belum selesai, slot itu kosong tetapi tidak bisa dipakai permintaan lain.</li>
+    <li><b><span data-g="Fragmentasi internal">Fragmentasi internal</span>.</b> Memesan panjang maksimum padahal jawaban lebih pendek. Sisa pesanan tidak pernah terisi.</li>
+    <li><b><span data-g="Fragmentasi eksternal">Fragmentasi eksternal</span>.</b> Celah bebas di antara alokasi yang masing-masing terlalu kecil untuk permintaan berikutnya, walau jumlahnya cukup.</li>
+  </ol>
+
+  <h3>PagedAttention: blok, block table, dan berbagi</h3>
+  <p><span data-g="PagedAttention">PagedAttention</span> meminjam ide memori virtual sistem operasi. KV cache dipecah menjadi <i>blok</i> berisi \(B\) token. Paper vLLM memakai 16 token per blok secara default, ukuran yang menurut penulisnya "large enough to efficiently utilize the GPU and small enough to avoid significant internal fragmentation". Setiap urutan punya <span data-g="Block table">block table</span> yang memetakan blok logisnya (blok ke-0, ke-1, …) ke blok fisik mana pun yang sedang bebas, persis seperti page table OS memetakan halaman virtual ke halaman fisik. Akibatnya:</p>
+  <ul>
+    <li>fragmentasi eksternal hilang, karena semua blok berukuran sama dan blok bebas mana pun bisa dipakai;</li>
+    <li>fragmentasi internal kurang dari satu blok per urutan, rata-rata \(B/2\) = 8 token;</li>
+    <li>blok bisa dibagi antar urutan (sampling paralel, beam search, awalan bersama) dengan <i>reference count</i>. Blok bersama yang perlu diubah disalin dulu (<span data-g="Copy-on-write (blok KV)">copy-on-write</span>), seperti <code>fork()</code> di OS. Paper melaporkan penghematan memori hingga 55% untuk beam search.</li>
+  </ul>
+  <p>Kernel attention ikut diubah: ia membaca K dan V dari blok-blok yang tidak bersambung dengan mengikuti block table. Hasil matematis attention tidak berubah sedikit pun. "PagedAttention adalah jenis attention baru yang mengubah keluaran model" adalah miskonsepsi; yang berubah tata letak memori dan cara membacanya.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 486" role="img" aria-label="KV cache berhalaman: blok logis tiga permintaan, block table, kolam blok fisik dengan blok awalan bersama, dan perbandingan dengan alokasi bersambung yang punya celah">
+      <defs>
+        <pattern id="m39-sh" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="8" fill="#3ec7e9" opacity="0.55"/><rect x="4" width="4" height="8" fill="#a68cff" opacity="0.55"/></pattern>
+        <pattern id="m39-rs" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#8a93a6" stroke-width="1.6" opacity="0.7"/></pattern>
+        <marker id="m39-ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      </defs>
+      <text class="t" x="20" y="24">Ruang logis (1 kotak = 1 blok 16 token)</text>
+      <text class="t" x="372" y="24">Block table</text>
+      <text class="t" x="600" y="24">Kolam blok fisik di GPU (32 blok)</text>
+      <!-- A -->
+      <text class="t m" x="20" y="74">A</text>
+      <g data-tip="<b>Awalan system prompt (64 token = 4 blok)</b><br>Identik untuk A dan B, jadi disimpan sekali dan dipakai bersama (refcount 2)."><rect x="40" y="54" width="40" height="28" rx="4" fill="url(#m39-sh)"/><rect x="84" y="54" width="40" height="28" rx="4" fill="url(#m39-sh)"/><rect x="128" y="54" width="40" height="28" rx="4" fill="url(#m39-sh)"/><rect x="172" y="54" width="40" height="28" rx="4" fill="url(#m39-sh)"/><text class="s" x="126" y="98" text-anchor="middle">system prompt bersama</text></g>
+      <rect x="216" y="54" width="40" height="28" rx="4" class="box cyan"/><rect x="260" y="54" width="40" height="28" rx="4" class="box cyan dash"/><rect x="260" y="54" width="22" height="28" rx="4" class="f-cyan" opacity="0.35"/>
+      <!-- B -->
+      <text class="t m" x="20" y="134">B</text>
+      <rect x="40" y="114" width="40" height="28" rx="4" fill="url(#m39-sh)"/><rect x="84" y="114" width="40" height="28" rx="4" fill="url(#m39-sh)"/><rect x="128" y="114" width="40" height="28" rx="4" fill="url(#m39-sh)"/><rect x="172" y="114" width="40" height="28" rx="4" fill="url(#m39-sh)"/>
+      <rect x="216" y="114" width="40" height="28" rx="4" class="box violet dash"/><rect x="216" y="114" width="12" height="28" rx="4" class="f-violet" opacity="0.35"/>
+      <!-- C -->
+      <text class="t m" x="20" y="194">C</text>
+      <rect x="40" y="174" width="40" height="28" rx="4" class="box green"/><rect x="84" y="174" width="40" height="28" rx="4" class="box green"/><rect x="128" y="174" width="40" height="28" rx="4" class="box green dash"/><rect x="128" y="174" width="30" height="28" rx="4" class="f-green" opacity="0.35"/>
+      <text class="s" x="20" y="232">kotak bergaris putus = blok terakhir, baru terisi sebagian</text>
+      <text class="s" x="20" y="248">(sisa slot = fragmentasi internal, &lt; 1 blok)</text>
+      <!-- block tables -->
+      <g data-tip="<b>Block table A</b><br>blok logis 0–5 → blok fisik 7, 12, 3, 20, 5, 9. Fisiknya tidak perlu bersambung."><text class="s m" x="372" y="72">A: [7, 12, 3, 20, 5, 9]</text></g>
+      <g data-tip="<b>Block table B</b><br>Empat entri pertama sama dengan A: blok awalan dipakai bersama."><text class="s m" x="372" y="132">B: [7, 12, 3, 20, 14]</text></g>
+      <g data-tip="<b>Block table C</b><br>C tidak berbagi awalan."><text class="s m" x="372" y="192">C: [2, 25, 18]</text></g>
+      <!-- pool 4 × 8 -->
+      <g transform="translate(600,40)">
+        <g class="m39-pool">
+          <!-- baris 0: blok 0–7 -->
+          <rect x="0" y="0" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="19" y="19" text-anchor="middle">0</text>
+          <rect x="42" y="0" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="61" y="19" text-anchor="middle">1</text>
+          <rect x="84" y="0" width="38" height="30" rx="4" class="box green"/><text class="s m" x="103" y="19" text-anchor="middle">2</text>
+          <g data-tip="<b>Blok fisik 3</b>: blok awalan ke-2, refcount 2"><rect x="126" y="0" width="38" height="30" rx="4" fill="url(#m39-sh)"/><text class="t m" x="145" y="19" text-anchor="middle">3</text></g>
+          <rect x="168" y="0" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="187" y="19" text-anchor="middle">4</text>
+          <rect x="210" y="0" width="38" height="30" rx="4" class="box cyan"/><text class="s m" x="229" y="19" text-anchor="middle">5</text>
+          <rect x="252" y="0" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="271" y="19" text-anchor="middle">6</text>
+          <g data-tip="<b>Blok fisik 7</b>: blok awalan ke-0, refcount 2"><rect x="294" y="0" width="38" height="30" rx="4" fill="url(#m39-sh)"/><text class="t m" x="313" y="19" text-anchor="middle">7</text></g>
+          <!-- baris 1: 8–15 -->
+          <rect x="0" y="36" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="19" y="55" text-anchor="middle">8</text>
+          <rect x="42" y="36" width="38" height="30" rx="4" class="box cyan dash"/><text class="s m" x="61" y="55" text-anchor="middle">9</text>
+          <rect x="84" y="36" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="103" y="55" text-anchor="middle">10</text>
+          <rect x="126" y="36" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="145" y="55" text-anchor="middle">11</text>
+          <g data-tip="<b>Blok fisik 12</b>: blok awalan ke-1, refcount 2"><rect x="168" y="36" width="38" height="30" rx="4" fill="url(#m39-sh)"/><text class="t m" x="187" y="55" text-anchor="middle">12</text></g>
+          <rect x="210" y="36" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="229" y="55" text-anchor="middle">13</text>
+          <rect x="252" y="36" width="38" height="30" rx="4" class="box violet dash"/><text class="s m" x="271" y="55" text-anchor="middle">14</text>
+          <rect x="294" y="36" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="313" y="55" text-anchor="middle">15</text>
+          <!-- baris 2: 16–23 -->
+          <rect x="0" y="72" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="19" y="91" text-anchor="middle">16</text>
+          <rect x="42" y="72" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="61" y="91" text-anchor="middle">17</text>
+          <g data-tip="<b>Blok fisik 18</b>: blok terakhir C, terisi sebagian. Pada sampling paralel ia dipakai dua sampel (refcount 2) sampai salah satunya menulis."><rect x="84" y="72" width="38" height="30" rx="4" class="box green dash"/><text class="s m" x="103" y="91" text-anchor="middle">18</text></g>
+          <rect x="126" y="72" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="145" y="91" text-anchor="middle">19</text>
+          <g data-tip="<b>Blok fisik 20</b>: blok awalan ke-3, refcount 2"><rect x="168" y="72" width="38" height="30" rx="4" fill="url(#m39-sh)"/><text class="t m" x="187" y="91" text-anchor="middle">20</text></g>
+          <rect x="210" y="72" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="229" y="91" text-anchor="middle">21</text>
+          <rect x="252" y="72" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="271" y="91" text-anchor="middle">22</text>
+          <rect x="294" y="72" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="313" y="91" text-anchor="middle">23</text>
+          <!-- baris 3: 24–31 -->
+          <rect x="0" y="108" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="19" y="127" text-anchor="middle">24</text>
+          <rect x="42" y="108" width="38" height="30" rx="4" class="box green"/><text class="s m" x="61" y="127" text-anchor="middle">25</text>
+          <rect x="84" y="108" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="103" y="127" text-anchor="middle">26</text>
+          <rect x="126" y="108" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="145" y="127" text-anchor="middle">27</text>
+          <rect x="168" y="108" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="187" y="127" text-anchor="middle">28</text>
+          <g data-tip="<b>Blok fisik 29</b>: salinan blok 18 untuk sampel kedua (copy-on-write)."><rect x="210" y="108" width="38" height="30" rx="4" class="box yellow"/><text class="s m" x="229" y="127" text-anchor="middle">29</text></g>
+          <rect x="252" y="108" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="271" y="127" text-anchor="middle">30</text>
+          <rect x="294" y="108" width="38" height="30" rx="4" class="box dash"/><text class="s m" x="313" y="127" text-anchor="middle">31</text>
+        </g>
+        <text class="s" x="0" y="160">berarsir dua warna = blok awalan bersama A dan B, <tspan font-weight="700">refcount 2</tspan></text>
+        <text class="s" x="0" y="176">kotak putus-putus tanpa warna = blok bebas (bisa dipakai siapa saja)</text>
+        <text class="s" x="0" y="200">Copy-on-write: sampling paralel n = 2 dari C berbagi blok 18 (refcount 2).</text>
+        <text class="s" x="0" y="216">Saat sampel kedua menulis token barunya, blok 18 disalin ke blok 29:</text>
+        <text class="s m" x="0" y="232">sampel 1 → [2, 25, 18]   sampel 2 → [2, 25, 29]</text>
+      </g>
+      <path d="M 545 66 C 575 33, 860 31, 912 38" class="ln" marker-end="url(#m39-ah3)" opacity="0.75"/>
+      <text class="s" x="372" y="232">angka = nomor blok fisik di kolam kanan;</text>
+      <text class="s" x="372" y="248">panah: blok logis 0 milik A → blok fisik 7</text>
+      <!-- bawah: alokasi bersambung -->
+      <text class="t" x="20" y="312">Bandingkan: alokasi bersambung (pesan p + o, simulator Lab 39.3 pada langkah 20)</text>
+      <g transform="translate(40,330)">
+        <g data-tip="<b>Permintaan 0</b>: memesan 124 slot (p 84 + o 40); 105 sudah terisi."><rect x="0" y="0" width="176.3" height="34" class="f-cyan" opacity="0.85"/><rect x="176.3" y="0" width="31.9" height="34" fill="url(#m39-rs)"/><text class="t" x="88" y="22" text-anchor="middle">#0</text></g>
+        <g data-tip="<b>Permintaan 4</b>: memesan 50 slot (p 40 + o 10); 49 terisi."><rect x="208.2" y="0" width="82.3" height="34" class="f-yellow" opacity="0.85"/><rect x="290.5" y="0" width="1.7" height="34" fill="url(#m39-rs)"/><text class="t" x="250" y="22" text-anchor="middle">#4</text></g>
+        <g data-tip="<b>Celah bebas 34 slot</b> (alamat 174–207)"><rect x="292.2" y="0" width="57.1" height="34" class="box dash" fill="none"/><text class="s" x="320.8" y="22" text-anchor="middle">34</text></g>
+        <g data-tip="<b>Permintaan 2</b>: memesan 130 slot (p 100 + o 30); 120 terisi."><rect x="349.4" y="0" width="201.6" height="34" class="f-green" opacity="0.85"/><rect x="551" y="0" width="16.8" height="34" fill="url(#m39-rs)"/><text class="t" x="450" y="22" text-anchor="middle">#2</text></g>
+        <g data-tip="<b>Permintaan 3</b>: memesan 154 slot (p 94 + o 60); 113 terisi."><rect x="567.8" y="0" width="189.8" height="34" class="f-violet" opacity="0.85"/><rect x="757.6" y="0" width="68.9" height="34" fill="url(#m39-rs)"/><text class="t" x="662" y="22" text-anchor="middle">#3</text></g>
+        <g data-tip="<b>Celah bebas 20 slot</b> (alamat 492–511)"><rect x="826.6" y="0" width="33.4" height="34" class="box dash" fill="none"/><text class="s" x="843.3" y="22" text-anchor="middle">20</text></g>
+        <text class="s m" x="0" y="52">0</text><text class="s m" x="860" y="52" text-anchor="end">511</text>
+        <text class="s" x="0" y="80">Celah bebas 34 + 20 = <tspan font-weight="700">54 slot</tspan>, tetapi permintaan berikutnya (#5) butuh 76 + 25 = <tspan font-weight="700">101 slot bersambung</tspan>, jadi ia menunggu: fragmentasi eksternal.</text>
+        <text class="s" x="0" y="98">Area berarsir = slot yang sudah dipesan untuk token yang belum dibuat (pemesanan). Dengan blok berhalaman, #5 cukup butuh blok bebas mana pun.</text>
+      </g>
+      <text class="s" x="40" y="476">Pada langkah yang sama, mode berhalaman + berbagi awalan melayani 6 permintaan (637 token logis di 445 slot fisik), mode bersambung di atas hanya 4 (387 token).</text>
+    </svg>
+    <figcaption><b>Gambar 39.3.</b> KV cache berhalaman dan berbagi awalan. Atas: tiga permintaan, block table masing-masing, dan kolam blok fisik; A dan B berbagi empat blok system prompt. Bawah: alokasi bersambung dari simulator Lab 39.3 (langkah 20, mode pesan p + o), dengan celah yang terlalu kecil. Diadaptasi dari Kwon dkk. 2023 (SOSP, arXiv 2309.06180), gambar block table dan berbagi blok.</figcaption>
+  </figure>
+
+  <h3>Bila memori habis: preemption</h3>
+  <p>Dengan blok berhalaman, permintaan diterima selama ada blok bebas untuk prompt-nya. Tetapi setiap urutan terus tumbuh, dan suatu saat blok bebas habis di tengah jalan. Mesin harus mengeluarkan sementara sebagian urutan; inilah <span data-g="Preemption">preemption</span>. vLLM memakai kebijakan <i>all-or-nothing</i> (semua blok satu urutan diusir bersama) dan mengusir permintaan <b>termuda</b> lebih dulu ("latest requests are preempted first"). Urutan yang diusir dipulihkan dengan salah satu dari dua cara:</p>
+  <ul>
+    <li><b>swap</b>: salin blok-bloknya ke RAM CPU, lalu salin kembali saat ada ruang;</li>
+    <li><b>recompute</b>: buang KV-nya, lalu hitung ulang dalam satu prefill saat dijadwalkan lagi. Token yang sudah dihasilkan cukup digabung dengan prompt, sehingga prefill ulang itu efisien.</li>
+  </ul>
+  <p>llama-server b13683 punya mekanisme serupa: <code>--kv-unified-preempt</code> ("pause the newest request and recompute it later instead of failing", aktif secara default), dengan metrik <code>llamacpp:kv_preemptions_total</code>. Preemption yang sering adalah tanda batch terlalu besar untuk memori yang ada.</p>
+
+  <h3>Angka dari simulator</h3>
+  <p>Lab 39.3 menjalankan empat kebijakan pada memori mainan 512 slot token (32 blok × 16) dan 12 permintaan tetap; 7 di antaranya berbagi awalan system prompt 64 token. Satu langkah = satu iterasi decode. Hasilnya:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kebijakan</th><th>semua selesai (langkah)</th><th>tunggu rata-rata</th><th>konkurensi puncak</th><th>token logis per slot fisik (rata-rata sepanjang run)</th><th>preemption</th></tr></thead>
+      <tbody>
+        <tr><td>Bersambung, pesan p + 128 (panjang maksimum)</td><td>217</td><td>72,1</td><td>2</td><td>0,338</td><td>0</td></tr>
+        <tr><td>Bersambung, pesan p + o (oracle, tahu panjang jawaban)</td><td>152</td><td>27,3</td><td>4</td><td>0,483</td><td>0</td></tr>
+        <tr><td>Berhalaman</td><td>130</td><td>15,0</td><td>5</td><td>0,565</td><td>5</td></tr>
+        <tr><td>Berhalaman + berbagi awalan</td><td>114</td><td>2,2</td><td>9</td><td>0,644</td><td>6</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Mode oracle adalah batas terbaik untuk alokasi bersambung, karena ia "tahu" panjang jawaban sebelum dihasilkan, sesuatu yang mustahil di dunia nyata. Mode berhalaman tetap mengalahkannya tanpa tahu apa pun, dengan harga beberapa preemption. Berbagi awalan menaikkan konkurensi puncak dari 5 ke 9: token logis per slot fisik 0,644 lebih besar daripada utilisasi fisik 0,493, karena empat blok awalan dipakai beberapa permintaan sekaligus.</p>
+  <p>Pada skala GPU nyata angkanya lebih besar tetapi strukturnya sama. Untuk Llama 3.1 8B bf16, satu blok 16 token = 16 × 131.072 byte = 2 MiB. Ruang HBM bebas 50 GB memuat ±23.800 blok ≈ 381 ribu token (cek: 2 MiB × 23.800 = 47.600 MiB ≈ 49,9 GB). Block table untuk urutan 2.000 token berisi 125 entri.</p>
+
+  <div class="lab" id="lab-kv-berhalaman" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Memori KV: Bersambung vs Berhalaman</h3></div>
+    <p class="lab-goal">Yang harus disadari: alokasi bersambung memesan ruang untuk token masa depan dan meninggalkan celah. Alokasi berhalaman mengisi celah blok demi blok dan memungkinkan awalan dibagi antar permintaan, sehingga lebih banyak permintaan berjalan bersamaan.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="mem" aria-label="Peta memori KV 512 slot token, 32 kolom kali 16 baris; satu sel satu token; warna per permintaan, arsir untuk slot dipesan tapi kosong"></canvas>
+        <canvas data-role="util" aria-label="Utilisasi memori fisik dan token logis per slot pada setiap langkah"></canvas>
+        <div class="info-panel" data-role="queue"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Kebijakan alokasi</span><select data-c="mode"><option value="bersambung-max">Bersambung, pesan p + 128</option><option value="bersambung-oracle">Bersambung, pesan p + o (oracle)</option><option value="berhalaman">Berhalaman</option><option value="berhalaman+awalan" selected>Berhalaman + berbagi awalan</option></select></label>
+        <label class="ctrl"><span>Ukuran blok (token)</span><select data-c="blk"><option value="8">8</option><option value="16" selected>16</option><option value="32">32</option></select></label>
+        <label class="ctrl"><span>Langkah</span><output data-o="t"></output><input type="range" data-c="t" min="0" max="114" step="1" value="20"></label>
+        <label class="ctrl"><span>Kecepatan putar (langkah/dtk)</span><output></output><input type="range" data-c="speed" min="2" max="30" step="1" value="10"></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="play">Putar</button><button class="btn sm" type="button" data-c="next">Langkah +1</button><button class="btn sm" type="button" data-c="t20">Ke langkah 20</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pilih <b>Bersambung, pesan p + 128</b>: konkurensi puncak hanya 2 dan semua baru selesai di langkah 217. Area berarsir adalah ruang yang dipesan untuk token yang belum (dan sering tidak akan) dibuat.</li>
+        <li>Pilih <b>oracle</b> lalu klik "Ke langkah 20": aktif 4 permintaan, ada celah bebas di alamat 174 (34 slot) dan 492 (20 slot), tetapi permintaan berikutnya butuh 101 slot bersambung. Itulah fragmentasi eksternal.</li>
+        <li>Pilih <b>Berhalaman</b>: konkurensi puncak 5, selesai di langkah 130, dengan 5 preemption (permintaan termuda diusir saat blok habis, lalu dihitung ulang).</li>
+        <li>Pilih <b>Berhalaman + berbagi awalan</b>: puncak 9, selesai di langkah 114, tunggu rata-rata 2,167 langkah. Di langkah 20 ada 637 token logis di 445 slot fisik: blok berlabel angka refcount dipakai beberapa permintaan. Ganti ukuran blok ke 32: fragmentasi internal (sisa blok terakhir) membesar.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- 4 =================================================================== -->
+<section class="sec" id="s-prefix-caching" data-title="Prefix caching">
+  <h2>Prefix caching: hitung sekali, pakai berkali-kali</h2>
+  <p>Banyak permintaan dimulai dengan teks yang sama: system prompt, definisi tool, dokumen RAG yang sama, atau riwayat percakapan yang terus diperpanjang. KV cache untuk awalan itu identik di setiap permintaan, karena K dan V di posisi \(i\) hanya bergantung pada token di posisi \(0..i\). Maka awalan cukup di-prefill sekali, lalu KV-nya dipakai ulang. Itulah <span data-g="Prefix caching">prefix caching</span>.</p>
+
+  <h3>Mekanisme vLLM: hash rantai blok</h3>
+  <p>vLLM menyimpan prefix cache per blok penuh. Setiap blok diberi kunci hash dari tiga komponen: hash blok induknya, token di dalam blok itu, dan "extra hashes" (ID adapter LoRA, hash masukan multimodal, dan <span data-g="Cache salt">cache salt</span> untuk memisahkan tenant):</p>
+  $$h_i = H\big(h_{i-1},\ \text{token}_{16i \,..\, 16i+15},\ \text{ekstra}\big)$$
+  <p>Karena \(h_{i-1}\) ikut di-hash, blok ke-\(i\) hanya cocok bila <i>seluruh</i> awalan sebelumnya identik. Dua permintaan yang tokennya sama di blok ke-5 tetapi berbeda di blok ke-2 tidak berbagi blok ke-5, dan memang tidak boleh: K dan V-nya berbeda. Hanya blok penuh yang di-cache, dengan eviksi LRU (yang paling lama tidak dipakai dibuang lebih dulu). Sejak v0.11 fungsi hash default adalah <code>sha256</code> untuk menghindari tabrakan (dokumen desain vLLM). Karena ID LoRA ikut di-hash, permintaan yang memakai adapter LoRA berbeda tidak pernah berbagi blok walau tokennya sama; satu base model bisa melayani banyak adapter (<a href="../m23-peft-lora/index.html#s-praktik-2026">M23</a>) tanpa cache yang tercampur.</p>
+  <p><b>Contoh kecil.</b> Blok 4 token. Prompt X = "a b c d | e f g h | i j k l", prompt Y = "a b c d | e f g h | i j x y". Blok 0 dan 1 punya hash sama di X dan Y, jadi Y memakai ulang 8 token. Blok 2 berbeda, jadi 4 token terakhir Y di-prefill. Prompt Z = "a b c X | e f g h | …" berbeda di token keempat; hash blok 0 berbeda, dan karena rantai hash, <i>semua</i> blok Z sesudahnya juga berbeda walau tokennya sama dengan X. Satu token berbeda di depan membatalkan cache seluruh sisanya.</p>
+
+  <h3>Mekanisme SGLang: RadixAttention</h3>
+  <p>SGLang menyimpan awalan dalam <i>radix tree</i> token (<span data-g="RadixAttention">RadixAttention</span>; Zheng dkk., arXiv 2312.07104). Permintaan baru menyusuri pohon dari akar untuk menemukan awalan terpanjang yang sudah punya KV, lalu hanya sisanya yang di-prefill. Paper SGLang mengklaim hingga 6,4× throughput pada beban dengan banyak panggilan yang berbagi awalan <span class="claim" data-claim="resmi"></span>. Struktur pohon cocok untuk percabangan: misalnya agent yang mencoba beberapa jalan dari konteks yang sama.</p>
+
+  <h3>Bukti di laptop</h3>
+  <p>llama-server mengaktifkan cache prompt secara default dan melaporkan berapa token yang dipakai ulang (<code>cached_tokens</code>, <code>cache_n</code>):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Prompt</th><th>panggilan pertama: TTFT</th><th>token di-prefill</th><th>prompt sama diulang: TTFT</th><th>token dari cache</th></tr></thead>
+      <tbody>
+        <tr><td>90 token</td><td>0,42 dtk</td><td>87</td><td>0,02 dtk</td><td>89</td></tr>
+        <tr><td>794 token</td><td>4,09 dtk</td><td>726</td><td>0,04 dtk</td><td>793</td></tr>
+        <tr><td>3.098 token</td><td>20,92 dtk</td><td>2.326</td><td>0,09 dtk (−99,6%)</td><td>3.097</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Pengukuran riset M39: llama-server b13683, Qwen3-0.6B Q4_0, 4 thread, --cache-prompt (default)" data-tanggal="24 Des 2026"></p>
+  <p>Dua detail penting. Pertama, satu token terakhir selalu dihitung ulang (3.097 dari 3.098), karena logit token berikutnya harus dihasilkan dari posisi terakhir. Kedua, prompt 3.098 token pada panggilan pertama sudah memakai ulang 772 token: prompt itu dibuat dengan mengulang paragraf yang sama, dan 772 token awalnya identik dengan prompt sebelumnya. "Prefix caching hanya berguna untuk prompt yang identik" itu keliru; awalan bersama sudah cukup, asalkan benar-benar awalan.</p>
+
+  <h3>Hubungan dengan prompt caching di API</h3>
+  <p><span data-g="Prompt caching">Prompt caching</span> yang dijual vendor API adalah prefix caching di server vendor yang dijadikan produk: diskon untuk token yang terbaca dari cache, panjang awalan minimum, dan masa simpan. OpenAI melakukannya otomatis; Anthropic memakai penanda eksplisit dengan tarif tulis dan baca. Rinciannya, termasuk harga, milik <a href="../m27-prompting-konteks/index.html#s-caching">M27</a>. Pengumuman Anthropic 14 Agustus 2024 menyebut TTFT prompt 100 ribu token turun dari 11,5 ke 2,4 detik <span class="claim" data-claim="resmi"></span>. Konsekuensi untuk desain prompt sama di kedua sisi: letakkan bagian statis (instruksi, tool, dokumen) di depan, bagian yang berubah (pertanyaan, waktu) di belakang.</p>
+
+  <div class="callout warn">
+    <p><b>Keamanan multi-tenant (sudut pertahanan).</b> Pada server yang dipakai banyak pelanggan, perbedaan TTFT antara cache hit dan cache miss bisa membocorkan apakah pihak lain pernah mengirim awalan tertentu: sebuah side channel waktu. Pertahanannya: isolasi cache per tenant (cache salt di vLLM), jangan berbagi cache lintas pelanggan yang tidak saling percaya, dan pakai hash kriptografis. Dokumen vLLM memperingatkan bahwa hash non-kriptografis seperti <code>xxhash</code> "theoretically increases the risk of hash collisions, which can cause undefined behavior or even leak private information in multi-tenant environments".</p>
+  </div>
+</section>
+
+<!-- 5 =================================================================== -->
+<section class="sec" id="s-percepatan-server" data-title="Percepatan server">
+  <h2>Percepatan di sisi server: speculative decoding, kuantisasi, attention efisien, kompilasi</h2>
+  <p>Empat tuas lain memperkecil TPOT atau TTFT tanpa mengganti model. Masing-masing punya modul pemilik; bagian ini membahas apa yang berubah ketika tuas itu dipasang di server yang melayani banyak pengguna.</p>
+
+  <h3>Speculative decoding di server</h3>
+  <p>Algoritma <span data-g="Speculative decoding">speculative decoding</span> dan bukti bahwa distribusi keluarannya tidak berubah dibahas di <a href="../m26-decoding-sampling/index.html#s-speculative">M26</a>: model kecil atau kepala tambahan menebak \(k\) token, model besar memverifikasi semuanya dalam satu forward pass, dan prefiks yang cocok diterima. Bila tiap tebakan diterima dengan peluang \(\alpha\), jumlah token yang dihasilkan per langkah verifikasi rata-rata</p>
+  $$\mathbb{E}[\text{token per verifikasi}] = \frac{1-\alpha^{k+1}}{1-\alpha}.$$
+  <p><b>Cek angka.</b> \(\alpha = 0{,}7\), \(k = 3\): \((1 - 0{,}7^4)/(1 - 0{,}7) = (1 - 0{,}2401)/0{,}3 = 2{,}53\) token per langkah. Bila decode memory-bound, memverifikasi 4 token hampir sama mahalnya dengan menghasilkan 1 token (bobot tetap dibaca sekali), jadi jumlah langkah turun sekitar 2,5 kali. Leviathan dkk. melaporkan 2–3× pada T5-XXL, Chen dkk. 2–2,5× pada Chinchilla 70B <span class="claim" data-claim="resmi"></span>.</p>
+  <p>Di sisi server ada tiga hal baru:</p>
+  <ul>
+    <li><b>Sumber tebakan.</b> Model draft terpisah (<span data-g="Draft model">draft model</span>); kepala draft yang dilatih bersama model (<span data-g="Draft head">draft head</span>, misalnya EAGLE; paper EAGLE-3 mengklaim speedup hingga 6,5× dan 1,38× throughput pada batch 64 di SGLang); modul <span data-g="Multi-token prediction">multi-token prediction</span> bawaan model (DeepSeek-V3/V4, GLM, Qwen); atau tanpa model sama sekali: n-gram dari prompt dan <i>suffix decoding</i> yang mencocokkan dengan jawaban sebelumnya. Dokumen vLLM terbaru mencantumkan EAGLE, MTP, draft model, n-gram, suffix decoding, dynamic speculative decoding, dan adaptive verification.</li>
+    <li><b>Beban menentukan untung.</b> Tabel resmi vLLM menilai EAGLE, MTP, dan draft model "High gain" pada QPS rendah, tetapi hanya "Medium to high gain" pada QPS tinggi. Saat GPU sudah sibuk melayani batch besar, decode mendekati compute-bound, dan verifikasi token tebakan yang ditolak memakan compute yang sebenarnya bisa dipakai pengguna lain.</li>
+    <li><b>Lossless.</b> vLLM menyatakan sampling spekulatifnya "theoretically lossless up to the precision limits of hardware numerics", kecuali metode yang sengaja melonggarkan verifikasi.</li>
+  </ul>
+  <p>llama-server b13683 memilih metode lewat <code>--spec-type</code> (antara lain <code>draft-simple</code>, <code>draft-eagle3</code>, <code>draft-mtp</code>, <code>ngram-simple</code>, <code>ngram-cache</code>), dengan <code>-md</code> untuk model draft dan <code>--spec-draft-n-max</code> (default 3). Opsi lama <code>--draft-max</code> sudah dihapus.</p>
+  <div class="callout warn">
+    <p><b>"Speculative decoding selalu mempercepat" itu keliru.</b> Untungnya terbesar saat beban rendah dan decode memory-bound. Pada beban tinggi untungnya mengecil, dan pada tebakan yang sering ditolak (\(\alpha\) kecil) bisa hilang. Ukur pada beban yang mirip produksi, bukan pada satu permintaan.</p>
+  </div>
+
+  <h3>Kuantisasi</h3>
+  <p>Kuantisasi, milik <a href="../m38-kuantisasi-distilasi/index.html#s-format-rilis">M38</a>, memperkecil \(b\) di rumus lebar pita. Batas token/dtk naik hampir sebanding: Llama 3.1 8B di H100 naik dari 208,6 (bf16) ke 417,2 token/dtk (FP8). Bobot yang lebih kecil juga menyisakan lebih banyak HBM untuk KV cache, jadi batch maksimum ikut naik. KV cache sendiri bisa dikuantisasi: vLLM <code>--kv-cache-dtype</code> (pilihan antara lain <code>fp8</code> dan <code>nvfp4</code>), llama.cpp <code>-ctk</code>/<code>-ctv</code> (<code>q8_0</code>, <code>q4_0</code>, dan lainnya).</p>
+
+  <h3>Attention efisien</h3>
+  <p><span data-g="FlashAttention">FlashAttention</span> mengurangi pembacaan HBM saat menghitung attention; GQA dan MLA memperkecil \(k\), byte KV per token (<a href="../m17-efisiensi-attention/index.html#s-mqa-gqa">M17</a>). Attention jarang dan terkompresi untuk konteks sejuta token dibahas di <a href="../m18-attention-sejuta-token/index.html#s-biaya-nyata">M18</a>. Kartu model DeepSeek-V4 menyatakan bahwa pada konteks 1 juta token, V4-Pro hanya butuh 27% FLOP inferensi per token dan 10% KV cache dibanding V3.2 <span class="claim" data-claim="resmi"></span>. Bagi server, angka 10% berarti hampir sepuluh kali lebih banyak urutan muat di memori yang sama.</p>
+
+  <h3>Kompilasi dan graf</h3>
+  <p>Satu langkah decode terdiri dari ratusan kernel kecil. Pada batch kecil, waktu meluncurkan kernel dari CPU bisa sebanding dengan waktu kernel itu sendiri. <i>CUDA graph</i> merekam urutan kernel decode sekali, lalu memutarnya ulang tanpa overhead peluncuran. <code>torch.compile</code> dan fusi kernel menggabungkan operasi agar data tidak bolak-balik ke memori. Perbedaan engine bisa lebih besar daripada perbedaan model: di laptop yang sama, llama.cpp menjalankan Qwen3-0.6B Q4_0 (±4,4× lebih banyak parameter) dengan TPOT 14–16 ms, sedangkan transformers eager fp32 menjalankan SmolLM2-135M dengan TPOT 27–48 ms (dua pengukuran, beban mesin berbeda). Catatan pramuka riset menyebut <code>torch.compile</code> di Windows CPU masih "unstable"; klaim itu belum dibuka ulang, jadi jangan dijadikan prasyarat.</p>
+</section>
+
+<!-- 6 =================================================================== -->
+<section class="sec" id="s-mesin-inferensi" data-title="Mesin inferensi">
+  <h2>Mesin inferensi yang aktif: untuk apa dan jalan di mana</h2>
+  <p><span data-g="Mesin inferensi">Mesin inferensi</span> adalah perangkat lunak yang memuat bobot, menjadwalkan permintaan (batching, KV cache, prefix cache), menjalankan kernel di perangkat keras, dan membuka API. Semua teknik di bagian sebelumnya hidup di dalam mesin ini. Memilih mesin berarti memilih tiga hal sekaligus: tempat jalannya (GPU pusat data, laptop, ponsel, browser), fitur yang tersedia, dan seberapa aktif proyeknya dipelihara.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 560" role="img" aria-label="Peta mesin inferensi menurut tempat jalannya: orkestrasi, pusat data GPU, laptop dan desktop, tepi dan mobile, browser; lencana sistem operasi per mesin">
+      <text class="t" x="20" y="24">Orkestrasi di atas mesin (klaster)</text>
+      <g data-tip="<b>NVIDIA Dynamo 1.8.0</b> (PyPI ai-dynamo, 18 Des 2026, Apache-2.0)<br>Lapisan orkestrasi di atas mesin seperti SGLang dan TokenSpeed."><rect x="20" y="34" width="200" height="46" rx="8" class="box"/><text class="t" x="32" y="54">NVIDIA Dynamo</text><text class="s m" x="32" y="70" style="font-size:10px">1.8.0 · 18 Des 2026</text></g>
+      <g data-tip="<b>llm-d v1.1.0</b> (7 Des 2026, Apache-2.0)<br>Orkestrasi; platform Kubernetes (tidak dicek)."><rect x="232" y="34" width="200" height="46" rx="8" class="box"/><text class="t" x="244" y="54">llm-d</text><text class="s m" x="244" y="70" style="font-size:10px">v1.1.0 · 7 Des 2026</text></g>
+      <g data-tip="<b>LMCache v0.5.9</b> (2 Des 2026, Apache-2.0)<br>Lapisan offload dan berbagi KV cache; wheel manylinux saja."><rect x="444" y="34" width="200" height="46" rx="8" class="box"/><text class="t" x="456" y="54">LMCache</text><text class="s m" x="456" y="70" style="font-size:10px">v0.5.9 · 2 Des 2026</text></g>
+      <text class="s" x="660" y="54">di atas satu atau banyak mesin:</text>
+      <text class="s" x="660" y="70">router, PD terpisah, transfer/offload KV</text>
+
+      <!-- zona 1 -->
+      <rect x="10" y="92" width="940" height="126" rx="12" class="box cyan" opacity="0.5"/>
+      <text class="t" x="24" y="114">Pusat data GPU</text>
+      <g data-tip="<b>vLLM 0.35.0</b> (PyPI 8 Des 2026, Apache-2.0)<br>Wheel hanya manylinux x86_64/aarch64. Continuous batching, prefix caching (hash rantai blok), 7 metode spekulatif, port default 8000."><rect x="24" y="124" width="140" height="80" rx="8" class="box"/><text class="t" x="34" y="144">vLLM</text><text class="s m" x="34" y="160" style="font-size:10px">0.35.0 · 8 Des 2026</text><rect x="34" y="172" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="43" y="184" text-anchor="middle">L</text><rect x="56" y="172" width="26" height="16" rx="4" class="m39-badge no"/><text class="m39-bt no" x="69" y="184" text-anchor="middle">W✗</text></g>
+      <g data-tip="<b>SGLang 1.0.1</b> (PyPI 19 Des 2026; tag GitHub 22 Des 2026; Apache-2.0)<br>Wheel manylinux_2_34. RadixAttention, expert parallelism, port default 30000."><rect x="176" y="124" width="140" height="80" rx="8" class="box"/><text class="t" x="186" y="144">SGLang</text><text class="s m" x="186" y="160" style="font-size:10px">1.0.1 · 19 Des 2026</text><rect x="186" y="172" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="195" y="184" text-anchor="middle">L</text><rect x="208" y="172" width="26" height="16" rx="4" class="m39-badge no"/><text class="m39-bt no" x="221" y="184" text-anchor="middle">W✗</text></g>
+      <g data-tip="<b>TensorRT-LLM 1.3.0</b> (PyPI 20 Nov 2026)<br>GPU NVIDIA, Linux. Lisensi di PyPI: NVIDIA Software License Agreement / Apache."><rect x="328" y="124" width="140" height="80" rx="8" class="box"/><text class="t" x="338" y="144">TensorRT-LLM</text><text class="s m" x="338" y="160" style="font-size:10px">1.3.0 · 20 Nov 2026</text><rect x="338" y="172" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="347" y="184" text-anchor="middle">L</text><text class="s" x="362" y="185">GPU NVIDIA</text></g>
+      <g data-tip="<b>LMDeploy 0.18.0</b> (PyPI 28 Sep 2026, Apache-2.0)<br>Wheel manylinux dan win_amd64 (fungsi di Windows tidak diuji)."><rect x="480" y="124" width="140" height="80" rx="8" class="box"/><text class="t" x="490" y="144">LMDeploy</text><text class="s m" x="490" y="160" style="font-size:10px">0.18.0 · 28 Sep 2026</text><rect x="490" y="172" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="499" y="184" text-anchor="middle">L</text><rect x="512" y="172" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="521" y="184" text-anchor="middle">W</text></g>
+      <g data-tip="<b>TokenSpeed</b> (LightSeek Foundation, MIT; diumumkan Mei 2026)<br>Tanpa rilis PyPI (nightly wheel). README: GPU NVIDIA Blackwell, Vera Rubin, AMD MI355X. Disebut kartu model GLM-5.4, Kimi K3, Qwen3.8."><rect x="632" y="124" width="140" height="80" rx="8" class="box"/><text class="t" x="642" y="144">TokenSpeed</text><text class="s m" x="642" y="160" style="font-size:10px">nightly · Mei 2026</text><text class="s" x="642" y="185">GPU NVIDIA/AMD</text></g>
+      <g class="m39-faded" data-tip="<b>TGI (text-generation-inference)</b><br>Rilis terakhir v3.3.7 (19 Des 2025); repo diarsipkan, README: 'now in maintenance mode', rekomendasi vLLM, SGLang, llama.cpp, MLX."><rect x="784" y="124" width="152" height="80" rx="8" class="box dash"/><text class="t" x="794" y="144">TGI</text><text class="s m" x="794" y="160" style="font-size:10px">v3.3.7 · 19 Des 2025</text><text class="s f-red" x="794" y="185">diarsipkan 2026</text></g>
+
+      <!-- zona 2 -->
+      <rect x="10" y="228" width="940" height="126" rx="12" class="box green" opacity="0.5"/>
+      <text class="t" x="24" y="250">Laptop, desktop, dan server kecil</text>
+      <g data-tip="<b>llama.cpp (llama-server)</b> build b13683 (24 Des 2026) dan rilis v1.2.0 (16 Des 2026), MIT<br>Biner resmi Windows, Ubuntu, macOS, Android. <b>Dijalankan di laptop kursus.</b> Port default 9931."><rect x="24" y="260" width="140" height="80" rx="8" class="box green"/><text class="t" x="34" y="280">llama.cpp</text><text class="s m" x="34" y="296" style="font-size:10px">b13683 · v1.2.0</text><rect x="34" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="43" y="320" text-anchor="middle">W</text><rect x="56" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="65" y="320" text-anchor="middle">L</text><rect x="78" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="87" y="320" text-anchor="middle">M</text><rect x="100" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="109" y="320" text-anchor="middle">A</text></g>
+      <g data-tip="<b>Ollama v0.40.25</b> (19 Des 2026, MIT)<br>Windows, macOS, Linux. Default 127.0.0.1:11434, konteks 4.096 token, model tetap dimuat 5 menit."><rect x="176" y="260" width="140" height="80" rx="8" class="box"/><text class="t" x="186" y="280">Ollama</text><text class="s m" x="186" y="296" style="font-size:10px">v0.40.25 · 19 Des 2026</text><rect x="186" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="195" y="320" text-anchor="middle">W</text><rect x="208" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="217" y="320" text-anchor="middle">L</text><rect x="230" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="239" y="320" text-anchor="middle">M</text></g>
+      <g data-tip="<b>LM Studio</b><br>Aplikasi desktop tertutup; versinya tidak dibuka ulang oleh riset."><rect x="328" y="260" width="140" height="80" rx="8" class="box dash"/><text class="t" x="338" y="280">LM Studio</text><text class="s" x="338" y="296">aplikasi tertutup</text><text class="s" x="338" y="320">versi tidak dicek</text></g>
+      <g data-tip="<b>MLX 0.33.0 / mlx-lm 0.32.2</b> (18 Des / 16 Okt 2026, MIT)<br>Untuk Apple Silicon. Wheel mlx juga ada untuk Windows dan Linux (fungsi tidak diuji)."><rect x="480" y="260" width="140" height="80" rx="8" class="box"/><text class="t" x="490" y="280">MLX / mlx-lm</text><text class="s m" x="490" y="296" style="font-size:10px">0.33.0 / 0.32.2</text><rect x="490" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="499" y="320" text-anchor="middle">M</text><text class="s" x="514" y="321">Apple Silicon</text></g>
+      <g data-tip="<b>ONNX Runtime GenAI 0.20.0</b> (14 Nov 2026, MIT)<br>Wheel win_amd64/arm64, macOS, manylinux; EP CPU, CUDA, DirectML, QNN, WebGPU, OpenVINO. Tidak dijalankan."><rect x="632" y="260" width="140" height="80" rx="8" class="box"/><text class="t" x="642" y="280">ONNX RT GenAI</text><text class="s m" x="642" y="296" style="font-size:10px">0.20.0 · 14 Nov 2026</text><rect x="642" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="651" y="320" text-anchor="middle">W</text><rect x="664" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="673" y="320" text-anchor="middle">L</text><rect x="686" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="695" y="320" text-anchor="middle">M</text></g>
+      <g data-tip="<b>OpenVINO GenAI 2026.5.1</b> (PyPI 9 Des 2026, Apache-2.0)<br>CPU/GPU/NPU Intel; wheel win_amd64, manylinux, macOS. README: continuous batching, prefix caching, speculative decoding. Tidak dijalankan."><rect x="784" y="260" width="152" height="80" rx="8" class="box"/><text class="t" x="794" y="280">OpenVINO GenAI</text><text class="s m" x="794" y="296" style="font-size:10px">2026.5.1 · 9 Des 2026</text><rect x="794" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="803" y="320" text-anchor="middle">W</text><rect x="816" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="825" y="320" text-anchor="middle">L</text><rect x="838" y="308" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="847" y="320" text-anchor="middle">M</text></g>
+
+      <!-- zona 3 -->
+      <rect x="10" y="364" width="940" height="88" rx="12" class="box yellow" opacity="0.5"/>
+      <text class="t" x="24" y="386">Tepi dan mobile</text>
+      <g data-tip="<b>ExecuTorch 1.6.0</b> (4 Nov 2026, BSD-3-Clause)<br>Runtime mobile/edge dari ekosistem PyTorch."><rect x="176" y="372" width="140" height="70" rx="8" class="box"/><text class="t" x="186" y="392">ExecuTorch</text><text class="s m" x="186" y="408" style="font-size:10px">1.6.0 · 4 Nov 2026</text><text class="s" x="186" y="428">mobile / edge</text></g>
+      <g data-tip="<b>llama.cpp di Android dan Snapdragon</b><br>Biner Android ada di rilis yang sama."><rect x="328" y="372" width="140" height="70" rx="8" class="box"/><text class="t" x="338" y="392">llama.cpp</text><text class="s" x="338" y="408">Android, Snapdragon</text><rect x="338" y="418" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="347" y="430" text-anchor="middle">A</text></g>
+      <g data-tip="<b>LiteRT</b><br>Versi dari catatan pramuka, belum dibuka ulang riset."><rect x="480" y="372" width="140" height="70" rx="8" class="box dash"/><text class="t" x="490" y="392">LiteRT</text><text class="s" x="490" y="408">versi belum dicek ulang</text></g>
+
+      <!-- zona 4 -->
+      <rect x="10" y="462" width="940" height="88" rx="12" class="box violet" opacity="0.5"/>
+      <text class="t" x="24" y="484">Browser</text>
+      <g data-tip="<b>WebLLM (@mlc-ai/web-llm) 0.2.89</b> (17 Nov 2026, Apache-2.0)<br>WebGPU."><rect x="176" y="470" width="140" height="70" rx="8" class="box"/><text class="t" x="186" y="490">WebLLM</text><text class="s m" x="186" y="506" style="font-size:10px">0.2.89 · WebGPU</text><rect x="186" y="516" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="195" y="528" text-anchor="middle">B</text></g>
+      <g data-tip="<b>transformers.js (@huggingface/transformers) 4.3.2</b> (27 Okt 2026, Apache-2.0)<br>WebGPU/WASM, juga Node."><rect x="328" y="470" width="140" height="70" rx="8" class="box"/><text class="t" x="338" y="490">transformers.js</text><text class="s m" x="338" y="506" style="font-size:10px">4.3.2 · WebGPU/WASM</text><rect x="338" y="516" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="347" y="528" text-anchor="middle">B</text></g>
+      <g data-tip="<b>wllama 4.1.0</b> (16 Des 2026, MIT)<br>llama.cpp dikompilasi ke WASM; memuat GGUF."><rect x="480" y="470" width="140" height="70" rx="8" class="box"/><text class="t" x="490" y="490">wllama</text><text class="s m" x="490" y="506" style="font-size:10px">4.1.0 · WASM</text><rect x="490" y="516" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="499" y="528" text-anchor="middle">B</text></g>
+      <g data-tip="<b>onnxruntime-web 1.31.1</b> (npm)<br>Runtime ONNX untuk browser."><rect x="632" y="470" width="140" height="70" rx="8" class="box"/><text class="t" x="642" y="490">onnxruntime-web</text><text class="s m" x="642" y="506" style="font-size:10px">1.31.1</text><rect x="642" y="516" width="18" height="16" rx="4" class="m39-badge on"/><text class="m39-bt on" x="651" y="528" text-anchor="middle">B</text></g>
+      <text class="s" x="790" y="384">Lencana:</text>
+      <text class="s" x="790" y="400">L Linux · W Windows · M macOS</text>
+      <text class="s" x="790" y="416">A Android · B browser</text>
+      <text class="s f-red" x="790" y="432">W✗ = tanpa build Windows</text>
+    </svg>
+    <figcaption><b>Gambar 39.4.</b> Peta mesin inferensi menurut tempat jalannya, dengan versi dan tanggal rilis per 24 Des 2026. Lencana sistem operasi diturunkan dari kolom platform di aset <code>tabel-mesin-inferensi</code>; kotak putus-putus berarti versinya tidak dicek ulang atau proyeknya diarsipkan. Data dari PyPI, npm, GitHub, dan dokumentasi resmi (24 Des 2026).</figcaption>
+  </figure>
+
+  <h3>Tabel mesin, versi, dan fitur</h3>
+  <p>Tabel berikut dibaca dari aset <code>tabel-mesin-inferensi</code>, yang dikemas dari sidecar riset. "Tidak dicek" berarti riset tidak membuka sumbernya, bukan berarti fitur itu tidak ada.</p>
+  <div class="m39-mesin" id="tabel-mesin">
+    <div class="m39-filter">
+      <label class="ctrl"><span>Zona</span><select data-c="zona"><option value="semua">semua</option><option value="pusat-data">pusat data GPU</option><option value="laptop">laptop / desktop</option><option value="tepi">tepi / mobile</option><option value="browser">browser</option><option value="orkestrasi">orkestrasi</option><option value="diarsipkan">diarsipkan</option></select></label>
+      <label class="toggle"><input type="checkbox" data-c="win"> Hanya yang punya build Windows atau jalan di browser</label>
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>Mesin</th><th>Platform</th><th>Fitur kunci</th><th>Status</th></tr></thead><tbody data-role="isi"></tbody></table></div>
+    <p class="small muted" data-role="hit"></p>
+  </div>
+
+  <div class="callout warn">
+    <p><b>"Mesin inferensi populer berjalan di semua sistem operasi" itu keliru.</b> Wheel vLLM 0.35.0 dan SGLang 1.0.1 di PyPI hanya <code>manylinux</code> (x86_64 dan aarch64); di Windows jalurnya WSL2 atau Docker Linux. TensorRT-LLM butuh GPU NVIDIA. Sebaliknya, wheel <code>win_amd64</code> tersedia untuk onnxruntime-genai, openvino-genai, executorch, lmdeploy, dan mlx (fungsinya di Windows tidak diuji di sini), dan llama.cpp merilis biner Windows siap pakai. Selalu cek nama berkas wheel atau biner sebelum merencanakan.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Memilih mesin per skenario (Desember 2026).</b> Server GPU Linux dengan banyak pengguna: vLLM atau SGLang, keduanya dengan continuous batching, prefix caching, dan speculative decoding; TensorRT-LLM bila seluruh armada NVIDIA. Laptop, desktop, dan server kecil termasuk Windows: llama.cpp (llama-server) atau Ollama dengan model GGUF terkuantisasi; Mac: MLX atau llama.cpp; CPU/GPU/NPU Intel: OpenVINO GenAI. Ponsel dan perangkat tepi: ExecuTorch atau llama.cpp Android. Browser: WebLLM atau transformers.js di WebGPU, wllama di WebAssembly. Model MoE raksasa dan konteks sejuta token: ikuti mesin yang disebut kartu modelnya sendiri, dan hitung jumlah GPU sebelum memilih.</p>
+  </div>
+  <p>Status pemeliharaan sama pentingnya dengan fitur. TGI dari Hugging Face pernah menjadi salah satu mesin serving utama. Rilis terakhirnya v3.3.7 (19 Des 2025), repo-nya kini diarsipkan, dan README-nya menyatakan "now in maintenance mode" sambil merekomendasikan vLLM, SGLang, llama.cpp, atau MLX. Di sisi lain, mesin baru terus muncul: TokenSpeed (LightSeek Foundation, lisensi MIT) diumumkan Mei 2026 dan disebut kartu model GLM-5.4, Kimi K3, dan Qwen3.8 di samping vLLM dan SGLang. Angka kinerja di README-nya adalah klaim pengembang yang belum direplikasi pihak ketiga <span class="claim" data-claim="resmi"></span>.</p>
+
+  <h3>Memasang llama.cpp di Windows tanpa kompilasi</h3>
+  <ol class="steps">
+    <li>Unduh <code>llama-b13683-bin-win-cpu-x64.zip</code> (27.768.909 byte) dari halaman rilis <a href="https://github.com/ggml-org/llama.cpp/releases" target="_blank" rel="noopener">github.com/ggml-org/llama.cpp/releases</a>, lalu ekstrak. Isinya antara lain <code>llama-server.exe</code>, <code>llama-cli.exe</code>, <code>llama-bench.exe</code>, dan beberapa <code>ggml-cpu-*.dll</code>; server memilih DLL yang cocok dengan CPU secara otomatis (di laptop kursus: <code>ggml-cpu-alderlake.dll</code>).</li>
+    <li>Cek versi: <code>llama-server.exe --version</code> mencetak "1.2.0-dev (build 13683, commit d5805a310)".</li>
+    <li>Unduh model GGUF kecil, misalnya <code>Qwen3-0.6B-Q4_0.gguf</code> (428.970.080 byte, Apache-2.0) dari repo <code>ggml-org/Qwen3-0.6B-GGUF</code>.</li>
+    <li>Jalankan server, lalu cek <code>GET /health</code>: 503 selama model dimuat, 200 <code>{"status":"ok"}</code> sesudahnya. Default port sekarang <b>9931</b>, bukan 8080 seperti contoh lama.</li>
+  </ol>
+  <div class="code" data-lang="bash" data-file="llama-server (Git Bash di Windows)" data-verif="dijalankan" data-verif-note="biner resmi b13683 di laptop kursus, 26 Des 2026">
+<script type="text/plain">
+./llama-server.exe -m Qwen3-0.6B-Q4_0.gguf --host 127.0.0.1 --port 9931 -c 4096 -t 4 -np 4 --metrics --no-webui &
+curl http://127.0.0.1:9931/health
+curl -N http://127.0.0.1:9931/v1/chat/completions -H "Content-Type: application/json" -d '{"messages":[{"role":"user","content":"Halo"}],"max_tokens":8,"stream":true,"temperature":0,"chat_template_kwargs":{"enable_thinking":false}}'
+curl http://127.0.0.1:9931/metrics
+</script>
+    <ol class="ann">
+      <li data-lines="1"><code>-c 4096</code> konteks total dibagi ke <code>-np 4</code> slot; <code>-t 4</code> thread CPU; <code>--metrics</code> membuka <code>/metrics</code> (mati secara default). Port 9931 juga nilai default.</li>
+      <li data-lines="3">Stream SSE gaya OpenAI (<code>-N</code> mematikan buffering curl); untuk Qwen3, <code>chat_template_kwargs</code> mematikan thinking. Chunk terakhir membawa <code>timings</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">{"status":"ok"}
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}],…,"system_fingerprint":"b13683-d5805a310",…}
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"Hello"}}],…}
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"!"}}],…}
+…
+data: {"choices":[{"finish_reason":"length","index":0,"delta":{}}],…}
+data: [DONE]
+llamacpp:prompt_tokens_total 14
+llamacpp:prompt_tokens_cached_total 0
+llamacpp:tokens_predicted_total 8
+llamacpp:kv_preemptions_total 0
+llamacpp:requests_processing 0
+llamacpp:requests_deferred 0</pre>
+  <p>Skrip <code>code/mesin_cpu_contoh.py</code> mengotomatiskan langkah itu: menyalakan <code>llama-server.exe</code> sebagai proses anak, menunggu <code>/health</code>, mengukur TTFT dan TPOT dari stream SSE untuk tiga panjang prompt (masing-masing dua kali, untuk melihat prefix cache), menguji 1/2/4 permintaan serentak, lalu membaca <code>/metrics</code>. Bila biner atau model tidak ditemukan, skrip mencetak petunjuk unduh dan keluar dengan kode 0.</p>
+  <!--@KODE_MESIN--><div class="code" data-lang="python" data-file="code/mesin_cpu_contoh.py (inti)" data-verif="dijalankan" data-verif-note="llama-server b13683 + Qwen3-0.6B Q4_0 di laptop kursus, ±50 detik">
+<script type="text/plain">
+p = subprocess.Popen([exe, "-m", model, "--host", "127.0.0.1", "--port", str(port), "-c", "4096", "-t", "4",
+                      "-np", "1", "--metrics", "--no-webui", "--log-disable"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+# ... tunggu GET /health == 200 (503 "Loading model" selama memuat)
+req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(),
+                             headers={"Content-Type": "application/json"})
+t0, ev = time.perf_counter(), []
+with urllib.request.urlopen(req, timeout=600) as r:
+    for raw in r:                                       # satu baris SSE per iterasi
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data: ") or line == "data: [DONE]":
+            continue
+        obj = json.loads(line[6:])
+        for ch in obj.get("choices") or []:            # chunk usage punya choices kosong
+            d = ch.get("delta") or {}
+            if d.get("content") or d.get("reasoning_content"):
+                ev.append(time.perf_counter() - t0)
+ttft, tpot = ev[0], (ev[-1] - ev[0]) / (len(ev) - 1)
+</script>
+    <ol class="ann">
+      <li data-lines="1-3">Server sebagai proses anak; log dibuang ke <code>DEVNULL</code> agar pipa tidak penuh. Selalu matikan di blok <code>finally</code>.</li>
+      <li data-lines="13">Jangan mengindeks <code>choices[0]</code> secara buta: chunk usage di akhir stream punya <code>choices</code> kosong.</li>
+      <li data-lines="17">TTFT dan TPOT diukur di klien, dari waktu tiba tiap event konten.</li>
+    </ol>
+  </div>
+  <pre class="code-out">version: 1.2.0-dev (build 13683, commit d5805a310)
+model Qwen3-0.6B-Q4_0.gguf (428,970,080 byte), 4 thread, konteks 4096, greedy
+cold start: 1.65 s sampai /health 200
+prompt 90 token          TTFT   0.315 s | TPOT  14.05 ms |  39 event | server: prompt_n 87, cache_n 3, prefill 292.1 tok/s, decode 71.2 tok/s
+  diulang (prefix cache) TTFT   0.040 s | TPOT  13.99 ms |  39 event | server: prompt_n 1, cache_n 89, prefill 72.2 tok/s, decode 71.4 tok/s
+prompt 794 token         TTFT   3.080 s | TPOT  22.50 ms |  58 event | server: prompt_n 726, cache_n 68, prefill 236.5 tok/s, decode 44.5 tok/s
+  diulang (prefix cache) TTFT   0.043 s | TPOT  22.12 ms |  58 event | server: prompt_n 1, cache_n 793, prefill 43.5 tok/s, decode 45.2 tok/s
+prompt 3098 token        TTFT  15.585 s | TPOT  53.42 ms |  58 event | server: prompt_n 2326, cache_n 772, prefill 149.3 tok/s, decode 18.7 tok/s
+  diulang (prefix cache) TTFT   0.072 s | TPOT  52.91 ms |  58 event | server: prompt_n 1, cache_n 3097, prefill 19.3 tok/s, decode 18.9 tok/s
+thinking mati : token pertama 0.291 s, jawaban pertama 0.291 s, 0 event thinking + 95 jawaban, total 1.60 s
+thinking hidup: token pertama 0.204 s, jawaban pertama 5.378 s, 340 event thinking + 36 jawaban, total 5.96 s
+/metrics: llamacpp:prompt_tokens_total 3238, llamacpp:prompt_tokens_cached_total 4822, llamacpp:tokens_predicted_total 797, llamacpp:kv_preemptions_total 0
+-np 4, 1 serentak: agregat  66.9 tok/s | TPOT per pengguna 13.8 ms | TTFT 0.12 s
+-np 4, 2 serentak: agregat  83.4 tok/s | TPOT per pengguna 21.8, 21.8 ms | TTFT 0.23, 0.23 s
+-np 4, 4 serentak: agregat 127.2 tok/s | TPOT per pengguna 27.2, 27.2, 30.2, 27.2 ms | TTFT 0.44, 0.43, 0.11, 0.44 s</pre>
+  <p>Keluaran nyata, 26 Des 2026 (satu mesin, beban paralel). Bandingkan dengan pengukuran riset 24 Des di tabel bagian pertama: semua hitungan token identik (726 token di-prefill dan 68 dari cache; 340 token thinking; 3.097 dari 3.098 token dari cache), karena sampling greedy deterministik. Waktunya 25–35% lebih cepat, karena mesin lebih sepi. Inilah alasan angka CPU di kursus ini ditulis sebagai rentang. Polanya sama di kedua pengukuran: prefix cache memotong TTFT ke ±0,04–0,09 dtk, thinking menunda jawaban pertama ±5–7 detik, dan empat permintaan serentak menaikkan throughput agregat ±1,9× dengan TPOT per pengguna ±2× lebih lambat.</p><!--/@KODE_MESIN-->
+  <div class="fn-ref" data-fns="llama-server,subprocess.Popen,urllib.request.urlopen"></div>
+
+  <h3>Mesin GPU: contoh perintah</h3>
+  <p>Contoh berikut tidak dijalankan di mesin kursus: butuh GPU NVIDIA atau AMD dan Linux. Nama flag dicek di halaman Engine Arguments vLLM (latest) dan quickstart SGLang. Nilai <code>128</code> dan pilihan <code>fp8</code> hanya contoh; default <code>--max-num-seqs</code> ditentukan saat konfigurasi mesin dibuat.</p>
+  <div class="code" data-lang="bash" data-file="serve_gpu.sh" data-verif="tidak-dijalankan" data-verif-note="butuh GPU NVIDIA/AMD dan Linux; vLLM 0.35.0 dan SGLang 1.0.1 tidak punya wheel Windows">
+<script type="text/plain">
+# [tidak dijalankan: butuh GPU NVIDIA/AMD dan Linux; vLLM 0.35.0 dan SGLang 1.0.1 tidak punya wheel Windows]
+# vLLM: server kompatibel OpenAI di http://localhost:8000
+vllm serve Qwen/Qwen2.5-1.5B-Instruct \
+  --max-num-seqs 128 --enable-prefix-caching --kv-cache-dtype fp8 \
+  --speculative-config '{"method": "eagle3", "num_speculative_tokens": 2, "model": "<repo draft EAGLE-3>"}'
+
+# SGLang: default port 30000
+python3 -m sglang.launch_server --model-path qwen/qwen2.5-0.5b-instruct --host 0.0.0.0
+</script>
+    <ol class="ann">
+      <li data-lines="4">Batas slot continuous batching, prefix caching, dan KV cache FP8: tiga tuas dari bagian 2–5.</li>
+      <li data-lines="5">Speculative decoding dengan draft head EAGLE-3; kunci JSON <code>method</code> dan <code>num_speculative_tokens</code> dari contoh di dokumen vLLM.</li>
+    </ol>
+  </div>
+  <p>Satu default yang sering salah ditulis tutorial lama: <code>--gpu-memory-utilization</code> vLLM kini 1,0 dengan KV cache "extensible" (default di CUDA/ROCm) dan 0,92 tanpa itu, bukan 0,9. Karena dokumen "latest" dibangun dari cabang utama, detail seperti ini ditulis sebagai "dokumentasi vLLM (latest, Des 2026)", bukan "vLLM 0.35.0".</p>
+  <div class="fn-ref" data-fns="vllm serve"></div>
+
+  <h3>Serving konteks sejuta token dan MoE raksasa</h3>
+  <p>Model terbuka teratas akhir 2026 adalah MoE dengan ratusan miliar sampai triliunan parameter dan konteks sekitar sejuta token. Yang ditulis kartu model dan dokumen mesin (dibuka 24 Des 2026):</p>
+  <ul>
+    <li><b>DeepSeek-V4</b>: Flash 284B total / 13B aktif, Pro 1,6T / 49B aktif, konteks 1M. Presisi "FP4 + FP8 Mixed": parameter expert memakai FP4, sebagian besar parameter lain FP8. Untuk mode Think Max kartu menyarankan jendela konteks minimal 384K token <span class="claim" data-claim="resmi"></span>.</li>
+    <li><b>MiniMax-M3</b>: ±428B / ±23B aktif, konteks 1M. MiniMax Sparse Attention diklaim memberi "9× prefill and 15× decode speedups compared to M2 at 1M context". Deployment lokal: SGLang (cookbook) dan ATOM (ROCm) <span class="claim" data-claim="resmi"></span>.</li>
+    <li><b>GLM-5.4</b>: SGLang, vLLM, TokenSpeed, dan Transformers. <b>Kimi K3</b>: vLLM, SGLang, TokenSpeed. <b>Qwen3.8-2.4T-A95B</b>: "compatible with vLLM, SGLang, TokenSpeed"; untuk produksi kartunya menyarankan "dedicated serving engines" <span class="claim" data-claim="resmi"></span>.</li>
+  </ul>
+  <p>Pola tekniknya berulang di dokumen vLLM, SGLang, dan blog LMSYS: <span data-g="Expert parallelism">expert parallelism</span> lintas banyak GPU, prefill–decode terpisah, transfer KV antar node (metrik vLLM <code>vllm:nixl_*</code>), offload KV ke RAM atau SSD (LMCache, metrik <code>vllm:kv_offload_*</code>, llama-server <code>--cache-ram</code>/<code>--cache-disk</code>), dan attention jarang (<a href="../m18-attention-sejuta-token/index.html#s-sparse-indexed">M18</a>). Contoh skala: tim SGLang mereplikasi sistem inferensi DeepSeek di 12 node × 8 H100 dengan PD + EP (LMSYS, 5 Mei 2025), dan GB200 NVL72 mencapai 7.583 token/dtk per GPU untuk decode, 2,7× H100 per GPU (LMSYS, 16 Jun 2025) <span class="claim" data-claim="resmi"></span>. Pelajarannya: bobot triliunan parameter tidak muat di satu GPU, bahkan dalam FP4. Serving model kelas ini adalah masalah sistem terdistribusi (jaringan NVLink dan InfiniBand, penempatan expert, transfer KV), jauh melampaui "jalankan vLLM".</p>
+</section>
+
+<!-- 7 =================================================================== -->
+<section class="sec" id="s-perangkat-keras" data-title="Perangkat keras">
+  <h2>Perangkat keras: lebar pita dan kapasitas memori</h2>
+  <p>Dua angka terpenting untuk decode bukan TFLOPS, melainkan <b>lebar pita memori</b> dan <b>kapasitas memori</b>. Lebar pita menentukan TPOT (rumus di bagian batching). Kapasitas menentukan berapa banyak urutan muat dalam batch, karena bobot dan KV cache semua urutan harus tinggal di memori yang sama.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Perangkat</th><th>Memori</th><th>Lebar pita</th><th>Sumber</th></tr></thead>
+      <tbody>
+        <tr><td>NVIDIA H100 SXM / H100 NVL</td><td>80 GB / 94 GB</td><td>3,35 TB/s / 3,9 TB/s</td><td>nvidia.com</td></tr>
+        <tr><td>NVIDIA H200</td><td>141 GB HBM3e</td><td>4,8 TB/s</td><td>nvidia.com</td></tr>
+        <tr><td>NVIDIA B200 (DGX B200, 8 GPU)</td><td>1.440 GB total (180 GB/GPU)</td><td>64 TB/s total (8 TB/s/GPU)</td><td>nvidia.com</td></tr>
+        <tr><td>AMD Instinct MI355X</td><td>288 GB HBM3E</td><td>8 TB/s</td><td>amd.com</td></tr>
+        <tr><td>Apple MacBook Pro keluarga M5</td><td>16–128 GB unified</td><td>153 GB/s (M5 16 GB) sampai 614 GB/s (M5 Max, GPU 40 core)</td><td>apple.com</td></tr>
+        <tr><td>Laptop kursus (i7-12700H)</td><td>16 GB LPDDR5-4800</td><td>76,8 GB/s teoretis (4.800 MT/s × 16 byte)</td><td>diukur, dihitung</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="nvidia.com (h100, h200, dgx-b200), amd.com (MI355X), apple.com/macbook-pro/specs; laptop: Win32_PhysicalMemory" data-tanggal="24 Des 2026"></p>
+  <p>Puncak compute bf16 dense: A100 312, H100 SXM 989, B200 2.250 TFLOPS (angka yang dipakai nanochat dan torchtitan). Bagi decode, angka itu hanya penting lewat ridge point: H100 989 / 3,35 = 295 FLOP/byte, B200 2.250 / 8 ≈ 281 FLOP/byte. Keduanya jauh di atas intensitas decode batch kecil.</p>
+
+  <h3>Kapasitas menentukan batch</h3>
+  <p><b>Hitungan orde besaran.</b> Llama 3.1 8B bf16 di satu H100 80 GB: bobot 16,06 GB, sisa ±64 GB. KV per urutan pada konteks 2.000 token = 262 MB, jadi ruang tersisa memuat paling banyak \(64 / 0{,}262 \approx 244\) urutan, sebelum memperhitungkan aktivasi dan overhead mesin. Itulah sebabnya baris B = 256 di tabel roofline tidak muat (KV 67,1 GB + bobot 16,1 GB = 83,2 GB). Pada konteks 32 ribu token angkanya turun 16 kali. Konteks panjang memakan konkurensi.</p>
+
+  <h3>Akselerator khusus, Rubin, dan kehati-hatian membaca spesifikasi</h3>
+  <p>Selain GPU ada akselerator khusus inferensi: TPU, LPU, chip wafer-scale. Angka kecepatannya di halaman vendor adalah klaim vendor dan tidak diverifikasi di modul ini. Spesifikasi pra-rilis juga berubah: halaman HGX NVIDIA (24 Des 2026) menulis "HGX Rubin NVL8: 2 TB HBM4 | 130 TB/s" untuk 8 GPU, tabel lain menulis 22 TB/s per GPU, dan laporan pers (sumber sekunder) menyebut revisi ke 19,2 TB/s. Angka per GPU Rubin karena itu tidak dipakai di lab mana pun.</p>
+
+  <h3>CPU, perangkat tepi, dan browser</h3>
+  <p>Di CPU dan perangkat tepi, lebar pita jauh lebih kecil, jadi bobot dikuantisasi ke 4–8 bit agar muat dan dibaca lebih cepat. Laptop kursus (76,8 GB/s) memberi batas ±179 token/dtk untuk Qwen3-0.6B Q4_0, dan terukur 61–71. Apple M5 Max (614 GB/s) memberi batas ±136 token/dtk untuk Llama 3.1 8B 4,5 bit. Di browser, mesin memakai WebGPU (WebLLM, transformers.js) atau WebAssembly (wllama). Lab di kursus ini sengaja tidak menjalankan model besar di browser; yang berjalan di browser hanya model 260 ribu parameter dan simulator.</p>
+</section>
+
+<!-- 8 =================================================================== -->
+<section class="sec" id="s-api-streaming" data-title="API streaming">
+  <h2>API streaming: SSE, tiga dialek, pembatalan, batas laju</h2>
+  <p>Karena TTFT jauh lebih kecil daripada latensi total, server mengirim setiap token begitu dibuat, dan pengguna mulai membaca selagi model masih menulis. Inilah <span data-g="Streaming">streaming</span>. Streaming tidak memperpendek latensi total sedikit pun; ia memindahkan pengalaman pengguna dari "kapan selesai" ke "kapan mulai".</p>
+
+  <h3>Server-Sent Events</h3>
+  <p>Hampir semua API LLM melakukan streaming lewat <span data-g="Server-Sent Events">Server-Sent Events</span> (SSE): respons HTTP biasa dengan <code>Content-Type: text/event-stream</code> yang badannya tidak pernah "selesai" sampai server menutupnya. Isinya blok teks; setiap blok berisi baris <code>data: …</code> (opsional <code>event:</code>, <code>id:</code>, <code>retry:</code>) dan diakhiri satu baris kosong. Tidak perlu WebSocket; proxy dan load balancer HTTP biasa bisa meneruskannya, asalkan tidak menyangga.</p>
+  <p>Contoh nyata dari llama-server di laptop kursus (8 token, dipotong agar muat):</p>
+  <pre class="code-out">HTTP 200  text/event-stream
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}],…,"system_fingerprint":"b13683-d5805a310",…}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"Hello"}}],…}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"!"}}],…}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":" I"}}],…}
+…
+data: {"choices":[{"finish_reason":"length","index":0,"delta":{}}],…}
+
+data: [DONE]</pre>
+
+  <h3>Tiga dialek yang beredar</h3>
+  <p>Formatnya sama-sama SSE, tetapi isi event berbeda per vendor. Ringkasan dari dokumentasi resmi (dibaca 24 Des 2026):</p>
+  <div class="tabs">
+    <div class="tab-panel" data-label="OpenAI Chat Completions">
+      <p>"Data-only server-sent events": tidak ada baris <code>event:</code>. Setiap chunk adalah objek <code>chat.completion.chunk</code> dengan potongan teks di <code>choices[].delta</code>, dan stream diakhiri <code>data: [DONE]</code>. Opsi <code>stream_options.include_usage</code> menambah satu chunk tepat sebelum <code>[DONE]</code> yang berisi <code>usage</code> dengan <code>choices</code> kosong; dokumentasi mengingatkan "An interrupted stream may omit the usage chunk". Opsi <code>stream_options.include_obfuscation</code> (aktif secara default) menambah karakter acak "to normalize payload sizes as a mitigation to certain side-channel attacks".</p>
+    </div>
+    <div class="tab-panel" data-label="OpenAI Responses API">
+      <p>Event semantik bertipe, antara lain <code>response.created</code>, <code>response.output_text.delta</code>, <code>response.output_text.done</code>, dan <code>response.completed</code>. Dokumentasinya menyarankan "Keep streamed text provisional until you receive response.completed", serta menangani <code>response.incomplete</code>, <code>response.failed</code>, dan <code>error</code> secara terpisah.</p>
+    </div>
+    <div class="tab-panel" data-label="Anthropic Messages">
+      <p>Setiap event punya nama SSE (<code>event: message_stop</code>) dan tipe yang sama di datanya. Urutannya <code>message_start</code> → per blok konten (<code>content_block_start</code>, sejumlah <code>content_block_delta</code> dengan delta <code>text_delta</code>, <code>input_json_delta</code>, <code>thinking_delta</code>, atau <code>signature_delta</code>, lalu <code>content_block_stop</code>) → satu atau lebih <code>message_delta</code> → <code>message_stop</code>. Event <code>ping</code> bisa muncul di mana saja, dan ada event <code>error</code>.</p>
+    </div>
+    <div class="tab-panel" data-label="llama-server">
+      <p>Melayani <code>/v1/chat/completions</code>, <code>/v1/completions</code>, <code>/v1/responses</code>, dan <code>/v1/messages</code> gaya Anthropic (dengan catatan README "no strong claims of compatibility"). Pada server yang sama, <code>/v1/messages</code> mengirim urutan <code>message_start</code>, <code>content_block_start</code>, <code>content_block_delta</code> ×3, <code>content_block_stop</code>, <code>message_delta</code>, <code>message_stop</code> untuk 3 token. Chunk terakhir gaya OpenAI membawa objek <code>timings</code> (<code>prompt_n</code>, <code>cache_n</code>, <code>prompt_ms</code>, <code>predicted_per_token_ms</code>, …).</p>
+    </div>
+  </div>
+
+  <h3>Pembatalan</h3>
+  <p>Bila pengguna menutup tab, server harus berhenti menghasilkan token. Token yang tidak dibaca siapa pun tetap memakan slot batch dan KV cache, dan memperlambat pengguna lain. Di Starlette 1.11.2 (dasar FastAPI), <code>StreamingResponse</code> mendeteksi klien yang putus dan membatalkan iterasi. Generator <code>async</code> menerima pembatalan itu, sehingga blok <code>finally</code> adalah tempat memberi sinyal stop ke worker model. Iterator sinkron dijalankan di threadpool dan hanya berhenti di antara item, jadi untuk server LLM pakai generator async.</p>
+
+  <h3>Batas laju dan backpressure</h3>
+  <p>Server yang menerima semua permintaan akan melayani semuanya dengan lambat. Antrean harus berbatas. Bila penuh, kembalikan HTTP 429 dengan header <code>Retry-After</code> (<span data-g="Rate limit">rate limit</span>), dan biarkan klien mencoba lagi dengan exponential backoff. Penolakan dini seperti ini disebut <span data-g="Backpressure">backpressure</span>. Untuk koneksi yang lama diam (misalnya model sedang thinking), server mengirim ping agar proxy tidak memutus koneksi: <code>fastapi.sse.EventSourceResponse</code> mengirim komentar <code>: ping</code> setiap 15 detik saat idle, llama-server punya <code>--sse-ping-interval</code> (default 30 detik), dan Anthropic mengirim event <code>ping</code>.</p>
+
+  <h3>Server streaming minimal: <code>project/llm_mini/serve.py</code></h3>
+  <p>Proyek benang merah mendapat server sendiri di atas GPT kursus dan blok penyusun <code>generate.py</code> milik M26 (<code>process_logits</code> dan <code>pick</code>). Desainnya meniru mesin sungguhan dalam skala mainan: satu thread worker memegang model; antrean berbatas yang menolak dengan 429; penjadwal tingkat iterasi dengan paling banyak <code>max_batch</code> urutan berjalan, dan setiap urutan maju satu token per iterasi; KV cache per urutan; SSE gaya OpenAI; serta <code>/health</code> dan <code>/metrics</code>. Satu catatan jujur: forward tiap urutan masih dijalankan satu per satu, jadi yang ditiru adalah penjadwalannya, bukan keuntungan lebar pita dari kernel batch.</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/serve.py (inti)" data-verif="smoke" data-verif-note="tests/test_smoke_serve.py: 4 uji, ±4 detik di CPU, model smoke 8.256 parameter berbobot acak">
+<script type="text/plain">
+@app.post("/v1/chat/completions")
+async def chat(req: Request):
+    body = await req.json()
+    ids = tok.encode("\n".join(m["content"] for m in body["messages"]))
+    job = _Job(ids, max_tokens, sampling, asyncio.get_running_loop(), asyncio.Queue())
+    if not engine.submit(job):                               # antrean penuh → backpressure
+        return JSONResponse({"error": {"type": "rate_limit_error", "message": "antrean penuh, coba lagi"}},
+                            status_code=429, headers={"Retry-After": "1"})
+
+    async def sse():
+        n = 0
+        try:
+            yield chunk({"role": "assistant", "content": ""})
+            while True:
+                kind, val = await job.out.get()                # token dari thread worker
+                if kind == "tok":
+                    yield chunk({"content": tok.piece(val, n == 0)}); n += 1
+                else:
+                    yield chunk({}, val)                       # finish_reason: "length" atau "stop"
+                    yield "data: [DONE]\n\n"
+                    return
+        finally:
+            job.cancel.set()                                   # klien putus → worker berhenti memakai slot
+
+    return StreamingResponse(sse(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+# di thread worker, setiap iterasi:
+while waiting and len(running) < max_batch:                    # admisi tingkat iterasi
+    running.append(waiting.popleft())
+for job in list(running):                                      # satu token per urutan
+    tok_id = next(job.gen)                                     # stream_tokens(): prefill sekali, lalu decode + KV cache
+    if job.t_first is None:
+        metrics.observe_ttft(time.perf_counter() - job.t_arrive)   # TTFT termasuk waktu antre
+    job.loop.call_soon_threadsafe(job.out.put_nowait, ("tok", tok_id))
+</script>
+    <ol class="ann">
+      <li data-lines="6-8">Backpressure: <code>submit</code> menolak bila antrean menunggu sudah <code>max_queue</code>; klien menerima 429 dan <code>Retry-After</code>.</li>
+      <li data-lines="10-21">Generator async yang menulis SSE sendiri. Setiap event diakhiri <code>\n\n</code>; tanpa baris kosong kedua, klien tidak pernah menerima event.</li>
+      <li data-lines="22-23">Blok <code>finally</code> berjalan saat stream selesai <i>dan</i> saat Starlette membatalkan generator karena klien putus.</li>
+      <li data-lines="29-31">Penjadwal tingkat iterasi: slot yang kosong diisi di setiap iterasi, persis aturan continuous batching di Lab 39.2.</li>
+      <li data-lines="35">Jembatan thread → event loop: <code>call_soon_threadsafe</code>, karena <code>asyncio.Queue</code> tidak aman dipanggil langsung dari thread lain.</li>
+    </ol>
+  </div>
+  <p>Uji <code>project/tests/test_smoke_serve.py</code> menyalakan server di thread pada port bebas, mengirim permintaan streaming dengan model <code>smoke</code> (8.256 parameter, bobot acak, tokenizer kata Bahasa Mini), lalu memeriksa empat hal: token yang di-stream identik dengan <code>generate()</code> milik M26; format stream lengkap (chunk role, konten, <code>finish_reason</code>, chunk <code>usage</code> dengan <code>choices</code> kosong, <code>data: [DONE]</code>); antrean penuh menghasilkan 429; dan klien yang putus menaikkan penghitung pembatalan. Keluaran nyata (26 Des 2026):</p>
+  <pre class="code-out">LOLOS test_stream_tokens_sama_dengan_generate (0.02 dtk)
+status 200 text/event-stream; charset=utf-8; 14 baris data; teks: 'menggonggong menggonggong … melihat'; finish length;
+  usage {'prompt_tokens': 2, 'completion_tokens': 10, 'total_tokens': 12}
+TTFT klien 172.6 ms (termasuk koneksi pertama)
+llm_mini_time_to_first_token_seconds{quantile="0.5"} 0.001840
+llm_mini_time_per_output_token_seconds{quantile="0.5"} 0.000619
+llm_mini_requests_total 1
+llm_mini_requests_rejected_total 0
+llm_mini_generation_tokens_total 10
+LOLOS test_server_streaming_satu_permintaan (0.77 dtk)
+LOLOS test_antrean_penuh_429 (0.55 dtk)
+LOLOS test_klien_putus_dibatalkan (0.68 dtk)
+total 2.0 dtk</pre>
+  <p>Teksnya berulang karena bobot model acak; yang diuji adalah pipanya. Perhatikan selisih TTFT: 1,8 ms diukur di server, 172,6 ms di klien untuk permintaan pertama. Sisanya koneksi TCP dan pemanasan, contoh nyata bahwa "TTFT = waktu prefill" hanya benar di dalam server.</p>
+  <div class="fn-ref" data-fns="fastapi.FastAPI,fastapi.responses.StreamingResponse,uvicorn.run,httpx.stream"></div>
+  <div class="callout industry">
+    <p><b>Debug streaming di produksi.</b> Stream yang "tersendat lalu datang sekaligus" hampir selalu berarti ada proxy yang menyangga respons: set <code>X-Accel-Buffering: no</code> dan matikan kompresi untuk <code>text/event-stream</code>. Klien yang tidak pernah menerima event biasanya salah format (kurang <code>\n\n</code>) atau mengindeks <code>choices[0]</code> pada chunk usage yang <code>choices</code>-nya kosong. GPU yang tetap sibuk setelah pengguna menutup tab berarti pembatalan tidak diteruskan ke worker.</p>
+  </div>
+</section>
+
+<!-- 9 =================================================================== -->
+<section class="sec" id="s-kapasitas-biaya" data-title="Kapasitas dan biaya">
+  <h2>Kapasitas dan biaya: dari token per detik ke jumlah GPU</h2>
+  <p>Merencanakan layanan berarti menjawab pertanyaan berurutan: berapa beban yang datang, berapa lama tiap permintaan menempati slot, berapa slot satu replika sanggup pegang pada SLO, berapa replika dan GPU yang dibutuhkan, dan berapa biayanya. Gambar 39.5 merangkai semuanya dengan satu contoh.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Rantai hitung kapasitas dan biaya dari laju permintaan sampai biaya per juta token keluaran">
+      <defs><marker id="m39-ah5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Beban</b><br>Laju permintaan dan panjang keluaran. Diukur dari log atau diperkirakan dari produk."><rect x="20" y="30" width="280" height="96" rx="10" class="box yellow"/><text class="t" x="34" y="54">1 · Beban</text><text class="s" x="34" y="76">λ = 20 permintaan/dtk</text><text class="s" x="34" y="94">keluaran n = 300 token, TTFT 0,3 dtk,</text><text class="s" x="34" y="110">TPOT 30 ms (asumsi)</text></g>
+      <g data-tip="<b>Waktu layanan</b><br>Berapa lama satu permintaan menempati slot = latensi total."><rect x="340" y="30" width="280" height="96" rx="10" class="box cyan"/><text class="t" x="354" y="54">2 · Waktu layanan S</text><text class="s m" x="354" y="78">S = 0,3 + 299 × 0,03</text><text class="s m" x="354" y="96">  = 9,27 dtk per permintaan</text></g>
+      <g data-tip="<b>Hukum Little</b><br>Slot sibuk rata-rata = laju kedatangan × waktu di sistem."><rect x="660" y="30" width="280" height="96" rx="10" class="box violet"/><text class="t" x="674" y="54">3 · Hukum Little</text><text class="s m" x="674" y="78">λS = 20 × 9,27</text><text class="s m" x="674" y="96">   = 185,4 slot sibuk rata-rata</text></g>
+      <path d="M300 78H338" class="ln" marker-end="url(#m39-ah5)"/><path d="M620 78H658" class="ln" marker-end="url(#m39-ah5)"/>
+      <path d="M800 126 V146 H160 V164" class="ln" marker-end="url(#m39-ah5)"/>
+      <g data-tip="<b>Replika</b><br>Aturan utilisasi ⌈λS / (slot · ρ_max)⌉, dicek dengan Erlang C untuk persentil tunggu."><rect x="20" y="166" width="280" height="110" rx="10" class="box green"/><text class="t" x="34" y="190">4 · Replika</text><text class="s m" x="34" y="212">64 slot/replika, ρ ≤ 0,8:</text><text class="s m" x="34" y="230">⌈185,4 / 51,2⌉ = 4 replika</text><text class="s" x="34" y="250">Erlang C: utilisasi 72,4%,</text><text class="s" x="34" y="266">p95 tunggu 0 dtk</text></g>
+      <g data-tip="<b>GPU dan harga</b><br>Satu replika = satu H100 SXM di Modal (snapshot 24 Des 2026)."><rect x="340" y="166" width="280" height="110" rx="10" class="box"/><text class="t" x="354" y="190">5 · GPU</text><text class="s m" x="354" y="212">4 × H100 × $4,29/jam</text><text class="s m" x="354" y="230">= $17,16/jam</text><text class="s" x="354" y="250">(harga Modal, 24 Des 2026)</text></g>
+      <g data-tip="<b>Biaya per juta token keluaran</b><br>Cek: 17,16 / 21.600.000 × 10⁶ = 0,7944."><rect x="660" y="166" width="280" height="110" rx="10" class="box acc"/><text class="t" x="674" y="190">6 · Biaya per 1M token</text><text class="s m" x="674" y="212">keluaran 20 × 300 = 6.000 token/dtk</text><text class="s m" x="674" y="230">$17,16 ÷ (6.000 × 3.600) × 10⁶</text><text class="t m f-acc" x="674" y="254">= $0,794 / 1M token keluaran</text></g>
+      <path d="M300 221H338" class="ln" marker-end="url(#m39-ah5)"/><path d="M620 221H658" class="ln" marker-end="url(#m39-ah5)"/>
+    </svg>
+    <figcaption><b>Gambar 39.5.</b> Rantai hitung kapasitas dan biaya, dengan angka contoh di setiap langkah. TTFT dan TPOT di langkah 1 adalah asumsi ilustratif; harga dari halaman Modal (24 Des 2026). Semua angka dihitung ulang oleh <code>code/kapasitas_biaya.py</code> dan selftest modul (Lab 39.4 dan 39.5).</figcaption>
+  </figure>
+
+  <h3>Biaya per juta token</h3>
+  <p>Satu GPU menghasilkan \(R\) token/dtk saat sibuk, tetapi hanya sibuk sebagian waktu. Porsi itu adalah <span data-g="Utilisasi">utilisasi</span> \(u\). Dalam satu jam, token yang benar-benar dihasilkan \(= R \cdot 3.600 \cdot u\). Biaya per token = harga per jam ÷ token per jam, jadi</p>
+  $$\text{USD per 1M token} \;=\; \frac{H}{R\cdot 3.600\cdot u}\times 10^6 .$$
+  <dl class="eq-explain">
+    <dt>\(H\)</dt><dd>harga sewa GPU per jam (USD); dibayar penuh, sibuk atau menganggur</dd>
+    <dt>\(R\)</dt><dd>throughput agregat saat sibuk (token/dtk), dari roofline, benchmark, atau pengukuran sendiri</dd>
+    <dt>\(u\)</dt><dd>utilisasi rata-rata (0 sampai 1): porsi jam yang benar-benar dipakai melayani</dd>
+  </dl>
+  <p><b>Contoh.</b> H100 SXM di Modal: $0,001192 per detik = $4,29 per jam. Throughput roofline Llama 3.1 8B pada B = 64: 6.530 token/dtk (perkiraan). Pada \(u = 0{,}6\): \(4{,}29 / (6.530 \times 3.600 \times 0{,}6) \times 10^6 = \$0{,}304\) per 1M token. Pada \(u = 0{,}2\): <b>$0,913</b>, tiga kali lipat. Utilisasi adalah tuas yang paling sering dilupakan.</p>
+  <p><b>Cek terhadap klaim publik.</b> LMSYS (5 Mei 2025) melaporkan DeepSeek-V3 di 12 node × 8 H100 dengan decode 22.282 token/dtk per node, atau 2.785 per GPU, dan biaya "$0.20/1M output tokens" <span class="claim" data-claim="resmi"></span>. Rumus memberi $0,1995 bila harga GPU ±$2/jam. Blognya tidak menyebut harga yang dipakai; angka ±$2/jam adalah hitungan balik, bukan fakta dari sumber.</p>
+  <p class="src-date" data-sumber="Modal, Lambda, RunPod (halaman harga publik on-demand); perbandingan Maret 2026 dari cs336.stanford.edu" data-tanggal="24 Des 2026"></p>
+  <p>Harga sewa GPU tidak selalu turun. Per 28 Maret 2026, B200 di Modal $6,25/jam; per Desember 2026 $7,49/jam. Lambda B200 $7,69–7,89/jam dan RunPod $8,99/jam, juga lebih mahal daripada Maret. Kalkulator karena itu harus bertanggal.</p>
+
+  <h3>Titik impas self-host vs API</h3>
+  <p>Self-host 24/7 adalah biaya tetap \(H \cdot n_{\text{GPU}} \cdot 730\) jam per bulan. API berbiaya \(V \cdot p\) untuk volume \(V\) token per bulan dengan harga \(p\) per token. Keduanya sama pada</p>
+  $$V^{*} \;=\; \frac{H \cdot n_{\text{GPU}} \cdot 730}{p}\times 10^{6}\ \text{token/bulan} \qquad (p\ \text{dalam USD per 1M token}).$$
+  <p><b>Contoh.</b> Satu H100 $4,29/jam = $3.131,70 per bulan. Terhadap harga API campuran $0,50 per 1M token, impas di 6.263.400.000 token per bulan, yaitu rata-rata 2.383 token/dtk <i>sepanjang waktu, siang dan malam</i>. Di bawah itu API lebih murah, dan biaya insinyur, observability, serta cadangan untuk lonjakan belum dihitung. Inilah bantahan untuk miskonsepsi "self-host pasti lebih murah". Self-host unggul pada volume tinggi yang stabil, saat data tidak boleh keluar jaringan, atau saat model khusus tidak tersedia sebagai API. Perbandingan yang adil adalah self-host model yang <i>sama</i> (bobot terbuka) melawan API model itu, bukan model kecil yang di-host sendiri melawan flagship tertutup. Analisis harga dan pemilihan model secara umum milik <a href="../m45-ekonomi-model/index.html#s-terbuka-vs-api">M45</a>.</p>
+
+  <h3>Berapa replika: hukum Little dan Erlang C</h3>
+  <p>Langkah pertama memakai <span data-g="Hukum Little">hukum Little</span>: rata-rata permintaan yang sedang dilayani sama dengan laju kedatangan dikali waktu layanan, \(L = \lambda S\). Dengan λ = 20/dtk dan \(S\) = 0,3 + 299 × 0,03 = 9,27 dtk, rata-rata 185,4 slot sibuk ("Erlang"). Aturan utilisasi sederhana: dengan \(B_{\text{slot}}\) slot per <span data-g="Replika">replika</span> dan utilisasi maksimum \(\rho_{\max}\),</p>
+  $$N = \left\lceil \frac{\lambda S}{B_{\text{slot}}\,\rho_{\max}} \right\rceil = \left\lceil \frac{185{,}4}{64 \times 0{,}8} \right\rceil = \lceil 3{,}62 \rceil = 4 .$$
+  <p>Aturan itu tidak bicara tentang waktu tunggu. Untuk persentil tunggu dipakai <span data-g="Erlang C">Erlang C</span>, rumus antrean M/M/c dengan \(c = N B_{\text{slot}}\) server dan beban \(a = \lambda S\). Hitung dulu Erlang B secara rekursif, lalu peluang harus menunggu:</p>
+  $$B_0 = 1,\quad B_k = \frac{a B_{k-1}}{k + a B_{k-1}},\qquad C = \frac{c\,B_c}{c - a(1-B_c)},\qquad P(W > t) = C\,e^{-(c\mu - \lambda)t},\ \ \mu = 1/S .$$
+  <p>Persentil 95 waktu tunggu = 0 bila \(C \le 0{,}05\), selain itu \(\ln(C/0{,}05)/(c\mu - \lambda)\). Contoh di atas: \(N = 4\) → \(c = 256\), utilisasi 72,4%, \(C \approx 5{,}5\cdot 10^{-7}\), p95 tunggu 0. \(N = 3\) → \(c = 192\), utilisasi 96,6%, \(C = 0{,}524\), p95 tunggu 3,30 detik: gagal target 0,5 detik. Perhatikan lompatannya: dari utilisasi 72% ke 97%, waktu tunggu melonjak dari nol ke detik. Cek rumus dengan nilai buku teks: \(C(2, 1) = 1/3\) dan \(C(10, 8) = 0{,}40918\).</p>
+  <div class="callout note">
+    <p>Asumsi yang harus selalu disebut: kedatangan Poisson, waktu layanan eksponensial, dan router ideal yang menggabungkan semua slot (M/M/c). Router acak antar replika lebih buruk daripada hasil ini; permintaan LLM juga punya panjang yang sangat bervariasi. Pakai Erlang C sebagai titik awal perencanaan, lalu validasi dengan simulasi atau uji beban.</p>
+  </div>
+  <div class="code" data-lang="python" data-file="code/kapasitas_biaya.py (inti)" data-verif="dijalankan" data-verif-note="pustaka standar, &lt; 1 detik">
+<script type="text/plain">
+def usd_per_1M(harga_per_jam, tok_s, utilisasi):
+    return harga_per_jam / (tok_s * 3600 * utilisasi) * 1e6
+
+def erlang_c(c, a):                       # peluang menunggu, M/M/c, beban a = λ·S
+    if a >= c:
+        return 1.0
+    b = 1.0
+    for k in range(1, c + 1):             # rekursi Erlang B: stabil untuk c ratusan
+        b = a * b / (k + a * b)
+    return c * b / (c - a * (1 - b))
+
+S = 0.3 + 299 * 0.03                      # 9,27 dtk
+for n in (3, 4):
+    c, a = n * 64, 20 * S
+    C = erlang_c(c, a)
+    wq = 0.0 if C <= 0.05 else math.log(C / 0.05) / (c / S - 20)
+    print(n, f"C {C:.6g}  utilisasi {a / c:.4f}  p95 tunggu {wq:.4f} dtk")
+print(f"{usd_per_1M(4.29, 6530, 0.6):.4f} {usd_per_1M(4.29, 6530, 0.2):.4f} {erlang_c(2, 1.0):.6f} {erlang_c(10, 8.0):.5f}")
+</script>
+    <ol class="ann">
+      <li data-lines="7-8">Rekursi Erlang B menghindari faktorial raksasa (\(256!\)), yang meluap di float64.</li>
+      <li data-lines="16">Persentil 95 waktu tunggu dari distribusi eksponensial; nol bila peluang menunggu ≤ 5%.</li>
+    </ol>
+  </div>
+  <pre class="code-out">3 C 0.52426  utilisasi 0.9656  p95 tunggu 3.3006 dtk
+4 C 5.54542e-07  utilisasi 0.7242  p95 tunggu 0.0000 dtk
+0.3042 0.9125 0.333333 0.40918</pre>
+
+  <h3>Autoscaling dan cold start</h3>
+  <p><span data-g="Autoscaling">Autoscaling</span> menambah atau mengurangi replika mengikuti beban. Untuk LLM, sinyal yang tepat adalah kedalaman antrean (<code>vllm:num_requests_waiting</code>), pemakaian KV cache, dan TTFT p95, bukan pemakaian CPU. GPU bisa "100% sibuk" tanpa memberi tahu apakah SLO masih terpenuhi.</p>
+  <p>Replika baru tidak langsung siap. <span data-g="Cold start">Cold start</span> mencakup alokasi mesin, unduh dan muat bobot, inisialisasi kernel dan graf, serta pemanasan. Perkiraan orde besaran untuk tahap muat: waktu ≈ ukuran bobot ÷ lebar pita sumber. Bobot 140 GB dari NVMe 2 GB/dtk (asumsi) butuh 70 detik; dari jaringan 1 GB/dtk (asumsi), 140 detik. Di laptop, llama-server dengan Qwen3-0.6B (429 MB, sudah di cache OS) siap dalam 1,65–2,21 detik (dua pengukuran, beban mesin berbeda). Mitigasinya: kolam replika hangat, <code>keep_alive</code> (Ollama: model tetap dimuat 5 menit secara default), mode tidur alih-alih mati (llama-server <code>--sleep-idle-seconds</code>, metrik vLLM <code>vllm:engine_sleep_state</code>), dan penskalaan berdasarkan prediksi beban. <i>Scale-to-zero</i> menghemat biaya GPU yang menganggur, dibayar dengan cold start bagi pengguna pertama.</p>
+
+  <p>Lab berikut memakai rumus biaya dan titik impas dengan harga bertanggal. Semua default bisa diubah.</p>
+  <div class="lab" id="lab-self-host-vs-api" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Self-host atau API?</h3></div>
+    <p class="lab-goal">Yang harus disadari: self-host tidak otomatis lebih murah. Biaya per token bergantung pada utilisasi, dan GPU yang menganggur tetap dibayar. Di bawah titik impas, API lebih murah; bila harga API di bawah biaya per token GPU yang penuh, tidak ada titik impas sama sekali.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="chart" aria-label="Biaya bulanan terhadap volume token per bulan: garis API miring, garis self-host bertangga, titik impas ditandai"></canvas>
+        <p class="stage-cap">Sumbu volume logaritmik. Garis self-host datar lalu naik bertangga saat kapasitas GPU habis (kapasitas = R × 3.600 × 730 × utilisasi). Garis tegak putus-putus: volume yang kamu pilih.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Harga sewa GPU</span><select data-c="gpu"><option value="h100m">H100 SXM · Modal · $4,29/jam</option><option value="h100r">H100 SXM · RunPod · $4,39/jam</option><option value="h200m">H200 · Modal · $4,99/jam</option><option value="b200m">B200 · Modal · $7,49/jam</option><option value="b200l">B200 · Lambda · $7,69/jam</option><option value="cust">isian sendiri</option></select></label>
+        <label class="ctrl" data-only="gpu"><span>Harga isian (USD/jam)</span><output></output><input type="range" data-c="hcust" min="0.5" max="12" step="0.05" value="2"></label>
+        <label class="ctrl"><span>Throughput per GPU</span><select data-c="thr"><option value="roof">6.530 token/dtk: roofline Llama 8B, B = 64 (perkiraan)</option><option value="lmsys">2.785 token/dtk: DeepSeek-V3 per H100 (LMSYS)</option><option value="cust">isian sendiri</option></select></label>
+        <label class="ctrl" data-only="thr"><span>Throughput isian (token/dtk)</span><output></output><input type="range" data-c="rcust" min="100" max="20000" step="10" value="3000"></label>
+        <label class="ctrl"><span>Utilisasi yang tercapai</span><output></output><input type="range" data-c="u" min="1" max="100" step="1" value="60" data-suffix="%"></label>
+        <label class="ctrl"><span>Harga API (per 1M token)</span><select data-c="api"><option value="dsp">deepseek-flash, peak</option><option value="dso">deepseek-flash, off-peak</option><option value="luna">GPT-6 Luna</option><option value="cust">isian sendiri</option></select></label>
+        <label class="ctrl" data-only="api"><span>Harga API isian (USD per 1M)</span><output></output><input type="range" data-c="pcust" min="0.05" max="5" step="0.05" value="0.5"></label>
+        <label class="ctrl"><span>Volume token per bulan</span><output data-o="vol"></output><input type="range" data-c="vol" min="7" max="12" step="0.05" value="9.5"></label>
+        <details class="m39-adv">
+          <summary>Jumlah GPU, campuran harga, biaya tersembunyi</summary>
+          <label class="ctrl"><span>GPU minimum (n)</span><output></output><input type="range" data-c="ngpu" min="1" max="16" step="1" value="1"></label>
+          <label class="ctrl"><span>Harga dibandingkan</span><select data-c="mix"><option value="blend">campuran masukan:keluaran</option><option value="out">keluaran saja</option></select></label>
+          <label class="ctrl" data-only="mix"><span>Rasio token masukan : keluaran</span><output></output><input type="range" data-c="ratio" min="0" max="10" step="1" value="3" data-suffix=" : 1"></label>
+          <label class="toggle"><input type="checkbox" data-c="reserve"> Cadangan lonjakan: +1 GPU selalu menyala</label>
+          <label class="ctrl"><span>Biaya tetap lain per bulan (asumsimu: insinyur, observability)</span><output data-o="other"></output><input type="range" data-c="other" min="0" max="20000" step="250" value="0"></label>
+        </details>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Harga GPU on-demand: modal.com, runpod.io, lambda.ai; harga API: api-docs.deepseek.com, FACTS kursus (GPT-6 Luna); throughput: roofline R39 (perkiraan) dan LMSYS 2025-05-05" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (H100 Modal $4,29, roofline 6.530 token/dtk, utilisasi 60%): biaya self-host <b>$0,3042</b> per 1M token. Turunkan utilisasi ke 20%: <b>$0,9125</b>, tiga kali lipat, padahal GPU dan model sama.</li>
+        <li>Pilih harga API isian $0,50 per 1M dan biarkan GPU H100: titik impas 6.263.400.000 token/bulan, rata-rata 2.383,3 token/dtk sepanjang waktu. Geser volume ke bawah titik itu: API lebih murah.</li>
+        <li>Pilih <b>GPT-6 Luna</b> (campuran 3:1 = $0,20 per 1M <span class="claim" data-claim="resmi"></span>): lebih murah daripada biaya self-host $0,30 pada utilisasi 60%, jadi tidak ada titik impas sama sekali. Naikkan utilisasi ke 100%: biaya self-host $0,1825, baru ada titik impas.</li>
+        <li>Pilih throughput LMSYS 2.785 dan harga GPU isian $2,00 dengan utilisasi 100%: $0,1995 per 1M, cocok dengan klaim LMSYS $0,20. Ingat, throughput itu milik DeepSeek-V3 di 96 H100 dengan PD + EP; jangan dipasangkan sembarangan dengan harga API model lain.</li>
+      </ul>
+    </details>
+  </div>
+  <div class="callout warn">
+    <p><b>"Self-host pasti lebih murah" itu keliru.</b> GPU dibayar per jam, terpakai atau tidak. Pada utilisasi 20%, biaya per token tiga kali lipat dibanding 60%. Satu H100 baru impas melawan API $0,50 per 1M bila rata-rata 2.383 token/dtk mengalir 24 jam sehari, dan itu sebelum biaya insinyur, observability, dan cadangan lonjakan. Hitung dulu volume dan utilisasimu.</p>
+  </div>
+</section>
+
+<!-- 10 ================================================================== -->
+<section class="sec" id="s-observability-serving" data-title="Observability serving">
+  <h2>Observability: metrik minimum dan SLO</h2>
+  <p>Server yang tidak diukur akan gagal diam-diam: TTFT pengguna memburuk sementara grafik "token per detik" terlihat sehat. Bagian ini menyusun metrik minimum, memberi nama resminya di mesin yang umum dipakai, lalu menutup modul dengan lab yang menyatukan semua komponen dan mode gagalnya.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Mockup dasbor delapan panel: TTFT, TPOT, antrean, KV cache, prefix cache, token per detik, error, biaya; data dari simulator">
+      <!--@G6_PANELS--><g data-tip="<b>TTFT per jendela 0,5 dtk</b><br>OTel: gen_ai.server.time_to_first_token. Antrean menumpuk karena 200 permintaan datang dalam ±1,7 dtk."><rect x="8" y="6" width="230" height="188" rx="8" class="m39-panel"/><text class="t" x="18" y="26" style="font-size:12px">1 · TTFT p50/p95/p99 (ms)</text><text class="s m" x="18" y="42" style="font-size:9px">vllm:time_to_first_token_seconds</text><line x1="42" y1="156" x2="234" y2="156" class="ln" opacity="0.6"/><line x1="42" y1="58" x2="42" y2="156" class="ln" opacity="0.6"/><text class="s m" x="38" y="159" text-anchor="end" style="font-size:8.5px">0</text><text class="s m" x="38" y="110" text-anchor="end" style="font-size:8.5px">1.600</text><text class="s m" x="38" y="61" text-anchor="end" style="font-size:8.5px">3.200</text><text class="s m" x="42" y="167" text-anchor="middle" style="font-size:8.5px">0</text><text class="s m" x="96.9" y="167" text-anchor="middle" style="font-size:8.5px">2</text><text class="s m" x="151.7" y="167" text-anchor="middle" style="font-size:8.5px">4</text><text class="s m" x="206.6" y="167" text-anchor="middle" style="font-size:8.5px">6</text><line x1="42" y1="125.4" x2="234" y2="125.4" class="m39-slo"/><text class="s f-red" x="234" y="121.4" text-anchor="end" style="font-size:9px">SLO p95 1 dtk</text><polyline points="48.9,155.2 62.6,147.9 76.3,139.5 90,130 103.7,119 117.4,102.5 131.1,92.9 144.9,84.2 158.6,78.1 172.3,65.8" class="m39-spark" style="stroke:var(--cyan)"/><rect x="20" y="182" width="10" height="3" style="fill:var(--cyan)"/><text class="s" x="33" y="186" style="font-size:9px">p50</text><polyline points="48.9,149.8 62.6,145.3 76.3,136.7 90,123.3 103.7,109.1 117.4,97.1 131.1,87.3 144.9,80.8 158.6,71.5 172.3,64.5" class="m39-spark" style="stroke:var(--accent)"/><rect x="84" y="182" width="10" height="3" style="fill:var(--accent)"/><text class="s" x="97" y="186" style="font-size:9px">p95</text><polyline points="48.9,149.3 62.6,145.1 76.3,136.7 90,123.3 103.7,109.1 117.4,97.1 131.1,86.8 144.9,80.4 158.6,71.5 172.3,64.5" class="m39-spark" style="stroke:var(--violet)"/><rect x="148" y="182" width="10" height="3" style="fill:var(--violet)"/><text class="s" x="161" y="186" style="font-size:9px">p99</text></g><g data-tip="<b>TPOT stabil ±10–15 ms</b><br>Decode sehat; masalahnya di antrean."><rect x="246" y="6" width="230" height="188" rx="8" class="m39-panel"/><text class="t" x="256" y="26" style="font-size:12px">2 · TPOT p50/p95 (ms)</text><text class="s m" x="256" y="42" style="font-size:9px">vllm:inter_token_latency_seconds</text><line x1="280" y1="156" x2="472" y2="156" class="ln" opacity="0.6"/><line x1="280" y1="58" x2="280" y2="156" class="ln" opacity="0.6"/><text class="s m" x="276" y="159" text-anchor="end" style="font-size:8.5px">0</text><text class="s m" x="276" y="110" text-anchor="end" style="font-size:8.5px">30</text><text class="s m" x="276" y="61" text-anchor="end" style="font-size:8.5px">60</text><text class="s m" x="280" y="167" text-anchor="middle" style="font-size:8.5px">0</text><text class="s m" x="334.9" y="167" text-anchor="middle" style="font-size:8.5px">2</text><text class="s m" x="389.7" y="167" text-anchor="middle" style="font-size:8.5px">4</text><text class="s m" x="444.6" y="167" text-anchor="middle" style="font-size:8.5px">6</text><line x1="280" y1="74.3" x2="472" y2="74.3" class="m39-slo"/><text class="s f-red" x="472" y="70.3" text-anchor="end" style="font-size:9px">SLO p95 50 ms</text><polyline points="286.9,133.6 300.6,134.8 314.3,136.4 328,137 341.7,137 355.4,136.3 369.1,136.2 382.9,135.4 396.6,135.9 410.3,136.3 424,136.7 437.7,138.1 451.4,139.1 465.1,140.6" class="m39-spark" style="stroke:var(--cyan)"/><rect x="258" y="182" width="10" height="3" style="fill:var(--cyan)"/><text class="s" x="271" y="186" style="font-size:9px">p50</text><polyline points="286.9,132 300.6,134 314.3,136.1 328,136 341.7,135.8 355.4,135.8 369.1,135.2 382.9,134.2 396.6,135 410.3,135.8 424,136.4 437.7,136.9 451.4,138.2 465.1,140.3" class="m39-spark" style="stroke:var(--accent)"/><rect x="322" y="182" width="10" height="3" style="fill:var(--accent)"/><text class="s" x="335" y="186" style="font-size:9px">p95</text></g><g data-tip="<b>Slot penuh (32) sementara antrean naik sampai ±94</b><br>llama-server: llamacpp:requests_processing / requests_deferred."><rect x="484" y="6" width="230" height="188" rx="8" class="m39-panel"/><text class="t" x="494" y="26" style="font-size:12px">3 · Berjalan vs menunggu</text><text class="s m" x="494" y="42" style="font-size:9px">vllm:num_requests_running / _waiting</text><line x1="518" y1="156" x2="710" y2="156" class="ln" opacity="0.6"/><line x1="518" y1="58" x2="518" y2="156" class="ln" opacity="0.6"/><text class="s m" x="514" y="159" text-anchor="end" style="font-size:8.5px">0</text><text class="s m" x="514" y="110" text-anchor="end" style="font-size:8.5px">50</text><text class="s m" x="514" y="61" text-anchor="end" style="font-size:8.5px">100</text><text class="s m" x="518" y="167" text-anchor="middle" style="font-size:8.5px">0</text><text class="s m" x="572.9" y="167" text-anchor="middle" style="font-size:8.5px">2</text><text class="s m" x="627.7" y="167" text-anchor="middle" style="font-size:8.5px">4</text><text class="s m" x="682.6" y="167" text-anchor="middle" style="font-size:8.5px">6</text><polyline points="524.9,131.7 538.6,124.6 552.3,124.6 566,124.6 579.7,124.6 593.4,124.6 607.1,124.6 620.9,124.6 634.6,124.6 648.3,127.3 662,137 675.7,145.7 689.4,151.3 703.1,154" class="m39-spark" style="stroke:var(--green)"/><rect x="496" y="182" width="10" height="3" style="fill:var(--green)"/><text class="s" x="509" y="186" style="font-size:9px">berjalan</text><polyline points="524.9,149.2 538.6,132.8 552.3,96.4 566,63.8 579.7,65.5 593.4,78.5 607.1,97.1 620.9,120.4 634.6,142.4 648.3,154.4 662,156 675.7,156 689.4,156 703.1,156" class="m39-spark" style="stroke:var(--yellow)"/><rect x="560" y="182" width="10" height="3" style="fill:var(--yellow)"/><text class="s" x="573" y="186" style="font-size:9px">menunggu</text></g><g data-tip="<b>Proxy KV</b>: Σ(prompt + token dibuat) ÷ (32 slot × 384 token). Simulator tidak pernah preempt."><rect x="722" y="6" width="230" height="188" rx="8" class="m39-panel"/><text class="t" x="732" y="26" style="font-size:12px">4 · Pemakaian KV (%)</text><text class="s m" x="732" y="42" style="font-size:9px">vllm:kv_cache_usage_perc</text><line x1="756" y1="156" x2="948" y2="156" class="ln" opacity="0.6"/><line x1="756" y1="58" x2="756" y2="156" class="ln" opacity="0.6"/><text class="s m" x="752" y="159" text-anchor="end" style="font-size:8.5px">0%</text><text class="s m" x="752" y="110" text-anchor="end" style="font-size:8.5px">50%</text><text class="s m" x="752" y="61" text-anchor="end" style="font-size:8.5px">100%</text><text class="s m" x="756" y="167" text-anchor="middle" style="font-size:8.5px">0</text><text class="s m" x="810.9" y="167" text-anchor="middle" style="font-size:8.5px">2</text><text class="s m" x="865.7" y="167" text-anchor="middle" style="font-size:8.5px">4</text><text class="s m" x="920.6" y="167" text-anchor="middle" style="font-size:8.5px">6</text><polyline points="762.9,138.5 776.6,129.6 790.3,123.4 804,115 817.7,108 831.4,108.2 845.1,113.4 858.9,119.2 872.6,113.7 886.3,111.8 900,120.1 913.7,134.9 927.4,145.2 941.1,151.1" class="m39-spark" style="stroke:var(--cyan)"/><rect x="734" y="182" width="10" height="3" style="fill:var(--cyan)"/><text class="s" x="747" y="186" style="font-size:9px">KV %</text><text class="s" x="944" y="68" text-anchor="end" style="font-size:10.5px">preemption: 0</text></g><g data-tip="Di produksi: hits ÷ queries; llama-server: llamacpp:prompt_tokens_cached_total."><rect x="8" y="202" width="230" height="188" rx="8" class="m39-panel"/><text class="t" x="18" y="222" style="font-size:12px">5 · Laju prefix cache hit</text><text class="s m" x="18" y="238" style="font-size:9px">vllm:prefix_cache_hits ÷ _queries</text><line x1="42" y1="352" x2="234" y2="352" class="ln" opacity="0.6"/><line x1="42" y1="254" x2="42" y2="352" class="ln" opacity="0.6"/><text class="s m" x="38" y="355" text-anchor="end" style="font-size:8.5px">0</text><text class="s m" x="38" y="306" text-anchor="end" style="font-size:8.5px">0,5</text><text class="s m" x="38" y="257" text-anchor="end" style="font-size:8.5px">1</text><text class="s m" x="42" y="363" text-anchor="middle" style="font-size:8.5px">0</text><text class="s m" x="96.9" y="363" text-anchor="middle" style="font-size:8.5px">2</text><text class="s m" x="151.7" y="363" text-anchor="middle" style="font-size:8.5px">4</text><text class="s m" x="206.6" y="363" text-anchor="middle" style="font-size:8.5px">6</text><text class="s" x="138" y="303" text-anchor="middle" style="font-size:10.5px">tidak dimodelkan</text><text class="s" x="138" y="318" text-anchor="middle" style="font-size:10.5px">oleh simulator</text></g><g data-tip="<b>Token per detik</b> per jendela: prefill (prompt) dan decode (keluaran)."><rect x="246" y="202" width="230" height="188" rx="8" class="m39-panel"/><text class="t" x="256" y="222" style="font-size:12px">6 · Token/dtk prompt vs keluaran</text><text class="s m" x="256" y="238" style="font-size:9px">vllm:prompt_tokens / generation_tokens</text><line x1="280" y1="352" x2="472" y2="352" class="ln" opacity="0.6"/><line x1="280" y1="254" x2="280" y2="352" class="ln" opacity="0.6"/><text class="s m" x="276" y="355" text-anchor="end" style="font-size:8.5px">0</text><text class="s m" x="276" y="306" text-anchor="end" style="font-size:8.5px">4,5k</text><text class="s m" x="276" y="257" text-anchor="end" style="font-size:8.5px">9k</text><text class="s m" x="280" y="363" text-anchor="middle" style="font-size:8.5px">0</text><text class="s m" x="334.9" y="363" text-anchor="middle" style="font-size:8.5px">2</text><text class="s m" x="389.7" y="363" text-anchor="middle" style="font-size:8.5px">4</text><text class="s m" x="444.6" y="363" text-anchor="middle" style="font-size:8.5px">6</text><polyline points="286.9,259.7 300.6,314.8 314.3,332.2 328,335.6 341.7,339.6 355.4,316.7 369.1,323.3 382.9,302.7 396.6,324 410.3,338.9 424,352 437.7,352 451.4,352 465.1,352" class="m39-spark" style="stroke:var(--cyan)"/><rect x="258" y="378" width="10" height="3" style="fill:var(--cyan)"/><text class="s" x="271" y="382" style="font-size:9px">prompt</text><polyline points="286.9,332.1 300.6,324.8 314.3,322.7 328,322 341.7,322 355.4,323.4 369.1,323.4 382.9,325.5 396.6,322.7 410.3,324.6 424,330.5 437.7,339.4 451.4,345.9 465.1,350.2" class="m39-spark" style="stroke:var(--accent)"/><rect x="322" y="378" width="10" height="3" style="fill:var(--accent)"/><text class="s" x="335" y="382" style="font-size:9px">keluaran</text></g><g data-tip="Laju error dan penolakan 429; di produksi juga pembatalan dan timeout."><rect x="484" y="202" width="230" height="188" rx="8" class="m39-panel"/><text class="t" x="494" y="222" style="font-size:12px">7 · Error dan 429 per menit</text><text class="s m" x="494" y="238" style="font-size:9px">HTTP 5xx · 429 · timeout</text><line x1="518" y1="352" x2="710" y2="352" class="ln" opacity="0.6"/><line x1="518" y1="254" x2="518" y2="352" class="ln" opacity="0.6"/><text class="s m" x="514" y="355" text-anchor="end" style="font-size:8.5px">0</text><text class="s m" x="514" y="306" text-anchor="end" style="font-size:8.5px">0,5</text><text class="s m" x="514" y="257" text-anchor="end" style="font-size:8.5px">1</text><text class="s m" x="518" y="363" text-anchor="middle" style="font-size:8.5px">0</text><text class="s m" x="572.9" y="363" text-anchor="middle" style="font-size:8.5px">2</text><text class="s m" x="627.7" y="363" text-anchor="middle" style="font-size:8.5px">4</text><text class="s m" x="682.6" y="363" text-anchor="middle" style="font-size:8.5px">6</text><text class="s" x="614" y="303" text-anchor="middle" style="font-size:10.5px">simulator tanpa batas laju: 0</text><text class="s" x="614" y="318" text-anchor="middle" style="font-size:10.5px">(di produksi: panel terpenting)</text></g><g data-tip="<b>Biaya bergulir</b> = $4,29/jam ÷ (token keluaran/dtk × 3.600) × 10⁶; naik saat beban turun (utilisasi rendah)."><rect x="722" y="202" width="230" height="188" rx="8" class="m39-panel"/><text class="t" x="732" y="222" style="font-size:12px">8 · Biaya per 1M token keluaran</text><text class="s m" x="732" y="238" style="font-size:9px">GPU-jam ÷ token · 1 H100 $4,29/jam</text><line x1="756" y1="352" x2="948" y2="352" class="ln" opacity="0.6"/><line x1="756" y1="254" x2="756" y2="352" class="ln" opacity="0.6"/><text class="s m" x="752" y="355" text-anchor="end" style="font-size:8.5px">$0</text><text class="s m" x="752" y="306" text-anchor="end" style="font-size:8.5px">$1</text><text class="s m" x="752" y="257" text-anchor="end" style="font-size:8.5px">$2</text><text class="s m" x="756" y="363" text-anchor="middle" style="font-size:8.5px">0</text><text class="s m" x="810.9" y="363" text-anchor="middle" style="font-size:8.5px">2</text><text class="s m" x="865.7" y="363" text-anchor="middle" style="font-size:8.5px">4</text><text class="s m" x="920.6" y="363" text-anchor="middle" style="font-size:8.5px">6</text><polyline points="762.9,320.1 776.6,328.6 790.3,330.3 804,330.8 817.7,330.8 831.4,329.7 845.1,329.7 858.9,328 872.6,330.3 886.3,328.8 900,322.4 913.7,301.7 927.4,254 941.1,254" class="m39-spark" style="stroke:var(--accent)"/><rect x="734" y="378" width="10" height="3" style="fill:var(--accent)"/><text class="s" x="747" y="382" style="font-size:9px">USD/1M</text></g><text class="s" x="950" y="399" text-anchor="end" style="font-size:9.5px">sumbu x: detik simulasi · data: SIM.batching (continuous, λ 120, Bmax 32, seed 7), jendela 0,5 dtk</text><!--/@G6_PANELS-->
+    </svg>
+    <figcaption><b>Gambar 39.6.</b> Dasbor metrik minimum. Panel 1, 2, 3, 4, 6, dan 8 diisi keluaran simulator Lab 39.2 (continuous, λ 120, Bmax 32, seed 7; model waktu iterasi ilustratif) per jendela 0,5 detik; panel 5 dan 7 kosong karena simulator tidak memodelkan cache dan batas laju. Subjudul kecil adalah nama metrik resmi. Garis merah putus-putus: contoh SLO (TTFT p95 ≤ 1 dtk, TPOT p95 ≤ 50 ms).</figcaption>
+  </figure>
+  <p>Baca panel 1 dan 2 berdampingan. Dalam simulasi ini 200 permintaan datang dalam ±1,7 detik, lebih cepat daripada yang bisa dilayani 32 slot. TTFT p95 melewati SLO 1 detik sejak detik ke-2 dan naik sampai ±3 detik, sementara TPOT tetap ±10–15 ms. Pola "TTFT meledak, TPOT stabil" berarti fase decode sehat dan masalahnya di antrean atau admisi.</p>
+
+  <h3>Metrik minimum dan nama resminya</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Yang diukur</th><th>vLLM (dokumentasi latest)</th><th>llama-server b13683</th><th>OpenTelemetry GenAI (status Development)</th></tr></thead>
+      <tbody>
+        <tr><td>TTFT (histogram, p50/p95/p99)</td><td><code>vllm:time_to_first_token_seconds</code></td><td>dari <code>timings</code> per permintaan</td><td><code>gen_ai.server.time_to_first_token</code>; klien: <code>gen_ai.client.inference.time_to_first_chunk</code></td></tr>
+        <tr><td>TPOT / ITL</td><td><code>vllm:inter_token_latency_seconds</code>, <code>vllm:request_time_per_output_token_seconds</code></td><td><code>llamacpp:predicted_tokens_seconds</code></td><td><code>gen_ai.server.time_per_output_token</code>; klien: <code>gen_ai.client.inference.time_per_output_chunk</code></td></tr>
+        <tr><td>Latensi end-to-end</td><td><code>vllm:e2e_request_latency_seconds</code></td><td>—</td><td><code>gen_ai.server.request.duration</code>; klien: <code>gen_ai.client.inference.duration</code></td></tr>
+        <tr><td>Antrean dan beban</td><td><code>vllm:num_requests_waiting</code>, <code>vllm:num_requests_running</code>, <code>vllm:request_queue_time_seconds</code></td><td><code>llamacpp:requests_processing</code>, <code>llamacpp:requests_deferred</code></td><td>—</td></tr>
+        <tr><td>KV cache dan preemption</td><td><code>vllm:kv_cache_usage_perc</code>, <code>vllm:num_preemptions</code></td><td><code>llamacpp:kv_preemptions_total</code></td><td>—</td></tr>
+        <tr><td>Prefix cache hit</td><td><code>vllm:prefix_cache_hits</code> ÷ <code>vllm:prefix_cache_queries</code></td><td><code>llamacpp:prompt_tokens_cached_total</code></td><td>klien: <code>gen_ai.client.inference.usage.cache_read.input_tokens</code></td></tr>
+        <tr><td>Token</td><td><code>vllm:prompt_tokens</code>, <code>vllm:generation_tokens</code></td><td><code>llamacpp:prompt_tokens_total</code>, <code>llamacpp:tokens_predicted_total</code></td><td>klien: <code>gen_ai.client.inference.usage.input_tokens</code> / <code>output_tokens</code> / <code>reasoning.output_tokens</code></td></tr>
+        <tr><td>Error dan biaya</td><td colspan="3">laju HTTP 5xx, 429, timeout, pembatalan; biaya = token × harga, atau GPU-jam ÷ token</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="docs.vllm.ai/en/latest/usage/metrics; README llama.cpp tools/server + /metrics b13683 (prompt_tokens_cached_total dan kv_preemptions_total muncul di /metrics walau belum di README); repo open-telemetry/semantic-conventions-genai" data-tanggal="24 Des 2026"></p>
+  <p>Konvensi OpenTelemetry untuk aplikasi generatif pindah ke repo <code>semantic-conventions-genai</code>, berstatus <i>Development</i>, dan memakai nama <code>gen_ai.client.inference.*</code>. Tutorial lama memakai <code>gen_ai.client.token.usage</code> dan <code>gen_ai.client.operation.duration</code>; paket Python <code>opentelemetry-semantic-conventions</code> 0.67b2 di venv kursus masih memuat nama lama itu dan menandainya deprecated. FastAPI sendiri punya dukungan OpenTelemetry native sejak 0.142.0 (29 Sep 2026); sejak 0.143.0 (8 Okt 2026), pemasangan exporter otomatis bersifat opt-in.</p>
+
+  <h3>SLO dan persentil</h3>
+  <p><span data-g="SLO">SLO</span> dirumuskan sebagai <span data-g="Persentil latensi">persentil</span>, misalnya "TTFT p95 ≤ 1 detik dan TPOT p95 ≤ 50 ms, untuk 99,5% menit dalam sebulan". Rata-rata menyembunyikan ekor: di simulator Lab 39.2 (λ 120, Bmax 32, continuous), TTFT rata-rata 1,19 detik tetapi p95 2,70 detik. Pengguna yang mengeluh adalah mereka yang berada di ekor.</p>
+  <p>Contoh batas resmi yang bisa dikutip ada di aturan benchmark MLPerf Inference, yang menetapkan batas TTFT dan TPOT per model dan kategori:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model (tugas)</th><th>kategori longgar: TTFT / TPOT</th><th>kategori interaktif: TTFT / TPOT</th></tr></thead>
+      <tbody>
+        <tr><td>Llama3.1-8B (ringkasan)</td><td>Conversational 2.000 ms / 100 ms</td><td>Interactive 500 ms / 30 ms</td></tr>
+        <tr><td>Llama2-70B (QA)</td><td>Conversational 2.000 / 200 ms</td><td>Interactive 450 / 40 ms</td></tr>
+        <tr><td>Llama3.1-405B (teks panjang)</td><td>Server 6.000 / 175 ms</td><td>Interactive 4.500 / 80 ms</td></tr>
+        <tr><td>Mixtral-8x7B</td><td>2.000 / 200 ms</td><td>—</td></tr>
+        <tr><td>DeepSeek-R1 (reasoning)</td><td>Server 2.000 / 80 ms</td><td>Interactive 1.500 / 15 ms</td></tr>
+        <tr><td>GPT-OSS-120B</td><td>Server 3.000 / 80 ms</td><td>Interactive 2.000 / 20 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="MLCommons inference_rules.adoc (branch master); persentil yang dipakai tiap batas tidak dicek, jadi ditulis 'batas latensi'" data-tanggal="24 Des 2026"></p>
+  <p>Aturan praktis tanpa sumber primer (diberi label demikian): TPOT di bawah ±50 ms (lebih dari 20 token/dtk) terasa lebih cepat daripada kecepatan membaca kebanyakan orang, dan TTFT di bawah ±1 detik terasa responsif untuk chat.</p>
+
+  <div class="callout warn">
+    <p><b>"Kecepatan model = token per detik" itu menyesatkan.</b> Tanpa TTFT dan persentil, angka token/dtk tidak memberi tahu pengalaman pengguna. Model reasoning pada 52 token/dtk di laptop baru menampilkan jawaban di detik 6,7. Sistem dengan TTFT rata-rata 1,19 detik punya p95 2,70 detik. Saat membaca klaim kecepatan, tanyakan: token/dtk per pengguna atau per GPU? Pada konteks berapa? Pada konkurensi berapa? Jangan menggabungkan angka dari protokol berbeda dalam satu grafik.</p>
+  </div>
+
+  <h3>Resep diagnosis cepat</h3>
+  <ul>
+    <li>TTFT tinggi, TPOT normal → cek antrean (<code>num_requests_waiting</code>), panjang prompt, laju cache hit, dan apakah chunked prefill aktif.</li>
+    <li>TPOT naik perlahan → konteks makin panjang (pembacaan KV) atau batch membesar; cek <code>kv_cache_usage_perc</code> dan preemption.</li>
+    <li>Hasil berbeda antar-run pada prompt sama dengan temperature 0 → batch dinamis dan cache prompt bisa mengubah urutan reduksi floating point (README llama-server; halaman "Batch Invariance" vLLM, dibahas di <a href="../m26-decoding-sampling/index.html#s-determinisme">M26</a>).</li>
+    <li>Di Windows CPU: llama-server sudah memilih DLL CPU yang cocok sendiri. Bila lambat, cek <code>-t</code> (jumlah core fisik, bukan thread logis) dan jangan menjalankan dua proses berat bersamaan.</li>
+  </ul>
+
+  <h3>Semua di sekitar model</h3>
+  <p>Sebagian besar insiden produksi terjadi di sekitar model, bukan di dalamnya: antrean yang membengkak, replika yang mati tetapi masih diberi beban oleh <span data-g="Load balancer">load balancer</span> sampai <span data-g="Health check">health check</span> berikutnya, cold start saat lonjakan, batas laju yang berantai, koneksi yang putus, dan cache yang tidak kena karena router tidak tahu replika mana yang menyimpan awalan. Lab penutup menyatukan semua komponen itu dalam satu topologi.</p>
+
+  <div class="lab" id="lab-topologi-serving-3d" data-tags="3D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Topologi Serving</h3></div>
+    <p class="lab-goal">Yang harus disadari: sebagian besar masalah produksi terjadi di sekitar model (gateway, load balancer, antrean, cold start, health check), bukan di dalam model. Jalankan skenario, lalu klik komponen untuk melihat tanggung jawab dan mode gagalnya.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Laju kedatangan λ (permintaan/dtk)</span><output></output><input type="range" data-c="lam" min="1" max="100" step="1" value="20"></label>
+        <label class="ctrl"><span>Jumlah replika N</span><output></output><input type="range" data-c="N" min="1" max="8" step="1" value="4"></label>
+        <label class="ctrl"><span>Load balancer</span><select data-c="router"><option value="rr">round-robin</option><option value="ll">least-load</option><option value="pa">prefix-aware</option></select></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="surge">Lonjakan λ × 3 (30 dtk)</button><button class="btn sm" type="button" data-c="kill">Replika 1 mati</button><button class="btn sm" type="button" data-c="cold">Cold start: tambah replika</button></div>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="play">Jeda</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+        <details class="m39-adv">
+          <summary>Pengaturan lanjut</summary>
+          <label class="ctrl"><span>Slot per replika B</span><output></output><input type="range" data-c="B" min="8" max="128" step="8" value="64"></label>
+          <label class="ctrl"><span>TTFT dasar (dtk)</span><output></output><input type="range" data-c="ttft" min="0.1" max="5" step="0.1" value="0.3"></label>
+          <label class="ctrl"><span>TPOT (ms)</span><output></output><input type="range" data-c="tpot" min="10" max="100" step="1" value="30"></label>
+          <label class="ctrl"><span>Token keluaran n</span><output></output><input type="range" data-c="n" min="50" max="1000" step="10" value="300"></label>
+          <label class="ctrl"><span>Batas laju gateway R (permintaan/dtk)</span><output></output><input type="range" data-c="R" min="10" max="300" step="5" value="50"></label>
+          <label class="ctrl"><span>Selang health check (dtk)</span><output></output><input type="range" data-c="tdet" min="1" max="30" step="1" value="5"></label>
+          <label class="ctrl"><span>Waktu cold start (dtk, ilustratif)</span><output></output><input type="range" data-c="tcold" min="5" max="180" step="5" value="60"></label>
+          <label class="ctrl"><span>Kecepatan simulasi (× waktu nyata)</span><output></output><input type="range" data-c="speed" min="1" max="10" step="1" value="4"></label>
+        </details>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (λ 20, N 4, 64 slot, S 9,27 dtk): panel analitik memberi beban 185,4 Erlang, utilisasi 72,4%, peluang menunggu ≈ 5,5·10⁻⁷, p95 tunggu 0. Antrean di atas replika tetap rendah.</li>
+        <li>Geser N ke 3: utilisasi 96,6%, Erlang C memberi p95 tunggu 3,30 dtk. Di animasi, kolom kuning antrean mulai tumbuh. Geser N ke 2: beban melebihi 128 slot, panel menulis "tidak stabil".</li>
+        <li>Kembali ke N 4, klik "Replika 1 mati": permintaan yang sedang dilayani di replika itu hilang (perkiraan λ/N × S = 46,35; simulasi memberi ±40–48) dan load balancer terus mengirim ke sana sampai health check berikutnya: paling banyak λ/N × T = 25 gagal untuk T = 5 dtk, tergantung seberapa dekat pemeriksaan berikutnya. Sesudahnya tiga replika bekerja pada utilisasi 96,6%.</li>
+        <li>Klik "Lonjakan": λ menjadi 60 selama 30 dtk; antrean dan TTFT p95 melonjak, dan bila melewati batas R gateway mulai menjawab 429 (merah). Ganti load balancer ke prefix-aware: peluang cache hit 0,8 (asumsi ilustratif) menurunkan TTFT p50, tetapi kapasitas hampir tidak berubah karena decode yang menempati slot.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- latihan ============================================================= -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 39.1 — Ukur TTFT dan prefix cache sendiri</h3>
+    <div class="meta">±30 menit · Windows, macOS, atau Linux · llama.cpp + model GGUF kecil</div>
+    <p>Pasang llama.cpp (biner resmi) dan satu model GGUF kecil, lalu jalankan <code>code/mesin_cpu_contoh.py</code>. Catat TTFT untuk prompt ±100, ±800, dan ±3.000 token, masing-masing dua kali. Plot TTFT terhadap panjang prompt untuk panggilan pertama dan kedua. Hitung kecepatan prefill dari <code>timings.prompt_per_second</code>, lalu cocokkan TTFT panggilan pertama dengan rumus \(t_0 + P(1-c)/S_{\text{prefill}}\).</p>
+    <div class="accept"><b>Kriteria selesai:</b> rumus memprediksi TTFT terukur dalam ±10%; panggilan kedua di bawah 0,1 detik. Acuan laptop kursus: 0,32–0,42 / 3,08–4,09 / 15,6–20,9 dtk untuk panggilan pertama dan 0,02–0,09 dtk untuk panggilan ulang (dua pengukuran, beban mesin berbeda).</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 39.2 — Cari laju kedatangan maksimum yang memenuhi SLO</h3>
+    <div class="meta">±20 menit · <code>code/simulasi_batching.py</code> atau Lab 39.2</div>
+    <p>Dengan Bmax 32, seed 7, n 200, cari λ terbesar yang masih memenuhi TTFT p95 ≤ 1 detik pada continuous batching. Lakukan hal yang sama untuk batch statis. Jelaskan dengan kata-katamu mengapa jawabannya sangat berbeda.</p>
+    <div class="accept"><b>Kriteria selesai:</b> dua nilai λ dengan bukti keluaran simulator. Petunjuk: pada continuous, λ 60 sudah melewati (p95 1.244 ms), jadi cari di antara 20 dan 60. Pada batch statis, periksa dulu apakah λ 20 pun memenuhi.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 39.3 — Rancang kapasitas layanan chat</h3>
+    <div class="meta">±40 menit · kertas atau <code>code/kapasitas_biaya.py</code></div>
+    <p>Layanan chat menerima 30 permintaan/dtk, prompt 1.500 token (60% ter-cache), keluaran 250 token, dengan SLO TPOT ≤ 40 ms. Pilih batch per replika dari tabel roofline Llama 3.1 8B di H100 (bagian batching), hitung waktu layanan per permintaan, jumlah replika dengan hukum Little dan Erlang C (target p95 tunggu 0,5 dtk), lalu biaya per 1M token keluaran dengan harga H100 Modal $4,29/jam.</p>
+    <div class="accept"><b>Kriteria selesai:</b> setiap asumsi diberi label (mana yang dari tabel, mana tebakan); jumlah replika dari aturan utilisasi dan dari Erlang C dibandingkan; biaya per 1M token keluaran dihitung dengan rumus bagian kapasitas.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Satu permintaan = prefill (paralel, dibatasi compute, menentukan TTFT) + decode (serial, dibatasi lebar pita memori, menentukan TPOT). Latensi total ≈ TTFT + (n − 1)·TPOT; token thinking menunda jawaban pertama sebanyak \(n_{\text{thinking}}\cdot\mathrm{TPOT}\).</li>
+      <li>Batas atas decode satu urutan ≈ lebar pita ÷ byte bobot per token (perkiraan). Karena bobot dibaca sekali untuk seluruh batch, batching menaikkan throughput agregat jauh lebih cepat daripada menaikkan TPOT; kapasitas memori KV yang menghentikannya.</li>
+      <li>Continuous batching mengisi slot kosong setiap iterasi: throughput naik dan permintaan pendek tidak menunggu yang panjang. Batch statis jenuh dan menambah antrean.</li>
+      <li>PagedAttention membagi KV cache per blok lewat block table: fragmentasi eksternal hilang, internal &lt; 1 blok, awalan bisa dibagi. Prefix caching memakai ulang KV awalan yang identik; ia dasar prompt caching di API.</li>
+      <li>Speculative decoding paling menguntungkan saat beban rendah; kuantisasi dan attention efisien memperkecil byte yang dibaca; kompilasi menghapus overhead peluncuran kernel.</li>
+      <li>vLLM dan SGLang hanya punya wheel Linux; di Windows CPU, llama.cpp berjalan dari biner resmi (port default kini 9931). Cek platform dan status pemeliharaan sebelum memilih mesin.</li>
+      <li>Biaya per 1M token = H / (R · 3.600 · u) · 10⁶: utilisasi menentukan segalanya, dan self-host baru impas pada volume tinggi yang stabil. Replika dihitung dengan hukum Little, persentil tunggunya dengan Erlang C.</li>
+      <li>Pantau TTFT dan TPOT sebagai persentil, antrean, KV cache, preemption, laju cache hit, error/429, dan biaya. SLO ditulis sebagai persentil; goodput, bukan throughput mentah, adalah ukuran kapasitas.</li>
+    </ul>
+  </div>
+  <p>Modul berikutnya kembali ke pertanyaan "seberapa bagus model ini?": evaluasi, benchmark, dan statistiknya di <a href="../m40-evaluasi/index.html#s-kenapa-sulit">M40</a>. Ekonomi pemilihan model dan harga API dibahas di <a href="../m45-ekonomi-model/index.html#s-satuan-biaya">M45</a>, dan operasi produk (gateway, evaluasi di CI, kontrol biaya) di <a href="../m46-llmops-capstone/index.html#s-gateway-routing">M46</a>.</p>
+</section>
+
+
+
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Enam soal berupa hitungan: siapkan kertas.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, durasi, dan izin embed dicek dengan <code>tools/yt-verify.mjs</code> (riset 24 Des 2026, dicek ulang 26 Des 2026). Semua berbahasa Inggris.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Empat paper teratas diberi catatan cara membaca. Halaman dokumentasi mesin dan harga berubah cepat; tanggal di tiap butir adalah tanggal dibaca.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="../../assets/models/tabel-mesin-inferensi.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

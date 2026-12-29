@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<!-- v-training-loop (M13): satu iterasi training GPT mini, dari batch sampai update bobot. 115 detik, tanpa suara.
+     Storyboard: research/R13-gpt-dari-nol.md §8, dengan koreksi: adegan 8 tidak mengklaim satu head "membaca → buku"
+     (snapshot langkah 1.000 tidak menunjukkannya; bobot terbaik 0,196). Pola menyalin ditunjukkan lewat P("buku" kedua),
+     seperti Lab 13.4. Data: modules/m13-gpt-dari-nol/data.js (rekaman run acuan R13 toy_live.py, label rekaman) dimuat
+     lewat stub VAI.registerModule; aliran train.bin dan sampler batch sama dengan Lab 13.2 (TXT.mini + LM.rng);
+     jadwal lr = lrAt Lab 13.3/13.4 (nanoGPT). -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Satu iterasi training, dari batch sampai update</title>
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-training-loop" data-width="1920" data-height="1080" data-duration="115">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="115"></canvas>
+  <div class="kick clip" data-start="0" data-duration="115"><b>M13</b><span>GPT dari Nol: Model, Training Loop &amp; Sampling</span></div>
+  <div class="foot clip" data-start="0" data-duration="115">konfigurasi mini · rekaman run acuan R13</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/js/lib/txt.js"></script>
+<script src="../../../assets/js/lib/lm.js"></script>
+<script>window.VAI = window.VAI || {}; VAI.registerModule = (id, d) => { VAI.mod = Object.assign(VAI.mod || {}, d); };</script>
+<script src="../../../modules/m13-gpt-dari-nol/data.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, ribu, seg } = K;
+
+/* ---------- data ---------- */
+const R = VAI.mod.lab.rekaman, CFG = R.cfg, B = R.B, TB = CFG.block_size, V = CFG.vocab_size;
+const VOC = TXT.mini.VOCAB, IDX = new Map(VOC.map((w, i) => [w, i]));
+const STREAM = (() => { const out = []; for (const s of TXT.mini.corpus(20000, 1)) { for (const w of s) out.push(IDX.get(w)); out.push(1); } return Int32Array.from(out); })(); // = Lab 13.2 / prepare_mini.py
+const N = STREAM.length, SEED = 1948;
+const BATCH = (() => { const rng = LM.rng(SEED), starts = [], x = [], y = []; for (let b = 0; b < B; b++) { const s = Math.floor(rng.uniform() * (N - TB)); starts.push(s); x.push(Array.from(STREAM.subarray(s, s + TB))); y.push(Array.from(STREAM.subarray(s + 1, s + 1 + TB))); } return { starts, x, y }; })();
+const lrAt = (it) => { const w = R.warmup, S = R.langkah, mx = R.lr_max, mn = R.lr_min; if (it < w) return (mx * (it + 1)) / (w + 1); if (it > S) return mn; const r = (it - w) / (S - w); return mn + 0.5 * (1 + Math.cos(PI * r)) * (mx - mn); }; // lrAt nanoGPT, Lab 13.3/13.4
+const LNV = Math.log(V), L0 = R.train[0], VALEND = R.val[R.val.length - 1][1], FLOOR = R.oracle;
+const PROBE = R.probe.T4.split(' ').concat(['</s>']), PB = R.pBuku, SNAPS = ['0', '100', '300', '600', '1000', '3000'];
+const CEK = N === 142615 && R.params === 29312 && Math.abs(L0 - 4.5351) < 1e-9 && Math.abs(lrAt(0) - 5.882e-5) < 1e-8 && Math.abs(PB['300'] - 0.9289) < 1e-9;
+if (!CEK) throw new Error('angka tidak cocok dengan Lab 13.2/13.4');
+const sci = (v, d = 2) => { const e = Math.floor(Math.log10(v)), m = v / 10 ** e; return `${fx(m, d)}·10${String(e).replace('-', '⁻').replace(/\d/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[c])}`; };
+const word = (id) => VOC[id];
+
+/* ---------- teks layar ---------- */
+Kit.title('Satu iterasi dimulai dari batch', 0.2, 11.6);
+Kit.sub(`Aliran train.bin Bahasa Mini berisi ${ribu(N)} token. Ambil ${B} potongan acak, masing-masing ${TB} token.`, 0.9, 11.6);
+Kit.title('Target = input digeser satu', 12.1, 26.6);
+Kit.sub(`Satu baris berisi ${TB} soal tebak-token sekaligus: setiap posisi menebak token berikutnya. Satu batch = ${B} × ${TB} = ${B * TB} soal.`, 12.6, 26.6);
+Kit.title('Forward: dari ID ke skor', 27.1, 44.6);
+Kit.sub(`Model mini: ${CFG.n_layer} blok, d ${CFG.n_embd}, ${CFG.n_head} head, ${ribu(R.params)} parameter. Keluarannya ${V} skor (logit) untuk setiap posisi.`, 27.6, 44.6);
+Kit.title('Loss = rata-rata −ln p(token benar)', 45.1, 57.6);
+Kit.sub(`Bila tebakan rata untuk ${V} token, loss = ln ${V} = ${fx(LNV, 3)}. Loss langkah pertama run acuan: ${fx(L0, 4)}.`, 45.6, 57.6);
+Kit.title('Backward: setiap bobot mendapat gradien', 58.1, 74.6);
+Kit.sub('loss.backward() menelusuri graf komputasi mundur (M05). Setiap parameter mendapat .grad: arah yang menaikkan loss.', 58.6, 74.6);
+Kit.title('Potong gradien, lalu langkah AdamW', 75.1, 89.6);
+Kit.sub(`Bila norma gradien melebihi 1,0, semua gradien dikecilkan. Lalu AdamW melangkah dengan lr saat ini: warmup ${R.warmup} langkah ke ${sci(R.lr_max, 0)}, lalu cosine ke ${sci(R.lr_min, 0)}.`, 75.6, 89.6);
+Kit.title('Ulangi 3.000 kali', 90.1, 102.6);
+Kit.sub(`Loss validasi turun ke ${fx(VALEND, 3)} dan berhenti di dekat lantai ${fx(FLOOR, 3)}: NLL terendah yang mungkin untuk Bahasa Mini. Model tidak bisa lebih baik dari datanya.`, 90.6, 102.6);
+Kit.title('Pola menyalin muncul sendiri', 103.1, 115);
+Kit.sub(`Di kalimat probe, P("buku" kedua) naik dari ${fx(PB['0'], 3)} ke ${fx(PB['300'], 3)} dalam 300 langkah. Tidak ada aturan "salin benda" yang diprogram.`, 103.6, 115);
+
+/* ---------- adegan 1: pita token dan 16 jendela ---------- */
+const RIB_Y = 300;
+function ribbon(t) {
+  const A0 = fade(t, 0.6, 12.0, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    // pita: potongan aliran di sekitar jendela pertama, bergulir
+    const s0 = BATCH.starts[0], off = lerp(-600, 0, seg(t, 1.0, 4.0));
+    g.save(); g.beginPath(); g.rect(100, RIB_Y - 40, 1720, 80); g.clip();
+    let x = 110 + off; for (let i = s0 - 30; i < s0 + 60 && x < 1830; i++) { const w = word(STREAM[i]), wd = w.length * 12 + 18, inWin = i >= s0 && i < s0 + TB; box(x, RIB_Y - 18, wd, 36, 7, inWin ? 'rgba(62,199,233,.18)' : C.panel2, inWin ? C.cyan : C.line2, 1.5); T(w, x + wd / 2, RIB_Y + 1, { mono: true, size: 16, w: 700, color: C.ink2, align: 'center' }); x += wd + 6; }
+    g.restore();
+    T(`aliran train.bin (${ribu(N)} token, kalimat dipisah </s>)`, 110, RIB_Y - 56, { size: 18, w: 650, color: C.mut });
+    // 16 jendela pada sumbu aliran
+    const ax0 = 160, ax1 = 1760, ay = 520; line(ax0, ay, ax1, ay, C.line2, 3);
+    T('0', ax0, ay + 26, { mono: true, size: 15, w: 600, color: C.mut, align: 'center' }); T(ribu(N), ax1, ay + 26, { mono: true, size: 15, w: 600, color: C.mut, align: 'center' });
+    BATCH.starts.forEach((s, b) => { const a = seg(t, 4.5 + 0.25 * b, 4.9 + 0.25 * b), xx = ax0 + (s / N) * (ax1 - ax0); alpha(a, () => { box(xx - 4, ay - 30 - (b % 4) * 22, 8, 18, 2, b === 0 ? C.acc : C.cyan, null); }); });
+    alpha(seg(t, 9.0, 9.6), () => T(`${B} posisi awal acak (sampler Lab 13.2, seed ${SEED}); setiap jendela ${TB} token`, 960, 640, { size: 20, w: 650, color: C.ink2, align: 'center' }));
+  });
+}
+
+/* ---------- adegan 2: matriks x dan y ---------- */
+const GX = 130, GY = 300, GC = 22, GR = 22;
+const idCol = (id) => `hsl(${(id * 47) % 360} 55% ${id === 1 ? 30 : 45}%)`;
+function grids(t) {
+  const A0 = fade(t, 12.4, 27.0, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    const draw = (M, x0, nm, sh) => { T(nm, x0, GY - 22, { mono: true, size: 20, w: 800, color: C.ink2 }); M.forEach((row, b) => row.forEach((id, j) => { g.fillStyle = idCol(id); g.fillRect(x0 + j * GC * 0.5, GY + b * GR, GC * 0.5 - 1, GR - 2); })); T(sh, x0, GY + B * GR + 20, { mono: true, size: 16, w: 650, color: C.mut }); };
+    draw(BATCH.x, GX, 'x (input)', `(${B}, ${TB})`);
+    alpha(seg(t, 14.0, 14.8), () => draw(BATCH.y, GX + 420, 'y (target)', `(${B}, ${TB}) = x digeser 1`));
+    const hl = seg(t, 16.0, 16.6); alpha(hl, () => { box(GX - 4, GY - 2, TB * GC * 0.5 + 6, GR + 2, 4, null, C.acc, 2.5); box(GX + 416, GY - 2, TB * GC * 0.5 + 6, GR + 2, 4, null, C.acc, 2.5); });
+    // baris 0 dipecah menjadi pasangan konteks → target
+    alpha(seg(t, 17.0, 17.6), () => {
+      box(1020, 280, 800, 520, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+      T(`baris 0 (posisi awal ${ribu(BATCH.starts[0])}): ${TB} soal`, 1046, 318, { size: 20, w: 700, color: C.ink2 });
+      const xs = BATCH.x[0], ys = BATCH.y[0];
+      for (let k = 0; k < 8; k++) { const a = seg(t, 18.0 + 0.6 * k, 18.5 + 0.6 * k), y = 370 + k * 46; alpha(a, () => { const ctx = xs.slice(Math.max(0, k - 3), k + 1).map(word).join(' '); seq([[`${k}: `, C.mut], [(k > 3 ? '… ' : '') + ctx, C.cyan], [' → ', C.mut], [word(ys[k]), C.acc]], 1046, y, { size: 18 }); }); }
+      alpha(seg(t, 23.4, 24.0), () => T(`… sampai posisi ${TB - 1}; total ${B} × ${TB} = ${B * TB} soal per langkah`, 1046, 750, { size: 18, w: 650, color: C.yel }));
+    });
+  });
+}
+
+/* ---------- adegan 3, 5: diagram forward/backward ---------- */
+const FLOW = [['x', `(${B}, ${TB})`, 'ID token'], ['wte + wpe', `(${B}, ${TB}, ${CFG.n_embd})`, 'embedding'], ['blok 1', `(${B}, ${TB}, ${CFG.n_embd})`, 'attention + FFN'], ['blok 2', `(${B}, ${TB}, ${CFG.n_embd})`, 'attention + FFN'], ['ln_f + lm_head', `(${B}, ${TB}, ${V})`, 'logit'], ['loss', '()', 'skalar']];
+const FX = (i) => 170 + i * 290, FY = 520;
+function flow(t) {
+  const A0 = Math.min(seg(t, 27.4, 28.2), 1 - seg(t, 74.6, 75.2)) * (1 - fade(t, 45.0, 58.2, 0.4, 0.4)); if (A0 <= 0) return;
+  const fwd = seg(t, 29.0, 38.0), bwd = t > 60 ? seg(t, 61.0, 70.0) : 0;
+  alpha(A0, () => {
+    FLOW.forEach(([nm, sh, sub], i) => {
+      const a = clamp(fwd * FLOW.length - i + 0.5, 0, 1); if (a <= 0) return;
+      alpha(a, () => { const isLoss = i === FLOW.length - 1; box(FX(i) - 120, FY - 60, 240, 120, 14, 'rgba(20,24,33,.95)', isLoss ? C.acc : C.cyan, 2.5); T(nm, FX(i), FY - 26, { mono: true, size: 21, w: 800, color: C.ink, align: 'center' }); T(sh, FX(i), FY + 6, { mono: true, size: 17, w: 700, color: C.yel, align: 'center' }); T(sub, FX(i), FY + 36, { size: 16, w: 600, color: C.mut, align: 'center' }); });
+      if (i > 0) { const aa = clamp(fwd * FLOW.length - i + 0.5, 0, 1); alpha(aa, () => arrow(FX(i - 1) + 122, FY, FX(i) - 124, FY, C.cyan, 3, 14)); }
+      // backward: panah merah mundur, kotak berparameter mendapat .grad
+      const b = clamp(bwd * FLOW.length - (FLOW.length - 1 - i) + 0.5, 0, 1);
+      if (b > 0 && i < FLOW.length - 1) alpha(b, () => { const y = FY + 92; arrow(FX(i + 1) - 120, y, FX(i) + 120, y, C.red, 3, 14); if (i > 0 && i < 5) T('.grad', FX(i), FY - 84, { mono: true, size: 18, w: 800, color: C.red, align: 'center' }); });
+    });
+    alpha(seg(t, 39.0, 39.6) * (1 - seg(t, 44.6, 45.0)), () => T(`${ribu(R.params)} parameter · ${ribu(B * TB)} posisi diproses paralel (teacher forcing, causal mask M10)`, 960, 700, { size: 20, w: 650, color: C.ink2, align: 'center' }));
+    if (t > 60) alpha(seg(t, 70.4, 71.0), () => T('Gradien setiap parameter dihitung sekali jalan mundur, dengan biaya ±2× forward', 960, 700, { size: 20, w: 650, color: C.ink2, align: 'center' }));
+  });
+}
+
+/* ---------- adegan 4: softmax dan −ln p ---------- */
+function lossScene(t) {
+  const A0 = fade(t, 45.4, 57.8, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    box(170, 300, 1580, 500, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T(`satu posisi: ${V} peluang hasil softmax (saat inisialisasi hampir rata)`, 200, 340, { size: 20, w: 700, color: C.ink2 });
+    const x0 = 220, x1 = 1700, y0 = 640, bw = (x1 - x0) / V, pu = 1 / V, tgt = BATCH.y[0][3];
+    for (let i = 0; i < V; i++) { const hgt = 2200 * pu, isT = i === tgt; box(x0 + i * bw + 1, y0 - hgt, bw - 2, hgt, 2, isT ? C.acc : 'rgba(166,140,255,.55)', null); }
+    line(x0, y0, x1, y0, C.line2, 1.5);
+    T(`p ≈ 1/${V} = ${fx(pu, 4)} untuk setiap token`, x0, y0 - 2200 * pu - 26, { mono: true, size: 18, w: 750, color: C.vio });
+    alpha(seg(t, 48.0, 48.6), () => { const xt = x0 + tgt * bw + bw / 2; arrow(xt, y0 + 64, xt, y0 + 10, C.acc, 3, 12); T(`token benar "${word(tgt)}"`, xt, y0 + 84, { size: 18, w: 750, color: C.acc, align: 'center' }); });
+    alpha(seg(t, 50.0, 50.6), () => seq([['−ln p = −ln(1/', C.ink2], [String(V), C.yel], [') = ln ', C.ink2], [String(V), C.yel], [' = ', C.ink2], [fx(LNV, 3), C.yel]], 960, 420, { size: 28, align: 'center' }));
+    alpha(seg(t, 52.0, 52.6), () => seq([['loss = rata-rata −ln p atas ', C.ink2], [String(B * TB), C.yel], [' posisi · langkah pertama run acuan: ', C.ink2], [fx(L0, 4), C.acc]], 960, 470, { size: 22, align: 'center', sans: true, w: 650 }));
+  });
+}
+
+/* ---------- adegan 6: clipping + AdamW + lr ---------- */
+function stepScene(t) {
+  const A0 = fade(t, 75.4, 89.8, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    // clipping
+    box(150, 290, 700, 520, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('clip_grad_norm_(…, 1,0)', 180, 330, { mono: true, size: 20, w: 750, color: C.ink2 });
+    const cx = 500, cy = 580, rc = 140; dot(cx, cy, rc, null, C.gre, 2.5); T('‖g‖ = 1,0', cx + rc * 0.72, cy - rc * 0.72 - 18, { mono: true, size: 16, w: 750, color: C.gre });
+    const u = seg(t, 78.0, 80.0), L = lerp(230, rc, u), an = -0.6;
+    arrow(cx, cy, cx + L * Math.cos(an), cy + L * Math.sin(an), u < 1 ? C.red : C.gre, 5, 18);
+    T(u < 0.5 ? 'gradien terlalu panjang' : 'arah sama, panjang dipotong', cx, cy + rc + 44, { size: 19, w: 700, color: u < 0.5 ? C.red : C.gre, align: 'center' });
+    T('g ← g · min(1, 1,0/‖g‖)', 180, 372, { mono: true, size: 18, w: 700, color: C.mut });
+    // jadwal lr
+    box(900, 290, 920, 520, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('AdamW: θ ← θ − lr · (langkah Adam + weight decay)', 930, 330, { size: 19, w: 700, color: C.ink2 });
+    const x0 = 980, x1 = 1780, y0 = 740, y1 = 400, sx = (it) => x0 + (it / R.langkah) * (x1 - x0), sy = (v) => y0 - (v / R.lr_max) * (y0 - y1);
+    line(x0, y0, x1, y0, C.line2, 1.5); line(x0, y0, x0, y1 - 10, C.line2, 1.5);
+    g.strokeStyle = C.acc; g.lineWidth = 3; g.beginPath(); for (let i = 0; i <= 300; i++) { const it = (i / 300) * R.langkah, x = sx(it), y = sy(lrAt(Math.floor(it))); i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
+    T(sci(R.lr_max, 0), x0 - 10, y1, { mono: true, size: 15, w: 650, color: C.mut, align: 'right' }); T('0', x0 - 10, y0, { mono: true, size: 15, w: 650, color: C.mut, align: 'right' });
+    T('0', x0, y0 + 22, { mono: true, size: 15, w: 650, color: C.mut, align: 'center' }); T(ribu(R.langkah), x1, y0 + 22, { mono: true, size: 15, w: 650, color: C.mut, align: 'center' }); T('langkah', (x0 + x1) / 2, y0 + 46, { size: 16, w: 600, color: C.mut, align: 'center' });
+    line(sx(R.warmup), y0, sx(R.warmup), y1, 'rgba(246,196,69,.5)', 1.5, [5, 5]); T(`warmup ${R.warmup}`, sx(R.warmup) + 10, (y0 + y1) / 2 + 60, { size: 15, w: 700, color: C.yel });
+    alpha(seg(t, 82.0, 82.6), () => { dot(sx(0), sy(lrAt(0)), 6, C.cyan); T(`langkah 0: lr = ${sci(lrAt(0), 2)}`, sx(0) + 16, sy(lrAt(0)) - 24, { mono: true, size: 17, w: 800, color: C.cyan }); });
+  });
+}
+
+/* ---------- adegan 7: kurva loss rekaman ---------- */
+function curve(t) {
+  const A0 = fade(t, 90.4, 103.0, 0.5, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    box(150, 290, 1670, 540, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    pillRec(180, 330);
+    const x0 = 240, x1 = 1770, y0 = 760, y1 = 380, hi = 5, sx = (it) => x0 + (it / R.langkah) * (x1 - x0), sy = (v) => y0 - (v / hi) * (y0 - y1);
+    [0, 1, 2, 3, 4, 5].forEach((v) => { line(x0, sy(v), x1, sy(v), 'rgba(139,149,169,.12)', 1); T(String(v), x0 - 12, sy(v), { mono: true, size: 15, w: 650, color: C.mut, align: 'right' }); });
+    const u = seg(t, 91.5, 98.5), n = Math.floor(u * R.langkah);
+    g.strokeStyle = 'rgba(195,202,215,.45)'; g.lineWidth = 1; g.beginPath(); for (let i = 0; i < n; i += 2) { const x = sx(i), y = sy(R.train[i]); i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
+    g.strokeStyle = C.cyan; g.lineWidth = 3; g.beginPath(); R.val.filter(([it]) => it <= n).forEach(([it, v], k) => (k ? g.lineTo(sx(it), sy(v)) : g.moveTo(sx(it), sy(v)))); g.stroke();
+    line(x0, sy(FLOOR), x1, sy(FLOOR), C.gre, 2, [8, 6]); T(`lantai ${fx(FLOOR, 3)}`, x1, sy(FLOOR) - 16, { mono: true, size: 16, w: 800, color: C.gre, align: 'right' });
+    line(x0, sy(LNV), x1, sy(LNV), 'rgba(246,196,69,.45)', 1.5, [5, 5]); T(`ln ${V} = ${fx(LNV, 3)}`, x1, sy(LNV) - 16, { mono: true, size: 16, w: 750, color: C.yel, align: 'right' });
+    T('abu = loss train per langkah · cyan = validasi per 100 langkah', x1, 330, { size: 16, w: 650, color: C.mut, align: 'right' });
+    T(`langkah ${ribu(n)}`, x1, y0 + 30, { mono: true, size: 17, w: 800, color: C.ink, align: 'right' });
+  });
+}
+function pillRec(x, y) { const s = `rekaman run acuan (Python, CPU, ${fx(R.detik, 1)} detik), bukan training di video`; const w = s.length * 9.6 + 30; box(x, y - 18, w, 36, 10, 'rgba(246,196,69,.12)', C.yel, 2); T(s, x + 15, y, { size: 18, w: 750, color: C.yel }); }
+
+/* ---------- adegan 8: pola menyalin ---------- */
+function copyScene(t) {
+  const A0 = seg(t, 103.4, 104.2); if (A0 <= 0) return;
+  alpha(A0, () => {
+    box(150, 290, 1670, 540, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    pillRec(180, 330);
+    // kalimat probe
+    let x = 190; PROBE.forEach((w, i) => { const isTarget = i === 6, wd = w.length * 13 + 26; box(x, 380, wd, 40, 8, isTarget ? 'rgba(242,95,180,.2)' : C.panel2, isTarget ? C.acc : i === 2 ? C.cyan : C.line2, 2); T(w, x + wd / 2, 401, { mono: true, size: 18, w: 800, color: C.ink, align: 'center' }); x += wd + 8; });
+    T('model harus menebak "buku" kedua (merah muda) dari benda yang sudah disebut (cyan)', 190, 450, { size: 17, w: 650, color: C.mut });
+    // P("buku" kedua) per snapshot
+    const x0 = 260, x1 = 1060, y0 = 780, y1 = 520, sx = (k) => x0 + (k / (SNAPS.length - 1)) * (x1 - x0), sy = (p) => y0 - p * (y0 - y1);
+    line(x0, y0, x1, y0, C.line2, 1.5); [0, 0.5, 1].forEach((p) => { line(x0, sy(p), x1, sy(p), 'rgba(139,149,169,.12)', 1); T(fx(p, 1), x0 - 12, sy(p), { mono: true, size: 15, w: 650, color: C.mut, align: 'right' }); });
+    T('P("buku" kedua)', x0, y1 - 26, { size: 17, w: 700, color: C.acc });
+    SNAPS.forEach((st, k) => { const a = seg(t, 104.5 + 0.7 * k, 105.1 + 0.7 * k), p = PB[st]; alpha(a, () => { box(sx(k) - 26, sy(p), 52, y0 - sy(p), 4, C.acc, null); T(fx(p, 3), sx(k), sy(p) - 16, { mono: true, size: 16, w: 800, color: C.ink, align: 'center' }); T(ribu(+st), sx(k), y0 + 22, { mono: true, size: 15, w: 650, color: C.mut, align: 'center' }); }); });
+    T('langkah', (x0 + x1) / 2, y0 + 38, { size: 15, w: 600, color: C.mut, align: 'center' });
+    // peta attention: langkah 0 vs 1.000 (4 head)
+    const maps = (stp, ox, oy, lab) => { const A = R.snapshot[stp].T4.att, cs = 12; T(lab, ox, oy - 16, { size: 16, w: 700, color: C.ink2 }); A.forEach((Ll, l) => Ll.forEach((Hh, h) => { const bx = ox + h * (10 * cs + 16), by = oy + l * (10 * cs + 26); Hh.forEach((row, q) => row.forEach((v, kk) => { if (kk > q) return; g.fillStyle = `rgba(166,140,255,${0.08 + 0.92 * v})`; g.fillRect(bx + kk * cs, by + q * cs, cs - 1, cs - 1); })); T(`L${l}H${h}`, bx, by + 10 * cs + 12, { mono: true, size: 12, w: 650, color: C.mut }); })); };
+    alpha(seg(t, 107.0, 107.6), () => maps('0', 1180, 500, 'attention langkah 0: rata'));
+    alpha(seg(t, 109.0, 109.6), () => maps('1000', 1500, 500, 'langkah 1.000: berpola'));
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); ribbon(t); grids(t); flow(t); lossScene(t); stepScene(t); curve(t); copyScene(t); });
+Kit.done();
+</script>
+</body>
+</html>

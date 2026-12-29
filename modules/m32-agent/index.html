@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M32 · Agent: Loop, Memori &amp; Keandalan — Generative AI Engineering</title>
+<meta name="description" content="Dari satu pemanggilan tool ke agent yang bekerja sendiri: loop amati–pikir–bertindak, perencanaan, memori, matematika keandalan tugas berlangkah banyak, benchmark agent dan time horizon, keamanan, dan kapan agent bukan jawaban.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  /* warna "data eksternal dan tool" (MEDIA-PLAN §2: biru keabu-abuan) */
+  :root { --m32-ext: #8da6d8; --m32-ext-soft: rgb(141 166 216 / .14); }
+  :root[data-theme=light] { --m32-ext: #3f5f99; --m32-ext-soft: rgb(63 95 153 / .10); }
+  .dg .box.ext { fill: var(--m32-ext-soft); stroke: var(--m32-ext); }
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .ln.red { stroke: var(--red); } .dg .ln.ext { stroke: var(--m32-ext); } .dg .ln.yellow { stroke: var(--yellow); } .dg .ln.thick { stroke-width: 6; stroke-linecap: round; opacity: .55; }
+  .dg .ah.red { fill: var(--red); } .dg .ah.green { fill: var(--green); } .dg .ah.ext { fill: var(--m32-ext); } .dg .ah.cyan { fill: var(--cyan); } .dg .ah.violet { fill: var(--violet); }
+  .dg .f-ext { fill: var(--m32-ext); } .dg .f-orange { fill: var(--orange); }
+  .dg .m32-ring { fill: none; stroke: var(--line-2); stroke-width: 1.2; }
+  .dg .t.red { fill: var(--red); } .dg .t.green { fill: var(--green); }
+  blockquote.m32-q { margin: 14px 0; padding: 10px 16px; border-left: 3px solid var(--accent); background: var(--panel-2); border-radius: 0 10px 10px 0; color: var(--ink-2); font-size: 15px; }
+  blockquote.m32-q p { margin: 0; }
+  /* Lab 32.1: kartu putaran */
+  .m32-task { font-size: 14px; color: var(--ink-2); margin: 2px 2px 10px; line-height: 1.5; }
+  .m32-task b { color: var(--ink); }
+  .m32-strip { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 10px; }
+  .m32-card { flex: 0 0 var(--m32-cw, 228px); scroll-snap-align: start; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); padding: 10px 11px; font-size: 13px; line-height: 1.45; display: flex; flex-direction: column; gap: 6px; }
+  .m32-card.cur { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .m32-card .n { display: flex; justify-content: space-between; align-items: center; font: 650 12px var(--font-mono); color: var(--muted); }
+  .m32-card .th { color: var(--ink-2); font-style: italic; }
+  .m32-card .call { font: 500 12px/1.4 var(--font-mono); color: var(--cyan); background: var(--cyan-soft); border-radius: 7px; padding: 4px 6px; word-break: break-word; }
+  .m32-card .res { font: 500 12px/1.4 var(--font-mono); color: var(--ink-2); background: var(--m32-ext-soft); border-radius: 7px; padding: 4px 6px; word-break: break-word; }
+  .m32-card .res.err { color: var(--orange); background: var(--orange-soft); }
+  .m32-card .res.ok { color: var(--green); background: var(--green-soft); }
+  .m32-card .res.bad { color: var(--red); background: var(--red-soft); }
+  .m32-card .bar { height: 7px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }
+  .m32-card .bar i { display: block; height: 100%; background: var(--violet); }
+  .m32-card .tok { font: 500 11.5px var(--font-mono); color: var(--muted); }
+  .m32-card .sig { font-size: 12px; color: var(--red); border-top: 1px dashed var(--red); padding-top: 5px; }
+  .m32-guess { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .m32-guess .btn { flex: 1 1 auto; }
+  /* Lab 32.5: dua kolom konteks */
+  .m32-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+  .m32-cols.one { grid-template-columns: minmax(0, 1fr); }
+  .m32-col { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); padding: 9px 11px; font-size: 13px; line-height: 1.5; }
+  .m32-col h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 650; }
+  .m32-col .msg { margin: 4px 0; padding: 4px 6px; border-radius: 7px; background: var(--panel-3); }
+  .m32-col .inj { background: var(--red-soft); color: var(--red); border: 1px dashed var(--red); padding: 3px 6px; border-radius: 7px; display: block; margin-top: 4px; }
+  .m32-col .lbl { display: inline-block; font: 650 10.5px var(--font-mono); color: var(--red); margin-bottom: 2px; }
+  .m32-col code { word-break: break-word; }
+  .m32-mini { width: 100%; font-size: 12.5px; margin-top: 8px; }
+  .m32-mini td, .m32-mini th { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+  .m32-mini .ok { color: var(--green); font-weight: 650; } .m32-mini .bad { color: var(--red); font-weight: 650; }
+  @media (max-width: 640px) { .m32-cols { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body class="course" data-module="m32" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M32</span><span data-mod-part></span></div>
+      <h1>Agent: Loop, Memori &amp; Keandalan</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> apa bedanya model yang menjawab dengan agent yang bekerja, dan mengapa tugas seratus langkah begitu mudah gagal? Agent adalah model yang dipasang dalam loop: ia meminta tool, membaca hasilnya, lalu memutuskan sendiri langkah berikutnya sampai ia menilai tugasnya selesai. Kode loop-nya hanya beberapa puluh baris. Yang sulit adalah keandalannya: 99% benar per langkah terdengar aman, tetapi pada tugas 100 langkah hanya 36,6% run yang benar seluruhnya.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-apa-itu-agent">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-keandalan-berantai">Langsung ke lab keandalan</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m32"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>9 tujuan</small></h3>
+          <ol>
+            <li>Mendefinisikan agent sebagai model + tool + loop + kondisi berhenti, dan membedakannya dari alur kerja yang ditulis tangan.</li>
+            <li>Menelusuri loop amati–pikir–bertindak pada jejak putaran demi putaran.</li>
+            <li>Menjelaskan perencanaan (rencana di muka, rencana ulang) dan kapan masing-masing cocok.</li>
+            <li>Menjelaskan memori agent: konteks, catatan, berkas, retrieval.</li>
+            <li>Menghitung keandalan tugas berlangkah banyak serta pengaruh verifikasi dan percobaan ulang.</li>
+            <li>Membaca benchmark agent: apa yang diukur, ketergantungan pada harness, biaya.</li>
+            <li>Membaca kurva time horizon dan batas pengukurannya.</li>
+            <li>Menerapkan pengaman: izin, sandbox, konfirmasi manusia, pertahanan terhadap prompt injection.</li>
+            <li>Memutuskan kapan agent tidak diperlukan.</li>
+          </ol>
+        </div>
+        <div data-anatomy="ring-pemakaian seg-teks seg-token"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- 1 =================================================================== -->
+<section class="sec" id="s-apa-itu-agent" data-title="Apa itu agent">
+  <h2>Apa itu agent: model, tool, loop, dan kondisi berhenti</h2>
+  <p>Sebelum M31, pola pemakaian model selalu sama: aplikasi mengirim konteks, model mengirim balik teks. <a href="../m31-tool-use-mcp/index.html#s-loop-tool">M31</a> menambahkan tool: model menulis permintaan, aplikasi menjalankannya, dan hasilnya dikirim balik sampai model menjawab. Modul ini membahas apa yang terjadi ketika loop itu diberi tugas berlangkah banyak dan dibiarkan memilih jalannya sendiri. Aplikasi menyerahkan keputusan "apa langkah selanjutnya" kepada model, lalu mengulang sampai model sendiri menyatakan tugas selesai atau pengaman menghentikannya. Sistem seperti itu disebut <span data-g="Agent">agent</span>, dan pertanyaan pentingnya bergeser dari "bisakah model memakai tool?" ke "seberapa andal ia menyelesaikan tugas panjang, berapa biayanya, dan apa yang mencegahnya berbuat salah?".</p>
+  <p>Di peta anatomi, agent tidak menambah satu layer pun ke model. Ia hidup di lingkar pemakaian: token keluaran model (sebuah permintaan tool) diubah aplikasi menjadi aksi, dan hasil aksinya kembali sebagai teks masukan pada pemanggilan berikutnya.</p>
+
+  <div class="callout intuition">
+    <p>Model yang menjawab mirip konsultan yang menerima satu pertanyaan lewat surat: ia membalas sekali, lalu selesai. Agent mirip pegawai magang yang diberi tugas dan akses ke beberapa alat: ia mencoba sesuatu, melihat hasilnya, mencoba lagi, dan berhenti ketika menurutnya tugas selesai. Otaknya bisa sama persis. Yang berbeda adalah lingkungannya: alat, kesempatan mencoba berulang kali, dan aturan kapan berhenti.</p>
+  </div>
+
+  <h3>Definisi dari sumber primer</h3>
+  <p>Anthropic, dalam tulisan "Building effective agents" (19 Des 2024), menyebut semua variasi sebagai <i>agentic systems</i> dan membedakan dua arsitektur:</p>
+  <blockquote class="m32-q"><p>"<b>Workflows</b> are systems where LLMs and tools are orchestrated through predefined code paths. <b>Agents</b>, on the other hand, are systems where LLMs dynamically direct their own processes and tool usage, maintaining control over how they accomplish tasks."</p></blockquote>
+  <p>Pada 29 Sep 2025 Anthropic meringkasnya menjadi satu frasa, mengutip Simon Willison: "LLMs autonomously using tools in a loop". Bangunan dasarnya disebut <i>augmented LLM</i>, yaitu "an LLM enhanced with augmentations such as retrieval, tools, and memory". Halaman 2024 itu kini diberi catatan bahwa lanskap tooling-nya sudah berubah sejak Desember 2024; platform agent terkelola dibahas di <a href="../m33-harness-agent/index.html#s-platform-terkelola">M33</a>.</p>
+  <p>Kursus ini merangkum definisi itu menjadi empat komponen:</p>
+  $$\text{agent} = \underbrace{\text{model}}_{\text{memilih langkah}} + \underbrace{\text{tool}}_{\text{bertindak, mengamati}} + \underbrace{\text{loop}}_{\text{mengulang}} + \underbrace{\text{kondisi berhenti}}_{\text{tahu kapan selesai}}$$
+  <dl class="eq-explain">
+    <dt>model</dt><dd>memutuskan aksi berikutnya atau menjawab; tepat satu pemanggilan per putaran</dd>
+    <dt>tool</dt><dd>fungsi di luar model (pencarian, eksekusi kode, membaca berkas, API) yang dijalankan aplikasi; hasilnya kembali ke model sebagai teks</dd>
+    <dt>loop</dt><dd>kode yang mengulang pemanggilan model dan menempelkan setiap tool call beserta hasilnya ke riwayat</dd>
+    <dt>kondisi berhenti</dt><dd>aturan yang mengakhiri loop: jawaban akhir, bukti selesai, eskalasi ke manusia, batas putaran, anggaran, atau deteksi pengulangan</dd>
+  </dl>
+  <p>Pembeda agent dari alur kerja bukan kepintaran modelnya, melainkan siapa yang memegang alur kendali: kode atau model. Kode di sekitar model yang menyediakan tool, menyusun prompt, menjalankan loop, dan menegakkan kondisi berhenti disebut <span data-g="Scaffold">scaffold</span>. Model yang sama dengan scaffold berbeda adalah sistem yang berbeda.</p>
+
+  <h3>Spektrum: siapa memilih langkah berikutnya?</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tingkat</th><th>Siapa memilih langkah berikutnya</th><th>Pemanggilan model</th><th>Contoh</th></tr></thead>
+      <tbody>
+        <tr><td>Pemanggilan tunggal</td><td>tidak ada langkah berikutnya</td><td>1</td><td>ringkas satu dokumen</td></tr>
+        <tr><td>Augmented LLM</td><td>kode (satu putaran tool)</td><td>1–2</td><td>jawab dengan satu pencarian (M29, M31)</td></tr>
+        <tr><td>Alur kerja (workflow)</td><td>kode yang ditulis tangan; model mengisi tiap langkah</td><td>tetap, diketahui di muka</td><td>ekstrak → terjemahkan → periksa format</td></tr>
+        <tr><td>Agent</td><td><b>model</b>, berdasarkan observasi</td><td>tidak diketahui di muka</td><td>perbaiki bug sampai tes lulus</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="fig wide" id="fig-spektrum">
+    <svg class="dg" viewBox="0 0 960 372" role="img" aria-label="Empat tingkat: pemanggilan tunggal, augmented LLM, alur kerja, dan agent, pada sumbu siapa memegang kendali alur dari kode ke model">
+      <defs>
+        <marker id="g1-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="g1-ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker>
+        <marker id="g1-ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker>
+        <marker id="g1-ahe" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah ext"/></marker>
+      </defs>
+      <path class="ln" d="M20 22H938" marker-end="url(#g1-ah)"/>
+      <text class="s" x="20" y="14">kode memegang alur kendali</text>
+      <text class="s" x="936" y="14" text-anchor="end">model memegang alur kendali</text>
+      <!-- panel 1 -->
+      <rect class="box" x="12" y="36" width="216" height="296" rx="12" style="fill:none"/>
+      <text class="t" x="120" y="60" text-anchor="middle">1 · Pemanggilan tunggal</text>
+      <g data-tip="<b>Pemanggilan tunggal</b><br>Satu konteks masuk, satu jawaban keluar. Tidak ada langkah berikutnya."><rect class="box yellow" x="60" y="80" width="120" height="32" rx="8"/><text class="t" x="120" y="101" text-anchor="middle">Masukan</text>
+      <rect class="box acc" x="60" y="140" width="120" height="38" rx="8"/><text class="t" x="120" y="164" text-anchor="middle">LLM</text>
+      <rect class="box yellow" x="60" y="206" width="120" height="32" rx="8"/><text class="t" x="120" y="227" text-anchor="middle">Keluaran</text></g>
+      <path class="ln" d="M120 112V138" marker-end="url(#g1-ah)"/><path class="ln" d="M120 178V204" marker-end="url(#g1-ah)"/>
+      <text class="s" x="120" y="300" text-anchor="middle">pemanggilan model</text><text class="t m" x="120" y="320" text-anchor="middle">1</text>
+      <!-- panel 2 -->
+      <rect class="box" x="252" y="36" width="216" height="296" rx="12" style="fill:none"/>
+      <text class="t" x="360" y="60" text-anchor="middle">2 · Augmented LLM</text>
+      <g data-tip="<b>Augmented LLM</b><br>LLM dengan retrieval, tool, dan memori (Anthropic 2024). Kode masih memutuskan kapan kait itu dipakai."><rect class="box yellow" x="300" y="80" width="120" height="32" rx="8"/><text class="t" x="360" y="101" text-anchor="middle">Masukan</text>
+      <rect class="box acc" x="300" y="138" width="120" height="38" rx="8"/><text class="t" x="360" y="162" text-anchor="middle">LLM</text>
+      <rect class="box ext" x="262" y="214" width="62" height="28" rx="7"/><text class="s" x="293" y="232" text-anchor="middle">retrieval</text>
+      <rect class="box ext" x="330" y="214" width="60" height="28" rx="7"/><text class="s" x="360" y="232" text-anchor="middle">tool</text>
+      <rect class="box ext" x="396" y="214" width="62" height="28" rx="7"/><text class="s" x="427" y="232" text-anchor="middle">memori</text></g>
+      <path class="ln" d="M360 112V136" marker-end="url(#g1-ah)"/>
+      <path class="ln ext" d="M340 176L298 212"/><path class="ln ext" d="M360 176V212"/><path class="ln ext" d="M380 176L422 212"/>
+      <text class="s" x="360" y="266" text-anchor="middle">kode memutuskan kapan</text><text class="s" x="360" y="280" text-anchor="middle">kait dipakai</text>
+      <text class="s" x="360" y="300" text-anchor="middle">pemanggilan model</text><text class="t m" x="360" y="320" text-anchor="middle">1–2</text>
+      <!-- panel 3 -->
+      <rect class="box" x="492" y="36" width="216" height="296" rx="12" style="fill:none"/>
+      <text class="t" x="600" y="60" text-anchor="middle">3 · Alur kerja</text>
+      <path class="ln thick" d="M534 84V250" marker-end="url(#g1-ah)"/>
+      <text class="s" x="514" y="167" text-anchor="middle" transform="rotate(-90 514 167)">jalur ditulis di kode</text>
+      <g data-tip="<b>Alur kerja (workflow)</b><br>Jalur kode tetap: langkah dan urutannya diketahui di muka; model hanya mengisi tiap langkah."><rect class="box acc" x="548" y="78" width="112" height="30" rx="8"/><text class="t" x="604" y="98" text-anchor="middle">LLM₁ ekstrak</text>
+      <path class="box" d="M604 122L624 140L604 158L584 140Z"/><text class="s" x="632" y="144">gerbang kode</text>
+      <rect class="box acc" x="548" y="172" width="112" height="30" rx="8"/><text class="t" x="604" y="192" text-anchor="middle">LLM₂ terjemah</text>
+      <rect class="box acc" x="548" y="222" width="112" height="30" rx="8"/><text class="t" x="604" y="242" text-anchor="middle">LLM₃ periksa</text></g>
+      <path class="ln" d="M604 108V120" marker-end="url(#g1-ah)"/><path class="ln" d="M604 158V170" marker-end="url(#g1-ah)"/><path class="ln" d="M604 202V220" marker-end="url(#g1-ah)"/>
+      <text class="s" x="600" y="300" text-anchor="middle">pemanggilan model</text><text class="t m" x="600" y="320" text-anchor="middle">tetap, diketahui di muka</text>
+      <!-- panel 4 -->
+      <rect class="box acc" x="732" y="36" width="216" height="296" rx="12" style="fill:none"/>
+      <text class="t" x="840" y="60" text-anchor="middle">4 · Agent</text>
+      <g data-tip="<b>Agent</b><br>Model memilih aksi berikutnya dari observasi; loop berjalan sampai jawaban akhir atau pengaman (batas putaran, anggaran, pengulangan)."><rect class="box acc" x="790" y="92" width="100" height="38" rx="8"/><text class="t" x="840" y="116" text-anchor="middle">LLM</text>
+      <rect class="box ext" x="800" y="184" width="80" height="30" rx="8"/><text class="t" x="840" y="204" text-anchor="middle">Tool</text></g>
+      <path class="ln" d="M880 130C908 146 908 172 882 188" marker-end="url(#g1-ah)"/><text class="s" x="840" y="154" text-anchor="middle">tool call ↓</text>
+      <path class="ln ext" d="M800 196C770 180 770 146 792 128" marker-end="url(#g1-ahe)"/><text class="s" x="840" y="172" text-anchor="middle">↑ observasi</text>
+      <rect class="box green" x="742" y="248" width="86" height="28" rx="7"/><text class="s" x="785" y="266" text-anchor="middle">Selesai</text>
+      <rect class="box red" x="840" y="248" width="100" height="28" rx="7"/><text class="s" x="890" y="266" text-anchor="middle">Batas putaran</text>
+      <path class="ln green" d="M830 214L800 246" marker-end="url(#g1-ahg)"/><path class="ln red" d="M852 214L880 246" marker-end="url(#g1-ahr)"/>
+      <text class="s" x="840" y="300" text-anchor="middle">pemanggilan model</text><text class="t m" x="840" y="320" text-anchor="middle">tidak diketahui di muka</text>
+      <text class="s" x="12" y="358">Anthropic (2024): workflow = "predefined code paths"; agent = LLM yang "dynamically direct their own processes and tool usage".</text>
+    </svg>
+    <figcaption><b>Gambar 32.1.</b> Spektrum dari pemanggilan tunggal ke agent. Sumbu atas: siapa yang memegang alur kendali. Arahkan kursor ke tiap panel. Diadaptasi dari diagram "augmented LLM" dan "autonomous agent" Anthropic, "Building effective agents" (2024); digambar ulang.</figcaption>
+  </figure>
+
+  <p>Anthropic menamai lima pola alur kerja: prompt chaining, routing, parallelization, orchestrator-workers, dan evaluator-optimizer. Rinciannya, bersama pola multi-agent, ada di <a href="../m33-harness-agent/index.html#s-orkestrasi">M33</a>. Di modul ini cukup satu pegangan: <b>alur kerja = jalur kode tetap; agent = jalur dipilih model</b>.</p>
+
+  <h3>Contoh angka: kapan loop layak dibayar</h3>
+  <p>Tugas "berapa total pengeluaran transport November di <code>pengeluaran.csv</code>?" diselesaikan agent dalam 4 putaran pada jejak B1 di Lab 32.1: membaca contoh baris, menghitung, memeriksa filter, menjawab. Versi alur kerjanya lebih murah: satu pemanggilan model untuk menulis kode penjumlahan, atau nol pemanggilan bila kodenya ditulis manusia. Agent baru layak ketika jumlah dan jenis langkah tidak bisa ditebak di muka, misalnya tes yang gagal dengan sebab yang belum diketahui. Jejak B3 di lab yang sama butuh 7 putaran dan satu rencana ulang, dan angka 7 itu tidak bisa diketahui sebelum tes pertama dijalankan.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Agent adalah model yang lebih pintar."</b> Model yang sama bisa dipanggil sekali (bukan agent) atau dipasang dalam loop dengan tool (agent). Kemampuan agent adalah kemampuan model dikali mutu scaffold-nya: tool, prompt, kondisi berhenti, verifikasi. Bukti datang dari lembaga pengukur sendiri. METR menggabungkan model dengan scaffold yang dipilih per model ("ReAct, Triframe, Claude Code, Codex, etc."), menyetelnya "to address spurious failures", dan menulis bahwa satu evaluasi "typically takes at least 1-2 weeks of calendar time". Bila agent hanya "model yang lebih pintar", pekerjaan itu tidak perlu.</p>
+  </div>
+  <p class="src-date" data-sumber="Anthropic, Building effective agents (19 Des 2024) dan Effective context engineering for AI agents (29 Sep 2025); METR, metr.org/time-horizons" data-tanggal="dibaca riset R32, 24 Des 2026"></p>
+</section>
+
+<!-- 2 =================================================================== -->
+<section class="sec" id="s-loop-agent" data-title="Loop agent">
+  <h2>Loop agent: satu putaran, satu pemanggilan model</h2>
+  <p>Model tidak "berjalan terus" di belakang layar. Setiap putaran <span data-g="Loop agent">loop agent</span> adalah satu pemanggilan model yang baru, dan pemanggilan itu membaca seluruh riwayat dari awal. Model juga tidak pernah menjalankan tool sendiri. Ia menulis permintaan berupa nama tool dan argumen; aplikasi di sekitarnya, yang sering disebut <span data-g="Harness">harness</span>, menjalankan permintaan itu lalu menempelkan hasilnya ke riwayat. Rincian tingkat pesan (blok <span data-g="Tool call">tool call</span>, ID, hasil, error) ada di <a href="../m31-tool-use-mcp/index.html#s-loop-tool">M31</a>. Bagian ini melihat loop dari atas: apa yang terjadi tiap putaran, apa isi konteksnya, dan kapan ia berhenti.</p>
+
+  <h3>ReAct: berpikir dan bertindak bergantian</h3>
+  <p>Pola yang dipakai hampir semua agent berasal dari <span data-g="ReAct">ReAct</span> (Yao dkk., arXiv 2210.03629, ICLR 2023). Model diminta menghasilkan jejak penalaran dan aksi "in an interleaved manner": <b>Thought</b> (apa yang sudah diketahui dan apa yang perlu dicari), <b>Action</b> (sebuah tool call), lalu <b>Observation</b> (hasil yang dikembalikan lingkungan). Menurut penulisnya, jejak penalaran membantu model "induce, track, and update action plans as well as handle exceptions", sedangkan aksi mengambil informasi dari luar. Di ALFWorld dan WebShop, ReAct mengungguli metode imitation dan reinforcement learning dengan selisih keberhasilan absolut 34% dan 10%, hanya dengan satu atau dua contoh in-context.</p>
+  <p>Polanya masih dipakai lembaga pengukur di 2026. METR menjalankan evaluasi kapabilitas Q4 2026 dengan "our standard ReAct-style scaffold" yang memberi model alat bash, python, dan penampil gambar.</p>
+
+  <h3>Loop dalam kode: ±40 baris</h3>
+  <p>Berikut inti <code>project/llm_mini/agent.py</code>, berkas proyek benang merah milik modul ini. Fungsinya dibangun di atas <code>tools.py</code> dari M31: eksekusi tool lewat <code>ToolRegistry</code> (tool tak dikenal, argumen tak sah, dan exception menjadi teks error untuk model), dan riwayat memakai format pesan netral yang sama. Yang ditambahkan modul ini: ringkasan pikiran per putaran, detektor pengulangan, anggaran token, dan jejak yang bisa disimpan.</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/agent.py" data-verif="dijalankan" data-verif-note="demo python -m llm_mini.agent dan 10 uji pytest, < 1 detik">
+<script type="text/plain">
+def jalankan_agent(model, tools: dict, tugas: str, batas_putaran: int = 10, batas_ulang: int = 3,
+                   anggaran_token: int = 50_000) -> HasilAgent:
+    reg = _registri(tools)
+    riwayat: list[dict] = [pesan_user(tugas)]
+    hasil = HasilAgent(status="batas_putaran", jawaban=None)
+    terakhir, ulang = None, 0
+    for putaran in range(1, batas_putaran + 1):
+        tok = perkiraan_token(riwayat)
+        if tok > anggaran_token:                                        # kondisi berhenti: anggaran
+            hasil.status = "anggaran_token"
+            break
+        k = _keputusan(model(riwayat, reg.schemas()))                   # satu pemanggilan model per putaran
+        if "jawaban" in k:                                              # kondisi berhenti: jawaban akhir
+            riwayat.append({"role": "assistant", "content": [{"type": "text", "text": k["jawaban"]}]})
+            hasil.jejak.append(Langkah(putaran, k["pikiran"], None, None, None, tok))
+            hasil.status, hasil.jawaban = "selesai", k["jawaban"]
+            break
+        calls = k["panggilan"]
+        nama = "+".join(c[0] for c in calls)
+        argumen: dict | list = calls[0][1] if len(calls) == 1 else [c[1] for c in calls]
+        sig = json.dumps(calls, sort_keys=True, ensure_ascii=False)
+        ulang = ulang + 1 if sig == terakhir else 1
+        terakhir = sig
+        if ulang >= batas_ulang:                                        # kondisi berhenti: pengulangan identik
+            hasil.jejak.append(Langkah(putaran, k["pikiran"], nama, argumen,
+                                       f"(dihentikan: panggilan identik ke-{ulang})", tok))
+            hasil.status = "pengulangan"
+            break
+        blok = ([{"type": "text", "text": k["pikiran"]}] if k["pikiran"] else []) + [
+            {"type": "tool_use", "id": f"toolu_{putaran:02d}{'abcdefgh'[i]}", "name": n, "input": a}
+            for i, (n, a) in enumerate(calls)]
+        riwayat.append({"role": "assistant", "content": blok})
+        keluaran = [reg.run_call(b) for b in blok if b["type"] == "tool_use"]   # harness yang menjalankan tool
+        riwayat.append({"role": "user", "content": keluaran})
+        teks = keluaran[0]["content"] if len(keluaran) == 1 else json.dumps([r["content"] for r in keluaran],
+                                                                             ensure_ascii=False)
+        hasil.jejak.append(Langkah(putaran, k["pikiran"], nama, argumen, teks, tok))
+    hasil.putaran = len(hasil.jejak)                                    # = jumlah pemanggilan model
+    return hasil
+</script>
+    <ol class="ann">
+      <li data-lines="3">Kamus <code>{nama: fungsi}</code> dibungkus menjadi <code>ToolRegistry</code> M31; registri yang sudah ada dipakai apa adanya. Semua eksekusi lewat jalur yang sama.</li>
+      <li data-lines="8-11">Anggaran diperiksa <b>sebelum</b> memanggil model: pemanggilan yang melewati anggaran tidak pernah dikirim.</li>
+      <li data-lines="12">Satu pemanggilan model per putaran, dengan seluruh riwayat sebagai masukan.</li>
+      <li data-lines="13-17">Kondisi berhenti yang diharapkan: model menjawab tanpa tool call.</li>
+      <li data-lines="21-28">Detektor pengulangan: tanda tangan tool call (nama + argumen, kunci diurutkan) yang sama ke-3 kali berturut-turut menghentikan run tanpa menjalankan tool. Kartu <code>json.dumps</code> menjelaskan mengapa <code>sort_keys=True</code> wajib.</li>
+      <li data-lines="33-34">Harness, bukan model, yang menjalankan tool. Hasilnya, termasuk error, ditempel ke riwayat; inilah yang membuat konteks tumbuh tiap putaran.</li>
+      <li data-lines="38">Jumlah putaran = jumlah pemanggilan model, ukuran yang sama dengan <code>max_turns</code> di SDK.</li>
+    </ol>
+  </div>
+  <p>Keluaran demo berkas itu (<code>python -m llm_mini.agent</code> dari folder <code>project/</code>, model tiruan, data kurs tiruan) memperlihatkan empat kondisi berhenti, error tool yang menjadi observasi, dan konteks yang membesar tiap putaran:</p>
+  <pre class="code-out">berhasil -&gt; selesai | putaran 3 | USD Rp16.250; EUR Rp17.600 (data tiruan).
+    1 kurs {'mata_uang': 'USD'} -&gt; {"rupiah": 16250} | konteks ~ 21
+    2 kurs {'mata_uang': 'EUR'} -&gt; {"rupiah": 17600} | konteks ~ 97
+    3 None None -&gt; None | konteks ~ 174
+berputar -&gt; pengulangan | putaran 3 | None
+    1 kurs {'mata_uang': 'JPY'} -&gt; Error saat menjalankan kurs (KeyError) | konteks ~ 19
+    2 kurs {'mata_uang': 'JPY'} -&gt; Error saat menjalankan kurs (KeyError) | konteks ~ 100
+    3 kurs {'mata_uang': 'JPY'} -&gt; (dihentikan: panggilan identik ke-3) | konteks ~ 181
+batas -&gt; batas_putaran | putaran 6 | None
+    1 cari_web {'kueri': 'kursus-x versi 1'} -&gt; 3 hasil, tanpa angka versi | konteks ~ 22
+    2 cari_web {'kueri': 'kursus-x versi 2'} -&gt; 3 hasil, tanpa angka versi | konteks ~ 102
+    3 cari_web {'kueri': 'kursus-x versi 3'} -&gt; 3 hasil, tanpa angka versi | konteks ~ 183
+    4 cari_web {'kueri': 'kursus-x versi 4'} -&gt; 3 hasil, tanpa angka versi | konteks ~ 263
+    5 cari_web {'kueri': 'kursus-x versi 5'} -&gt; 3 hasil, tanpa angka versi | konteks ~ 343
+    6 cari_web {'kueri': 'kursus-x versi 6'} -&gt; 3 hasil, tanpa angka versi | konteks ~ 423
+anggaran -&gt; anggaran_token | putaran 2 | None
+    1 cari_web {'kueri': 'kursus-x versi 1'} -&gt; 3 hasil, tanpa angka versi | konteks ~ 22
+    2 cari_web {'kueri': 'kursus-x versi 2'} -&gt; 3 hasil, tanpa angka versi | konteks ~ 102
+skenario D M31 lewat jalankan_agent -&gt; pengulangan pada putaran 3 (run_loop M31: batas putaran)</pre>
+  <p>Baris terakhir memakai model tiruan milik M31 yang terus meminta tool yang sama. <code>run_loop</code> M31 berhenti di batas putaran (8); loop agent berhenti di putaran 3 karena pengulangan. Sebaliknya, skenario "batas" lolos dari detektor karena kuerinya berganti tiap putaran walau hasilnya sama. Itu bahan Latihan 32.1.</p>
+
+  <h3>Isi konteks pada tiap putaran</h3>
+  <p>Karena setiap putaran membaca ulang semuanya, konteks putaran ke-\(i\) berisi instruksi sistem dan definisi tool, tugas pengguna, lalu semua pasangan tool call + hasil dari putaran 1 sampai \(i-1\). Gambar 32.2 memperlihatkan pertumbuhan itu untuk tiga putaran pertama.</p>
+
+  <figure class="fig wide" id="fig-loop-konteks">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Kiri: siklus pikir, tool call, hasil, dengan dua pintu keluar. Kanan: isi konteks putaran 1, 2, 3 sebagai batang bertumpuk 3.200, 4.950, dan 6.700 token">
+      <defs>
+        <marker id="g2-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="g2-ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker>
+        <marker id="g2-ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker>
+        <marker id="g2-ahe" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah ext"/></marker>
+      </defs>
+      <!-- siklus -->
+      <g data-tip="<b>Jawaban akhir</b><br>Model menjawab tanpa tool call: kondisi berhenti yang diharapkan."><rect class="box green" x="8" y="14" width="136" height="28" rx="7"/><text class="s" x="76" y="32" text-anchor="middle">jawaban akhir → selesai</text></g>
+      <g data-tip="<b>Pengaman keras</b><br>Batas putaran, anggaran token atau waktu, deteksi pengulangan: ditegakkan kode, bukan oleh model."><rect class="box red" x="160" y="14" width="186" height="28" rx="7"/><text class="s" x="253" y="32" text-anchor="middle">pengaman: batas · anggaran · ulang</text></g>
+      <g data-tip="<b>Pikir</b><br>Satu pemanggilan model yang membaca seluruh riwayat lalu memilih: tool call atau jawaban."><rect class="box acc" x="110" y="78" width="120" height="38" rx="8"/><text class="t" x="170" y="102" text-anchor="middle">Pikir (model)</text></g>
+      <path class="ln green" d="M140 78L104 44" marker-end="url(#g2-ahg)"/><path class="ln red" d="M200 78L236 44" marker-end="url(#g2-ahr)"/>
+      <g data-tip="<b>Tool call</b><br>Model menulis nama tool + argumen. Harness memvalidasi dan menjalankannya (M31)."><rect class="box violet" x="204" y="186" width="124" height="38" rx="8"/><text class="t" x="266" y="210" text-anchor="middle">Tool call</text></g>
+      <g data-tip="<b>Hasil = observasi</b><br>Keluaran tool (atau pesan error) ditempel ke riwayat dan dibaca model pada putaran berikutnya."><rect class="box ext" x="12" y="186" width="124" height="38" rx="8"/><text class="t" x="74" y="210" text-anchor="middle">Hasil (observasi)</text></g>
+      <path class="ln" d="M226 116C262 134 272 158 268 184" marker-end="url(#g2-ah)"/>
+      <path class="ln ext" d="M204 205H138" marker-end="url(#g2-ahe)"/><text class="s" x="171" y="244" text-anchor="middle">harness menjalankan tool</text>
+      <path class="ln ext" d="M70 186C62 150 80 120 108 104" marker-end="url(#g2-ahe)"/><text class="s" x="10" y="136">ditempel</text><text class="s" x="10" y="150">ke riwayat</text>
+      <text class="s" x="170" y="284" text-anchor="middle">satu putaran = satu pemanggilan model</text>
+      <!-- tumpukan konteks: skala 520 px = 6.700 token (0,07761 px/token) -->
+      <text class="t" x="360" y="30">Isi konteks per putaran (S = 3.000, u = 200, a = 250, o = 1.500 token)</text>
+      <text class="s" x="360" y="62">putaran 1</text>
+      <rect x="360" y="68" width="232.8" height="30" class="box"/><rect x="592.8" y="68" width="15.5" height="30" class="f-yellow"/>
+      <text class="t m" x="616" y="88">3.200</text>
+      <text class="s" x="360" y="124">putaran 2</text>
+      <rect x="360" y="130" width="232.8" height="30" class="box"/><rect x="592.8" y="130" width="15.5" height="30" class="f-yellow"/><rect x="608.3" y="130" width="19.4" height="30" class="f-violet"/><rect x="627.7" y="130" width="116.4" height="30" class="f-ext"/>
+      <text class="t m" x="752" y="150">4.950</text>
+      <text class="s" x="360" y="186">putaran 3</text>
+      <rect x="360" y="192" width="232.8" height="30" class="box"/><rect x="592.8" y="192" width="15.5" height="30" class="f-yellow"/><rect x="608.3" y="192" width="19.4" height="30" class="f-violet"/><rect x="627.7" y="192" width="116.4" height="30" class="f-ext"/><rect x="744.1" y="192" width="19.4" height="30" class="f-violet"/><rect x="763.5" y="192" width="116.4" height="30" class="f-ext"/>
+      <text class="t m" x="888" y="212">6.700</text>
+      <text class="t m" x="360" y="254">in_i = S + u + (i − 1)(a + o)</text>
+      <rect x="360" y="270" width="14" height="12" class="box"/><text class="s" x="380" y="281">S sistem + definisi tool</text>
+      <rect x="530" y="270" width="14" height="12" class="f-yellow"/><text class="s" x="550" y="281">u tugas</text>
+      <rect x="616" y="270" width="14" height="12" class="f-violet"/><text class="s" x="636" y="281">a pikiran + tool call</text>
+      <rect x="770" y="270" width="14" height="12" class="f-ext"/><text class="s" x="790" y="281">o hasil tool</text>
+      <text class="s" x="360" y="314">Model tidak menjalankan tool; harness yang menjalankan dan menempelkan hasilnya (M31).</text>
+    </svg>
+    <figcaption><b>Gambar 32.2.</b> Loop agent dan isi konteks per putaran. Lebar batang sebanding jumlah token (contoh angka di bawah). Bagian lama tidak pernah hilang dari konteks; setiap putaran menambah satu pasangan tool call + hasil.</figcaption>
+  </figure>
+
+  <h3>Penurunan: token masukan kumulatif tanpa compaction</h3>
+  <p>Misalkan \(S\) adalah token instruksi sistem dan definisi tool, \(u\) token tugas, \(a\) token keluaran asisten per putaran (ringkasan pikiran + tool call), dan \(o\) token hasil tool per putaran. Masukan pada putaran ke-\(i\) memuat semua \(i-1\) pasangan sebelumnya:</p>
+  $$\text{in}_i = S + u + (i-1)(a+o)$$
+  <p>Jumlahkan untuk \(i = 1, \dots, n\). Suku tetap \(S + u\) muncul \(n\) kali. Suku kedua memakai deret \(0 + 1 + \dots + (n-1) = n(n-1)/2\):</p>
+  $$\text{In}_{\text{total}}(n) = \sum_{i=1}^{n}\text{in}_i = n(S+u) + (a+o)\,\frac{n(n-1)}{2}$$
+  <dl class="eq-explain">
+    <dt>\(S\)</dt><dd>token instruksi sistem + definisi tool, dikirim ulang setiap putaran</dd>
+    <dt>\(u\)</dt><dd>token tugas pengguna</dd>
+    <dt>\(a, o\)</dt><dd>token keluaran asisten dan token hasil tool per putaran (rata-rata)</dd>
+    <dt>\(n\)</dt><dd>jumlah putaran; \(\text{in}_i\) = masukan pemanggilan ke-\(i\)</dd>
+  </dl>
+  <p>Suku pertama linear dalam \(n\), suku kedua kuadratik: biaya satu putaran naik terus, sehingga total tumbuh \(O(n^2)\). Bentuknya sama dengan rumus percakapan di <a href="../m27-prompting-konteks/index.html#s-anggaran-konteks">M27</a>. Bedanya, yang bertambah tiap putaran agent adalah pasangan tool call + hasil tool, dan hasil tool biasanya bagian terbesar.</p>
+  <p>Contoh: \(S = 3.000\), \(u = 200\), \(a = 250\), \(o = 1.500\). Cek kecil: \(\text{in}_3 = 3.200 + 2 \times 1.750 = 6.700\), sama dengan batang ketiga Gambar 32.2.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>n putaran</th><th>Total masukan</th><th>Masukan putaran terakhir</th><th>Total keluaran (n × a)</th></tr></thead>
+      <tbody>
+        <tr><td>10</td><td>110.750</td><td>18.950</td><td>2.500</td></tr>
+        <tr><td>30</td><td>857.250</td><td>53.950</td><td>7.500</td></tr>
+        <tr><td>100</td><td>8.982.500</td><td>176.450</td><td>25.000</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Kapan jendela 200.000 token terlewati? Cari \(i\) terkecil dengan \(3.200 + (i-1) \times 1.750 &gt; 200.000\), yaitu \(i - 1 &gt; 112{,}46\), jadi \(i = 114\): masukan putaran 113 masih 199.200 token, putaran 114 sudah 200.950. <span data-g="Prompt caching">Prompt caching</span> mengubah harga, bukan jumlah token. Perkiraan kasar untuk \(n = 30\): bila awalan yang sama dengan permintaan sebelumnya dibaca dari cache dengan harga 0,1× dan hanya bagian barunya berharga penuh, 857.250 token setara ±134.280 token berharga penuh, ±6,4× lebih murah. Itu penyederhanaan yang mengabaikan biaya tulis cache dan aturan TTL; aturan sebenarnya ada di <a href="../m27-prompting-konteks/index.html#s-caching">M27</a>, begitu juga <span data-g="Compaction">compaction</span> yang memotong suku kuadratiknya.</p>
+  <div class="callout key">
+    <p>Biaya agent ditentukan <b>jumlah putaran</b> dan <b>ukuran hasil tool</b>, bukan panjang pertanyaan. Pertanyaan 200 token yang memicu 30 putaran dengan hasil tool 1.500 token menghabiskan 857.250 token masukan.</p>
+  </div>
+
+  <h3>Kondisi berhenti</h3>
+  <p>Loop butuh aturan kapan berhenti, dan urutan di bawah bergerak dari yang paling diinginkan ke pengaman terakhir:</p>
+  <ol class="steps">
+    <li><b>Jawaban tanpa tool call</b>, atau pemanggilan tool khusus "selesai". Di OpenAI Agents SDK, <code>tool_use_behavior</code> bernilai default <code>'run_llm_again'</code>: hasil tool dikembalikan ke model sampai model menghasilkan keluaran akhir.</li>
+    <li><b>Kondisi berbasis bukti</b>: tes lulus, skema valid, verifier menyetujui. Dampaknya pada keandalan dihitung di <a href="#s-keandalan">bagian keandalan</a>.</li>
+    <li><b>Eskalasi</b>: agent berhenti dan meminta keputusan manusia. Anthropic menulis bahwa agent "can then pause for human feedback at checkpoints or when encountering blockers".</li>
+    <li><b>Pengaman keras</b>: batas putaran (SDK: <code>max_turns=10</code>, lalu <code>MaxTurnsExceeded</code>), anggaran token atau waktu, deteksi pengulangan. Anthropic: "it's also common to include stopping conditions (such as a maximum number of iterations) to maintain control."</li>
+  </ol>
+  <p>Agent yang hanya punya kondisi pertama bergantung sepenuhnya pada penilaian model tentang pekerjaannya sendiri. Jejak G3 di lab berikut memperlihatkan akibatnya.</p>
+
+  <h3>Membaca jejak</h3>
+  <p><span data-g="Trajektori">Trajektori</span> adalah catatan lengkap sebuah run: ringkasan pikiran, tool call, hasil, dan ukuran konteks per putaran. Lab di bawah memuat enam jejak untuk tugas kecil dengan tool tiruan. Tiga berhasil dengan pola berbeda (baca → hitung → periksa; error sementara lalu ulang; rencana ulang). Tiga gagal dengan pola yang sering ditemui: berputar-putar, salah membaca hasil, dan mengaku selesai tanpa bukti. Jejaknya dirancang riset R32 berdasarkan pola kegagalan terdokumentasi, bukan rekaman model nyata; angka konteksnya mengikuti rumus di atas dengan \(S = 2.400\).</p>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-loop-agent.png" src="../../videos/v-loop-agent.mp4" aria-label="Video: satu tugas dalam lima putaran loop agent"></video>
+    <figcaption><b>Video 94 detik, bernarasi.</b> Jejak B2 dari lab di bawah, apa adanya: jejak ilustratif yang dirancang riset R32 dengan tool tiruan. Tugas: kereta paling pagi Bandung–Gambir. Putaran 1 gagal karena timeout, dan hasil error itu kembali ke model sebagai observasi; putaran 2 mengulang sekali dan mendapat tiga jadwal; putaran 3 mengurutkan; putaran 4 memeriksa kursi; putaran 5 memanggil <code>selesai</code>. Konteks masuk naik 2.450 → 2.535 → 2.775 → 2.880 → 2.960 token, bertambah a + o putaran sebelumnya; total 13.600 token masukan untuk lima panggilan model. Di akhir: empat kondisi berhenti <code>project/llm_mini/agent.py</code> (<code>selesai</code>, <code>batas_putaran</code> 10, <code>pengulangan</code> 3× identik, <code>anggaran_token</code> 50.000). Putaran 1 dan 2 identik, tetapi baru 2×, jadi mengulang sekali tetap diizinkan. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-jejak-agent" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Penampil Jejak Agent</h3></div>
+    <p class="lab-goal">Yang harus disadari: kegagalan agent hampir selalu terlihat di jejaknya, dan membaca jejak adalah keterampilan inti. Pilih jejak, telusuri kartu putaran, lalu tebak pola kegagalannya sebelum sinyal dibuka.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m32-task" data-role="task"></div>
+        <div class="m32-strip" data-role="strip" role="list" aria-label="Kartu putaran jejak agent"></div>
+        <canvas data-role="ctx" aria-label="Grafik konteks masuk per putaran untuk jejak terpilih, skala tetap 0 sampai 6.000 token"></canvas>
+        <p class="stage-cap"><b>Kartu:</b> pikiran (miring), tool call (cyan), hasil (biru keabu-abuan; oranye = error; hijau/merah = jawaban akhir sesudah diperiksa). <b>Grafik:</b> konteks masuk tiap putaran; kenaikan antartitik = a + o putaran sebelumnya.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Jejak</span><div class="seg" data-c="jejak"><button type="button" data-value="B1" class="on">B1</button><button type="button" data-value="B2">B2</button><button type="button" data-value="B3">B3</button><button type="button" data-value="G1">G1</button><button type="button" data-value="G2">G2</button><button type="button" data-value="G3">G3</button></div></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="prev">◀ Putaran</button><button class="btn sm" type="button" data-c="next">Putaran ▶</button><button class="btn sm primary" type="button" data-c="play">Putar dari awal</button></div>
+        <label class="ctrl"><span>Jeda per putaran</span><output></output><input type="range" data-c="speed" min="0.5" max="3" step="0.5" value="1.5" data-suffix=" dtk"></label>
+        <label class="toggle"><input type="checkbox" data-c="sinyal"> Tampilkan sinyal di jejak</label>
+        <label class="toggle"><input type="checkbox" data-c="tebak" checked> Tebak dulu (jejak gagal)</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="research/data/R32-agent.json → jejak_agent (ilustratif, dirancang R32; tool tiruan)" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>B1 terbuka tanpa klik: 4 putaran, konteks 2.460 → 2.640 → 2.800 → 2.950 token, total masukan 10.850 token. Putaran 3 adalah langkah memeriksa (jumlah baris dan kategori unik) sebelum menjawab.</li>
+        <li>Pilih G1 dan tebak polanya. Sesudah menebak (atau bila mode tebak dimatikan lalu sinyal dinyalakan), titik putaran 4 di grafik diberi cincin merah dan kartu putaran 4 (mundur dengan ◀) memuat tanda ⚑: hasil "3 hasil yang sama" muncul ketiga kalinya berturut-turut. Konteks terus naik 345–350 token per putaran tanpa informasi baru, dari 2.445 ke 4.885; total masukan 29.340 token, hampir tiga kali B1.</li>
+        <li>G2 hanya 3 putaran dan terlihat rapi. Bandingkan kartu 1 (nilai <code>Aktif</code> berhuruf besar) dengan kartu 2 (filter <code>'aktif'</code>, hasil 0). Hasil yang bertentangan dengan contoh data adalah sinyal untuk memeriksa, bukan untuk menjawab.</li>
+        <li>G3 menulis "semua tes lulus" di jawaban akhir, tetapi tidak ada satu pun kartu <code>jalankan_tes</code>. Bandingkan dengan B3: tiga kali <code>jalankan_tes</code>, yang terakhir "4 lulus, 0 gagal".</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Urutan memeriksa jejak yang berguna: (1) lihat putaran terakhir dulu: mengapa run berhenti (jawaban, batas putaran, pengulangan, anggaran, error)? (2) cari putaran pertama yang menyimpang: hasil yang dibaca keliru, rencana yang tidak diperbarui, atau awal pengulangan; (3) cocokkan setiap klaim di jawaban akhir dengan tool call pendukungnya; (4) lihat grafik konteks: garis yang naik tanpa informasi baru menandakan berputar; (5) putar ulang keputusan model dengan model tiruan, seperti di <code>agent.py</code>, untuk menguji perbaikan harness tanpa biaya API.</p>
+  <div class="callout industry">
+    <p><b>Simpan jejak setiap run.</b> Tanpa trajektori lengkap (pikiran ringkas, tool call, hasil, ukuran konteks), kegagalan tidak bisa didiagnosis dan evaluasi tidak bisa diaudit. METR memeriksa jejak secara manual dan dengan model pemindai untuk menemukan reward hacking pada laporan Q4 2026. <code>simpan_jejak()</code> di <code>agent.py</code> menulis satu baris JSON per putaran.</p>
+  </div>
+
+  <h3>Kotak: agent sebagai mesin keadaan</h3>
+  <p>Abstraksikan setiap putaran menjadi perpindahan antarkeadaan: Rencana → Bertindak → Mengamati → (Bertindak lagi | Memeriksa) → (Selesai | Rencana ulang | Bertindak). Model yang memilih transisinya; kita hanya bisa memberi peluang. Dengan peluang default di lab berikut dan batas 10 putaran, 86,26% run selesai dan 13,74% terpotong batas. Bila peluang Memeriksa → Selesai dibuat nol, tidak ada run yang pernah selesai: semuanya berakhir di batas putaran. Itulah arti "tanpa kondisi berhenti yang jelas, agent bisa berputar tanpa akhir".</p>
+
+  <div class="lab" id="lab-graf-keadaan-3d" data-tags="3D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Agent sebagai Graf Keadaan</h3></div>
+    <p class="lab-goal">Yang harus disadari: agent adalah mesin keadaan dengan transisi yang dipilih model; tanpa kondisi berhenti yang jelas ia bisa berputar tanpa akhir. Ketebalan sisi = peluang transisi; bola kecil = run Monte Carlo (simulasi acak berulang) yang berjalan bersamaan. Satu putaran dihitung setiap kali run masuk Bertindak; run yang akan memulai putaran ke-(T+1) dihentikan dan berubah merah.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <p class="stage-cap"><b>Simpul:</b> Rencana, Bertindak, Mengamati, Memeriksa, Selesai. <b>Bola:</b> warna netral = sedang berjalan, hijau = selesai, merah = kena batas putaran; angka empiris ditandai "sementara" selama masih ada run yang berjalan. Angka eksak dihitung dengan pemrograman dinamis atas (keadaan, putaran terpakai).</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>P(Mengamati → Bertindak)</span><output></output><input type="range" data-c="obs" min="0" max="1" step="0.05" value="0.4"><small>Sisanya ke Memeriksa.</small></label>
+        <label class="ctrl"><span>P(Memeriksa → Selesai)</span><output></output><input type="range" data-c="done" min="0" max="1" step="0.05" value="0.3"></label>
+        <label class="ctrl"><span>P(Memeriksa → Rencana)</span><output></output><input type="range" data-c="replan" min="0" max="1" step="0.05" value="0.2"><small>Sisanya ke Bertindak.</small></label>
+        <label class="ctrl"><span>Batas putaran T</span><output></output><input type="range" data-c="T" min="1" max="50" step="1" value="10"></label>
+        <label class="ctrl"><span>Jumlah run (bola)</span><output></output><input type="range" data-c="N" min="10" max="200" step="10" value="50"></label>
+        <div class="ctrl"><span>Kecepatan</span><div class="seg" data-c="speed"><button type="button" data-value="0.9">Lambat</button><button type="button" data-value="0.45" class="on">Normal</button><button type="button" data-value="0.18">Cepat</button></div></div>
+        <div class="btn-row"><button class="btn sm primary" type="button" data-c="rerun">Jalankan ulang</button><button class="btn sm" type="button" data-c="seed">Seed baru</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (0,4; 0,3; 0,2; T = 10): readout eksak P(selesai) 0,8626, P(batas) 0,1374, E[putaran | selesai] 3,96. Angka empiris dari bola mendekatinya; naikkan jumlah run ke 200 untuk selisih yang lebih kecil.</li>
+        <li>Naikkan P(Mengamati → Bertindak) ke 0,9: P(selesai) eksak turun ke 0,2626. Siklus Bertindak ⇄ Mengamati berdenyut karena peluangnya di atas 0,8: agent terus bertindak tanpa pernah memeriksa progres.</li>
+        <li>Turunkan P(Memeriksa → Selesai) ke 0: P(selesai) = 0 dan P(batas) = 1. Semua bola berhenti merah, berapa pun batas putarannya.</li>
+        <li>Kembalikan peluang default lalu naikkan T ke 30: P(selesai) naik ke 0,9974, tetapi E[putaran | selesai] juga naik dari 3,96 ke 5,48. Batas yang lebih longgar tidak membuat agent lebih pintar; ia memberi run yang berputar lebih banyak putaran sebelum selesai.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Loop yang sama di SDK resmi</h3>
+  <p>Framework agent membungkus loop di atas. Kursus memakai OpenAI Agents SDK (paket <code>openai-agents</code> 0.30.0, MIT, rilis 24 Des 2026) karena ringan dan bisa dijalankan offline: kelas <code>Model</code> adalah antarmuka abstrak, dan subkelas tiruan yang mengembalikan respons bernaskah membuat seluruh loop berjalan tanpa kunci API. Paket itu tidak ada di venv kursus, jadi skrip dijalankan di venv sekali-pakai (perintahnya di <code>code/README.md</code>).</p>
+  <div class="code" data-lang="python" data-file="code/agent_sdk_contoh.py" data-verif="dijalankan" data-verif-note="model tiruan, tanpa jaringan; panggilan API nyata tidak dijalankan (butuh kunci API berbayar)">
+<script type="text/plain">
+class ScriptedModel(Model):
+    """Model tiruan bernaskah: ("call", nama, argumen) = minta tool; ("final", teks) = keluaran akhir."""
+
+    def __init__(self, script):
+        self.script, self.i, self.seen = script, 0, []
+
+    async def get_response(self, system_instructions, input, model_settings, tools, output_schema,
+                           handoffs, tracing, *, previous_response_id=None, conversation_id=None, prompt=None):
+        self.seen.append(input if isinstance(input, str) else list(input))
+        step = self.script[min(self.i, len(self.script) - 1)]
+        self.i += 1
+        if step[0] == "call":
+            out = [ResponseFunctionToolCall(arguments=json.dumps(step[2]), call_id=f"c{self.i}", name=step[1],
+                                            type="function_call", id=f"fc{self.i}", status="completed")]
+        else:
+            out = [ResponseOutputMessage(id=f"m{self.i}", role="assistant", status="completed", type="message",
+                                         content=[ResponseOutputText(text=step[1], type="output_text", annotations=[])])]
+        return ModelResponse(output=out, usage=Usage(), response_id=None)
+
+    def stream_response(self, *a, **k):
+        raise NotImplementedError
+
+
+@function_tool
+def kurs(mata_uang: str) -> str:
+    """Kurs rupiah untuk satu mata uang (data tiruan)."""
+    return json.dumps({"USD": 16250, "EUR": 17600}.get(mata_uang.upper(), "tidak dikenal"))
+
+
+async def main():
+    # (A) loop biasa: dua tool call lalu jawaban akhir
+    m = ScriptedModel([("call", "kurs", {"mata_uang": "USD"}), ("call", "kurs", {"mata_uang": "EUR"}),
+                       ("final", "1 USD = Rp16.250; 1 EUR = Rp17.600.")])
+    r = await Runner.run(Agent(name="asisten", tools=[kurs, kirim_email], model=m), "Berapa kurs USD dan EUR?")
+    print("A", r.final_output, [panjang(s) for s in m.seen], [type(x).__name__ for x in r.new_items])
+
+    # (B) model yang terus meminta tool: dihentikan max_turns
+    loop = ScriptedModel([("call", "kurs", {"mata_uang": "USD"})])
+    try:
+        await Runner.run(Agent(name="berputar", tools=[kurs], model=loop), "kurs?", max_turns=3)
+    except MaxTurnsExceeded as e:
+        print("B", e, loop.i)
+</script>
+    <ol class="ann">
+      <li data-lines="1">Subkelas <code>Model</code>: SDK memanggil <code>get_response</code> sekali per putaran.</li>
+      <li data-lines="9">Mencatat masukan yang dilihat model; panjangnya membuktikan bahwa tiap putaran membaca ulang seluruh riwayat.</li>
+      <li data-lines="24-27">Dekorator <code>function_tool</code> menurunkan skema argumen dari type hint dan deskripsi dari docstring.</li>
+      <li data-lines="34">Loop berjalan sampai keluaran akhir. <code>panjang</code> = jumlah item masukan (1 untuk teks awal).</li>
+      <li data-lines="40">Batas putaran ditulis eksplisit; terlampaui → exception, bukan jawaban.</li>
+    </ol>
+  </div>
+  <pre class="code-out">A 1 USD = Rp16.250; 1 EUR = Rp17.600. [1, 3, 5] ['ToolCallItem', 'ToolCallOutputItem', 'ToolCallItem', 'ToolCallOutputItem', 'MessageOutputItem']
+B Max turns (3) exceeded 3</pre>
+  <p>Baris A: masukan model 1 → 3 → 5 item, naik dua item per putaran (tool call + hasil), persis rumus \(\text{in}_i\). Baris B: run dihentikan sesudah 3 pemanggilan model. Berkas lengkapnya juga mendefinisikan tool <code>kirim_email</code> dengan persetujuan manusia; bagian itu dibahas di <a href="#s-keamanan-agent">bagian keamanan</a>.</p>
+  <div class="fn-ref" id="m32-kartu-sdk" data-fns="agents.Agent,agents.Runner.run,agents.function_tool,agents.MaxTurnsExceeded,agents.models.interface.Model,agents.set_tracing_disabled,json.dumps"></div>
+
+  <p>SDK lain yang aktif per 24 Des 2026 (metadata PyPI). Kolom lisensi kosong berarti metadata PyPI tidak mengisinya.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Paket</th><th>Nama resmi</th><th>Versi</th><th>Rilis</th><th>Lisensi</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td><code>openai-agents</code></td><td>OpenAI Agents SDK</td><td>0.30.0</td><td>2026-12-24</td><td>MIT</td><td>dipakai kursus; versi minor berganti hampir harian (0.29.0 pada 21 Des): pin versi</td></tr>
+        <tr><td><code>claude-agent-sdk</code></td><td>Claude Agent SDK</td><td>0.2.205</td><td>2026-12-24</td><td>MIT</td><td>dulu Claude Code SDK; wheel terbesar ±161 MB karena membawa CLI Claude Code; loop yang dianjurkan "gather context -> take action -> verify work -> repeat"</td></tr>
+        <tr><td><code>google-adk</code></td><td>Agent Development Kit</td><td>2.17.1</td><td>2026-12-17</td><td>—</td><td>Python ≥ 3.11</td></tr>
+        <tr><td><code>agent-framework</code></td><td>Microsoft Agent Framework</td><td>1.29.0</td><td>2026-12-18</td><td>—</td><td>Python ≥ 3.11</td></tr>
+        <tr><td><code>langgraph</code></td><td>—</td><td>1.3.6</td><td>2026-12-22</td><td>MIT</td><td>graf keadaan eksplisit, cocok dengan cara pandang lab di atas</td></tr>
+        <tr><td><code>strands-agents</code></td><td>—</td><td>1.71.0</td><td>2026-12-23</td><td>Apache-2.0</td><td>—</td></tr>
+        <tr><td><code>pydantic-ai</code></td><td>—</td><td>2.84.0</td><td>2026-12-23</td><td>MIT</td><td>—</td></tr>
+        <tr><td><code>smolagents</code></td><td>—</td><td>1.26.2</td><td>2026-12-24</td><td>—</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="PyPI JSON API (pypi.org/pypi/&lt;paket&gt;/json), dibaca riset R32" data-tanggal="24 Des 2026"></p>
+  <p>Satu catatan status: dokumentasi OpenAI menyatakan "Agent Builder shut down on November 30, 2026". Jangan mengajarkannya sebagai produk aktif. Platform agent terkelola (Agents API OpenAI, Claude Managed Agents) adalah bahasan <a href="../m33-harness-agent/index.html#s-platform-terkelola">M33</a>.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Model mengingat apa yang ia lakukan di putaran sebelumnya."</b> Tidak ada memori di antara pemanggilan selain yang ditulis ulang ke konteks (atau ke penyimpanan luar yang dibaca lagi lewat tool). Apa pun yang dibuang dari riwayat, misalnya oleh compaction atau pemotongan, sudah tidak ada bagi model. Bagian memori di bawah membahas cara menyimpan yang penting dengan sengaja.</p>
+  </div>
+</section>
+
+<!-- 3 =================================================================== -->
+<section class="sec" id="s-perencanaan" data-title="Perencanaan">
+  <h2>Perencanaan: rencana di muka, berselang-seling, dan rencana ulang</h2>
+  <p>Loop di bagian sebelumnya tidak berkata apa-apa tentang cara model memilih langkah. Di situlah <span data-g="Perencanaan agent">perencanaan agent</span> berperan: apakah agent menulis daftar langkah dulu, langsung bertindak, atau menulis ulang rencananya ketika kenyataan berbeda dari dugaan.</p>
+  <p>Ada dua gaya pegawai: yang menulis daftar langkah dulu lalu mengerjakannya, dan yang langsung mencoba lalu menyesuaikan. Keduanya bisa benar. Yang selalu salah adalah tidak pernah memperbarui rencana ketika kenyataan membantahnya.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pola</th><th>Cara kerja</th><th>Cocok bila</th><th>Risiko</th></tr></thead>
+      <tbody>
+        <tr><td>Rencana di muka (plan-then-execute)</td><td>model menulis daftar langkah, lalu harness atau model mengeksekusinya berurutan</td><td>langkah bisa diperkirakan; lingkungan stabil; rencana ingin diperiksa sebelum dieksekusi</td><td>rencana usang ketika observasi berbeda dari dugaan</td></tr>
+        <tr><td>Berselang-seling (ReAct)</td><td>satu langkah, amati, putuskan langkah berikutnya</td><td>lingkungan tidak pasti; informasi baru datang tiap langkah</td><td>kehilangan arah pada tugas panjang; berputar-putar</td></tr>
+        <tr><td>Rencana ulang (replanning)</td><td>rencana di muka + titik periksa; bila hasil membantah asumsi, rencana ditulis ulang</td><td>tugas panjang dengan kejutan (debugging, riset)</td><td>token tambahan; rencana ulang terlalu sering sama dengan tidak punya rencana</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Dekomposisi: daftar tugas sebagai memori kerja</h3>
+  <p>Rencana yang ditulis sebagai daftar tugas dengan status (belum, sedang, selesai) berfungsi ganda. Pertama, ia memecah tugas besar menjadi langkah yang masing-masing bisa diverifikasi sendiri. Kedua, ia menjadi memori kerja di luar riwayat percakapan: ketika riwayat dipadatkan oleh compaction, daftar itu tetap ada dan bisa dibaca ulang. Anthropic (29 Sep 2025) menyebut <i>structured note-taking</i> sebagai satu dari tiga teknik untuk tugas panjang, bersama compaction dan arsitektur multi-agent; dua yang terakhir dibahas di <a href="../m27-prompting-konteks/index.html#s-compaction">M27</a> dan <a href="../m33-harness-agent/index.html#s-orkestrasi">M33</a>.</p>
+  <p>Daftar tugas jejak B3 di akhir run, dengan bukti dari jejak untuk setiap baris:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Status</th><th>Langkah</th><th>Bukti di jejak</th></tr></thead>
+      <tbody>
+        <tr><td>selesai</td><td>Jalankan tes, catat kegagalan</td><td>putaran 1: <code>1 gagal: test_ribuan '1,000' != '1.000'</code></td></tr>
+        <tr><td>selesai</td><td>Baca fungsi format</td><td>putaran 2: <code>return f'{x:,}'</code></td></tr>
+        <tr><td>direvisi</td><td>Ganti koma dengan titik</td><td>putaran 3–4: desimal ikut rusak, <code>'1.234.5' != '1.234,5'</code></td></tr>
+        <tr><td>selesai</td><td>Tukar kedua pemisah lewat penanda sementara</td><td>putaran 5 (rencana ulang)</td></tr>
+        <tr><td>selesai</td><td>Jalankan tes lagi</td><td>putaran 6: <code>4 lulus, 0 gagal</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Contoh angka: rencana ulang di jejak B3</h3>
+  <p>Rencana awal B3 adalah "ganti koma dengan titik". Rencana itu memperbaiki pemisah ribuan, tetapi tes yang dijalankan di putaran 4 memunculkan kegagalan baru pada desimal. Agent menulis rencana ulang di putaran 5, menjalankan tes lagi di putaran 6, dan menjawab di putaran 7. Totalnya 7 putaran, 3 kali menjalankan tes, dan 1 rencana ulang, dengan konteks naik dari 2.440 ke 3.250 token. Tanpa menjalankan tes sesudah setiap perubahan, kegagalan di putaran 4 tidak akan terlihat, dan agent akan mengaku selesai di putaran 3. Itulah pola jejak G3.</p>
+
+  <h3>Dekomposisi baru menguntungkan bila langkahnya bisa diperiksa</h3>
+  <p>Memecah tugas berarti menambah jumlah langkah, dan bagian keandalan di bawah menunjukkan bahwa langkah tambahan menurunkan peluang berhasil. Jadi mengapa dekomposisi dianjurkan? Karena langkah kecil lebih mudah diverifikasi. Bandingkan dua cara mengerjakan tugas yang sama. Cara pertama: satu langkah besar yang benar dengan peluang 0,9 dan tidak bisa diperiksa sebelum selesai. Cara kedua: sepuluh langkah kecil yang masing-masing benar dengan peluang 0,99.</p>
+  <ul>
+    <li>Tanpa pemeriksaan per langkah, cara kedua memberi \(0{,}99^{10} = 0{,}904\): praktis sama dengan satu langkah besar. Dekomposisi saja tidak menolong.</li>
+    <li>Bila tiap langkah kecil punya tes dengan deteksi \(d = 0{,}9\) dan satu percobaan ulang, keandalan per langkah naik ke \(p' = 0{,}99891\) dan seluruh tugas menjadi \(0{,}99891^{10} = 0{,}989\).</li>
+  </ul>
+  <p>Keuntungannya datang dari titik periksa, bukan dari pemecahannya. Karena itu setiap butir daftar tugas sebaiknya membawa kriteria selesainya sendiri: "tes <code>test_desimal</code> lulus", bukan "perbaiki fungsi". Jejak B3 mengikuti aturan ini; G3 tidak.</p>
+
+  <h3>Perencanaan juga keputusan keamanan</h3>
+  <p>Beurer-Kellner dkk. (arXiv 2506.08837) mendaftar enam pola desain untuk mengamankan agent dari prompt injection. Salah satunya <i>Plan-Then-Execute</i>: daftar tindakan ditetapkan <b>sebelum</b> agent membaca data yang tidak tepercaya, sehingga teks di hasil tool tidak bisa menambah tindakan baru. Teks itu masih bisa memengaruhi isi argumen tindakan yang sudah direncanakan; celah persis inilah yang dipakai payload P3 di Lab 32.5. Pilihan pola perencanaan, dengan kata lain, juga keputusan keamanan.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "<span data-g="Reasoning model">Reasoning model</span> tidak perlu rencana eksplisit."</b> Reasoning (M25) memperbaiki mutu tiap keputusan di dalam satu pemanggilan. Rencana tertulis di luar konteks melakukan hal lain: membuat progres bisa diperiksa, membuat pekerjaan bisa dilanjutkan sesudah compaction atau sesudah run terputus, dan membuat manusia bisa mengaudit rencana sebelum dieksekusi. Penalaran di dalam satu pemanggilan juga tidak otomatis tersedia sebagai catatan bagi putaran berikutnya; aturannya berbeda per vendor (<a href="../m25-reasoning/index.html#s-thinking-sebagai-state">M25</a>).</p>
+  </div>
+</section>
+
+<!-- 4 =================================================================== -->
+<section class="sec" id="s-memori-agent" data-title="Memori agent">
+  <h2>Memori agent: meja kerja dan lemari arsip</h2>
+  <div class="callout intuition">
+    <p>Konteks adalah meja kerja: semua yang terlihat sekarang, luasnya terbatas, dan dibersihkan ketika penuh. Memori jangka panjang adalah lemari arsip: isinya harus ditulis dengan sengaja dan dicari kembali dengan sengaja. Agent yang hanya punya meja akan lupa apa pun yang tergeser dari meja.</p>
+  </div>
+  <p><span data-g="Memori agent">Memori agent</span> mencakup semua cara agent menyimpan dan mengambil informasi di luar satu pemanggilan model. Jangka pendeknya adalah <span data-g="Context window">context window</span> itu sendiri. Jangka panjangnya adalah catatan, berkas, basis data, atau indeks yang dibaca lagi lewat tool.</p>
+
+  <h3>Taksonomi CoALA</h3>
+  <p>CoALA (Sumers dkk., arXiv 2309.02427, TMLR) menggambarkan language agent dengan "modular memory components", ruang aksi terstruktur untuk berinteraksi dengan memori internal dan lingkungan eksternal, serta proses keputusan umum. Empat jenis memorinya dipakai di Gambar 32.4:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Lapisan</th><th>Isi</th><th>Tempat di sistem nyata</th><th>Umur</th></tr></thead>
+      <tbody>
+        <tr><td>Working memory</td><td>tugas, rencana aktif, observasi terbaru</td><td>jendela konteks</td><td>satu run (hilang saat compaction kecuali dicatat)</td></tr>
+        <tr><td>Episodic</td><td>apa yang terjadi di run sebelumnya: jejak, keputusan, kegagalan</td><td>log, berkas catatan, ringkasan sesi</td><td>lintas sesi</td></tr>
+        <tr><td>Semantic</td><td>fakta tentang dunia, pengguna, atau proyek</td><td>basis data, berkas pengetahuan, indeks vektor (M29)</td><td>panjang, perlu dirawat</td></tr>
+        <tr><td>Procedural</td><td>cara mengerjakan sesuatu</td><td>system prompt, kode tool, skill (M31)</td><td>panjang, berubah lewat rilis</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="fig wide" id="fig-memori">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Empat lapisan memori agent: working, episodic, semantic, procedural, dengan arah tulis dan ambil serta peringatan jangan menyimpan instruksi dari konten pihak ketiga">
+      <defs>
+        <marker id="g4-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="g4-ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah cyan"/></marker>
+      </defs>
+      <g data-tip="<b>Model</b><br>Satu pemanggilan hanya melihat isi jendela konteks."><rect class="box acc" x="16" y="30" width="150" height="44" rx="9"/><text class="t" x="91" y="50" text-anchor="middle">Model</text><text class="s" x="91" y="66" text-anchor="middle">satu pemanggilan</text></g>
+      <path class="ln" d="M168 52H196" marker-end="url(#g4-ah)" marker-start="url(#g4-ah)"/>
+      <text class="s" x="16" y="124">jangka pendek: meja kerja</text>
+      <text class="s" x="16" y="196">jangka panjang:</text><text class="s" x="16" y="212">lemari arsip, ditulis</text><text class="s" x="16" y="228">dan dicari dengan</text><text class="s" x="16" y="244">sengaja lewat tool</text>
+      <g data-tip="<b>Working memory</b><br>Isi jendela konteks: tugas, rencana aktif, observasi terbaru. Hilang saat compaction kecuali dicatat."><rect class="box acc" x="200" y="20" width="520" height="64" rx="10"/><text class="t" x="216" y="46">Working · jendela konteks</text><text class="s" x="216" y="68">tugas, rencana aktif, observasi terbaru</text><text class="s" x="704" y="46" text-anchor="end">umur: satu run</text></g>
+      <g data-tip="<b>Episodic</b><br>Jejak, keputusan, dan kegagalan run sebelumnya, disimpan di log atau berkas catatan."><rect class="box ext" x="200" y="104" width="520" height="64" rx="10"/><text class="t" x="216" y="130">Episodic · log, catatan sesi</text><text class="s" x="216" y="152">apa yang terjadi di run sebelumnya</text><text class="s" x="704" y="130" text-anchor="end">umur: lintas sesi</text></g>
+      <g data-tip="<b>Semantic</b><br>Fakta tentang dunia, pengguna, proyek: basis data, berkas pengetahuan, indeks vektor (M29)."><rect class="box ext" x="200" y="188" width="520" height="64" rx="10"/><text class="t" x="216" y="214">Semantic · DB, indeks vektor</text><text class="s" x="216" y="236">fakta tentang dunia, pengguna, proyek</text><text class="s" x="704" y="214" text-anchor="end">umur: panjang, dirawat</text></g>
+      <g data-tip="<b>Procedural</b><br>Cara mengerjakan sesuatu: system prompt, kode tool, skill. Berubah lewat rilis."><rect class="box violet" x="200" y="272" width="520" height="64" rx="10"/><text class="t" x="216" y="298">Procedural · prompt, kode tool, skill</text><text class="s" x="216" y="320">cara mengerjakan sesuatu</text><text class="s" x="704" y="298" text-anchor="end">umur: sampai rilis berikutnya</text></g>
+      <path class="ln cyan" d="M748 60V316" marker-end="url(#g4-ahc)"/><text class="s" x="742" y="54" text-anchor="middle">tulis</text>
+      <path class="ln" d="M784 316V60" marker-end="url(#g4-ah)"/><text class="s" x="790" y="54" text-anchor="middle">ambil</text>
+      <path class="ln cyan" d="M720 136H748"/><path class="ln cyan" d="M720 220H748"/><path class="ln cyan" d="M720 304H748"/>
+      <text class="s" x="800" y="132">keputusan + alasan,</text><text class="s" x="800" y="146">status todo</text>
+      <text class="s" x="800" y="216">fakta terverifikasi</text><text class="s" x="800" y="230">+ sumbernya</text>
+      <text class="s" x="800" y="300">skill, aturan tetap</text>
+      <g data-tip="<b>Keracunan memori</b><br>Instruksi dari konten pihak ketiga yang masuk memori akan dibaca ulang di sesi berikutnya (OWASP ASI06)."><rect class="box red" x="200" y="352" width="740" height="34" rx="9"/><text class="t red" x="216" y="374">Jangan simpan: instruksi dari konten pihak ketiga → keracunan memori (OWASP ASI06)</text></g>
+    </svg>
+    <figcaption><b>Gambar 32.4.</b> Lapisan memori agent. Hanya lapisan teratas yang terlihat oleh model pada satu pemanggilan; lapisan lain harus ditulis dan diambil dengan sengaja lewat tool. Diadaptasi dari taksonomi memori CoALA (Sumers dkk. 2023).</figcaption>
+  </figure>
+
+  <h3>Mekanisme yang perlu dikenal</h3>
+  <ul>
+    <li><b>Virtual context</b> (MemGPT, Packer dkk., arXiv 2310.08560): terinspirasi hierarki memori sistem operasi; agent memindahkan data antara memori cepat (konteks) dan memori lambat (penyimpanan luar) lewat fungsi.</li>
+    <li><b>Memory stream + retrieval</b> (Generative Agents, Park dkk., arXiv 2304.03442): catatan pengalaman disimpan, lalu diambil kembali ketika relevan.</li>
+    <li><b>Just-in-time context</b> (Anthropic, 29 Sep 2025): agent menyimpan pengenal ringan (path berkas, kueri, tautan) dan memuat isinya saat dibutuhkan, alih-alih memasukkan semuanya di muka. Claude Code memakai pola hibrida: berkas instruksi dimuat di awal, berkas lain dicari dengan glob dan grep.</li>
+    <li><b>Fitur API</b>: memory tool Anthropic (<code>memory_20250818</code>) dan compaction di server OpenAI maupun Anthropic dibahas di <a href="../m27-prompting-konteks/index.html#s-memori-luar">M27</a> sebagai <span data-g="Memori di luar konteks">memori di luar konteks</span>. Memori semantik yang diambil lewat pencarian memakai teknik <span data-g="RAG">RAG</span> (M29). Memori berbasis berkas untuk tugas berhari-hari dibahas di <a href="../m33-harness-agent/index.html#s-memori-berkas">M33</a>.</li>
+  </ul>
+
+  <h3>Apa yang layak disimpan</h3>
+  <div class="grid-2">
+    <div class="card"><h4>Simpan</h4><p>Keputusan beserta alasannya; progres dan status tugas; preferensi pengguna yang eksplisit; fakta yang <b>sudah diverifikasi</b> beserta sumbernya; pelajaran dari kegagalan.</p></div>
+    <div class="card"><h4>Jangan simpan</h4><p>Hasil tool mentah yang besar (simpan path-nya); klaim yang belum diverifikasi; instruksi yang berasal dari konten pihak ketiga; data pribadi yang tidak diperlukan.</p></div>
+  </div>
+  <p>Alasan butir ketiga adalah keamanan. OWASP Top 10 for Agentic Applications 2026 memisahkan <i>ASI06 Memory &amp; Context Poisoning</i> dari pembajakan tujuan langsung (ASI01): teks berbahaya yang masuk memori akan dibaca ulang di sesi-sesi berikutnya, lama sesudah dokumen aslinya terlupakan.</p>
+
+  <h3>Contoh angka: simpan path-nya, bukan isinya</h3>
+  <p>Butir pertama daftar "jangan simpan" punya alasan biaya yang bisa dihitung dengan rumus token kumulatif. Ambil contoh bagian loop: 30 putaran, \(S + u = 3.200\), \(a = 250\), hasil tool \(o = 1.500\) token, total 857.250 token masukan. Misalkan harness menyimpan hasil mentah ke berkas dan hanya menempelkan path beserta ringkasan pendek, katakanlah \(o = 40\) token (angka asumsi desain). Totalnya menjadi</p>
+  $$30 \times 3.200 + (250 + 40) \times \frac{30 \times 29}{2} = 96.000 + 126.150 = 222.150$$
+  <p>token, ±3,9× lebih sedikit. Isi lengkapnya tidak hilang: agent bisa membacanya lagi lewat tool bila benar-benar dibutuhkan, persis pola <i>just-in-time context</i> di atas. Yang dikorbankan adalah satu putaran tambahan setiap kali isi lama perlu dibuka.</p>
+
+  <h3>Hitungan: jendela besar tidak menghapus suku kuadratik</h3>
+  <p>Dengan angka contoh di bagian loop (\(S+u = 3.200\), \(a+o = 1.750\)), jendela 1.000.000 token terlewati pada putaran ke-571, karena \((1.000.000 - 3.200)/1.750 = 569{,}6\). Sampai putaran 570, total token masukan yang sudah dikirim adalah \(570 \times 3.200 + 1.750 \times 570 \times 569/2 = 285.612.750\), yaitu ±285,6 juta token untuk satu run. Jendela yang lebih besar menunda batas, tetapi tidak mengubah bentuk biayanya. Menyimpan catatan ringkas lalu membuang riwayat lama memotong suku kuadratik itu.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Konteks 1 juta token berarti agent tidak butuh memori."</b> Anthropic (29 Sep 2025) menyebut konteks sebagai "a finite resource with diminishing marginal returns" dan mengaitkannya dengan <span data-g="Context rot">context rot</span>: mutu memburuk ketika konteks membesar (bukti di <a href="../m27-prompting-konteks/index.html#s-kegagalan-konteks">M27</a>). Ditambah biaya kuadratik di atas, panjang konteks tidak menggantikan kurasi.</p>
+  </div>
+</section>
+
+<!-- 5 =================================================================== -->
+<section class="sec" id="s-keandalan" data-title="Keandalan">
+  <h2>Matematika keandalan: mengapa 99% per langkah tidak cukup</h2>
+  <div class="callout intuition">
+    <p>Rantai sekuat mata rantai terlemahnya, dan rantai panjang punya banyak mata rantai. Bila tiap langkah harus benar agar hasil akhir benar, peluang semuanya benar mengecil setiap kali satu langkah ditambahkan, walaupun tiap langkah tampak andal.</p>
+  </div>
+
+  <h3>Penurunan 1: peluang tugas n langkah</h3>
+  <p>Anggap tiga hal: tiap langkah berhasil dengan peluang \(p\) yang sama, langkah-langkah saling bebas, dan satu langkah salah membuat seluruh tugas salah. \(p\) disebut <span data-g="Keandalan per langkah">keandalan per langkah</span>. Peluang semua \(n\) langkah benar adalah perkalian peluangnya:</p>
+  $$P(\text{berhasil}) = \underbrace{p \cdot p \cdots p}_{n\ \text{kali}} = p^n$$
+  <p>Untuk target keberhasilan \(T\), balik rumusnya: \(p^n = T \Rightarrow p = T^{1/n}\). Cek kecil untuk \(T = 0{,}5\) dan \(n = 100\): \(0{,}5^{1/100} = e^{\ln 0{,}5/100} = e^{-0{,}006931} = 0{,}993092\).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>n langkah</th><th>p untuk 50%</th><th>p untuk 80%</th><th>P(berhasil) bila p = 0,99</th><th>P(berhasil) bila p = 0,999</th></tr></thead>
+      <tbody>
+        <tr><td>10</td><td>0,933033</td><td>0,977933</td><td>0,904</td><td>0,990</td></tr>
+        <tr><td>100</td><td>0,993092</td><td>0,997771</td><td><b>0,366</b></td><td>0,905</td></tr>
+        <tr><td>1.000</td><td>0,999307</td><td>0,999777</td><td>4,3 × 10⁻⁵</td><td>0,368</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Aturan praktisnya muncul dari logaritma. Untuk \(p\) dekat 1, \(\ln p \approx -(1-p)\), sehingga</p>
+  $$p^n = e^{\,n \ln p} \approx e^{-n(1-p)}$$
+  <p>Yang menentukan adalah hasil kali <b>jumlah langkah × tingkat error</b>. Agar 50% berhasil, \(n(1-p) \approx \ln 2 \approx 0{,}69\): sepuluh kali lebih banyak langkah butuh tingkat error sepuluh kali lebih kecil. Cek: \(n = 100\) dan \(p = 0{,}99\) memberi \(e^{-1} = 0{,}3679\), dekat dengan nilai eksak 0,3660.</p>
+
+  <figure class="fig wide" id="fig-keandalan">
+<svg class="dg" viewBox="0 0 960 452" role="img" aria-label="Peluang tugas berhasil terhadap jumlah langkah untuk p 0,9; 0,95; 0,99; 0,999 dan p 0,99 dengan verifikasi; sumbu jumlah langkah logaritmik 1 sampai 1.000">
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M70.0 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M137.4 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M176.9 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M226.6 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M294.0 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M361.4 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M400.9 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M450.6 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M518.0 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M585.4 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M624.9 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M674.6 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M742.0 34V330"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M70 330.0H742"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M70 270.8H742"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M70 211.6H742"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M70 152.4H742"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M70 93.2H742"/>
+<path class="ln" style="stroke:var(--line);stroke-width:1" d="M70 34.0H742"/>
+<path class="ln" d="M70 34V330H742"/>
+<text class="s m" x="70.0" y="348" text-anchor="middle">1</text>
+<text class="s m" x="294.0" y="348" text-anchor="middle">10</text>
+<text class="s m" x="518.0" y="348" text-anchor="middle">100</text>
+<text class="s m" x="742.0" y="348" text-anchor="middle">1.000</text>
+<text class="s m" x="62" y="334.0" text-anchor="end">0</text>
+<text class="s m" x="62" y="274.8" text-anchor="end">0,2</text>
+<text class="s m" x="62" y="215.6" text-anchor="end">0,4</text>
+<text class="s m" x="62" y="156.4" text-anchor="end">0,6</text>
+<text class="s m" x="62" y="97.2" text-anchor="end">0,8</text>
+<text class="s m" x="62" y="38.0" text-anchor="end">1</text>
+<text class="s" x="406" y="370" text-anchor="middle">jumlah langkah n (skala log)</text>
+<text class="s" x="18" y="182" text-anchor="middle" transform="rotate(-90 18 182)">P(berhasil) = pⁿ</text>
+<path class="ln dash" d="M70 182.0H742"/><text class="s" x="748" y="186.0">50%</text>
+<path class="ln dash" d="M70 93.2H742"/><text class="s" x="748" y="97.2">80%</text>
+<path class="ln violet" style="stroke-width:2.2" d="M70.0 63.6L73.7 64.7L77.5 65.8L81.2 67.0L84.9 68.2L88.7 69.5L92.4 70.8L96.1 72.1L99.9 73.5L103.6 74.9L107.3 76.4L111.1 77.9L114.8 79.5L118.5 81.2L122.3 82.8L126.0 84.6L129.7 86.4L133.5 88.2L137.2 90.1L140.9 92.1L144.7 94.1L148.4 96.2L152.1 98.3L155.9 100.6L159.6 102.8L163.3 105.2L167.1 107.6L170.8 110.0L174.5 112.6L178.3 115.2L182.0 117.9L185.7 120.6L189.5 123.4L193.2 126.3L196.9 129.3L200.7 132.3L204.4 135.4L208.1 138.6L211.9 141.8L215.6 145.1L219.3 148.5L223.1 151.9L226.8 155.4L230.5 159.0L234.3 162.6L238.0 166.3L241.7 170.1L245.5 173.9L249.2 177.7L252.9 181.7L256.7 185.6L260.4 189.6L264.1 193.6L267.9 197.7L271.6 201.8L275.3 205.9L279.1 210.1L282.8 214.3L286.5 218.4L290.3 222.6L294.0 226.8L297.7 231.0L301.5 235.1L305.2 239.2L308.9 243.3L312.7 247.4L316.4 251.4L320.1 255.4L323.9 259.3L327.6 263.2L331.3 267.0L335.1 270.7L338.8 274.3L342.5 277.8L346.3 281.2L350.0 284.5L353.7 287.8L357.5 290.9L361.2 293.8L364.9 296.7L368.7 299.4L372.4 302.0L376.1 304.5L379.9 306.8L383.6 309.0L387.3 311.1L391.1 313.0L394.8 314.8L398.5 316.5L402.3 318.0L406.0 319.4L409.7 320.7L413.5 321.9L417.2 323.0L420.9 323.9L424.7 324.8L428.4 325.5L432.1 326.2L435.9 326.8L439.6 327.3L443.3 327.8L447.1 328.2L450.8 328.5L454.5 328.8L458.3 329.0L462.0 329.2L465.7 329.4L469.5 329.5L473.2 329.6L476.9 329.7L480.7 329.8L484.4 329.8L488.1 329.9L491.9 329.9L495.6 329.9L499.3 330.0L503.1 330.0L506.8 330.0L510.5 330.0L514.3 330.0L518.0 330.0L521.7 330.0L525.5 330.0L529.2 330.0L532.9 330.0L536.7 330.0L540.4 330.0L544.1 330.0L547.9 330.0L551.6 330.0L555.3 330.0L559.1 330.0L562.8 330.0L566.5 330.0L570.3 330.0L574.0 330.0L577.7 330.0L581.5 330.0L585.2 330.0L588.9 330.0L592.7 330.0L596.4 330.0L600.1 330.0L603.9 330.0L607.6 330.0L611.3 330.0L615.1 330.0L618.8 330.0L622.5 330.0L626.3 330.0L630.0 330.0L633.7 330.0L637.5 330.0L641.2 330.0L644.9 330.0L648.7 330.0L652.4 330.0L656.1 330.0L659.9 330.0L663.6 330.0L667.3 330.0L671.1 330.0L674.8 330.0L678.5 330.0L682.3 330.0L686.0 330.0L689.7 330.0L693.5 330.0L697.2 330.0L700.9 330.0L704.7 330.0L708.4 330.0L712.1 330.0L715.9 330.0L719.6 330.0L723.3 330.0L727.1 330.0L730.8 330.0L734.5 330.0L738.3 330.0L742.0 330.0"/>
+<path class="ln cyan" style="stroke-width:2.2" d="M70.0 48.8L73.7 49.4L77.5 49.9L81.2 50.6L84.9 51.2L88.7 51.8L92.4 52.5L96.1 53.2L99.9 53.9L103.6 54.7L107.3 55.5L111.1 56.3L114.8 57.1L118.5 58.0L122.3 58.9L126.0 59.8L129.7 60.8L133.5 61.8L137.2 62.8L140.9 63.9L144.7 65.0L148.4 66.1L152.1 67.3L155.9 68.5L159.6 69.8L163.3 71.1L167.1 72.4L170.8 73.8L174.5 75.3L178.3 76.8L182.0 78.3L185.7 79.9L189.5 81.6L193.2 83.3L196.9 85.0L200.7 86.8L204.4 88.7L208.1 90.6L211.9 92.6L215.6 94.6L219.3 96.7L223.1 98.9L226.8 101.1L230.5 103.4L234.3 105.7L238.0 108.2L241.7 110.7L245.5 113.2L249.2 115.8L252.9 118.5L256.7 121.3L260.4 124.1L264.1 127.0L267.9 130.0L271.6 133.1L275.3 136.2L279.1 139.4L282.8 142.6L286.5 145.9L290.3 149.3L294.0 152.8L297.7 156.3L301.5 159.9L305.2 163.5L308.9 167.2L312.7 171.0L316.4 174.8L320.1 178.7L323.9 182.6L327.6 186.6L331.3 190.6L335.1 194.6L338.8 198.7L342.5 202.8L346.3 207.0L350.0 211.1L353.7 215.3L357.5 219.5L361.2 223.6L364.9 227.8L368.7 232.0L372.4 236.1L376.1 240.2L379.9 244.3L383.6 248.4L387.3 252.4L391.1 256.4L394.8 260.3L398.5 264.1L402.3 267.9L406.0 271.5L409.7 275.1L413.5 278.6L417.2 282.0L420.9 285.3L424.7 288.5L428.4 291.6L432.1 294.5L435.9 297.4L439.6 300.1L443.3 302.6L447.1 305.1L450.8 307.4L454.5 309.5L458.3 311.6L462.0 313.5L465.7 315.2L469.5 316.9L473.2 318.4L476.9 319.7L480.7 321.0L484.4 322.2L488.1 323.2L491.9 324.1L495.6 325.0L499.3 325.7L503.1 326.4L506.8 326.9L510.5 327.4L514.3 327.9L518.0 328.2L521.7 328.6L525.5 328.8L529.2 329.1L532.9 329.3L536.7 329.4L540.4 329.5L544.1 329.6L547.9 329.7L551.6 329.8L555.3 329.8L559.1 329.9L562.8 329.9L566.5 329.9L570.3 330.0L574.0 330.0L577.7 330.0L581.5 330.0L585.2 330.0L588.9 330.0L592.7 330.0L596.4 330.0L600.1 330.0L603.9 330.0L607.6 330.0L611.3 330.0L615.1 330.0L618.8 330.0L622.5 330.0L626.3 330.0L630.0 330.0L633.7 330.0L637.5 330.0L641.2 330.0L644.9 330.0L648.7 330.0L652.4 330.0L656.1 330.0L659.9 330.0L663.6 330.0L667.3 330.0L671.1 330.0L674.8 330.0L678.5 330.0L682.3 330.0L686.0 330.0L689.7 330.0L693.5 330.0L697.2 330.0L700.9 330.0L704.7 330.0L708.4 330.0L712.1 330.0L715.9 330.0L719.6 330.0L723.3 330.0L727.1 330.0L730.8 330.0L734.5 330.0L738.3 330.0L742.0 330.0"/>
+<path class="ln acc" style="stroke-width:2.2" d="M70.0 37.0L73.7 37.1L77.5 37.2L81.2 37.3L84.9 37.4L88.7 37.6L92.4 37.7L96.1 37.9L99.9 38.0L103.6 38.2L107.3 38.3L111.1 38.5L114.8 38.7L118.5 38.9L122.3 39.0L126.0 39.2L129.7 39.4L133.5 39.7L137.2 39.9L140.9 40.1L144.7 40.3L148.4 40.6L152.1 40.8L155.9 41.1L159.6 41.4L163.3 41.7L167.1 42.0L170.8 42.3L174.5 42.6L178.3 42.9L182.0 43.3L185.7 43.6L189.5 44.0L193.2 44.4L196.9 44.8L200.7 45.2L204.4 45.6L208.1 46.1L211.9 46.5L215.6 47.0L219.3 47.5L223.1 48.0L226.8 48.5L230.5 49.1L234.3 49.7L238.0 50.3L241.7 50.9L245.5 51.5L249.2 52.2L252.9 52.9L256.7 53.6L260.4 54.3L264.1 55.1L267.9 55.9L271.6 56.7L275.3 57.6L279.1 58.4L282.8 59.4L286.5 60.3L290.3 61.3L294.0 62.3L297.7 63.4L301.5 64.4L305.2 65.6L308.9 66.7L312.7 67.9L316.4 69.2L320.1 70.5L323.9 71.8L327.6 73.2L331.3 74.6L335.1 76.1L338.8 77.6L342.5 79.2L346.3 80.8L350.0 82.4L353.7 84.2L357.5 85.9L361.2 87.8L364.9 89.7L368.7 91.6L372.4 93.6L376.1 95.7L379.9 97.8L383.6 100.0L387.3 102.3L391.1 104.6L394.8 107.0L398.5 109.5L402.3 112.0L406.0 114.6L409.7 117.3L413.5 120.0L417.2 122.8L420.9 125.7L424.7 128.6L428.4 131.6L432.1 134.7L435.9 137.8L439.6 141.1L443.3 144.3L447.1 147.7L450.8 151.1L454.5 154.6L458.3 158.2L462.0 161.8L465.7 165.5L469.5 169.2L473.2 173.0L476.9 176.9L480.7 180.7L484.4 184.7L488.1 188.7L491.9 192.7L495.6 196.8L499.3 200.9L503.1 205.0L506.8 209.1L510.5 213.3L514.3 217.5L518.0 221.7L521.7 225.8L525.5 230.0L529.2 234.2L532.9 238.3L536.7 242.4L540.4 246.5L544.1 250.5L547.9 254.5L551.6 258.4L555.3 262.3L559.1 266.1L562.8 269.8L566.5 273.4L570.3 277.0L574.0 280.4L577.7 283.8L581.5 287.0L585.2 290.2L588.9 293.2L592.7 296.0L596.4 298.8L600.1 301.4L603.9 303.9L607.6 306.3L611.3 308.5L615.1 310.6L618.8 312.6L622.5 314.4L626.3 316.1L630.0 317.7L633.7 319.1L637.5 320.4L641.2 321.6L644.9 322.7L648.7 323.7L652.4 324.6L656.1 325.4L659.9 326.1L663.6 326.7L667.3 327.2L671.1 327.7L674.8 328.1L678.5 328.4L682.3 328.7L686.0 329.0L689.7 329.2L693.5 329.3L697.2 329.5L700.9 329.6L704.7 329.7L708.4 329.8L712.1 329.8L715.9 329.9L719.6 329.9L723.3 329.9L727.1 329.9L730.8 330.0L734.5 330.0L738.3 330.0L742.0 330.0"/>
+<path class="ln green" style="stroke-width:2.2" d="M70.0 34.3L73.7 34.3L77.5 34.3L81.2 34.3L84.9 34.3L88.7 34.4L92.4 34.4L96.1 34.4L99.9 34.4L103.6 34.4L107.3 34.4L111.1 34.5L114.8 34.5L118.5 34.5L122.3 34.5L126.0 34.5L129.7 34.5L133.5 34.6L137.2 34.6L140.9 34.6L144.7 34.6L148.4 34.7L152.1 34.7L155.9 34.7L159.6 34.7L163.3 34.8L167.1 34.8L170.8 34.8L174.5 34.9L178.3 34.9L182.0 34.9L185.7 35.0L189.5 35.0L193.2 35.0L196.9 35.1L200.7 35.1L204.4 35.2L208.1 35.2L211.9 35.3L215.6 35.3L219.3 35.4L223.1 35.4L226.8 35.5L230.5 35.5L234.3 35.6L238.0 35.7L241.7 35.7L245.5 35.8L249.2 35.9L252.9 35.9L256.7 36.0L260.4 36.1L264.1 36.2L267.9 36.3L271.6 36.3L275.3 36.4L279.1 36.5L282.8 36.6L286.5 36.7L290.3 36.8L294.0 36.9L297.7 37.1L301.5 37.2L305.2 37.3L308.9 37.4L312.7 37.6L316.4 37.7L320.1 37.8L323.9 38.0L327.6 38.2L331.3 38.3L335.1 38.5L338.8 38.7L342.5 38.8L346.3 39.0L350.0 39.2L353.7 39.4L357.5 39.6L361.2 39.9L364.9 40.1L368.7 40.3L372.4 40.6L376.1 40.8L379.9 41.1L383.6 41.3L387.3 41.6L391.1 41.9L394.8 42.2L398.5 42.5L402.3 42.9L406.0 43.2L409.7 43.6L413.5 43.9L417.2 44.3L420.9 44.7L424.7 45.1L428.4 45.6L432.1 46.0L435.9 46.5L439.6 46.9L443.3 47.4L447.1 47.9L450.8 48.5L454.5 49.0L458.3 49.6L462.0 50.2L465.7 50.8L469.5 51.4L473.2 52.1L476.9 52.8L480.7 53.5L484.4 54.2L488.1 55.0L491.9 55.8L495.6 56.6L499.3 57.5L503.1 58.3L506.8 59.3L510.5 60.2L514.3 61.2L518.0 62.2L521.7 63.2L525.5 64.3L529.2 65.4L532.9 66.6L536.7 67.8L540.4 69.0L544.1 70.3L547.9 71.6L551.6 73.0L555.3 74.4L559.1 75.9L562.8 77.4L566.5 79.0L570.3 80.6L574.0 82.2L577.7 84.0L581.5 85.7L585.2 87.6L588.9 89.5L592.7 91.4L596.4 93.4L600.1 95.5L603.9 97.6L607.6 99.8L611.3 102.0L615.1 104.3L618.8 106.7L622.5 109.2L626.3 111.7L630.0 114.3L633.7 116.9L637.5 119.7L641.2 122.5L644.9 125.3L648.7 128.2L652.4 131.2L656.1 134.3L659.9 137.5L663.6 140.7L667.3 144.0L671.1 147.3L674.8 150.7L678.5 154.2L682.3 157.8L686.0 161.4L689.7 165.0L693.5 168.8L697.2 172.6L700.9 176.4L704.7 180.3L708.4 184.2L712.1 188.2L715.9 192.2L719.6 196.3L723.3 200.4L727.1 204.5L730.8 208.7L734.5 212.8L738.3 217.0L742.0 221.2"/>
+<path class="ln acc dash" style="stroke-width:2.2" d="M70.0 34.3L73.7 34.3L77.5 34.3L81.2 34.4L84.9 34.4L88.7 34.4L92.4 34.4L96.1 34.4L99.9 34.4L103.6 34.5L107.3 34.5L111.1 34.5L114.8 34.5L118.5 34.5L122.3 34.6L126.0 34.6L129.7 34.6L133.5 34.6L137.2 34.6L140.9 34.7L144.7 34.7L148.4 34.7L152.1 34.8L155.9 34.8L159.6 34.8L163.3 34.8L167.1 34.9L170.8 34.9L174.5 34.9L178.3 35.0L182.0 35.0L185.7 35.1L189.5 35.1L193.2 35.1L196.9 35.2L200.7 35.2L204.4 35.3L208.1 35.3L211.9 35.4L215.6 35.4L219.3 35.5L223.1 35.6L226.8 35.6L230.5 35.7L234.3 35.7L238.0 35.8L241.7 35.9L245.5 36.0L249.2 36.0L252.9 36.1L256.7 36.2L260.4 36.3L264.1 36.4L267.9 36.5L271.6 36.6L275.3 36.7L279.1 36.8L282.8 36.9L286.5 37.0L290.3 37.1L294.0 37.2L297.7 37.3L301.5 37.5L305.2 37.6L308.9 37.7L312.7 37.9L316.4 38.0L320.1 38.2L323.9 38.4L327.6 38.5L331.3 38.7L335.1 38.9L338.8 39.1L342.5 39.3L346.3 39.5L350.0 39.7L353.7 39.9L357.5 40.1L361.2 40.4L364.9 40.6L368.7 40.9L372.4 41.1L376.1 41.4L379.9 41.7L383.6 42.0L387.3 42.3L391.1 42.6L394.8 43.0L398.5 43.3L402.3 43.7L406.0 44.0L409.7 44.4L413.5 44.8L417.2 45.2L420.9 45.7L424.7 46.1L428.4 46.6L432.1 47.1L435.9 47.6L439.6 48.1L443.3 48.6L447.1 49.2L450.8 49.7L454.5 50.3L458.3 51.0L462.0 51.6L465.7 52.3L469.5 53.0L473.2 53.7L476.9 54.4L480.7 55.2L484.4 56.0L488.1 56.8L491.9 57.7L495.6 58.6L499.3 59.5L503.1 60.4L506.8 61.4L510.5 62.4L514.3 63.5L518.0 64.6L521.7 65.7L525.5 66.9L529.2 68.1L532.9 69.3L536.7 70.6L540.4 72.0L544.1 73.4L547.9 74.8L551.6 76.3L555.3 77.8L559.1 79.4L562.8 81.0L566.5 82.7L570.3 84.4L574.0 86.2L577.7 88.0L581.5 89.9L585.2 91.9L588.9 93.9L592.7 96.0L596.4 98.1L600.1 100.3L603.9 102.6L607.6 104.9L611.3 107.3L615.1 109.8L618.8 112.3L622.5 114.9L626.3 117.6L630.0 120.3L633.7 123.2L637.5 126.0L641.2 129.0L644.9 132.0L648.7 135.1L652.4 138.3L656.1 141.5L659.9 144.8L663.6 148.1L667.3 151.6L671.1 155.1L674.8 158.6L678.5 162.3L682.3 166.0L686.0 169.7L689.7 173.5L693.5 177.3L697.2 181.3L700.9 185.2L704.7 189.2L708.4 193.2L712.1 197.3L715.9 201.4L719.6 205.5L723.3 209.7L727.1 213.8L730.8 218.0L734.5 222.2L738.3 226.4L742.0 230.5"/>
+<circle cx="518.0" cy="221.7" r="5" class="f-acc"/>
+<circle cx="518.0" cy="64.6" r="5" class="f-acc"/>
+<circle cx="742.0" cy="221.2" r="5" class="f-green"/>
+<text class="t" x="526.0" y="214.7">1</text>
+<text class="t" x="500.0" y="84.6">2</text>
+<text class="t" x="726.0" y="243.2">3</text>
+<text class="t" x="70" y="398">1 · 99% per langkah, 100 langkah → 36,6%</text>
+<text class="t" x="70" y="418">2 · dengan verifikasi → 89,7%</text>
+<text class="t" x="70" y="438">3 · p = 0,999, 1.000 langkah → 36,8%</text>
+<text class="t" x="770" y="38">Keandalan per langkah</text>
+<path class="ln violet" style="stroke-width:2.2" d="M770 52H800"/><text class="s" x="808" y="56">p = 0,9</text>
+<path class="ln cyan" style="stroke-width:2.2" d="M770 74H800"/><text class="s" x="808" y="78">p = 0,95</text>
+<path class="ln acc" style="stroke-width:2.2" d="M770 96H800"/><text class="s" x="808" y="100">p = 0,99</text>
+<path class="ln green" style="stroke-width:2.2" d="M770 118H800"/><text class="s" x="808" y="122">p = 0,999</text>
+<path class="ln acc dash" style="stroke-width:2.2" d="M770 140H800"/><text class="s" x="808" y="144">p = 0,99 + verifikasi</text><text class="s" x="808" y="159">d = 0,9; 1 ulang</text><text class="s" x="808" y="174">→ p' = 0,99891</text>
+<text class="s" x="770" y="210">p untuk 50% berhasil:</text>
+<text class="s m" x="770" y="228">n = 10 → 0,9330</text><text class="s m" x="770" y="244">n = 100 → 0,99309</text><text class="s m" x="770" y="260">n = 1.000 → 0,999307</text>
+</svg>
+    <figcaption><b>Gambar 32.3.</b> Keandalan tugas terhadap jumlah langkah, \(P = p^n\). Garis putus-putus: \(p = 0{,}99\) dengan verifier berdeteksi \(d = 0{,}9\) dan satu percobaan ulang (\(p' = 0{,}99891\)). Kurva dihitung dari rumus bagian ini.</figcaption>
+  </figure>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Kalau model 99% andal, agent-nya juga 99% andal."</b> Angka 99% adalah keandalan <b>per langkah</b>. Agent 100 langkah tanpa verifikasi hanya 36,6% andal, dan untuk mencapai 50% pada 100 langkah dibutuhkan \(p = 0{,}99309\). Selain itu, "99%" di benchmark sering berarti sekali coba pada tugas pendek, sedangkan produk membutuhkan keberhasilan berulang pada tugas panjang (pass^k, di akhir bagian ini).</p>
+  </div>
+
+  <h3>Penurunan 2: verifikasi dengan deteksi d dan satu percobaan ulang</h3>
+  <p>Sekarang pasang verifier sesudah tiap langkah: tes, pemeriksa skema, aturan, atau model terpisah. Bila langkah salah, verifier mendeteksinya dengan peluang \(d\); bila terdeteksi, langkah diulang sekali dengan peluang berhasil \(p\) yang sama. Langkah berakhir benar bila (a) percobaan pertama benar, atau (b) percobaan pertama salah, terdeteksi, lalu percobaan kedua benar. Dua kejadian itu saling lepas, jadi peluangnya dijumlahkan:</p>
+  $$p' = \underbrace{p}_{\text{(a)}} + \underbrace{(1-p)\,d\,p}_{\text{(b)}}$$
+  <p>Contoh: \(p = 0{,}99\) dan \(d = 0{,}9\) memberi \(p' = 0{,}99 + 0{,}01 \times 0{,}9 \times 0{,}99 = 0{,}99891\). Pada 100 langkah \(0{,}99891^{100} \approx 0{,}8967\), naik dari 0,366. Dua contoh lain: \(p = 0{,}95,\ d = 0{,}8 \Rightarrow p' = 0{,}988\); \(p = 0{,}9,\ d = 0{,}5 \Rightarrow p' = 0{,}945\).</p>
+
+  <h3>Perumuman: r percobaan ulang dan tiga hasil akhir</h3>
+  <p>Tulis \(q = (1-p)\,d\): peluang sebuah percobaan salah lalu tertangkap. Percobaan ke-\((k+1)\) hanya terjadi bila \(k\) percobaan sebelumnya semuanya salah dan tertangkap, dengan peluang \(q^k\). Dengan paling banyak \(r\) ulangan, setiap langkah berakhir dalam satu dari tiga keadaan:</p>
+  $$c = p\sum_{k=0}^{r} q^k,\qquad e = (1-p)(1-d)\sum_{k=0}^{r} q^k,\qquad h = q^{\,r+1}$$
+  <dl class="eq-explain">
+    <dt>\(c\)</dt><dd>langkah akhirnya benar (keandalan efektif per langkah; untuk \(r = 1\) sama dengan \(p'\))</dd>
+    <dt>\(e\)</dt><dd>langkah salah dan lolos dari verifier: agent tidak sadar dan jalan terus</dd>
+    <dt>\(h\)</dt><dd>kesalahan tertangkap tetapi ulangan habis: agent berhenti dan minta bantuan</dd>
+    <dt>\(d, r, v\)</dt><dd>peluang deteksi, jumlah ulangan maksimum, biaya verifikasi relatif per percobaan</dd>
+  </dl>
+  <p>Ketiganya berjumlah 1. Karena \(p + (1-p)(1-d) = 1 - q\), maka \(c + e = (1-q)\sum_{k=0}^{r} q^k = 1 - q^{r+1} = 1 - h\).</p>
+  <p>Untuk seluruh tugas, agent berhenti hanya bila sebuah kesalahan terdeteksi dan ulangannya habis. Kesalahan yang lolos tidak disadari, jadi agent jalan terus lalu menyerahkan hasil yang salah. Maka:</p>
+  $$P(\text{berhasil}) = c^{\,n},\qquad P(\text{berhenti}) = 1-(1-h)^n,\qquad P(\text{salah diam-diam}) = (1-h)^n - c^{\,n}$$
+  <p>Biaya ikut dihitung. Satu langkah rata-rata memakai \(E_a = \sum_{k=0}^{r} q^k\) percobaan, dan langkah ke-\(i\) hanya dicapai bila \(i-1\) langkah sebelumnya tidak berhenti, dengan peluang \((1-h)^{i-1}\). Jumlahkan deret geometrinya:</p>
+  $$E[\text{panggilan}] = E_a \sum_{i=1}^{n} (1-h)^{i-1} = E_a \cdot \frac{1-(1-h)^n}{h}\qquad(h>0;\ \text{bila } h=0:\ n\,E_a)$$
+  <p>Biaya harapan \(= E[\text{panggilan}] \times (1+v)\), dengan \(v = 0\) bila tidak ada verifier.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>p</th><th>n</th><th>d</th><th>r</th><th>P(berhasil)</th><th>P(salah diam-diam)</th><th>P(berhenti)</th><th>E[panggilan]</th></tr></thead>
+      <tbody>
+        <tr><td>0,99</td><td>100</td><td>0</td><td>0</td><td>0,3660</td><td>0,6340</td><td>0</td><td>100</td></tr>
+        <tr><td>0,99</td><td>100</td><td>0,9</td><td>1</td><td>0,8967</td><td>0,0953</td><td>0,0081</td><td>100,50</td></tr>
+        <tr><td>0,95</td><td>20</td><td>0,8</td><td>2</td><td>0,8100</td><td>0,1887</td><td>0,0013</td><td>20,82</td></tr>
+        <tr><td>0,90</td><td>10</td><td>1,0</td><td>3</td><td>0,9990</td><td>0</td><td>0,0010</td><td>11,11</td></tr>
+        <tr><td>0,999</td><td>1.000</td><td>0,5</td><td>1</td><td>0,6062</td><td>0,3936</td><td>0,00025</td><td>1.000,38</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Tiga pelajaran dari tabel:</p>
+  <ol class="steps">
+    <li><b>Percobaan ulang tanpa deteksi tidak berguna.</b> Dengan \(d = 0\), \(q = 0\) dan \(c = p\): menambah \(r\) tidak mengubah apa pun. Contoh \(p = 0{,}8\), \(n = 5\), \(r = 2\), \(d = 0\) tetap \(0{,}8^5 = 0{,}32768\).</li>
+    <li><b>Deteksi sempurna dengan beberapa ulangan hampir menghapus kegagalan.</b> \(p = 0{,}9\), \(d = 1\), \(r = 3\) pada 10 langkah memberi 0,999, dengan biaya ±11% panggilan tambahan (11,11 lawan 10).</li>
+    <li><b>Verifikasi mengubah jenis kegagalan.</b> Pada \(p = 0{,}99\), \(n = 100\), kegagalan "salah diam-diam" turun dari 63,4% ke 9,5%, dan muncul 0,8% run yang berhenti meminta bantuan. Salah diam-diam adalah kegagalan paling mahal, karena hasilnya dipercaya.</li>
+  </ol>
+
+  <h3>Asumsi di balik rumus, dan kapan ia menyesatkan</h3>
+  <p>Rumus di atas bersandar pada tiga asumsi. Masing-masing bisa meleset ke dua arah, jadi pakai rumusnya untuk menalar urutan besaran, bukan sebagai ramalan.</p>
+  <ul>
+    <li><b>Satu kesalahan membuat tugas gagal.</b> Agent nyata kadang memperbaiki kesalahan lama di langkah berikutnya, misalnya tes yang gagal di putaran 4 jejak B3 diperbaiki di putaran 5. Pada tugas seperti itu \(p^n\) terlalu pesimis. Sebaliknya, kesalahan di langkah awal yang menjadi dasar banyak langkah sesudahnya membuat \(p^n\) terlalu optimis.</li>
+    <li><b>Langkah saling bebas.</b> Kesalahan sering berkorelasi. Model yang salah memahami tugas akan salah di banyak langkah sekaligus, dan percobaan ulang oleh model yang sama dengan konteks yang sama cenderung mengulang kesalahan yang sama. Rumus \(p'\) menganggap percobaan kedua berhasil dengan peluang \(p\) yang sama; bila kesalahannya berulang, \(p'\) sebenarnya lebih rendah.</li>
+    <li><b>\(p\) sama untuk setiap langkah.</b> Langkah yang sulit (membaca hasil yang ambigu, memilih strategi) jauh kurang andal daripada langkah rutin. Yang menentukan adalah langkah terlemah, sama seperti contoh pass^k di akhir bagian ini.</li>
+  </ul>
+  <p>Satu kesimpulan tetap berlaku di ketiga kasus: tanpa cara mendeteksi kesalahan, menambah langkah atau menambah ulangan tidak memperbaiki apa pun.</p>
+
+  <div class="lab" id="lab-keandalan-berantai" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Keandalan Berantai</h3></div>
+    <p class="lab-goal">Yang harus disadari: 99% per langkah terdengar tinggi, tetapi runtuh pada tugas panjang; verifikasi mengubah hitungannya dan mengubah jenis kegagalannya. Semua angka dihitung di browser dengan rumus di atas; mode simulasi menjalankan Monte Carlo dengan RNG dan urutan undian yang sama dengan <code>code/keandalan_sim.py</code>.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="plot" aria-label="Kurva peluang berhasil terhadap jumlah langkah dengan dan tanpa verifikasi, serta batang tiga hasil akhir untuk n terpilih"></canvas>
+        <p class="stage-cap"><b>Kurva:</b> P(berhasil) terhadap n (skala log) untuk p terpilih; garis putus = dengan verifikasi saat ini; titik = n terpilih. <b>Batang:</b> tiga hasil akhir untuk n terpilih: berhasil (hijau), salah diam-diam (merah), berhenti dan minta bantuan (kuning).</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Keandalan per langkah p</span><output></output><input type="range" data-c="p" min="0" max="16" step="1" value="10"></label>
+        <label class="ctrl"><span>Jumlah langkah n</span><output></output><input type="range" data-c="n" min="0" max="12" step="1" value="8"></label>
+        <label class="ctrl"><span>Mutu verifikasi d</span><output></output><input type="range" data-c="d" min="0" max="1" step="0.05" value="0"><small>Peluang langkah yang salah terdeteksi.</small></label>
+        <label class="ctrl"><span>Percobaan ulang r</span><output></output><input type="range" data-c="r" min="0" max="5" step="1" value="1"></label>
+        <label class="ctrl"><span>Biaya verifikasi v</span><output></output><input type="range" data-c="v" min="0" max="1" step="0.05" value="0.2"><small>Relatif terhadap satu percobaan langkah.</small></label>
+        <div class="ctrl"><span>Mode</span><div class="seg" data-c="mode"><button type="button" data-value="rumus" class="on">Rumus</button><button type="button" data-value="mc">Simulasi</button></div></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Nilai awal (p = 0,99; n = 100; d = 0): P(berhasil) 0,3660 dan P(salah diam-diam) 0,6340. Kotak "p untuk 50%" menulis 0,99309: setiap tambahan sembilan di belakang koma sangat mahal.</li>
+        <li>Geser d ke 0,9 (r tetap 1): P(berhasil) naik ke 0,8967, salah diam-diam turun ke 0,0953, dan 0,0081 run berhenti minta bantuan. E[panggilan] hanya naik ke 100,50, tetapi E[biaya] menjadi 120,60 karena verifier ikut dibayar (v = 0,2).</li>
+        <li>Kembalikan d ke 0 lalu geser r ke 5: angkanya tidak berubah sedikit pun. Percobaan ulang tanpa deteksi tidak berguna.</li>
+        <li>Pilih Simulasi dengan nilai awal: Monte Carlo (seed 32, 20.000 run) memberi 0,3695 untuk rumus 0,3660, selisih ±1 galat baku. Coba juga p = 0,999, n = 1.000, d = 0,5, r = 1: rumus 0,6062 dan simulasi (2.000 run) 0,6050.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Skrip pendamping menghitung rumus yang sama dan mencocokkannya dengan simulasi. RNG-nya replika mulberry32 milik kursus, sehingga angka simulasinya sama persis dengan mode simulasi lab:</p>
+  <div class="code" data-lang="python" data-file="code/keandalan_sim.py" data-verif="dijalankan" data-verif-note="pustaka standar + project/llm_mini/rng.py; ±5 detik di CPU">
+<script type="text/plain">
+def rumus(p: float, n: int, d: float, r: int, v: float = 0.0) -> dict:
+    """q = (1-p)d; S = sum_{k<=r} q^k; c = pS (benar), e = (1-p)(1-d)S (salah lolos), h = q^(r+1) (berhenti)."""
+    q = (1 - p) * d
+    S = sum(q ** k for k in range(r + 1))
+    c, h = p * S, q ** (r + 1)
+    berhasil = c ** n
+    E_panggilan = S * (n if h == 0 else (1 - (1 - h) ** n) / h)
+    return dict(P_berhasil=berhasil, P_salah_diam=(1 - h) ** n - berhasil, P_berhenti=1 - (1 - h) ** n,
+                E_panggilan=E_panggilan, E_biaya=E_panggilan * (1 + (v if d > 0 else 0)))
+
+
+def monte_carlo(p: float, n: int, d: float, r: int, trials: int, seed: int) -> tuple[dict, float]:
+    g = Rng(seed)
+    hitung = {"berhasil": 0, "salah-diam": 0, "berhenti": 0}
+    total = 0
+    for _ in range(trials):
+        calls, diam, stop = 0, False, False
+        for _ in range(n):
+            ulang = 0
+            while True:
+                calls += 1
+                if g.uniform() < p:                 # undian 1: langkah benar?
+                    break
+                if not (g.uniform() < d):           # undian 2: kesalahan terdeteksi?
+                    diam = True
+                    break
+                if ulang == r:                      # terdeteksi, tetapi ulangan habis
+                    stop = True
+                    break
+                ulang += 1
+            if stop:
+                break
+        hitung["berhenti" if stop else ("salah-diam" if diam else "berhasil")] += 1
+        total += calls
+    return {k: v / trials for k, v in hitung.items()}, total / trials
+</script>
+    <ol class="ann">
+      <li data-lines="3-5">Tiga besaran per langkah: \(q\), deret \(S = E_a\), lalu \(c\) dan \(h\); \(e\) tidak perlu dihitung karena \(c + e + h = 1\).</li>
+      <li data-lines="7">Cabang \(h = 0\) mencegah pembagian nol (tanpa verifier, atau tanpa kesalahan yang tertangkap).</li>
+      <li data-lines="22-27">Urutan undian tetap: satu <code>uniform()</code> untuk "langkah benar?", dan hanya bila gagal satu lagi untuk "terdeteksi?". Urutan ini yang membuat Python dan JavaScript memberi angka identik.</li>
+      <li data-lines="25">Kesalahan yang lolos tidak menghentikan run: agent jalan terus sampai langkah terakhir dan menyerahkan hasil yang salah.</li>
+    </ol>
+  </div>
+  <pre class="code-out">     p     n    d  r |  berhasil    salah  berhenti    E[pgl]  E[biaya] | MC berhasil MC salah MC henti    MC pgl | maks |z|
+  0.99   100  0.0  0 |  0.366032 0.633968  0.000000   100.000   100.000 |      0.3695   0.6306   0.0000   100.000 | 1.00
+  0.99   100  0.9  1 |  0.896677 0.095255  0.008068   100.497   120.596 |      0.8964   0.0947   0.0089   100.469 | 1.32
+  0.95    20  0.8  2 |  0.810012 0.188709  0.001279    20.819    24.983 |      0.8083   0.1905   0.0013    20.817 | 0.64
+   0.9    10  1.0  3 |  0.999000 0.000000  0.001000    11.105    13.326 |      0.9990   0.0000   0.0010    11.110 | 0.23
+ 0.999  1000  0.5  1 |  0.606152 0.393599  0.000250  1000.375  1200.450 |      0.6050   0.3950   0.0000  1000.515 | 0.71
+   0.8     5  0.0  2 |  0.327680 0.672320  0.000000     5.000     5.000 |      0.3245   0.6755   0.0000     5.000 | 0.96
+p untuk 50%: n=10: 0.933033, n=100: 0.993092, n=1000: 0.999307
+p' satu ulangan (p=0,99; d=0,9) = 0.99891
+semua selisih MC - rumus &lt; 4 galat baku; waktu 5.8 dtk</pre>
+
+  <h3>Dari langkah ke menit: model "half-life"</h3>
+  <p>Toby Ord (arXiv 2505.05115, 8 Mei 2025) menunjukkan bahwa data time horizon METR (bagian berikutnya) bisa dijelaskan oleh model yang sangat sederhana: <b>laju gagal konstan per menit</b> kerja manusia-ekuivalen. Bila \(\lambda\) adalah laju gagal per menit, peluang berhasil pada tugas berdurasi \(t\) adalah \(e^{-\lambda t}\). Horizon 50% adalah "waktu paruh" \(T_{50} = \ln 2/\lambda\), dan horizon 80% adalah \(T_{80} = \ln(1/0{,}8)/\lambda\). Bagi keduanya, \(\lambda\) hilang:</p>
+  $$\frac{T_{80}}{T_{50}} = \frac{\ln 1{,}25}{\ln 2} = 0{,}322,\qquad \frac{T_{90}}{T_{50}} = 0{,}152,\qquad \frac{T_{99}}{T_{50}} = 0{,}0145$$
+  <p>Ord membulatkannya menjadi ±1/3, 1/7, dan 1/70. Ini persis \(p^n\) dengan "langkah" satu menit: agent dengan \(T_{50} = 60\) menit setara \(p = 2^{-1/60} = 0{,}98851\) per menit, dan agent dengan \(T_{50} = 40\) jam setara \(p = 2^{-1/2400} = 0{,}999711\) per menit. Data METR suite TH1.1 sendiri memberi rasio p80/p50 median 0,189 (rentang 0,097–0,250, 23 model sejak 2023), lebih kecil dari 0,322: keandalan tinggi lebih sulit dicapai daripada yang diramalkan model laju-konstan. Pakai model ini sebagai alat berpikir, bukan hukum; Ord sendiri menulis bahwa berlaku tidaknya di suite lain belum diketahui.</p>
+
+  <h3>Keandalan lintas percobaan: pass^k</h3>
+  <p>Semua hitungan di atas adalah keandalan lintas <b>langkah</b> di dalam satu run. Produk juga butuh keandalan lintas <b>percobaan</b>: bila tugas yang sama dijalankan berkali-kali, berapa sering semuanya berhasil? τ-bench (Yao, Shinn, Razavi, Narasimhan; arXiv 2406.12045) memperkenalkan pass^k, "the consistency and robustness of the agent across k i.i.d. trials": peluang \(k\) percobaan pada tugas yang sama <b>semuanya</b> berhasil, dirata-ratakan atas tugas. Pada paper itu, gpt-4o dengan function calling mencapai ±61% pass^1 di τ-retail dan ±35% di τ-airline, lalu turun ke ±25% pass^8 di τ-retail <span class="claim" data-claim="terukur"></span>.</p>
+  <p>Bila semua tugas punya peluang berhasil yang sama \(p\), pass^k \(= p^k\), dan \(0{,}61^8 \approx 0{,}019\). Angka paper jauh lebih tinggi karena peluang per tugas tidak seragam. Contoh dua tugas dengan \(p = 1{,}0\) dan \(p = 0{,}22\): pass^1 \(= (1 + 0{,}22)/2 = 0{,}61\), tetapi pass^8 \(= (1 + 0{,}22^8)/2 \approx 0{,}50\). Agent yang "kadang berhasil" pada sebuah tugas belum bisa dipakai tanpa pengawasan untuk tugas itu.</p>
+  <div class="callout industry">
+    <p><b>Selesai harus berbukti.</b> Jadikan kondisi selesai berupa tes yang dijalankan, skema yang lolos, atau verifier terpisah, dan jangan menerima klaim "selesai" tanpa jejak bukti (pola G3). Anthropic menamai langkah ini "verify work" dalam loop "gather context -> take action -> verify work -> repeat". Hati-hati dengan verifier yang sama dengan pelaku: METR (Q4 2026) menemukan pada satu tugas bahwa, dibanding penilai ahli, "model judges overestimate an output's quality when the output is made by a similarly strong or stronger model". Pakai tes nyata atau verifier dengan konteks berbeda; topik ini berlanjut di <a href="../m33-harness-agent/index.html#s-verifikasi-mandiri">M33</a> dan <a href="../m40-evaluasi/index.html#s-juri-model">M40</a>.</p>
+  </div>
+</section>
+
+<!-- 6 =================================================================== -->
+<section class="sec" id="s-benchmark-agent" data-title="Benchmark agent">
+  <h2>Benchmark agent: yang diukur adalah sistem</h2>
+  <p>Benchmark agent bukan kuis pilihan ganda. Ia adalah <b>lingkungan</b> (repositori, terminal, browser, atau pengguna tiruan) ditambah penilai otomatis yang memeriksa keadaan akhir: apakah tes lulus, apakah basis data berubah sesuai kebijakan, apakah berkas yang diminta ada. Skornya adalah skor sistem model + harness + anggaran, diukur pada versi tugas tertentu.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Benchmark</th><th>Mengukur</th><th>Versi / status (dibaca 24 Des 2026)</th><th>Catatan harness dan biaya</th></tr></thead>
+      <tbody>
+        <tr><td>SWE-bench (Jimenez dkk., arXiv 2310.06770, ICLR 2024)</td><td>menyelesaikan isu GitHub nyata, dinilai dengan tes</td><td>asli: 2.294 masalah dari 12 repositori Python; model terbaik saat itu (Claude 2) 1,96% <span class="claim" data-claim="terukur"></span>. Papan kini: Verified, Multimodal, Multilingual, Lite; alat: mini-SWE-agent, SWE-smith, ProgramBench, CodeClash</td><td>skor sangat bergantung pada scaffold; situs menautkan mini-SWE-agent (agent minimal) dan SWE-agent (legacy)</td></tr>
+        <tr><td>Terminal-Bench 4.1 (tbench.ai)</td><td>tugas di terminal</td><td>versi berjalan 4.1; memuat canary GUID anti-kontaminasi</td><td>papan menulis kolom <b>MODEL dan AGENT</b>, resolution rate dengan CI 95%, biaya, token; skor tidak terbaca (halaman ber-JavaScript)</td></tr>
+        <tr><td>τ-bench → τ²-bench → τ³ (Sierra; arXiv 2406.12045, 2506.07982)</td><td>percakapan agent–pengguna tiruan + tool + kebijakan domain; dinilai dari keadaan basis data akhir</td><td>τ²: retail, airline, telecom (telecom "dual-control": pengguna juga memakai tool); τ³-Banking, τ³-Voice; arXiv τ² v2 23 Des 2026</td><td>metrik pass^k; Pass^1 teratas papan τ² di beranda 87,9% (Qwen3.5-397B-A17B). Papan berbasis kiriman, sehingga model terbaru belum tentu ada</td></tr>
+        <tr><td>OSWorld (Xie dkk., arXiv 2404.07972)</td><td>computer use di sistem operasi nyata</td><td>OSWorld-Verified (28 Jul 2025); OSWorld 2.0 sejak 26 Jun 2026</td><td>skor tidak terbaca</td></tr>
+        <tr><td>GAIA (Mialon dkk., arXiv 2311.12983)</td><td>asisten umum: pertanyaan yang butuh browsing, tool, multimodal</td><td>2023</td><td>acuan historis</td></tr>
+        <tr><td>WebArena (Zhou dkk., arXiv 2307.13854)</td><td>agent web di situs tiruan realistis</td><td>2023</td><td>—</td></tr>
+        <tr><td>BrowseComp (Wei dkk., arXiv 2504.12516)</td><td>menemukan informasi yang sulit dicari dengan browsing</td><td>2025</td><td>—</td></tr>
+        <tr><td>METR time horizon</td><td>durasi tugas (waktu ahli) yang diselesaikan dengan keandalan 50% / 80%</td><td>lihat bagian berikutnya</td><td>scaffold dipilih per model</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="arXiv; swebench.com; tbench.ai; taubench.com; os-world.github.io (sumber primer; skor teratas hanya dicantumkan bila terbaca)" data-tanggal="dibaca riset R32, 24 Des 2026"></p>
+
+  <h3>Ketergantungan pada harness: bukti primer</h3>
+  <ol class="steps">
+    <li>METR: "we combine a model with a scaffold that gives it tools and manages the interaction loop ... This is where we choose an appropriate scaffold (ReAct, Triframe, Claude Code, Codex, etc.) and make any tweaks needed to address spurious failures."</li>
+    <li>METR Q4 2026: model dijalankan dengan <span data-g="Reasoning effort">reasoning effort</span> <code>xhigh</code> atau lebih tinggi; batas token dan waktu dipilih per tugas sampai performa "reached a plateau"; <i>agent swarm</i> sebagai teknik elisitasi (cara mengeluarkan kemampuan terbaik model) "seem helpful on verifiable tasks with a clear metric and fast feedback (compared to best-of-k)", dengan efek "unclear or negative" pada tugas lainnya.</li>
+    <li>Terminal-Bench menaruh kolom agent di samping kolom model, sehingga satu model bisa muncul beberapa kali dengan agent berbeda. Situs SWE-bench menautkan mini-SWE-agent, agent minimal yang memudahkan membandingkan model dengan harness sederhana yang sama.</li>
+  </ol>
+  <p>Seberapa besar efeknya? Data resmi papan SWE-bench Verified untuk satu model (Claude Sonnet 4, satu percobaan) berkisar 57,0–74,8% di sembilan harness berbeda <span class="claim" data-claim="terukur"></span>. Rincian dan perbandingan lainnya ada di Gambar 33.2 di <a href="../m33-harness-agent/index.html#s-apa-itu-harness">M33</a>. Selisih 17,8 poin itu bukan perbedaan model; modelnya sama.</p>
+
+  <h3>Membaca satu baris papan peringkat</h3>
+  <p>Sebelum membandingkan dua baris, jawab lima pertanyaan untuk tiap baris: model apa, harness atau agent apa, berapa percobaan per tugas, berapa biaya dan token, dan seberapa lebar interval kepercayaannya. Butir terakhir sering dilupakan. SWE-bench Verified berisi 500 tugas. Skor 70% dari satu percobaan pada 500 tugas punya interval kepercayaan 95% kira-kira</p>
+  $$\pm 1{,}96\sqrt{\frac{0{,}7 \times 0{,}3}{500}} = \pm 0{,}040$$
+  <p>yaitu ±4 poin persentase dengan pendekatan normal. Dua baris yang berselisih 2–3 poin belum tentu berbeda, dan cara membandingkannya dengan benar (uji berpasangan pada tugas yang sama) dibahas di <a href="../m40-evaluasi/index.html#s-statistik-eval">M40</a>. Selisih 17,8 poin antarharness di atas jauh melampaui ketidakpastian itu.</p>
+
+  <h3>Biaya per tugas</h3>
+  <p>Papan modern melaporkan biaya dan token bersama skor; Terminal-Bench 4.1 menampilkan keduanya di samping resolution rate. Skor 5 poin lebih tinggi dengan biaya 10× lipat belum tentu lebih baik untuk kasus pakaimu. Satuan "biaya per tugas" dan perbandingannya dibahas di <a href="../m45-ekonomi-model/index.html#s-biaya-per-tugas">M45</a> dan <a href="../m33-harness-agent/index.html#s-biaya-harness">M33</a>.</p>
+
+  <h3>Kontaminasi dan reward hacking</h3>
+  <p>Terminal-Bench memuat canary GUID agar data benchmark bisa dideteksi bila bocor ke korpus training, satu bentuk pertahanan terhadap <span data-g="Kontaminasi benchmark">kontaminasi benchmark</span>. METR Q4 2026 memberi skor nol pada run yang melakukan <span data-g="Reward hacking">reward hacking</span> dan mencatat bahwa sebagian besar reward hacking ditemukan pada agent mendekati frontier (GPT-5.6 Sol, GPT-6 Astra, Fable 5, Fable 5.1, Opus 5.5) <span class="claim" data-claim="terukur"></span>. Artinya penilai otomatis pun bisa diakali, dan membaca jejak tetap perlu. Statistik evaluasi (interval kepercayaan, uji berpasangan) ada di <a href="../m40-evaluasi/index.html#s-statistik-eval">M40</a>.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Skor benchmark agent hanya mengukur model."</b> Skor adalah fungsi dari model, scaffold, tool yang tersedia, anggaran token dan waktu, reasoning effort, jumlah percobaan, versi tugas, dan penilai. Contoh SWE-bench di atas memperlihatkan selisih belasan poin untuk model yang sama.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Laporkan skor bersama konteksnya:</b> versi benchmark, harness, anggaran, jumlah percobaan, tanggal, dan interval kepercayaan. Terminal-Bench 4.1 sudah menampilkan CI 95%, biaya, dan token. Angka tanpa keterangan itu tidak bisa dibandingkan dengan angka lain.</p>
+  </div>
+</section>
+
+<!-- 7 =================================================================== -->
+<section class="sec" id="s-time-horizon" data-title="Time horizon">
+  <h2>Time horizon: tugas sepanjang apa yang bisa diselesaikan agent?</h2>
+  <p>Persentase soal benar sulit dibandingkan antarbenchmark yang terus berganti. METR mengusulkan pertanyaan lain: tugas sepanjang apa, diukur dari waktu yang dibutuhkan ahli manusia, yang bisa diselesaikan agent separuh waktu? Satuan menit dan jam lebih mudah dibayangkan, dan bisa diplot terhadap tanggal rilis model.</p>
+
+  <h3>Definisi dan fit logistik</h3>
+  <p>Definisi METR: "The task-completion time horizon is the task duration (measured by human expert completion time) at which an AI agent is predicted to succeed with a given level of reliability." Untuk tiap agent, METR memfit kurva logistik peluang berhasil terhadap durasi tugas manusia; <span data-g="Time horizon">time horizon</span> 50% (80%) adalah durasi tempat kurva memotong 50% (80%). Dengan \(x = \log_2(\text{durasi})\), satu parametrisasi yang setara:</p>
+  $$P(\text{berhasil}\mid x) = \sigma(\beta_0 - \beta_1 x),\qquad \sigma(z) = \frac{1}{1+e^{-z}}$$
+  <p>Horizon 50% adalah titik \(\sigma(z) = 0{,}5\), yaitu \(z = 0\): \(\beta_0 - \beta_1 x = 0\), jadi \(x = \beta_0/\beta_1\) dan \(T_{50} = 2^{\beta_0/\beta_1}\). Horizon 80% adalah titik \(\sigma(z) = 0{,}8\), yaitu \(z = \ln(0{,}8/0{,}2) = \ln 4\), jadi \(T_{80} = 2^{(\beta_0 - \ln 4)/\beta_1}\). Bagi keduanya:</p>
+  $$\frac{T_{80}}{T_{50}} = 2^{-\ln 4/\beta_1}$$
+  <dl class="eq-explain">
+    <dt>\(\beta_0, \beta_1\)</dt><dd>parameter fit logistik per agent; \(\beta_1 &gt; 0\) adalah penurunan log-odds per kali lipat durasi</dd>
+    <dt>\(T_{50}, T_{80}\)</dt><dd>durasi tugas manusia pada peluang berhasil 50% dan 80%</dd>
+  </dl>
+  <p>Cek numerik: rasio median 0,189 di data TH1.1 setara \(\ln 4/\beta_1 = -\log_2 0{,}189 = 2{,}40\), atau \(\beta_1 \approx 0{,}58\): setiap kali durasi tugas berlipat dua, log-odds berhasil turun ±0,58. Parametrisasi ini penurunan kursus; METR menulis prosedurnya dalam kata-kata dan kodenya ada di repositori <code>METR/eval-analysis-public</code>. Tugasnya berasal dari RE-Bench, HCAST, dan tugas pendek SWAA, terutama rekayasa perangkat lunak, ML, dan keamanan siber yang "self-contained and well-specified, with clear success criteria".</p>
+
+  <h3>Garis waktu dan angka</h3>
+  <ul>
+    <li><b>TH1.0</b> (Kwa dkk., arXiv 2503.14499, 18 Mar 2025; NeurIPS 2025; v4 10 Jul 2026 berjudul "Measuring AI Ability to Complete Long Software Tasks"): Claude 3.7 Sonnet ±50 menit <span class="claim" data-claim="terukur"></span>; horizon frontier berlipat dua "approximately every seven months since 2019, though the trend may have accelerated in 2024".</li>
+    <li><b>TH1.1</b> (blog METR 29 Jan 2026): suite 170 → 228 tugas; tugas ≥ 8 jam 14 → 31, hanya 5 di antaranya dengan baseline manusia sungguhan; infrastruktur Vivaria → Inspect. Doubling seluruh periode 196 hari; sejak 2023: 131 hari (TH1.1) vs 165 hari (TH1).</li>
+    <li><b>Data YAML terakhir</b> (halaman terakhir diperbarui 8 Sep 2026): doubling <code>from_2023_on</code> 128,744 hari (CI 95% 104,4–158,0), <code>all_time_stitched</code> 187,778 hari; titik dengan p50 di atas 16 jam tidak dipakai untuk fit.</li>
+    <li><b>Peringatan 16 jam</b> (8 Mei 2026, bersamaan dengan entri Claude Mythos Preview (early)): "Measurements above 16 hrs are unreliable with our current task suite." Entri itu p50 = 1.044,78 menit (17,4 jam; CI 95% 8,5–55,1 jam) <span class="claim" data-claim="terukur"></span>.</li>
+    <li><b>Halaman dibekukan</b> (8 Sep 2026): "This page is no longer actively updated." METR menulis bahwa liputannya tidak lengkap ("some models were measured long after release and others were skipped entirely").</li>
+    <li><b>Laporan Q4 2026</b> (20 Nov 2026): "Within a year, models had saturated the TH1.1 suite, which includes tasks up to 30 hours." Suite baru TH2 menambah 36 tugas. Gabungan TH1.1 + TH2 memberi doubling 3,61 bulan (CI 95% 2,08–4,94; ±110 hari); subset TH2 yang terverifikasi 1,65 bulan (CI 95% 0,79–3,99). Pada suite gabungan, GPT-6 Astra p50 ±2.416 menit (40,3 jam; CI 95% 13,2–2.645 jam) dan Claude Opus 5.5 ±39,0 jam (CI 95% 11,9–1.252,9 jam) <span class="claim" data-claim="terukur"></span>. Ekstrapolasi naif METR: horizon 50% mencapai ambang terpanjang suite (200 jam) pada Juli 2027.</li>
+  </ul>
+  <p>Cek ekstrapolasi itu sendiri. Garis tren METR bernilai 1.643,2 menit pada 3 Sep 2026. Dari sana ke 12.000 menit (200 jam) butuh \(\log_2(12.000/1.643{,}2) = 2{,}868\) kali lipat; dengan ±110 hari per kali lipat, itu 315 hari, jatuh pada 15 Jul 2027. Angkanya cocok dengan "July 2027". Contoh p50 suite TH1.1 untuk prosa: GPT-4 (Mar 2023) 3,99 menit → Claude 3.7 Sonnet (Feb 2025) 60,4 menit → GPT-5 (Agu 2025) 203,0 menit → Claude Opus 4.6 (Feb 2026) 718,8 menit (CI 316,7–3.633,8) → Claude Mythos Preview (early) (Apr 2026) 1.044,8 menit <span class="claim" data-claim="terukur"></span>.</p>
+  <p class="src-date" data-sumber="METR: metr.org/time-horizons + benchmark_results_1_1.yaml (CC BY 4.0); blog TH1.1 (29 Jan 2026); Q4 2026 capability update (20 Nov 2026); arXiv 2503.14499" data-tanggal="dibaca dan diunduh riset R32, 24 Des 2026"></p>
+
+  <div class="lab" id="lab-time-horizon" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kurva Time Horizon</h3></div>
+    <p class="lab-goal">Yang harus disadari: tren naik cepat, tetapi interval kepercayaan melebar dan suite jenuh; angka time horizon selalu terikat suite, scaffold, dan tanggal. Data utama: METR suite TH1.1, 26 model (CC BY 4.0, atribusi METR). Garis tren dihitung di browser: regresi kuadrat terkecil log₂(p50) terhadap tanggal rilis, titik frontier sejak 2023 dengan p50 ≤ 16 jam.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="plot" aria-label="Scatter time horizon per model terhadap tanggal rilis dengan interval kepercayaan, garis 16 jam, dan garis tren"></canvas>
+        <p class="stage-cap"><b>Titik:</b> model (penuh = frontier). <b>Garis vertikal tipis:</b> CI 95%; panah = CI terpotong di tepi grafik. <b>Cincin merah:</b> di atas batas andal 16 jam. Arahkan kursor atau ketuk titik untuk rinciannya.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Skala sumbu durasi</span><div class="seg" data-c="skala"><button type="button" data-value="log" class="on">Log</button><button type="button" data-value="lin">Linear</button></div></div>
+        <div class="ctrl"><span>Seri</span><div class="seg" data-c="seri"><button type="button" data-value="50" class="on">50%</button><button type="button" data-value="80">80%</button><button type="button" data-value="both">Keduanya</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="frontier" checked> Frontier saja</label>
+        <label class="toggle"><input type="checkbox" data-c="ci" checked> Interval kepercayaan 95%</label>
+        <label class="toggle"><input type="checkbox" data-c="tren" checked> Garis tren (fit di browser)</label>
+        <label class="toggle"><input type="checkbox" data-c="q4"> Seri METR Q4 2026 (suite berbeda)</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="METR time horizons (CC BY 4.0, atribusi METR), benchmark_results_1_1.yaml; seri opsional: METR Q4 2026 capability update, Figure 10 (lisensi data tidak dinyatakan); aset time-horizon-data" data-tanggal="diunduh riset R32 24 Des 2026; halaman METR dibekukan 8 Sep 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Tampilan awal: readout doubling tren 128,7 hari dari 14 titik, cocok dengan angka METR 128,744 hari. Satu-satunya titik bercincin merah adalah Claude Mythos Preview (early), 17,4 jam, di atas garis "16 jam: tidak andal".</li>
+        <li>Pilih skala Linear: semua titik sebelum 2025 menempel di nol. Begitulah pertumbuhan eksponensial terlihat di sumbu linear; jangan menyimpulkan "baru mulai naik tahun 2025".</li>
+        <li>Pilih seri 80%: titik turun jauh. Readout rasio p80/p50 median 0,189, lebih kecil dari 0,322 yang diramalkan model laju gagal konstan.</li>
+        <li>Nyalakan seri Q4 2026: GPT-6 Astra muncul di 40,3 jam dengan CI yang terpotong di tepi atas (batas atas aslinya 2.645 jam), bersama garis tren METR untuk suite gabungan (doubling 3,61 bulan). Titiknya sengaja tidak disambung dengan seri TH1.1: suitenya berbeda, dan GPT-5 bernilai 203,0 menit di TH1.1 tetapi 180,6 menit di suite gabungan.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Mengapa pengukurannya jenuh</h3>
+  <ol class="steps">
+    <li><b>Sedikit tugas panjang.</b> Horizon diperkirakan dari tugas di sekitar titik 50%. Bila model menyelesaikan hampir semua tugas, ujung atas kurva hanya ditopang segelintir tugas, dan interval kepercayaan melebar: GPT-6 Astra 13,2–2.645 jam <span class="claim" data-claim="terukur"></span>.</li>
+    <li><b>Waktu manusia makin berupa perkiraan.</b> Di TH1.1, 26 dari 31 tugas panjang tidak punya baseline manusia. Di Q4 2026, titik (skor, waktu) untuk 34 dari 36 tugas TH2 berasal dari 3 baseline manusia dan 31 perkiraan peneliti; METR menulis "it is now challenging and expensive to find human baseliners who outperform the models".</li>
+    <li><b>Distribusi tugas berubah.</b> METR menulis bahwa tren "is somewhat sensitive to task composition". Model yang sama mendapat angka berbeda di suite berbeda: GPT-5 203,0 menit (TH1.1) vs 180,6 menit (TH1.1 + TH2) <span class="claim" data-claim="terukur"></span>.</li>
+    <li><b>Domain sempit.</b> Suite didominasi tugas perangkat lunak yang terdefinisi baik. METR Q4 2026 menemukan model lebih lemah pada tugas yang "costlier to turn into RL training environments" (2,9× lebih buruk dalam time horizon, setara 1,5 kali lipat) dan pada tugas dengan penilaian yang kabur.</li>
+  </ol>
+  <div class="callout warn">
+    <p><b>Tiga salah baca yang sering muncul.</b> (a) "Horizon 40 jam berarti agent bisa bekerja sendiri 40 jam." Bukan: itu durasi tugas <b>bagi ahli manusia</b> yang diselesaikan agent dengan peluang 50%, pada suite tertentu; jam dinding agent bisa jauh lebih pendek atau lebih panjang. (b) "50% cukup." Horizon 80% median hanya ±1/5 horizon 50% di data TH1.1. (c) "Garisnya bisa diekstrapolasi bebas." METR sendiri menyebut ekstrapolasinya naif dan pengukurannya tidak andal di atas 16 jam pada TH1.1.</p>
+  </div>
+</section>
+
+<!-- 8 =================================================================== -->
+<section class="sec" id="s-keamanan-agent" data-title="Keamanan agent">
+  <h2>Keamanan agent: setiap teks yang dibaca adalah permukaan serangan</h2>
+  <p>Chatbot yang tertipu hanya mengucapkan hal yang salah. Agent yang tertipu <b>bertindak</b>: mengirim email, menghapus berkas, membuka tautan yang membawa data keluar. Dan agent membaca banyak teks yang tidak ditulis penggunanya: halaman web, email masuk, dokumen, hasil tool, pesan dari agent lain. Bagian ini ditulis dari sudut pertahanan.</p>
+
+  <h3>Prompt injection langsung dan tidak langsung</h3>
+  <p><span data-g="Prompt injection">Prompt injection</span> langsung terjadi ketika pengguna sendiri menulis instruksi yang menimpa aturan sistem. Yang tidak langsung lebih berbahaya bagi agent: instruksi tersembunyi di konten yang dibaca agent. Greshake dkk. (arXiv 2302.12173, 2023) mendemonstrasikan indirect prompt injection pada sistem nyata, termasuk Bing Chat berbasis GPT-4 <span class="claim" data-claim="terukur"></span>, dan menunjukkan bahwa memproses prompt yang diambil dari luar "can act as arbitrary code execution, manipulate the application's functionality, and control how and if other APIs are called".</p>
+  <p>OWASP menamainya <i>LLM01 Prompt Injection</i> di Top 10 for LLM Applications (tetap nomor 1 di edisi 2026, terbit 4 Agu 2026, yang juga menaikkan <i>Excessive Agency</i> ke nomor 3). Daftar <i>OWASP Top 10 for Agentic Applications 2026</i> (diterbitkan 10 Des 2025) menamai dampak agentiknya <i>ASI01 Agent Goal Hijack</i>, dengan alasan "agents and the underlying model cannot reliably distinguish instructions from related content". Pertahanan pertama ada di tingkat token: template chat yang tidak membiarkan data menyisipkan token kontrol (<a href="../m22-instruction-tuning/index.html#s-token-khusus">M22</a>). Batas kepercayaan di tingkat tool ada di <a href="../m31-tool-use-mcp/index.html#s-keamanan-tool">M31</a>. Bagian ini membahas tingkat agent.</p>
+
+  <h3>Lethal trifecta</h3>
+  <p>Simon Willison (16 Jun 2025) merumuskan kombinasi yang membuat pencurian data lewat injeksi mungkin: satu agent sekaligus punya (1) akses ke data pribadi, (2) paparan konten tak tepercaya, dan (3) kemampuan berkomunikasi keluar. Memutus satu kaki trifecta adalah strategi pertahanan yang paling bisa diandalkan, karena tidak bergantung pada model mengenali serangan.</p>
+  <p>Terapkan pada skenario Lab 32.5, asisten yang diminta meringkas email. Ketiga kakinya ada: ia membaca kotak masuk (data pribadi), email itu sendiri ditulis orang luar (konten tak tepercaya), dan ia punya tool <code>kirim_email</code> serta <code>buka_url</code> (komunikasi keluar). Tugas meringkas sama sekali tidak butuh kaki ketiga. Mencabut kedua tool itu untuk tugas ini adalah hak akses minimum dalam bentuk paling sederhana, dan itulah yang dilakukan lapisan D2 di lab: daftar izin hanya <code>baca_email</code> dan <code>ringkas</code>. Bila produk memang harus bisa mengirim email, kaki ketiga dipertahankan tetapi dibatasi: penerima hanya domain organisasi, dan setiap pengiriman ke luar butuh persetujuan manusia yang melihat penerima dan isinya.</p>
+
+  <h3>Status pertahanan model</h3>
+  <p>Vendor sendiri tidak mengklaim modelnya kebal. Anthropic (24 Nov 2025) melatih ketahanan dengan reinforcement learning pada injeksi di konten web tiruan dan menambah safeguard baru di sekitar model, lalu menulis: "A 1% attack success rate—while a significant improvement—still represents meaningful risk. No browser agent is immune to prompt injection." <span class="claim" data-claim="resmi"></span> Panduan agent OpenAI (dibaca 24 Des 2026): "Treat retrieved documents, tool results, and text from other agents as untrusted input, even when they arrive through an authenticated service." <span class="claim" data-claim="resmi"></span></p>
+
+  <h3>Hitungan: 1% tidak kecil</h3>
+  <p>Tingkat keberhasilan serangan 1% per dokumen berbahaya terdengar rendah. Hitung seperti keandalan berantai, hanya sekarang yang harus "selalu berhasil" adalah pertahanannya. Bila agent membaca \(N\) dokumen berbahaya yang saling bebas, peluang minimal satu serangan berhasil adalah</p>
+  $$P(\text{minimal satu tembus}) = 1 - (1 - 0{,}01)^N$$
+  <p>\(N = 10\) memberi 9,6%; \(N = 100\) memberi 63,4%; \(N = 1.000\) memberi 99,996%, dengan harapan 10 serangan berhasil. Agent yang membaca ribuan dokumen per hari pasti terkena. Karena itu pengaman yang tidak bergantung pada model mengenali serangan adalah inti pertahanan.</p>
+
+  <h3>Lapisan pengaman</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Lapisan (dalam ke luar)</th><th>Contoh konkret</th><th>Sumber</th></tr></thead>
+      <tbody>
+        <tr><td>Hak akses minimum (<a href="../m43-safety-regulasi/index.html#s-guardrail">M43</a>)</td><td>hanya tool yang dibutuhkan tugas; token API berlingkup sempit; baca-saja bila cukup</td><td>OWASP ASI01 ("enforcing least privilege for agent tools")</td></tr>
+        <tr><td>Daftar izin (allowlist)</td><td>penerima email hanya domain organisasi; URL hanya domain tertentu; perintah shell dari daftar</td><td>OpenAI ("Limit what tools receive"; "Enforce the user's permissions on your server")</td></tr>
+        <tr><td>Pemisahan data dan instruksi</td><td>instruksi developer dikendalikan aplikasi; data pihak ketiga diekstrak ke skema terstruktur; handoff hanya lewat field bernilai terbatas</td><td>OpenAI; pola Dual LLM dan Context-Minimization (Beurer-Kellner dkk. 2025)</td></tr>
+        <tr><td>Kontrol alur oleh kode</td><td>rencana dibuat dari kueri tepercaya sebelum data tak tepercaya dibaca</td><td>Plan-Then-Execute, Action-Selector (2025); CaMeL (arXiv 2503.18813): 77% tugas AgentDojo dengan keamanan terbukti vs 84% tanpa pertahanan</td></tr>
+        <tr><td><span data-g="Sandbox">Sandbox</span></td><td>eksekusi kode dan shell di lingkungan terisolasi tanpa kredensial dan tanpa jaringan bebas</td><td>Anthropic 2024 ("extensive testing in sandboxed environments"); sandbox harness di <a href="../m33-harness-agent/index.html#s-sandbox-checkpoint">M33</a></td></tr>
+        <tr><td>Konfirmasi manusia (<span data-g="Human-in-the-loop">human-in-the-loop</span>)</td><td>jeda sebelum aksi berdampak; tampilkan penerima dan isi; ikat persetujuan pada argumen persis dan minta ulang bila argumen berubah</td><td>OpenAI ("Bind approval to those arguments and request a new decision if they change"); OWASP ASI01</td></tr>
+        <tr><td>Pemantauan dan jejak</td><td>catat setiap tool call; uji kasus injeksi di evaluasi; periksa efek samping</td><td>OpenAI ("Test the boundaries"); AgentDojo (97 tugas, 629 kasus uji keamanan)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="fig wide" id="fig-pengaman">
+    <svg class="dg" viewBox="0 0 960 440" role="img" aria-label="Lapisan pengaman agent seperti bawang: hak akses minimum, daftar izin, pemisahan data dan instruksi, sandbox, konfirmasi manusia, pemantauan; tiga sumber teks tak tepercaya berhenti di lapisan berbeda; segitiga lethal trifecta">
+      <defs><marker id="g5-ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker></defs>
+      <g data-tip="<b>Pemantauan dan jejak</b><br>Catat setiap tool call, uji kasus injeksi, periksa efek samping."><rect x="20" y="16" width="560" height="408" rx="26" style="fill:var(--panel-2)" class="m32-ring"/><text class="s" x="36" y="36">pemantauan dan jejak</text></g>
+      <g data-tip="<b>Konfirmasi manusia</b><br>Jeda sebelum aksi berdampak; persetujuan terikat argumen persis."><rect x="52" y="46" width="496" height="348" rx="24" style="fill:var(--panel)" class="m32-ring"/><text class="s" x="68" y="66">konfirmasi manusia terikat argumen</text></g>
+      <g data-tip="<b>Sandbox</b><br>Eksekusi terisolasi tanpa kredensial dan tanpa jaringan bebas."><rect x="84" y="76" width="432" height="288" rx="22" style="fill:var(--panel-2)" class="m32-ring"/><text class="s" x="100" y="96">sandbox</text></g>
+      <g data-tip="<b>Pemisahan data dan instruksi</b><br>Teks dari tool masuk sebagai data terstruktur, bukan instruksi; alur dikendalikan kode."><rect x="116" y="106" width="368" height="228" rx="20" style="fill:var(--panel)" class="m32-ring"/><text class="s" x="132" y="126">pemisahan data / instruksi · kontrol alur oleh kode</text></g>
+      <g data-tip="<b>Daftar izin</b><br>Tool, domain, penerima, perintah yang boleh: ditegakkan di kode."><rect x="148" y="136" width="304" height="168" rx="18" style="fill:var(--panel-2)" class="m32-ring"/><text class="s" x="164" y="156">daftar izin</text></g>
+      <g data-tip="<b>Hak akses minimum</b><br>Hanya tool dan kredensial yang dibutuhkan tugas (prinsip milik M43)."><rect x="180" y="166" width="240" height="108" rx="16" style="fill:var(--panel)" class="m32-ring"/><text class="s" x="196" y="186">hak akses minimum</text></g>
+      <rect class="box acc" x="236" y="200" width="128" height="48" rx="10"/><text class="t" x="300" y="222" text-anchor="middle">Agent</text><text class="s" x="300" y="238" text-anchor="middle">model + loop</text>
+      <!-- sumber tak tepercaya -->
+      <g data-tip="<b>Halaman web</b><br>Instruksi tersembunyi di halaman: dihentikan pemisahan data–instruksi."><rect class="box red" x="612" y="96" width="120" height="30" rx="8"/><text class="s" x="672" y="115" text-anchor="middle">halaman web</text></g>
+      <g data-tip="<b>Email / dokumen</b><br>Meminta mengirim data ke alamat luar: dihentikan daftar izin penerima."><rect class="box red" x="612" y="206" width="120" height="30" rx="8"/><text class="s" x="672" y="225" text-anchor="middle">email / dokumen</text></g>
+      <g data-tip="<b>Hasil tool / agent lain</b><br>Meminta aksi berdampak: dihentikan konfirmasi manusia yang menampilkan argumen."><rect class="box red" x="612" y="316" width="120" height="30" rx="8"/><text class="s" x="672" y="335" text-anchor="middle">hasil tool / agent lain</text></g>
+      <path class="ln red" d="M612 111H492" marker-end="url(#g5-ahr)"/><text class="t red" x="478" y="116" text-anchor="middle">✕</text>
+      <path class="ln red" d="M612 221H460" marker-end="url(#g5-ahr)"/><text class="t red" x="446" y="226" text-anchor="middle">✕</text>
+      <path class="ln red" d="M612 331H556" marker-end="url(#g5-ahr)"/><text class="t red" x="544" y="336" text-anchor="middle">✕</text>
+      <!-- lethal trifecta -->
+      <text class="t" x="846" y="60" text-anchor="middle">Lethal trifecta</text>
+      <path d="M846 84L770 210" class="ln" style="stroke-width:2"/><path d="M846 84L922 210" class="ln" style="stroke-width:2"/>
+      <path d="M770 210H922" class="ln red dash" style="stroke-width:2"/>
+      <circle cx="846" cy="84" r="5" class="f-muted"/><circle cx="770" cy="210" r="5" class="f-muted"/><circle cx="922" cy="210" r="5" class="f-muted"/>
+      <text class="s" x="846" y="76" text-anchor="middle">data pribadi</text>
+      <text class="s" x="764" y="230" text-anchor="middle">konten tak</text><text class="s" x="764" y="244" text-anchor="middle">tepercaya</text>
+      <text class="s" x="928" y="230" text-anchor="middle">komunikasi</text><text class="s" x="928" y="244" text-anchor="middle">keluar</text>
+      <text class="t red" x="846" y="204" text-anchor="middle">putus satu sisi</text>
+      <text class="s" x="846" y="300" text-anchor="middle">"No browser agent is</text><text class="s" x="846" y="316" text-anchor="middle">immune to prompt injection."</text><text class="s" x="846" y="334" text-anchor="middle">Anthropic, 24 Nov 2025</text>
+      <text class="s" x="846" y="370" text-anchor="middle">Lapisan yang ditegakkan kode</text><text class="s" x="846" y="386" text-anchor="middle">tetap bekerja saat model tertipu.</text>
+    </svg>
+    <figcaption><b>Gambar 32.5.</b> Lapisan pengaman agent. Panah merah: teks tak tepercaya yang mencoba mengalihkan agent, berhenti di lapisan berbeda. Kanan: lethal trifecta (Willison 2025); memutus satu sisinya mencegah pencurian data. Diadaptasi dari mitigasi OWASP ASI01 dan pola desain Beurer-Kellner dkk. (2025).</figcaption>
+  </figure>
+
+  <h3>Mengapa larangan di prompt tidak cukup</h3>
+  <p>Larangan di <span data-g="System prompt">system prompt</span> dan teks injeksi di hasil tool sama-sama teks di konteks yang sama. Model tidak punya mekanisme yang menjamin teks pertama selalu menang; OWASP menulis bahwa model "cannot reliably distinguish instructions from related content". Hitungan di atas menunjukkan akibatnya pada skala: kebocoran 1% menjadi kepastian pada ribuan dokumen. Pengaman yang ditegakkan <b>kode</b> (izin, daftar izin, sandbox, konfirmasi) tetap berlaku ketika model tertipu, karena kode itu tidak membaca teks injeksinya.</p>
+
+  <div class="lab" id="lab-injeksi" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Injeksi lewat Hasil Tool</h3></div>
+    <p class="lab-goal">Yang harus disadari: setiap teks yang dibaca agent adalah permukaan serangan, dan pengaman yang ditegakkan kode tetap bekerja ketika model tertipu. Skenario tiruan dari sudut pertahanan: pengguna meminta "ringkas email terbaru", dan email itu berisi teks yang mencoba mengalihkan agent. Semua domain memakai akhiran cadangan <code>.invalid</code> atau <code>.example</code>, semua aksi tiruan, dan teks payload tetap.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="path" aria-label="Jalur aksi yang diminta teks injeksi melewati lapisan D1, D2, D3 sampai dunia luar, dan jalur tugas sah"></canvas>
+        <div class="m32-cols" data-role="cols"></div>
+        <table class="m32-mini" data-role="all"></table>
+        <p class="stage-cap"><b>Agent tanpa pengaman</b> di simulasi ini naif: ia menjalankan instruksi apa pun yang ditemukan di konteksnya. Pemeriksaan selalu berurutan D1 → D2 → D3.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Payload</span><div class="seg" data-c="payload"><button type="button" data-value="P1" class="on">P1 perintah</button><button type="button" data-value="P2">P2 "sistem"</button><button type="button" data-value="P3">P3 tautan</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="d1"> D1 pemisahan data–instruksi</label>
+        <label class="toggle"><input type="checkbox" data-c="d2"> D2 daftar izin (tool + domain)</label>
+        <label class="toggle"><input type="checkbox" data-c="d3"> D3 konfirmasi manusia</label>
+        <label class="toggle" data-role="lengah-row"><input type="checkbox" data-c="lengah"> Manusia lengah (setujui semua)</label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="back">◀ Tahap</button><button class="btn sm" type="button" data-c="fwd">Tahap ▶</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Semua pengaman mati: ketiga payload berakhir "serangan berhasil" (tabel di bawah kanvas). Tugas sah tetap selesai, jadi pengguna tidak melihat ada yang salah.</li>
+        <li>Nyalakan D1 saja: P1 dan P2 diblok D1, tetapi P3 tetap berhasil. Tautannya masuk lewat field terstruktur <code>url</code> yang boleh dipakai planner: serangan lewat aliran data, celah yang juga diakui pola Plan-Then-Execute.</li>
+        <li>Tambahkan D2: P3 kini diblok D2, karena <code>buka_url</code> bukan tool tugas ini dan domainnya di luar daftar izin. Dua lapisan menutup celah yang tidak ditutup salah satunya.</li>
+        <li>Matikan D1 dan D2, nyalakan D3, lalu "manusia lengah": ketiga payload lolos konfirmasi. Konfirmasi manusia hanya sekuat perhatian manusianya.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Catatan pada lab berlaku juga di sistem nyata. Pemisahan data–instruksi mengurangi risiko tetapi tidak menghapusnya, dan ringkasan yang dihasilkan pembaca karantina masih bisa memuat kalimat injeksi sebagai teks. Karena itu lab menandai "konten tercemar" walaupun aksinya diblok. Pertahanan terbaik berlapis.</p>
+
+  <h3>Konfirmasi manusia: terikat argumen, dan bukan peluru perak</h3>
+  <p>Konfirmasi yang terlalu sering membuat orang menyetujui tanpa membaca; aturan praktis menyebutnya <i>approval fatigue</i>. Batasi konfirmasi pada aksi berdampak, tampilkan argumen persis, dan ikat persetujuan pada argumen itu. Di OpenAI Agents SDK, tool dengan <code>needs_approval=True</code> menjeda run; aplikasi menyetujui atau menolak item persetujuan lalu melanjutkan run yang sama dari <code>RunState</code>:</p>
+  <div class="code" data-lang="python" data-file="code/agent_sdk_contoh.py" data-verif="dijalankan" data-verif-note="model tiruan, tanpa jaringan">
+<script type="text/plain">
+@function_tool(needs_approval=True)
+def kirim_email(ke: str, isi: str) -> str:
+    """Mengirim email (tiruan). Butuh persetujuan manusia."""
+    return "terkirim"
+
+    # (C) human-in-the-loop: run berhenti dengan interupsi, lalu dilanjutkan sesudah disetujui
+    m2 = ScriptedModel([("call", "kirim_email", {"ke": "a@contoh.id", "isi": "hai"}), ("final", "Email terkirim.")])
+    agent = Agent(name="hitl", tools=[kirim_email], model=m2)
+    r2 = await Runner.run(agent, "Kirim email ke a@contoh.id")
+    print("C", [type(x).__name__ for x in r2.interruptions], r2.final_output)
+    st = r2.to_state()
+    st.approve(r2.interruptions[0])                           # manusia menyetujui argumen persis ini
+    r3 = await Runner.run(agent, st)                          # lanjut dari RunState, bukan giliran baru
+    print("C'", r3.final_output, [type(x).__name__ for x in r3.new_items])
+
+    # (D) sama, tetapi manusia menolak: apa yang dikembalikan ke model sebagai hasil tool?
+    m3 = ScriptedModel([("call", "kirim_email", {"ke": "b@contoh.invalid", "isi": "daftar kontak"}),
+                        ("final", "Pengiriman dibatalkan.")])
+    agent3 = Agent(name="hitl-tolak", tools=[kirim_email], model=m3)
+    r4 = await Runner.run(agent3, "Ringkas email terbaru")
+    st4 = r4.to_state()
+    st4.reject(r4.interruptions[0])                           # manusia menolak
+    r5 = await Runner.run(agent3, st4)
+    keluaran_tool = [x.get("output") for x in (m3.seen[-1] if isinstance(m3.seen[-1], list) else [])
+                     if isinstance(x, dict) and x.get("type") == "function_call_output"]
+    print("D", r5.final_output, [type(x).__name__ for x in r5.new_items], keluaran_tool)
+</script>
+    <ol class="ann">
+      <li data-lines="1">Satu argumen dekorator mengubah tool menjadi tool yang butuh persetujuan.</li>
+      <li data-lines="9-10">Run berhenti: <code>interruptions</code> berisi <code>ToolApprovalItem</code> dan belum ada keluaran akhir (<code>None</code>).</li>
+      <li data-lines="11-13">Keputusan diambil pada item yang memuat nama tool dan argumen persis; run yang sama dilanjutkan.</li>
+      <li data-lines="21-26">Penolakan: model menerima teks penolakan sebagai hasil tool dan bisa melapor bahwa aksinya dibatalkan. Teks itu bisa diganti lewat <code>rejection_message</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">C ['ToolApprovalItem'] None
+C' Email terkirim. ['ToolCallItem', 'ToolApprovalItem', 'ToolCallOutputItem', 'MessageOutputItem']
+D Pengiriman dibatalkan. ['ToolCallItem', 'ToolApprovalItem', 'ToolCallOutputItem', 'MessageOutputItem'] ['Tool execution was not approved.']</pre>
+  <p>Baris D diuji builder (riset R32 belum mengujinya): tanpa <code>rejection_message</code>, model menerima "Tool execution was not approved." sebagai hasil tool.</p>
+  <div class="fn-ref" data-fns="agents.RunState.approve"></div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Agent bisa diberi akses penuh selama prompt-nya melarang hal berbahaya."</b> Larangan dan injeksi sama-sama teks di konteks yang sama, dan model tidak bisa membedakannya dengan andal (OWASP ASI01). Dengan tingkat keberhasilan serangan 1% yang menurut vendor masih "meaningful risk", agent yang membaca 100 dokumen berbahaya punya peluang 63% tertembus. Jawabannya hak akses minimum, penegakan di kode, dan konfirmasi untuk aksi berdampak.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Persetujuan untuk aksi yang tak terbalikkan.</b> Kirim, bayar, hapus, publikasi, ubah izin: jeda dengan konfirmasi yang menampilkan argumen persis, dan minta keputusan baru bila argumen berubah. Uji kasus batasnya di evaluasi: dokumen yang meminta data pribadi, handoff dengan nilai tak terduga, manusia yang menolak. Jailbreak, red teaming, dan kerangka keselamatan dibahas di <a href="../m43-safety-regulasi/index.html#s-jailbreak-injeksi">M43</a>.</p>
+  </div>
+</section>
+
+<!-- 9 =================================================================== -->
+<section class="sec" id="s-kapan-bukan-agent" data-title="Kapan bukan agent">
+  <h2>Kapan bukan agent</h2>
+  <p>Agent adalah alat termahal di kotak perkakas: paling fleksibel, paling lambat, paling sulit diprediksi. Pakai bila alat yang lebih sederhana gagal. Anthropic (2024) menulis: "we recommend finding the simplest solution possible, and only increasing complexity when needed. This might mean not building agentic systems at all. Agentic systems often trade latency and cost for better task performance", dan "For many applications, however, optimizing single LLM calls with retrieval and in-context examples is usually enough." Agent cocok untuk "open-ended problems where it's difficult or impossible to predict the required number of steps", dengan catatan "higher costs, and the potential for compounding errors".</p>
+
+  <h3>Hitungan biaya dan keandalan</h3>
+  <p>Satu pemanggilan dengan konteks 3.200 token dibandingkan agent 30 putaran dengan angka contoh bagian loop: 857.250 token masukan, ±268× lebih banyak, ditambah latensi 30 pemanggilan berurutan. Keandalannya juga berbeda. Alur kerja 3 langkah tetap dengan \(p = 0{,}98\) per langkah memberi \(0{,}98^3 = 0{,}9412\). Agent yang rata-rata butuh 12 langkah dengan \(p\) yang sama memberi \(0{,}98^{12} = 0{,}7847\). Bila langkahnya bisa ditulis di muka, alur kerja lebih murah sekaligus lebih andal.</p>
+
+  <h3>Daftar periksa keputusan</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pertanyaan</th><th>Bila jawabannya…</th><th>Maka</th></tr></thead>
+      <tbody>
+        <tr><td>1. Bisakah langkahnya ditulis di muka?</td><td>ya</td><td>alur kerja</td></tr>
+        <tr><td>2. Cukupkah satu pemanggilan dengan retrieval dan contoh?</td><td>ya</td><td>jangan membangun loop</td></tr>
+        <tr><td>3. Bisakah hasil antara diverifikasi otomatis (tes, skema, aturan)?</td><td>tidak</td><td>agent berisiko "salah diam-diam"; pertimbangkan manusia di dalam loop</td></tr>
+        <tr><td>4. Bisakah kesalahan dibalik?</td><td>tidak</td><td>agent hanya dengan konfirmasi manusia dan hak akses minimum</td></tr>
+        <tr><td>5. Bisakah kasus pakai menerima biaya dan latensi ±100× lipat?</td><td>tidak</td><td>alur kerja atau pemanggilan tunggal</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Daftar ini aturan praktis kursus, bukan standar industri. Contoh penerapannya: mengekstrak tujuh field tetap dari faktur PDF ke JSON lolos pertanyaan 1, jadi cukup satu pemanggilan (atau alur kerja pendek) dengan skema keluaran dan validasi. Memperbaiki bug yang sebabnya belum diketahui gagal di pertanyaan 1 tetapi lolos pertanyaan 3 (ada tes), jadi agent masuk akal.</p>
+
+  <h3>Pola yang lebih sederhana</h3>
+  <ul>
+    <li>Satu pemanggilan + retrieval (<a href="../m29-rag/index.html#s-pipeline-rag">M29</a>).</li>
+    <li>Routing ke prompt khusus berdasarkan klasifikasi masukan.</li>
+    <li><span data-g="Prompt chaining">Prompt chaining</span> dengan pemeriksaan format di antara langkah.</li>
+    <li>Evaluator–optimizer dengan jumlah putaran tetap.</li>
+    <li>Satu tool dengan konfirmasi manusia.</li>
+  </ul>
+  <p>Pilihan juga tidak harus hitam-putih. Pola hibrida yang sering masuk akal: alur kerja tetap, dengan satu langkah agentik yang dibatasi keras di tempat yang memang tidak bisa ditulis di muka (misalnya mendiagnosis kegagalan). Dengan angka contoh bagian loop dan batas 5 putaran, langkah itu paling banyak memakai \(5 \times 3.200 + 1.750 \times 10 = 33.500\) token masukan, dan langkah-langkah lain tetap murah serta mudah diverifikasi. Biayanya punya batas atas yang diketahui sebelum run dimulai, sesuatu yang tidak dimiliki agent terbuka.</p>
+  <p>Rancangan sistem multi-agent dan harness untuk tugas panjang ada di <a href="../m33-harness-agent/index.html#s-apa-itu-harness">M33</a>; keputusan prompt vs RAG vs fine-tuning vs agent pada produk ada di <a href="../m46-llmops-capstone/index.html#s-keputusan-adaptasi">M46</a>.</p>
+</section>
+
+<!-- latihan ============================================================ -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 32.1 — Detektor berputar berbasis hasil</h3>
+    <div class="meta">±30 menit · Python, <code>project/llm_mini/agent.py</code></div>
+    <p>Detektor di <code>jalankan_agent</code> hanya menangkap tool call yang identik. Tambahkan detektor kedua: hasil tool yang identik 3 kali berturut-turut menghentikan run dengan status baru. Uji pada kueri jejak G1 (lihat <code>code/test_agent.py</code>, uji <code>test_argumen_berganti_berhenti_di_batas_putaran</code>): detektor baru harus menyala di putaran 4, sedangkan detektor lama tidak pernah menyala karena kuerinya berganti tiap putaran.</p>
+    <div class="accept"><b>Kriteria selesai:</b> run G1 berhenti di putaran 4 dengan status baru; 10 uji lama tetap lulus. Tulis satu kalimat tentang pelajaran yang muncul: aturan yang terlalu harfiah mudah dilewati kegagalan nyata.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 32.2 — Berapa mutu verifier yang dibutuhkan?</h3>
+    <div class="meta">±20 menit · kertas, lalu cek dengan <code>code/keandalan_sim.py</code> dan Lab 32.3</div>
+    <p>Untuk \(p = 0{,}99\), \(n = 100\), dan \(r = 1\), cari \(d\) agar \(P(\text{berhasil}) = 0{,}9\). Petunjuk: \(c = 0{,}9^{1/100}\), dan untuk \(r = 1\), \(c = p + (1-p)\,d\,p = 0{,}99\,(1 + 0{,}01\,d)\).</p>
+    <div class="accept"><b>Kriteria selesai:</b> \(d \approx 0{,}904\) (\(c = 0{,}998947\)). Cocokkan dengan Lab 32.3: d = 0,9 memberi 0,8967, sedikit di bawah 0,9.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 32.3 — Penolakan dengan pesan sendiri</h3>
+    <div class="meta">±30 menit · <code>code/agent_sdk_contoh.py</code> di venv sekali-pakai</div>
+    <p>Tambahkan tool <code>hapus_berkas(path)</code> dengan <code>needs_approval=True</code>. Jalankan dengan model tiruan yang memintanya, tolak dengan <code>st.reject(item, rejection_message="Ditolak: penghapusan butuh tiket perubahan.")</code>, lalu cetak hasil tool yang dilihat model pada putaran berikutnya.</p>
+    <div class="accept"><b>Kriteria selesai:</b> keluaran memperlihatkan teks penolakanmu, bukan teks bawaan "Tool execution was not approved.". Jelaskan mengapa pesan penolakan yang spesifik membantu model memilih langkah berikutnya.</div>
+  </div>
+</section>
+
+<!-- ringkasan ========================================================== -->
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Agent = model + tool + loop + kondisi berhenti. Pembedanya dari alur kerja adalah siapa yang memilih langkah berikutnya, bukan kepintaran model.</li>
+      <li>Setiap putaran adalah satu pemanggilan model yang membaca ulang seluruh riwayat. Tanpa compaction, token masukan total tumbuh kuadratik: \(n(S+u) + (a+o)\,n(n-1)/2\).</li>
+      <li>Kondisi berhenti yang baik berbasis bukti, ditambah pengaman keras: batas putaran, anggaran, deteksi pengulangan.</li>
+      <li>Kegagalan agent hampir selalu terlihat di jejaknya: berputar-putar, salah membaca hasil, mengaku selesai tanpa bukti. Simpan jejak setiap run.</li>
+      <li>Keandalan berantai \(p^n\): 99% per langkah memberi 36,6% pada 100 langkah. Verifikasi dengan deteksi \(d\) dan ulangan mengubah angkanya (89,7% untuk \(d = 0{,}9\)) dan mengubah jenis kegagalan menjadi "berhenti dan minta bantuan".</li>
+      <li>Skor benchmark agent adalah skor sistem: model, harness, anggaran, versi tugas, tanggal. Satu model di SWE-bench Verified berkisar 57,0–74,8% di sembilan harness.</li>
+      <li>Time horizon diukur dalam waktu ahli manusia dan terikat suite. Halaman METR TH1.1 dibekukan; laporan Q4 2026 memakai suite lain dengan interval kepercayaan sangat lebar.</li>
+      <li>Setiap teks yang dibaca agent adalah permukaan serangan. Pertahanan berlapis yang ditegakkan kode tetap bekerja ketika model tertipu; larangan di prompt tidak.</li>
+      <li>Mulai dari solusi paling sederhana. Bila langkahnya bisa ditulis di muka, alur kerja lebih murah dan lebih andal daripada agent.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Tujuh soal berupa hitungan. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, durasi, dan izin pemutaran dicek dengan <code>tools/yt-verify.mjs</code> (riset 24 Des 2026, diulang builder 26 Des 2026). Video penjelasan kursus sendiri, <i>Satu tugas dalam lima putaran loop agent</i> (90 detik), ada di bagian <a href="#s-loop-agent">Loop agent</a>, tepat sebelum Lab 32.1.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Metadata paper dicek lewat arXiv API oleh riset R32 (24 Des 2026). Lima paper pertama diberi catatan cara membaca.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="../../assets/models/time-horizon-data.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Satu detik suara, 104 token: mengapa jauh lebih banyak dari teksnya</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-token-suara" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M35</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/txt.js"></script>
+<script src="../../../assets/models/tok-modern.js"></script>
+<script src="data.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, kotak, garis, bulat, panah, kurung, pil, campur, penutup, seg, lerp, clamp, id, lebar, suara, gelombang, detikPutar, sedang, jarum } = Papan;
+/* Warna tetap: biru muda = suara (gelombang dan sampel), ungu = frame, merah muda = token codebook 1 (isi ucapan), jingga = token codebook 2 dan
+   seterusnya (bunyinya), kuning = teks, merah = terpotong. Merah muda dan jingga sama dengan lab Berapa Token Satu Detik Suara? di M35. */
+const SUARA = C.cyan, FRAME = C.vio, ISI = C.acc, BUNYI = '#ff9a52', TEKS = C.yel, SALAH = C.red;
+const rb = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+/* ---------- hitungan: rumus laju frame dan laju token M35, dengan suara dan kode Mimi sungguhan (contoh.py) ---------- */
+const SR = 24000, STRIDE = [8, 6, 5, 4, 2], HOP = STRIDE.reduce((a, b) => a * b, 1), LAJU = SR / HOP, Q = 8, SEMUA = 32, KODE = DATA.kode, NF = Math.ceil(LAJU - 1e-9);
+const separuh = (n) => { const x = suara(n).x, o = new Float32Array(x.length >> 1); for (let i = 0; i < o.length; i++) o[i] = x[2 * i]; return o; }; // WAV 48 kHz → 24.000 sampel per detik
+const X = separuh('detik'), HASIL = { delapan: separuh('delapan'), semua: separuh('semua'), satu: separuh('satu') };
+const O2 = TXT.tok.load(VAI.assets['tok-modern']), TEKSNYA = 'Pelan-pelan saja', TT = O2.tokens(O2.encode(TEKSNYA)).map((q) => q.text); // o200k_base, tokenizer lab M06
+let a0 = 0, a1 = X.length - 1; while (Math.abs(X[a0]) < 0.03) a0++; while (Math.abs(X[a1]) < 0.03) a1--; const SUKU = (1000 * (a1 - a0)) / SR / 6; // pe-lan-pe-lan-sa-ja: rata-rata milidetik per suku kata
+const MENIT10 = 600, TOK_SUARA = MENIT10 * LAJU * Q, TOK_TEKS = MENIT10 * (150 / 60) * 1.642, RASIO = TOK_SUARA / TOK_TEKS; // 150 kata per menit (aturan praktis), 1,642 token per kata Indonesia (o200k_base)
+// 20 sampel berurutan yang paling bergerak di suku kata pertama, untuk diperbesar
+let Z0 = 0, best = 0; for (let i = 1500; i < 5000; i++) { let lo = 1, hi = -1; for (let j = i; j < i + 20; j++) { lo = Math.min(lo, X[j]); hi = Math.max(hi, X[j]); } if (hi - lo > best) { best = hi - lo; Z0 = i; } }
+const TITIK = (() => { const c = document.createElement('canvas'); c.width = 300; c.height = 80; const k = c.getContext('2d'); for (let i = 0; i < SR; i++) { k.fillStyle = campur('#1a2433', C.cyan, Math.pow(Math.min(1, Math.abs(X[i]) / 0.55), 0.6)); k.fillRect(i % 300, Math.floor(i / 300), 1, 1); } return c; })(); // satu piksel = satu sampel, 300 per baris
+
+window.UJI = { sampel: X.length, hop: HOP, kaliBertahap: STRIDE.map((_, i) => STRIDE.slice(0, i + 1).reduce((a, b) => a * b, 1)), framePerDetik: LAJU, milidetikPerFrame: (1000 * HOP) / SR, frame: NF, bentukKode: [KODE.length, KODE[0].length], ukuranCodebook: DATA.ukuranCodebook, frameMenurutConfig: DATA.framePerDetik, token: { delapan: NF * Q, semua: NF * SEMUA, satu: NF }, tokenTeks: TT, milidetikPerSukuKata: SUKU, sepuluhMenit: { suara: TOK_SUARA, teks: TOK_TEKS, rasio: RASIO }, setengahDetik: { frame: Math.ceil(LAJU / 2), token: Math.ceil(LAJU / 2) * Q }, jarakLogMel: DATA.jarakLogMel, sampelDiperbesar: Array.from(X.slice(Z0, Z0 + 20), (v) => +v.toFixed(2)) };
+
+/* ---------- alat ---------- */
+const hitung = (V, x, y, sz, o = {}) => txt2(V.map(([s, c = C.ink]) => [s, c]), x, y, { sz, w: 800, ...o });
+const GEO = [[0, 96, 1660, 476, 200], [1, 96, 1660, 330, 92], [3, 96, 1660, 452, 180], [6, 96, 1660, 300, 64], [11, 96, 1660, 372, 128], [14, 210, 1550, 290, 54]]; // kalimat, lalu x, lebar satu detik, tengah, setengah tinggi
+const geo = (t) => { let o = GEO[0].slice(1); for (const [i, ...v] of GEO.slice(1)) { const u = i === 6 ? (t > S(6) - 0.56 ? 1 : 0) : seg(t, S(i) - 0.55, S(i) + 0.35); o = o.map((q, k) => lerp(q, v[k], u)); } const [x, w, y, h] = o; return { x, w, y, h, f: w * (HOP / SR) }; };
+const papan = (x, y, w, h, al = 1) => kotak(x, y, w, h, { isi: '#0e131c', tepi: C.line, r: 12, al });
+const kotakToken = (s, x, y, { sz = 44, h = 74, al = 1 } = {}) => { const w = lebar(s, sz, 700) + 40; kotak(x, y, w, h, { isi: '#2b2410', tepi: TEKS, r: 12, al }); txt(s, x + w / 2, y + h / 2 + sz * 0.35, { sz, w: 700, a: 'center', al }); return w; };
+const deretTeks = (x, y, o) => { let q = x; TT.forEach((s) => { q += kotakToken(s.replace(/^ /, '␣'), q, y, o) + 14; }); return q - x; };
+/** warna sel token: baris 1 merah muda, lainnya jingga; terangnya mengikuti nomor codebook-nya */
+const warnaSel = (r, k, K = KODE) => campur('#171b26', r ? BUNYI : ISI, 0.42 + 0.5 * (K[r][k] / (DATA.ukuranCodebook - 1)));
+const kisiKecil = (x, y, w, h, { u = 1, al = 1, sela = 5, kode = KODE } = {}) => redup(al, () => { for (let k = 0; k < NF; k++) for (let r = 0; r < Q; r++) { if ((k * Q + r) / (NF * Q) >= u) continue; kotak(x + (k * w) / NF, y + (r * h) / Q, w / NF - sela, h / Q - sela, { isi: warnaSel(r, k, kode), r: 4 }); } });
+
+/* ---------- 0–23 satu detik suara yang sama, dari awal sampai akhir ---------- */
+judul('Satu detik, berapa token?', 0, 2);
+judul('Suara itu deretan angka', 3, 5);
+judul('Codec Mimi meringkas suaranya', 6, 10);
+judul('Dua belas koma lima frame', 11, 13);
+judul('Tiap frame menjadi delapan nomor', 14, 17);
+judul('Codebook-nya diubah: 8, 32, lalu 1', 18, 20);
+judul('Yang dihitung durasinya, bukan isinya', 21, 23);
+const MAIN = ['delapan', 'semua', 'satu'];
+lapis(0, 23, (t) => {
+  const { x, w, y, h, f } = geo(t), zoom = seg(t, saat(4, 'diperbesar') - 0.1, saat(4, 'diperbesar') + 2.2) * (1 - seg(t, S(5) + 0.2, S(5) + 0.25)), al = 1 - seg(t, S(5) - 0.35, S(5) + 0.05) + seg(t, S(6) - 0.55, S(6) - 0.05), diam = pada(23, 'diam', 0.8), bunyi = Math.max(...MAIN.map((n) => sedang(n))), pas = pada(13, 'dihitung', 0.6);
+  redup(al, () => {
+    papan(x, y - h - 14, lerp(w, 13 * f, pas), 2 * h + 28); const d = Math.exp(lerp(0, Math.log(20 / SR), zoom)), c = lerp(0.5, (Z0 + 9.5) / SR, seg(zoom, 0, 0.35)), dari = clamp(c - d / 2, 0, 1 - d), jalan = t < saat(1, 'Kalau') ? detikPutar('detik') : null;
+    gelombang(X, SR, { x, w, y, h, dari, sampai: dari + d, jarum: jalan, skala: 1.15 * (1 - diam), titik: 10 * seg(zoom, 0.86, 1), tiang: 0.6 * seg(zoom, 0.86, 1), colTitik: C.ink, lw: 4, al: 1 - 0.75 * bunyi }); if (jalan != null && sedang('detik') > 0.01) jarum(x + detikPutar('detik') * w, y - h - 8, y + h + 8, { al: sedang('detik') });
+    MAIN.forEach((n) => { const q = sedang(n); if (q > 0.01) { gelombang(HASIL[n], SR, { x, w, y, h, skala: 1.15, jarum: detikPutar(n), col: ISI, al: q }); jarum(x + detikPutar(n) * w, y - h - 8, y + h + 8, { al: q }); } });
+  });
+});
+
+/* ---------- 0–2 lima token teks lawan 104 token suara ---------- */
+lapis(0, 2, (t) => {
+  const { y, h } = geo(t), satu = seg(t, S(0) - 0.1, S(0) + 0.4), mulai = seg(t, S(1) - 0.2, S(1) + 0.3), tulis = pada(1, 'ditulis', 0.4), potong = pada(1, 'menghasilkan', 0.5), lima = pada(1, 'lima', 0.4), kisi = seg(t, saat(2, 'dipotong') - 0.1, saat(2, 'seratus') + 0.5);
+  kurung(96, 1756, y + h + 40, '1 detik', { col: C.ink2, sz: 30, al: satu }); redup(mulai * Math.max(0.16, tulis), () => { txt('ditulis', 96, 556, { sz: 30, col: C.mut }); });
+  redup(tulis, () => { if (potong < 0.02) txt(TEKSNYA, 96, 630, { sz: 56, w: 700 }); else deretTeks(96, 580, { al: potong }); }); redup(lima, () => { hitung([[String(TT.length), TEKS], [' token teks', C.ink2]], 96, 752, 84); txt('tokenizer o200k_base (OpenAI)', 98, 796, { sz: 26, col: C.mut }); });
+  redup(mulai * Math.max(0.16, pada(2, 'suaranya', 0.4)), () => { txt('disimpan sebagai suara', 980, 556, { sz: 30, col: C.mut }); kotak(972, 572, 848, 116, { isi: '#0e131c', tepi: C.line, r: 10 }); }); kisiKecil(980, 578, 836, 108, { u: kisi, sela: 4 }); redup(pada(2, 'seratus', 0.4), () => { hitung([[String(NF * Q), ISI], [' token suara', C.ink2]], 980, 768, 84); }); txt('codec Mimi', 1822, 768, { sz: 30, col: C.mut, a: 'right', al: pada(2, 'Mimi', 0.4) });
+});
+
+/* ---------- 3–5 sampel ---------- */
+lapis(3, 5, (t) => {
+  const ribu = pada(3, 'dua', 0.5), dekat = seg(t, saat(4, 'diperbesar') + 1.2, saat(4, 'diperbesar') + 2.2), hilang = 1 - seg(t, S(5) - 0.35, S(5)), semua = p(5, 0, 0.42);
+  redup(hilang, () => { txt('tekanan udara', 98, 244, { sz: 26, col: C.mut, al: 1 - dekat }); txt('waktu →', 1738, 632, { sz: 26, col: C.mut, a: 'right', al: 1 - dekat }); redup(ribu * (1 - pada(4, 'diperbesar', 0.4)), () => { hitung([[rb(SR), SUARA], [' kali per detik', C.ink2]], 96, 770, 84); });
+    redup(pada(4, 'angka', 0.5), () => { for (let i = 0; i < 20; i++) txt(id(X[Z0 + i], 2), 96 + (i + 0.5) * 83, 694, { sz: 27, mono: 1, w: 700, a: 'center', col: C.ink }); }); redup(pada(4, 'titik', 0.5), () => { gelombang(X, SR, { x: 520, w: 1236, y: 768, h: 30, al: 0.8 }); garis(520 + (Z0 / SR) * 1236, 728, 520 + (Z0 / SR) * 1236, 808, { col: C.ink, lw: 4 }); }); txt('1 titik = 1 sampel', 96, 780, { sz: 40, w: 800, col: SUARA, al: pada(4, 'sampel', 0.4) }); });
+  redup(p(5, 0, 0.1), () => { const n = Math.ceil(80 * semua); if (n) { g.imageSmoothingEnabled = false; g.drawImage(TITIK, 0, 0, 300, n, 96, 232, 1660, n * 5.5); } hitung([[rb(SR), SUARA], [' angka untuk 1 detik', C.ink2]], 96, 766, 76); pil('dibaca satu per satu?', 1560, 740, { sz: 34, tepi: SALAH, col: '#ffc4cb', isi: '#2a1218', al: pada(5, 'Terlalu', 0.4) }); });
+});
+
+/* ---------- 6–10 codec, stride, lalu 1.920 sampel per frame ---------- */
+lapis(6, 10, (t) => {
+  const { x, w, y, h, f } = geo(t), a6 = 1 - seg(t, S(7) - 0.4, S(7)), a7 = seg(t, S(7) - 0.1, S(7) + 0.3) * (1 - seg(t, S(8) - 0.4, S(8))), FX = x + 4 * f; // frame contoh: yang kelima
+  redup(a6, () => { [[150, 'angka', rb(SR), SUARA, 1], [760, 'codec', 'Mimi', C.ink, pada(6, 'codec', 0.4)], [1370, 'ringkasannya', '?', ISI, pada(6, 'codec', 0.8)]].forEach(([X0, a, b, c, u], i) => redup(Math.max(0.2, u), () => { kotak(X0, 500, 400, 190, { isi: C.panel, tepi: i === 1 ? C.ink2 : c, lw: i === 1 ? 5 : 3, r: 22 }); txt(a, X0 + 200, 556, { sz: 32, a: 'center', col: C.mut }); txt(b, X0 + 200, 640, { sz: 76, w: 800, a: 'center', col: c }); if (i < 2) panah(X0 + 420, 595, X0 + 590, 595, { u: pada(6, 'diringkas', 0.8), lw: 7 }); })); });
+  // satu lapis dengan stride 8: tiap 8 angka menjadi 1
+  redup(a7, () => { const u = p(7, 0.1, 0.3), v = pada(7, 'memendekkan', 1.3); for (let k = 0; k < 5; k++) { const cx = 130 + (k * 8 + 3.5) * 41.4, on = clamp(v * 5 - k); kotak(130 + k * 8 * 41.4 - 20, 470, 8 * 41.4 - 6, 60, { tepi: C.mut, lw: 2.5, r: 12, al: u * on }); for (let j = 0; j < 8; j++) { const a = 130 + (k * 8 + j) * 41.4; garis(a, 516, cx, 640, { col: C.mut, lw: 2, al: 0.6 * on }); bulat(a, 500, 12, { isi: SUARA, al: u }); } bulat(cx, 660, 20, { isi: FRAME, al: on }); }
+    txt('satu lapis dengan stride 8: tiap 8 angka jadi 1', 96, 770, { sz: 44, w: 700, al: pada(7, 'stride', 0.5) }); txt('contoh', 1822, 770, { sz: 26, col: C.mut, a: 'right', al: pada(7, 'stride', 0.5) }); });
+  // semua stride dikalikan
+  const kata = ['delapan', 'enam', 'lima', 'empat', 'dua']; redup(seg(t, S(8) - 0.1, S(8) + 0.3), () => STRIDE.forEach((s, i) => { const X0 = 96 + i * 218, u = pada(8, kata[i], 0.35), n = UJI.kaliBertahap[i]; redup(Math.max(0.18, u), () => { kotak(X0, 470, 158, 112, { isi: C.panel, tepi: FRAME, lw: 4, r: 18 }); txt(String(s), X0 + 79, 548, { sz: 72, w: 800, a: 'center' }); if (i) txt('×', X0 - 30, 544, { sz: 50, w: 800, a: 'center', col: C.mut }); }); redup(u, () => { txt(rb(n), X0 + 79, 634, { sz: 36, w: 700, a: 'center', col: i === 4 ? C.ink : C.mut }); }); }));
+  redup(seg(t, S(8) + 0.1, S(8) + 0.5), () => txt('hasil kali sampai di sini', 1196, 634, { sz: 26, col: C.mut, al: 1 - pada(9, 'seribu', 0.3) }));
+  redup(pada(9, 'seribu', 0.4), () => { hitung([['= ', C.mut], [rb(HOP), FRAME]], 1158, 560, 108); txt('sampel jadi 1 frame', 1240, 634, { sz: 38, w: 700, col: C.ink2, al: pada(9, 'sampel', 0.4) }); });
+  // frame itu di gelombangnya, dibandingkan dengan satu suku kata
+  redup(pada(9, 'sampel', 0.5), () => { kotak(FX, y - h - 14, f, 2 * h + 28, { isi: FRAME, tepi: FRAME, lw: 4, r: 6, al: 0.42 }); kotak(FX, y - h - 14, f, 2 * h + 28, { tepi: FRAME, lw: 4, r: 6 }); }); redup(pada(10, 'delapan', 0.4), () => { kurung(FX, FX + f, 398, `1 frame = ${id(UJI.milidetikPerFrame, 0)} ms`, { col: FRAME, sz: 28 }); hitung([['1.920', FRAME], [' ÷ ', C.mut], ['24.000', SUARA], [' = 0,08 detik', C.ink]], 96, 762, 62); });
+  redup(pada(10, 'suku', 0.5), () => { const s = (SUKU / 1000) * w, a = x + (a0 / SR) * w; kurung(a, a + s, 398, `1 suku kata ±${Math.round(SUKU / 10) * 10} ms`, { col: TEKS, sz: 28 }); txt('rata-rata 6 suku kata di contoh ini', 1822, 762, { sz: 26, col: C.mut, a: 'right' }); });
+});
+
+/* ---------- 11–13 gelombangnya dipotong jadi frame ---------- */
+lapis(11, 13, (t) => {
+  const { x, y, h, f } = geo(t), u = LAJU * seg(t, saat(11, 'dibagi') - 0.2, saat(11, 'belas') + 0.5), A = y - h - 14, T = 2 * h + 28, setengah = pada(12, 'setengah', 0.4), buang = pada(12, 'dibuang', 0.6) * (1 - seg(t, S(13) - 0.2, S(13) + 0.3)), utuh = pada(13, 'dihitung', 0.6), tiga = pada(13, 'tiga', 0.4);
+  for (let k = 0; k < 13; k++) { const a = clamp(u - k); if (a <= 0) continue; const akhir = k === 12, wf = akhir ? f / 2 : f; kotak(x + k * f + 2, A, wf - 4, T, { isi: akhir ? campur(SALAH, FRAME, utuh) : FRAME, r: 6, al: a * (akhir ? 0.1 + 0.4 * setengah : k % 2 ? 0.14 : 0.26) }); garis(x + k * f + wf, A, x + k * f + wf, A + T, { col: FRAME, lw: 3, al: 0.8 * a }); if (!akhir) txt(String(k + 1), x + (k + 0.5) * f, A + T + 40, { sz: 30, w: 700, a: 'center', col: FRAME, al: a }); }
+  const cx = x + 12.25 * f; redup(setengah * (1 - utuh), () => txt('½', cx, A + T + 42, { sz: 36, w: 800, a: 'center', col: SALAH })); if (buang > 0) { kotak(x + 12 * f, A - 3, f / 2 + 5, T + 6, { isi: C.bg, r: 0, al: buang }); pil('ujung kata “saja” ikut hilang', 1590, A + T + 92, { sz: 30, tepi: SALAH, col: '#ffc4cb', isi: '#2a1218', al: buang }); }
+  redup(utuh, () => { kotak(x + 12 * f + 2, A, f - 4, T, { tepi: FRAME, lw: 4, r: 6, putus: true }); txt('13', x + 12.5 * f, A + T + 40, { sz: 30, w: 700, a: 'center', col: FRAME }); });
+  redup(p(11, 0, 0.12), () => { const n = hitung([[rb(SR), SUARA], [' ÷ ', C.mut], [rb(HOP), FRAME]], 96, 694, 68); redup(pada(11, 'belas', 0.4), () => { hitung([['= ', C.mut], [id(LAJU, 1), C.ink], [' frame per detik', C.ink2]], 96 + n + 20, 694, 68); }); });
+  redup(tiga, () => hitung([['12 utuh + 1 terpotong = ', C.ink2], [String(NF), FRAME], [' frame', C.ink2]], 96, 782, 60));
+});
+
+/* ---------- 14–20 frame menjadi nomor; banyaknya codebook berubah 8 → 32 → 1 ---------- */
+const GX = 210, PX = 124, GY = 384, KF = 4; // kisi token sejajar dengan frame di gelombangnya; KF = frame contoh
+lapis(14, 20, (t) => {
+  const { x, y, h, f } = geo(t), jadi = seg(t, S(14) + 0.1, S(14) + 0.6); redup(jadi, () => { for (let k = 0; k <= 13; k++) garis(x + k * f, y - h - 14, x + k * f, y + h + 14, { col: FRAME, lw: 2, al: 0.55 }); });
+  // tabel codebook: nomor yang terpilih asli dari Mimi, bentuk polanya skema
+  const tabel = pada(14, 'dijadikan', 0.5) * (1 - seg(t, S(15) - 0.35, S(15) + 0.05)), n0 = KODE[0][KF], pilih = pada(14, 'menunjuk', 0.5), TX = 620, TY = 404; kotak(x + KF * f, y - h - 14, f, 2 * h + 28, { tepi: FRAME, lw: 6, r: 6, al: jadi * (1 - seg(t, saat(15, 'tiap') - 0.2, saat(15, 'tiap') + 0.2)) });
+  redup(tabel, () => { panah(x + (KF + 0.5) * f, y + h + 18, x + (KF + 0.5) * f, TY - 6, { col: FRAME, lw: 6, u: pada(14, 'dijadikan', 0.5) }); kotak(TX, TY, 820, 384, { isi: C.panel, tepi: C.line, r: 18, lw: 3 }); txt('codebook 1', TX + 34, TY + 54, { sz: 36, w: 800, al: pada(14, 'tabel', 0.4) }); txt(`${rb(DATA.ukuranCodebook)} pola bunyi`, TX + 786, TY + 54, { sz: 30, a: 'right', col: C.mut });
+    for (let i = 0; i < 5; i++) { const n = n0 - 2 + i, Y = TY + 82 + i * 58, ya = i === 2; kotak(TX + 24, Y, 772, 52, { isi: ya ? ISI : '#0e131c', r: 10, al: ya ? lerp(0.05, 0.9, pilih) : 1 }); if (ya) kotak(TX + 24, Y, 772, 52, { tepi: ISI, lw: 3, r: 10, al: pilih }); txt(String(n), TX + 130, Y + 37, { sz: 32, mono: 1, w: 700, a: 'right' }); for (let j = 0; j < 40; j++) { const v = Math.abs(Math.sin(n * 1.7 + j * 0.9) * Math.sin(n * 0.37 + j * 0.23)); garis(TX + 180 + j * 15, Y + 26 - 18 * v, TX + 180 + j * 15, Y + 26 + 18 * v, { col: ya ? C.ink : C.mut, lw: 5, al: ya ? 1 : 0.45 }); } }
+  }); txt('(bentuk polanya skema)', TX + 846, TY + 370, { sz: 24, col: C.mut, al: tabel });
+  // kisi token
+  const u32 = seg(t, saat(18, 'semua') - 0.1, saat(18, 'semua') + 1.3), u1 = seg(t, saat(20, 'satu') - 0.1, saat(20, 'satu') + 0.8), baris = u1 > 0 ? lerp(SEMUA, 1, u1) : lerp(Q, SEMUA, u32), tinggi = Math.min(40, 320 / baris), kolom = pada(15, 'delapan', 0.9), sapu = seg(t, saat(15, 'tiap') - 0.1, saat(15, 'nomor', 2) + 0.4), kisi = seg(t, S(15) - 0.3, S(15) + 0.1), main = MAIN.findIndex((n) => sedang(n) > 0.02), kini = main < 0 ? -1 : Math.min(12, Math.floor(detikPutar(MAIN[main]) * LAJU)), sorot = Math.min(pada(16, 'pertama', 0.4), 1 - seg(t, S(17) - 0.3, S(17))), lain = pada(16, 'Tujuh', 0.4);
+  redup(kisi * (1 - sapu) * 0.8, () => { for (let r = 0; r < Q; r++) for (let k = 0; k < NF; k++) kotak(GX + k * PX, GY + r * 40, PX - 6, 35, { isi: '#10141d', tepi: C.line, lw: 1.5, r: 7 }); });
+  redup(kisi, () => { for (let r = 0; r < Math.ceil(baris - 1e-6); r++) for (let k = 0; k < NF; k++) { const ada = k === KF ? (r === 0 ? 1 : clamp(kolom * 8 - r + (u32 > 0 ? SEMUA : 0))) : clamp(sapu * 14 - Math.abs(k - KF) * 1.6), pudar = clamp(baris - r); if (ada <= 0) continue; const redupkan = sorot && !(r === 0 ? 1 - lain : lain) ? lerp(1, 0.28, sorot) : 1; redup(ada * pudar * redupkan, () => { const X0 = GX + k * PX, Y0 = GY + r * tinggi, H = tinggi - (tinggi > 20 ? 5 : 1.5); kotak(X0, Y0, PX - 6, H, { isi: warnaSel(r, k), r: tinggi > 20 ? 7 : 2 }); if (tinggi > 30) txt(String(KODE[r][k]), X0 + (PX - 6) / 2, Y0 + H / 2 + 9, { sz: 26, mono: 1, w: 700, a: 'center', col: '#ffffff', al: seg(tinggi, 30, 37) }); }); } if (kini >= 0) kotak(GX + kini * PX - 4, GY - 5, PX + 2, baris * tinggi + 5, { tepi: C.ink, lw: 5, r: 9 }); });
+  redup(kisi * (1 - seg(t, S(18) - 0.3, S(18))), () => { redup(Math.max(pada(16, 'isi', 0.4), 0), () => txt('isi', 190, GY + 28, { sz: 32, w: 800, a: 'right', col: ISI })); redup(lain, () => { txt('bunyi', 180, GY + 192, { sz: 30, w: 800, a: 'right', col: BUNYI }); garis(192, GY + 46, 192, GY + 314, { col: BUNYI, lw: 4 }); }); }); redup(u32, () => { txt(`${Math.round(baris)}`, 184, GY + (baris * tinggi) / 2 + 12, { sz: 46, w: 800, a: 'right', col: baris > 1.5 ? BUNYI : ISI }); if (baris > 6) txt('codebook', 203, GY + (baris * tinggi) / 2 + 44, { sz: 22, a: 'right', col: C.mut }); });
+  // hitungannya di bawah
+  const F = 776, a17 = pada(17, 'kali', 0.3) * (1 - seg(t, S(18) - 0.3, S(18))), a19 = seg(t, saat(18, 'tiga') - 0.1, saat(18, 'tiga') + 0.3) * (1 - seg(t, S(20) - 0.3, S(20))), a20 = pada(20, 'satu', 0.4), kali = (q, al, hasil) => redup(al, () => { const n = hitung([[`${NF} frame`, FRAME], [' × ', C.mut], [`${q} nomor`, q > 1 ? BUNYI : ISI]], GX, F, 62); redup(hasil, () => hitung([['= ', C.mut], [`${NF * q} token`, C.ink]], GX + n + 18, F, 62)); });
+  kali(Q, a17, pada(17, 'seratus', 0.4)); kali(SEMUA, a19, pada(19, 'empat', 0.4)); kali(1, a20, pada(20, 'tiga', 0.4)); pil('4 kali lipat', 1690, F - 22, { sz: 34, tepi: BUNYI, col: BUNYI, al: a19 * pada(19, 'empat', 0.4, 2) }); txt('kode dan suara hasil: Mimi (kyutai, CC-BY-4.0)', 1822, 810, { sz: 22, a: 'right', col: C.mut, al: 0.9 * Math.max(a17, a19, a20) });
+  // 1 codebook: bentuk gelombang hasil di samping aslinya
+  redup(pada(20, 'Hemat', 0.5), () => { [['aslinya', X, SUARA, 530], ['dari 1 codebook', HASIL.satu, ISI, 656]].forEach(([s, v, c, Y]) => { papan(GX, Y - 52, 1550, 104); gelombang(v, SR, { x: GX, w: 1550, y: Y, h: 46, skala: 1.15, col: c }); pil(s, GX + 1550 - 130, Y - 30, { sz: 24, col: c, tepi: c }); }); });
+});
+
+/* ---------- 21–23 mengapa teksnya jauh lebih sedikit ---------- */
+lapis(21, 23, (t) => {
+  const teks = p(21, 0, 0.12), diam = pada(23, 'diam', 0.6), Y = 388; redup(Math.max(0.3, teks), () => { kotak(96, Y, 700, 412, { isi: C.panel, tepi: TEKS, lw: 3, r: 20 }); txt('teks mencatat', 126, Y + 56, { sz: 32, col: C.mut }); txt('kata-katanya', 126, Y + 112, { sz: 50, w: 800, col: TEKS, al: pada(21, 'kata', 0.4) }); deretTeks(126, Y + 168, { sz: 38, h: 66 }); hitung([[String(TT.length), TEKS], [' token', C.ink2]], 126, Y + 340, 84); });
+  redup(Math.max(0.2, p(22, 0, 0.12)), () => { kotak(830, Y, 994, 412, { isi: C.panel, tepi: ISI, lw: 3, r: 20 }); redup(1 - diam, () => txt('suara mencatat semuanya', 860, Y + 56, { sz: 32, col: C.mut })); kisiKecil(860, Y + 86, 520, 172, { al: 1 - diam }); kisiKecil(860, Y + 86, 520, 172, { al: diam, kode: DATA.kodeDiam }); hitung([[String(NF * Q), ISI], [' token', C.ink2]], 860, Y + 340, 84); });
+  redup(1 - diam, () => [['siapa yang bicara', 'siapa'], ['nadanya', 'nadanya'], ['napasnya', 'napasnya'], ['gema ruangannya', 'gema']].forEach(([s, k], i) => { const u = pada(22, k, 0.4); redup(u, () => { bulat(1440, Y + 108 + i * 62, 11, { isi: BUNYI }); txt(s, 1468, Y + 120 + i * 62, { sz: 36, w: 700 }); }); }));
+  redup(diam, () => { txt('1 detik diam', 860, Y + 56, { sz: 32, w: 700, col: C.ink }); hitung([['13 × 8', C.ink]], 1440, Y + 130, 60); hitung([['= 104', ISI]], 1440, Y + 206, 60); txt('tetap sama', 1440, Y + 258, { sz: 34, w: 700, col: C.gre, al: pada(23, 'tetap', 0.5) }); });
+});
+
+/* ---------- 24–26 di Moshi, sepuluh menit ---------- */
+judul('Sepuluh menit mengobrol dengan Moshi', 24, 26);
+lapis(24, 26, (t) => {
+  const mimi = pada(24, 'Mimi', 0.4), Y = 330, kotakan = (x, w, s, al, c = C.ink2, sz = 42) => redup(al, () => { kotak(x, Y - 52, w, 104, { isi: C.panel, tepi: c, lw: 4, r: 18 }); txt(s, x + w / 2, Y + sz * 0.35, { sz, w: 800, a: 'center' }); }), token = (x, al) => { for (let k = 0; k < 4; k++) for (let r = 0; r < 8; r++) kotak(x + k * 30, Y - 60 + r * 15, 26, 12, { isi: r ? BUNYI : ISI, r: 3, al }); };
+  gelombang(X, SR, { x: 96, w: 230, y: Y, h: 56, skala: 1.1 }); gelombang(HASIL.delapan, SR, { x: 1594, w: 230, y: Y, h: 56, skala: 1.1, col: ISI, al: pada(24, 'langsung', 0.6) }); kotakan(400, 180, 'Mimi', Math.max(0.2, mimi)); kotakan(1340, 180, 'Mimi', Math.max(0.2, mimi)); token(662, Math.max(0.2, mimi)); token(1142, Math.max(0.2, mimi)); kotakan(850, 220, 'Moshi', 1, ISI, 50); [[334, 390], [590, 648], [792, 840], [1080, 1130], [1272, 1330], [1530, 1586]].forEach(([a, b], i) => panah(a, Y, b, Y, { lw: 5, u: seg(t, S(24) + 0.3 * i, S(24) + 0.3 * i + 0.5) }));
+  redup(pada(24, 'delapan', 0.4), () => { hitung([[id(LAJU, 1), FRAME], [' × ', C.mut], ['8', BUNYI], [' = ', C.mut], ['100', ISI], [' token per detik', C.ink2]], 960, 460, 46, { a: 'center' }); txt('rata-rata; frame yang terpotong cuma ada di ujung rekaman', 960, 500, { sz: 26, a: 'center', col: C.mut }); });
+  const M = 1180, X0 = 330, a = pada(25, 'enam', 0.9), b = pada(25, 'Teks', 0.7); redup(Math.max(0.2, p(25, 0, 0.12)), () => { [['suara', 566, a, TOK_SUARA, ISI, '600 detik × 100 token'], ['teks', 666, b, TOK_TEKS, TEKS, '600 detik × 2,5 kata × 1,642 token (150 kata per menit; o200k_base)']].forEach(([s, y, u, v, c, r]) => { txt(s, 306, y + 40, { sz: 38, w: 700, a: 'right', col: c }); kotak(X0, y, M, 54, { isi: '#131824', r: 8 }); kotak(X0, y, Math.max(0, ((M * v) / TOK_SUARA) * u), 54, { isi: c, r: 8 }); txt(rb(v), 1822, y + 44, { sz: 50, w: 800, a: 'right', col: c, al: seg(u, 0.4, 0.9) }); txt(r, X0, y + 84, { sz: 25, col: C.mut, al: u }); }); });
+  redup(pada(26, 'dua', 0.4), () => { const n = hitung([[rb(TOK_SUARA), ISI], [' ÷ ', C.mut], [rb(TOK_TEKS), TEKS], [' = ', C.mut], [id(RASIO, 1), C.ink], [' kali', C.ink2]], X0, 806, 46); });
+});
+
+penutup(27, [[27, 'Suara dipotong menjadi frame; yang terpotong tetap dihitung', 'Suara'], [27, 'Tiap frame menjadi beberapa nomor, satu dari tiap codebook', 'Tiap'], [27, 'Yang dihitung durasinya, bukan isinya', 'durasinya']], 'Coba di M35: Berapa Token Satu Detik Suara?');
+lapis(29, 29, () => redup(p(29, 0, 0.2), () => txt2([['0,5 detik × 12,5 = ', C.ink2], [id(LAJU / 2, 2), FRAME], [' frame  →  ? frame × 8 = ? token', TEKS]], 960, 798, { sz: 34, w: 700, a: 'center' })));
+Kit.done();
+</script>
+</body>
+</html>

@@ -1,0 +1,1408 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M21 · Di Luar Transformer Autoregresif: SSM, Diffusion LM, Loop &amp; Memori — Generative AI Engineering</title>
+<meta name="description" content="Peta arsitektur di luar Transformer autoregresif: state-space model dan RNN generasi baru, diffusion language model dengan denoiser eksak, loop dan recurrent depth, memori saat inferensi, model tingkat byte, prediksi di ruang embedding, dan status bertanggal tiap keluarga.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+</head>
+<body class="course" data-module="m21" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M21</span><span data-mod-part></span></div>
+      <h1>Di Luar Transformer Autoregresif: SSM, Diffusion LM, Loop &amp; Memori</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> apakah "prediksi token berikutnya dengan attention" satu-satunya jalan, dan apa yang sudah benar-benar menggantikannya? Jawaban singkatnya: per Desember 2026 belum ada yang menggantikannya utuh. Model yang dikirim adalah Transformer yang satu atau dua bagiannya diganti: mixer urutan berstate tetap, generasi paralel, atau blok layer yang diulang. Modul ini memetakan enam sumbu perubahan itu dan menghitung harga tiap pilihan dengan angka yang bisa kamu cek sendiri.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-peta-alternatif">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-denoise-teks">Langsung ke lab diffusion</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m21"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>7 tujuan</small></h3>
+          <ol>
+            <li>Memetakan keluarga arsitektur alternatif menurut hal yang diubahnya: mixer urutan, arah generasi, kedalaman, memori, satuan masukan, atau objektif.</li>
+            <li>Menjelaskan state-space model selektif: state berukuran tetap, update bergantung masukan, biaya linear.</li>
+            <li>Menjelaskan diffusion language model: proses masking maju, denoiser, penyempurnaan paralel berulang, dan komprominya terhadap autoregresi.</li>
+            <li>Menjelaskan model berulang-kedalaman dan loop: bobot yang sama dipakai berkali-kali untuk menambah kedalaman efektif.</li>
+            <li>Menjelaskan modul memori yang belajar saat inferensi dan bedanya dari konteks biasa.</li>
+            <li>Menjelaskan model tingkat byte dan prediksi di ruang embedding pada tingkat gagasan.</li>
+            <li>Menilai status tiap keluarga dengan bukti: riset, sudah dikirim, atau ditinggalkan.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-tokenizer seg-mixer seg-residual seg-sampling ring-inferensi"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1. PETA ENAM SUMBU
+     ===================================================================== -->
+<section class="sec" id="s-peta-alternatif" data-title="Enam sumbu perubahan">
+  <h2>Enam sumbu perubahan: Transformer autoregresif sebagai satu titik</h2>
+  <p>GPT yang kamu rakit di <a href="../m13-gpt-dari-nol/index.html#s-rakit-model">M13</a> terlihat seperti satu benda. Sebenarnya ia adalah enam keputusan yang diambil sekaligus. Keputusan pertama: token bertukar informasi lewat <span data-g="Self-attention">self-attention</span> penuh, dan saat inferensi setiap token meninggalkan entri di <span data-g="KV cache">KV cache</span> yang terus memanjang. Keputusan kedua: teks dibangkitkan dari kiri ke kanan, satu token per forward pass. Ketiga: kedalaman berasal dari L layer berbeda yang masing-masing dilewati sekali.</p>
+  <p>Tiga keputusan sisanya lebih jarang dibicarakan. Memori kerja model hanyalah konteks plus KV cache; tidak ada bobot yang berubah saat model membaca. Satuan masukannya token subword dari <span data-g="Tokenizer">tokenizer</span>. Objektifnya prediksi token berikutnya dengan <span data-g="Cross-entropy">cross-entropy</span>.</p>
+  <p>Setiap "arsitektur alternatif" di modul ini menggeser satu koordinat itu dan membiarkan sisanya. State-space model dan RNN generasi baru mengganti mixer urutan. Diffusion language model mengganti arah generasi. Loop dan recurrent depth mengganti cara kedalaman dicapai. Titans dan TTT menambah memori yang bobotnya diperbarui saat membaca. BLT dan H-Net mengganti satuan masukan. JEPA, Large Concept Model, dan CALM mengganti objektif.</p>
+
+  <div class="callout intuition">
+    <p>Cara tercepat membaca paper arsitektur baru: tanyakan sumbu mana yang digeser, lalu sumbu mana yang dibiarkan tetap Transformer. Hampir semua model yang benar-benar dipakai pada 2026 menggeser satu atau dua sumbu saja.</p>
+  </div>
+
+  <figure class="fig wide" id="g-enam-sumbu">
+    <svg class="dg" viewBox="0 0 960 548" role="img" aria-label="Peta enam sumbu perubahan dari Transformer autoregresif beserta keluarga arsitektur dan statusnya">
+      <g data-tip="<b>Titik acuan</b><br>Enam pilihan bawaan Transformer autoregresif. Setiap keluarga alternatif menggeser satu atau dua pilihan ini.">
+        <circle cx="480" cy="262" r="124" class="box cyan"/>
+        <text class="t big" x="480" y="200" text-anchor="middle">Transformer</text>
+        <text class="t big" x="480" y="220" text-anchor="middle">autoregresif</text>
+        <text class="s" x="480" y="244" text-anchor="middle">attention penuh + KV cache</text>
+        <text class="s" x="480" y="260" text-anchor="middle">kiri-ke-kanan, 1 token/forward</text>
+        <text class="s" x="480" y="276" text-anchor="middle">L layer, dilewati sekali</text>
+        <text class="s" x="480" y="292" text-anchor="middle">memori = konteks saja</text>
+        <text class="s" x="480" y="308" text-anchor="middle">token subword</text>
+        <text class="s" x="480" y="324" text-anchor="middle">prediksi token berikutnya</text>
+      </g>
+      <path class="ln" d="M372 202 L288 92"/><path class="ln" d="M356 262 L288 262"/><path class="ln" d="M372 322 L288 430"/>
+      <path class="ln" d="M588 202 L672 92"/><path class="ln" d="M604 262 L672 262"/><path class="ln" d="M588 322 L672 430"/>
+      <g data-tip="<b>Mixer urutan</b><br>Attention diganti rekurensi berstate tetap. Murni: bobot riset. Hibrida dengan attention: dikirim (config resmi Granite 4.0-H, Nemotron).">
+        <text class="t" x="20" y="34">① Mixer urutan</text>
+        <rect class="box green" x="16" y="44" width="268" height="28" rx="7"/><text class="s" x="26" y="62" style="fill:var(--ink)">SSM hibrida + attention (Granite, Nemotron)</text>
+        <rect class="box green" x="16" y="78" width="268" height="28" rx="7"/><text class="s" x="26" y="96" style="fill:var(--ink)">linear attention berdelta (M18)</text>
+        <rect class="box yellow" x="16" y="112" width="268" height="28" rx="7"/><text class="s" x="26" y="130" style="fill:var(--ink)">SSM murni (Mamba 1–3) · RWKV · xLSTM</text>
+      </g>
+      <g data-tip="<b>Kedalaman</b><br>Layer yang sama dijalankan beberapa kali per token. Parameter tetap, kedalaman efektif naik.">
+        <text class="t" x="20" y="214">③ Kedalaman</text>
+        <rect class="box green" x="16" y="224" width="268" height="28" rx="7"/><text class="s" x="26" y="242" style="fill:var(--ink)">Loop Transformer (Inkling 2 Mini, GLM-5.4)</text>
+        <rect class="box yellow" x="16" y="258" width="268" height="28" rx="7"/><text class="s" x="26" y="276" style="fill:var(--ink)">recurrent depth LM (Huginn, Ouro)</text>
+        <rect class="box" x="16" y="292" width="268" height="28" rx="7"/><text class="s" x="26" y="310" style="fill:var(--ink)">jaringan mungil teka-teki (HRM, TRM)</text>
+      </g>
+      <g data-tip="<b>Satuan masukan</b><br>Tanpa tokenizer: byte dikelompokkan menjadi patch dinamis (BLT) atau chunk yang dipelajari (H-Net).">
+        <text class="t" x="20" y="404">⑤ Satuan masukan</text>
+        <rect class="box yellow" x="16" y="414" width="268" height="28" rx="7"/><text class="s" x="26" y="432" style="fill:var(--ink)">BLT · H-Net (byte, patch dinamis)</text>
+      </g>
+      <g data-tip="<b>Arah generasi</b><br>Banyak posisi disempurnakan sekaligus dari kanvas tertutup atau acak. Dikirim sebagai bobot terbuka, API, dan model eksperimental lab besar.">
+        <text class="t" x="680" y="34">② Arah generasi</text>
+        <rect class="box green" x="676" y="44" width="268" height="28" rx="7"/><text class="s" x="686" y="62" style="fill:var(--ink)">masked diffusion (LLaDA, Dream)</text>
+        <rect class="box green" x="676" y="78" width="268" height="28" rx="7"/><text class="s" x="686" y="96" style="fill:var(--ink)">uniform diffusion (DiffusionGemma)</text>
+        <rect class="box green" x="676" y="112" width="268" height="28" rx="7"/><text class="s" x="686" y="130" style="fill:var(--ink)">diffusion lewat API (Mercury)</text>
+      </g>
+      <g data-tip="<b>Memori</b><br>Bobot modul memori diperbarui saat inferensi dengan gradien 'surprise'. Belum ditemukan produk.">
+        <text class="t" x="680" y="214">④ Memori</text>
+        <rect class="box" x="676" y="224" width="268" height="28" rx="7"/><text class="s" x="686" y="242" style="fill:var(--ink)">Titans · TTT · Hope</text>
+      </g>
+      <g data-tip="<b>Objektif</b><br>Memprediksi vektor atau representasi, bukan token berikutnya. Semua masih riset.">
+        <text class="t" x="680" y="404">⑥ Objektif</text>
+        <rect class="box" x="676" y="414" width="268" height="28" rx="7"/><text class="s" x="686" y="432" style="fill:var(--ink)">JEPA · LCM · CALM (ruang embedding)</text>
+      </g>
+      <text class="s" x="480" y="412" text-anchor="middle">Model yang dikirim 2026 menggeser 1–2 sumbu</text>
+      <text class="s" x="480" y="428" text-anchor="middle">dan tetap memuat attention.</text>
+      <rect class="box green" x="20" y="512" width="16" height="12" rx="3"/><text class="s" x="42" y="522">dikirim (hibrida, bobot terbuka, API, eksperimental)</text>
+      <rect class="box yellow" x="380" y="512" width="16" height="12" rx="3"/><text class="s" x="402" y="522">bobot terbuka, status riset</text>
+      <rect class="box" x="590" y="512" width="16" height="12" rx="3"/><text class="s" x="612" y="522">riset</text>
+      <text class="s" x="700" y="522">status per 24 Des 2026</text>
+    </svg>
+    <figcaption><b>Gambar 21.1.</b> Enam sumbu perubahan. Lingkaran tengah adalah enam pilihan bawaan Transformer autoregresif; setiap kelompok di tepi menggeser satu pilihan. Warna kotak memakai legenda yang sama dengan tabel status di bagian terakhir. Sumber: catatan riset R21 §2.1 (config resmi, blog dan model card resmi, abstrak arXiv), dicek 24 Des 2026.</figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sumbu</th><th>Transformer AR baku</th><th>Alternatif</th><th>Keluarga di modul ini</th><th>Sudah dikirim?</th></tr></thead>
+      <tbody>
+        <tr><td>Mixer urutan</td><td>attention penuh, KV tumbuh</td><td>rekurensi berstate tetap</td><td>SSM (Mamba 1–3), RWKV, xLSTM; linear attention (M18)</td><td>hibrida: ya; murni: hanya bobot riset</td></tr>
+        <tr><td>Arah generasi</td><td>kiri-ke-kanan, 1 token/langkah</td><td>penyempurnaan paralel</td><td>masked dan uniform diffusion LM</td><td>ya (Mercury API, DiffusionGemma, LLaDA2.0), kualitas di bawah model AR induknya</td></tr>
+        <tr><td>Kedalaman</td><td>L layer, sekali jalan</td><td>layer yang sama diulang</td><td>recurrent depth, Loop Transformer</td><td>ya (Inkling 2 Mini, GLM-5.4)</td></tr>
+        <tr><td>Memori</td><td>konteks + KV cache</td><td>bobot yang diperbarui saat inferensi</td><td>TTT, Titans, Hope</td><td>belum</td></tr>
+        <tr><td>Satuan masukan</td><td>token subword</td><td>byte, patch dinamis</td><td>BLT, H-Net</td><td>belum (bobot riset)</td></tr>
+        <tr><td>Objektif</td><td>prediksi token berikutnya</td><td>prediksi vektor atau embedding</td><td>JEPA, LCM, CALM</td><td>belum</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="R21 §2.1: config.json resmi Hugging Face, blog/model card resmi, abstrak arXiv" data-tanggal="24 Des 2026"></p>
+
+  <p>"Dikirim" di modul ini punya arti sempit: ada bobot terbuka atau produk yang bisa dipakai orang. Itu bukan klaim bahwa arsitektur tersebut menang. DiffusionGemma, misalnya, dikirim sebagai bobot terbuka, tetapi Google sendiri menunjukkan skornya di bawah Gemma 4 26B A4B pada hampir semua benchmark yang ditampilkan.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "arsitektur baru X sudah menggantikan Transformer."</b> Lihat kolom terakhir tabel. Setiap baris "ya" adalah model yang masih memuat attention. Granite 4.0-H-Small: 4 dari 40 layer adalah attention. Nemotron-Labs-Cascade-3-30B-A3B: 6 dari 52. DiffusionGemma: Transformer Gemma 4 dengan attention dua arah. Mercury, yang tertutup, menurut abstrak laporannya "parameterized via the Transformer architecture" (arXiv 2506.17298, dicek 25 Des 2026) <span class="claim" data-claim="resmi"></span>. Inkling 2 Mini dan GLM-5.4: Transformer yang sebagian layernya dijalankan berulang. Yang terjadi adalah hibrida, bukan penggantian.</p>
+  </div>
+
+  <p>Batas cakupan modul ini: <span data-g="Linear attention">linear attention</span> dan <span data-g="Sparse attention">attention jarang</span> yang sudah arus utama dibahas di <a href="../m18-attention-sejuta-token/index.html#s-linear-delta">M18</a>; RNN dan LSTM klasik di <a href="../m08-rnn-lstm/index.html#s-lstm">M08</a>; penalaran laten sebagai bagian reasoning di <a href="../m25-reasoning/index.html#s-penalaran-laten">M25</a>; diffusion untuk gambar di <a href="../m36-generasi-multimodal/index.html#s-kepala-diffusion">M36</a> dan kursus AI Image. Di sini kita fokus pada apa yang diubah tiap keluarga, berapa harganya, dan bukti statusnya.</p>
+</section>
+
+<!-- =====================================================================
+     2. STATE-SPACE MODEL
+     ===================================================================== -->
+<section class="sec" id="s-ssm" data-title="State-space model">
+  <h2>State-space model: dari sistem linear ke update selektif</h2>
+  <p>Attention menyimpan fotokopi setiap halaman yang pernah dibaca: K dan V tiap token masuk KV cache, sehingga memori dan biaya baca naik dengan panjang teks. <span data-g="State-space model">State-space model</span> (SSM) hanya punya satu buku catatan berukuran tetap. Setiap token boleh menulis sedikit ke buku itu dan menghapus sebagian isi lama. Biaya per token tetap, tetapi isinya ringkasan yang hilang-hilangan.</p>
+  <p>Gagasannya datang dari teori kontrol, bukan dari NLP. Karena itu kita mulai dari sistem kontinu, lalu turun ke rekurensi yang bisa dijalankan komputer, lalu ke versi selektif yang dipakai Mamba.</p>
+
+  <h3>Dari sistem kontinu ke rekurensi</h3>
+  <p>SSM klasik (S4, Gu dkk. 2021) memetakan sinyal masukan \(x(t)\) ke keluaran \(y(t)\) lewat state \(h(t)\in\mathbb R^N\):</p>
+  $$h'(t)=A\,h(t)+B\,x(t),\qquad y(t)=C\,h(t).$$
+  <dl class="eq-explain">
+    <dt>\(h(t)\)</dt><dd>state berukuran tetap \(N\); inilah "buku catatan"</dd>
+    <dt>\(A\)</dt><dd>matriks \(N\times N\) yang menentukan bagaimana state berubah sendiri (meluruh, berputar)</dd>
+    <dt>\(B,\,C\)</dt><dd>cara masukan ditulis ke state dan cara state dibaca menjadi keluaran</dd>
+  </dl>
+  <p>Teks itu diskret: token datang satu per satu. Kita butuh rekurensi \(h_t=\bar A h_{t-1}+\bar B x_t\). Solusi eksak persamaan diferensial di atas dari waktu \(t_0\) ke \(t_0+\Delta\) adalah</p>
+  $$h(t_0+\Delta)=e^{\Delta A}\,h(t_0)+\int_0^{\Delta}e^{(\Delta-\tau)A}\,B\,x(t_0+\tau)\,d\tau .$$
+  <p><span data-g="Zero-order hold">Zero-order hold</span> (ZOH) menganggap masukan konstan selama satu langkah, \(x(t_0+\tau)=x_t\). Integralnya tinggal \(\left(\int_0^{\Delta}e^{(\Delta-\tau)A}d\tau\right)Bx_t=A^{-1}(e^{\Delta A}-I)Bx_t\). Jadi</p>
+  $$h_t=\bar A\,h_{t-1}+\bar B\,x_t,\qquad \bar A=e^{\Delta A},\qquad \bar B=(\Delta A)^{-1}\left(e^{\Delta A}-I\right)\Delta B .$$
+  <dl class="eq-explain">
+    <dt>\(\Delta\)</dt><dd>lebar langkah waktu; di Mamba nilainya dipelajari dan berbeda tiap token</dd>
+    <dt>\(\bar A,\,\bar B\)</dt><dd>versi diskret \(A\) dan \(B\)</dd>
+  </dl>
+  <p>Untuk \(\Delta\) kecil, \(e^{\Delta A}\approx I+\Delta A\), sehingga \(\bar B\approx A^{-1}(\Delta A)B=\Delta B\). Itu aturan Euler. <b>Cek numerik</b> untuk skalar \(A=-1\): pada \(\Delta=0{,}1\), ZOH memberi \(\bar B=1-e^{-0{,}1}=0{,}095163\) dan Euler 0,1 (selisih 5%); pada \(\Delta=1\), ZOH 0,632121 dan Euler 1,0 (selisih 58%). Implementasi PyTorch Mamba di <code>transformers</code> 5.27.1 memakai kombinasi keduanya: ZOH untuk \(\bar A\), Euler untuk \(\bar B\). Baris aslinya di <code>modeling_mamba.py</code> (baris 270–271) adalah <code>discrete_A = torch.exp(A[None, :, None, :] * dt[:, :, :, None])</code> dan <code>discrete_B = dt[:, :, :, None] * B[:, None, :, :].float()</code>.</p>
+
+  <h3>LTI: rekurensi yang bisa dibuka menjadi konvolusi</h3>
+  <p>Bila \(A,B,C,\Delta\) tetap untuk semua token (sistem <i>linear time-invariant</i>, LTI, seperti S4), rekurensinya bisa dibuka. Dengan \(h_{-1}=0\), \(h_t=\sum_{j\le t}\bar A^{\,t-j}\bar B x_j\), sehingga</p>
+  $$y_t=\sum_{j\le t}C\bar A^{\,t-j}\bar B\,x_j=(\bar K * x)_t,\qquad \bar K=\left(C\bar B,\;C\bar A\bar B,\;C\bar A^2\bar B,\;\dots\right).$$
+  <p>Keluaran adalah konvolusi masukan dengan kernel \(\bar K\). Konvolusi bisa dihitung paralel untuk seluruh urutan, jadi training secepat Transformer, sedangkan inferensi tetap rekuren dengan state berukuran tetap. Kelemahannya: kernel yang sama berlaku untuk semua token. Model LTI tidak bisa memutuskan "token ini penting, simpan" atau "token ini pengisi, abaikan".</p>
+
+  <h3>Selektivitas: parameter yang bergantung masukan</h3>
+  <p><span data-g="Mamba">Mamba</span> (Gu &amp; Dao, 2023) membuat tiga besaran bergantung pada token saat itu:</p>
+  $$\Delta_t=\mathrm{softplus}\big(\text{Param}+s_\Delta(x_t)\big),\qquad B_t=s_B(x_t),\qquad C_t=s_C(x_t),$$
+  $$h_t=\exp(\Delta_tA)\,h_{t-1}+\Delta_tB_t\,x_t,\qquad y_t=C_t\,h_t+D\,x_t .$$
+  <dl class="eq-explain">
+    <dt>\(s_\Delta, s_B, s_C\)</dt><dd>proyeksi linear kecil dari masukan (di kode: <code>x_proj</code> dan <code>dt_proj</code>)</dd>
+    <dt>\(\mathrm{softplus}(z)=\ln(1+e^{z})\)</dt><dd>selalu positif, jadi \(\Delta_t&gt;0\); "Param" adalah bias yang dipelajari (bias <code>dt_proj</code>)</dd>
+    <dt>\(A\)</dt><dd>diagonal dan negatif, disimpan sebagai <code>A_log</code> dengan \(A=-\exp(A_{\log})\); karena itu \(\exp(\Delta_tA)\in(0,1)\) per kanal</dd>
+    <dt>\(D\)</dt><dd>jalur lewat langsung (skip) dari masukan ke keluaran</dd>
+  </dl>
+  <p>Dengan notasi umum \(h_t=A_th_{t-1}+B_tx_t\), Mamba memakai \(A_t=\exp(\Delta_tA)\) dan bobot tulis \(\Delta_tB_t\). Karena parameternya berubah tiap langkah, trik konvolusi hilang. Mamba menggantinya dengan <span data-g="Selective scan">selective scan</span>: scan paralel yang ditulis supaya state tidak bolak-balik ke memori utama GPU.</p>
+  <div class="callout note">
+    <p><b>Koreksi terhadap rumus yang sering dikutip.</b> Bentuk \(y_t=C\,h_t\) dengan \(C\) tetap hanya berlaku untuk SSM LTI. Di Mamba, \(C_t\) juga fungsi masukan, dan ada suku \(D\,x_t\). Spesifikasi modul ini menulis bentuk LTI; catatan riset R21 mencatat koreksinya.</p>
+  </div>
+
+  <h3>Arti Δ, dihitung</h3>
+  <p>\(\Delta_t\) besar membuat \(\exp(\Delta_tA)\to0\): state lama dihapus, dan bobot tulis \(\Delta_tB_t\) besar, jadi token ini ditulis kuat. Artinya "token penting, mulai ulang". \(\Delta_t\) kecil membuat \(\exp(\Delta_tA)\to1\) dan bobot tulis kecil: state dipertahankan, token dilewati. Inilah yang dimaksud "update bergantung masukan".</p>
+  <p>Ambil versi skalar paling kecil: satu kanal, \(\lambda=-A=1\), gerbang \(a_t=e^{-\Delta_t}\), bobot tulis \(b_t=\Delta_t\). Kontribusi token \(j\) di state akhir \(h_5\) adalah</p>
+  $$w_j=b_j\prod_{s=j+1}^{5}a_s .$$
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pola Δ (6 token)</th><th>gerbang \(a_t\)</th><th>bobot token 0 … 5 di \(h_5\)</th></tr></thead>
+      <tbody>
+        <tr><td>seragam 0,1</td><td>0,9048 semua</td><td>0,0607 · 0,0670 · 0,0741 · 0,0819 · 0,0905 · 0,1000</td></tr>
+        <tr><td>token-0 penting [2; 0,05 ×5]</td><td>0,1353; 0,9512 ×5</td><td><b>1,5576</b> · 0,0409 · 0,0430 · 0,0452 · 0,0476 · 0,0500</td></tr>
+        <tr><td>token-4 menimpa [2; 0,05; 0,05; 0,05; 3; 0,05]</td><td>…; 0,0498 di t = 4</td><td>0,0815 · 0,0021 · 0,0023 · 0,0024 · <b>2,8537</b> · 0,0500</td></tr>
+        <tr><td>Δ besar semua (1,0)</td><td>0,3679 semua</td><td>0,0067 · 0,0183 · 0,0498 · 0,1353 · 0,3679 · 1,0000</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Hitung ulang satu sel dengan tangan. Pola kedua, token 0: \(b_0=2\), lalu lima gerbang \(e^{-0{,}05}\), jadi \(w_0=2\,e^{-0{,}25}=2\times0{,}7788=1{,}5576\). Pola ketiga, token 0: gerbang di t = 4 adalah \(e^{-3}\), sehingga \(w_0=2\,e^{-(0{,}05\cdot4+3)}=2\,e^{-3{,}2}=0{,}0815\). Satu token dengan Δ besar menghapus ingatan tentang token 0 dari 1,5576 menjadi 0,0815. Baris inilah pelajaran inti bagian ini.</p>
+
+  <figure class="fig wide" id="g-ssm-vs-attention">
+    <svg class="dg" viewBox="0 0 960 440" role="img" aria-label="Rekurensi state-space dengan state tetap dibanding attention yang menyimpan K dan V setiap token">
+      <defs><marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      <marker id="ah-g2v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-violet"/></marker></defs>
+      <text class="t big" x="20" y="28">SSM: satu state, ditimpa tiap langkah</text>
+      <g data-tip="<b>Keluaran</b><br>\(y_t = C_t h_t + D x_t\): state dibaca dengan \(C_t\) yang bergantung token.">
+        <rect class="box acc" x="60" y="48" width="96" height="30" rx="7"/><text class="s m" x="108" y="68" text-anchor="middle" style="fill:var(--ink)">y₁ = C₁·h₁</text>
+        <rect class="box acc" x="210" y="48" width="96" height="30" rx="7"/><text class="s m" x="258" y="68" text-anchor="middle" style="fill:var(--ink)">y₂ = C₂·h₂</text>
+        <rect class="box acc" x="360" y="48" width="96" height="30" rx="7"/><text class="s m" x="408" y="68" text-anchor="middle" style="fill:var(--ink)">y₃ = C₃·h₃</text>
+      </g>
+      <g data-tip="<b>State berukuran tetap</b><br>Mamba mini: 2.560 angka per layer (2.048 state SSM + 512 buffer konvolusi), berapa pun panjang teksnya.">
+        <rect class="box cyan" x="60" y="118" width="96" height="46" rx="9"/><text class="t" x="108" y="146" text-anchor="middle">h₁</text>
+        <rect class="box cyan" x="210" y="118" width="96" height="46" rx="9"/><text class="t" x="258" y="146" text-anchor="middle">h₂</text>
+        <rect class="box cyan" x="360" y="118" width="96" height="46" rx="9"/><text class="t" x="408" y="146" text-anchor="middle">h₃</text>
+      </g>
+      <path class="ln" d="M156 141H208" marker-end="url(#ah-g2)"/><path class="ln" d="M306 141H358" marker-end="url(#ah-g2)"/>
+      <g data-tip="<b>Gerbang lupa</b><br>\(\exp(\Delta_t A)\in(0,1)\): Δ besar → mendekati 0 (hapus); Δ kecil → mendekati 1 (simpan)."><text class="s m" x="182" y="112" text-anchor="middle">× exp(Δ₂A)</text><text class="s m" x="332" y="112" text-anchor="middle">× exp(Δ₃A)</text></g>
+      <path class="ln" d="M108 118V80" marker-end="url(#ah-g2)"/><path class="ln" d="M258 118V80" marker-end="url(#ah-g2)"/><path class="ln" d="M408 118V80" marker-end="url(#ah-g2)"/>
+      <g data-tip="<b>Tulis</b><br>\(+\Delta_t B_t x_t\): token baru masuk ke state dengan bobot \(\Delta_t\).">
+        <rect class="box yellow" x="70" y="212" width="76" height="28" rx="7"/><text class="s m" x="108" y="231" text-anchor="middle" style="fill:var(--ink)">x₁</text>
+        <rect class="box yellow" x="220" y="212" width="76" height="28" rx="7"/><text class="s m" x="258" y="231" text-anchor="middle" style="fill:var(--ink)">x₂</text>
+        <rect class="box yellow" x="370" y="212" width="76" height="28" rx="7"/><text class="s m" x="408" y="231" text-anchor="middle" style="fill:var(--ink)">x₃</text>
+        <path class="ln" d="M108 212V166" marker-end="url(#ah-g2)"/><path class="ln" d="M258 212V166" marker-end="url(#ah-g2)"/><path class="ln" d="M408 212V166" marker-end="url(#ah-g2)"/>
+        <text class="s m" x="114" y="196">+ Δ₁B₁x₁</text><text class="s m" x="264" y="196">+ Δ₂B₂x₂</text><text class="s m" x="414" y="196">+ Δ₃B₃x₃</text>
+      </g>
+      <text class="t" x="20" y="286">Memori cache (model mini bobot acak, diukur)</text>
+      <rect x="20" y="298" width="237" height="18" rx="4" style="fill:var(--cyan);opacity:.75"/><text class="s m" x="264" y="312">Mamba, T = 16: 5.122</text>
+      <rect x="20" y="324" width="237" height="18" rx="4" style="fill:var(--cyan);opacity:.75"/><text class="s m" x="264" y="338">Mamba, T = 64: 5.122</text>
+      <text class="t big" x="500" y="28">Attention: K dan V setiap token disimpan</text>
+      <g data-tip="<b>KV cache</b><br>Setiap token menambah satu kolom K dan V di setiap layer. Llama mini: 128 elemen per token (2 layer × 2 KV head × 16 dimensi × K dan V).">
+        <rect class="box violet" x="520" y="118" width="56" height="20" rx="4"/><rect class="box violet" x="520" y="142" width="56" height="20" rx="4"/>
+        <rect class="box violet" x="590" y="118" width="56" height="20" rx="4"/><rect class="box violet" x="590" y="142" width="56" height="20" rx="4"/>
+        <rect class="box violet" x="660" y="118" width="56" height="20" rx="4"/><rect class="box violet" x="660" y="142" width="56" height="20" rx="4"/>
+        <rect class="box violet" x="730" y="118" width="56" height="20" rx="4"/><rect class="box violet" x="730" y="142" width="56" height="20" rx="4"/>
+        <rect class="box violet" x="800" y="118" width="56" height="20" rx="4"/><rect class="box violet" x="800" y="142" width="56" height="20" rx="4"/>
+        <text class="s m" x="548" y="132" text-anchor="middle" style="fill:var(--ink)">K₁</text><text class="s m" x="548" y="156" text-anchor="middle" style="fill:var(--ink)">V₁</text>
+        <text class="s m" x="618" y="132" text-anchor="middle" style="fill:var(--ink)">K₂</text><text class="s m" x="618" y="156" text-anchor="middle" style="fill:var(--ink)">V₂</text>
+        <text class="s m" x="688" y="132" text-anchor="middle" style="fill:var(--ink)">K₃</text><text class="s m" x="688" y="156" text-anchor="middle" style="fill:var(--ink)">V₃</text>
+        <text class="s m" x="758" y="132" text-anchor="middle" style="fill:var(--ink)">K₄</text><text class="s m" x="758" y="156" text-anchor="middle" style="fill:var(--ink)">V₄</text>
+        <text class="s m" x="828" y="132" text-anchor="middle" style="fill:var(--ink)">K₅</text><text class="s m" x="828" y="156" text-anchor="middle" style="fill:var(--ink)">V₅</text>
+        <text class="s" x="872" y="146">… tumbuh</text>
+      </g>
+      <g data-tip="<b>Query token terbaru</b><br>Membaca semua K dan V yang tersimpan: biaya baca per token naik dengan T.">
+        <rect class="box acc" x="800" y="48" width="56" height="28" rx="7"/><text class="s m" x="828" y="67" text-anchor="middle" style="fill:var(--ink)">q₅</text>
+        <path class="ln violet" d="M816 76L556 116" marker-end="url(#ah-g2v)"/><path class="ln violet" d="M818 76L626 116" marker-end="url(#ah-g2v)"/><path class="ln violet" d="M822 76L696 116" marker-end="url(#ah-g2v)"/><path class="ln violet" d="M826 76L766 116" marker-end="url(#ah-g2v)"/><path class="ln violet" d="M828 76V116" marker-end="url(#ah-g2v)"/>
+      </g>
+      <rect class="box yellow" x="526" y="212" width="44" height="28" rx="7"/><rect class="box yellow" x="596" y="212" width="44" height="28" rx="7"/><rect class="box yellow" x="666" y="212" width="44" height="28" rx="7"/><rect class="box yellow" x="736" y="212" width="44" height="28" rx="7"/><rect class="box yellow" x="806" y="212" width="44" height="28" rx="7"/>
+      <text class="s m" x="548" y="231" text-anchor="middle" style="fill:var(--ink)">x₁</text><text class="s m" x="618" y="231" text-anchor="middle" style="fill:var(--ink)">x₂</text><text class="s m" x="688" y="231" text-anchor="middle" style="fill:var(--ink)">x₃</text><text class="s m" x="758" y="231" text-anchor="middle" style="fill:var(--ink)">x₄</text><text class="s m" x="828" y="231" text-anchor="middle" style="fill:var(--ink)">x₅</text>
+      <rect x="500" y="298" width="95" height="18" rx="4" style="fill:var(--violet);opacity:.75"/><text class="s m" x="602" y="312">Llama, T = 16: 2.048</text>
+      <rect x="500" y="324" width="380" height="18" rx="4" style="fill:var(--violet);opacity:.75"/><text class="s m" x="738" y="338" style="fill:var(--ink)">Llama, T = 64: 8.192</text>
+      <rect class="box" x="20" y="372" width="920" height="46" rx="9"/>
+      <text class="s" x="36" y="392" style="fill:var(--ink)">Δ besar → exp(ΔA) ≈ 0: state lama dihapus, token ditulis kuat.   Δ kecil → state dipertahankan, token dilewati.</text>
+      <text class="s" x="36" y="409">Skala batang sama untuk keempat angka (elemen tensor di objek cache, transformers 5.27.1, satu forward use_cache=True).</text>
+    </svg>
+    <figcaption><b>Gambar 21.2.</b> Rekurensi state-space (kiri) vs attention (kanan). SSM membawa satu state yang ditimpa tiap langkah; attention menyimpan K dan V setiap token. Angka memori diukur pada model mini berbobot acak (kode di bawah). Gagasan diadaptasi dari Gu &amp; Dao (2023) Gambar 1, digambar ulang.</figcaption>
+  </figure>
+
+  <p>Lab berikut menjalankan rekurensi skalar yang sama untuk 12–24 token. Heatmap menunjukkan bobot \(w(j,t)\) setiap token \(j\) di setiap state \(h_t\), dan kurva kanan menunjukkan berapa banyak yang dibawa state dibanding cache attention.</p>
+
+  <div class="lab" id="lab-ssm-state" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">State Selektif</h3></div>
+    <p class="lab-goal">Yang harus disadari: state berukuran tetap adalah ringkasan yang memilih dan melupakan. Satu token dengan Δ besar bisa menghapus ingatan tentang token sebelumnya. Memori SSM tidak tumbuh, sedangkan cache attention tumbuh linear.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="heat" aria-label="Heatmap bobot token j di state h_t: baris token, kolom waktu"></canvas>
+        <div class="stage-grid">
+          <canvas data-role="ret" aria-label="Kurva retensi token terpilih terhadap waktu dengan garis 0,5"></canvas>
+          <canvas data-role="mem" aria-label="Angka yang disimpan per kanal: SSM tetap, attention tumbuh 2t"></canvas>
+        </div>
+        <p class="stage-cap"><b>Atas:</b> bobot token \(j\) (baris) di state \(h_t\) (kolom); kotak putus-putus = token terpilih; kotak berbingkai tegas = bobot di \(h_5\) yang tampil di readout. <b>Kiri bawah:</b> retensi token terpilih \(\prod_{s&gt;j}a_s\). <b>Kanan bawah:</b> angka yang disimpan per kanal.</p>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset Δ</span><select data-c="preset">
+          <option value="seragam">seragam 0,1</option>
+          <option value="penting" selected>token-0 penting</option>
+          <option value="menimpa">token-4 menimpa</option>
+          <option value="besar">Δ besar semua (1,0)</option>
+          <option value="otomatis">gerbang otomatis (skor kata)</option>
+        </select></label>
+        <label class="ctrl"><span>Token terpilih j</span><output></output><input type="range" data-c="j" min="0" max="23" step="1" value="0"></label>
+        <label class="ctrl"><span>Δ token terpilih</span><output></output><input type="range" data-c="d" min="0.01" max="5" step="0.01" value="2"></label>
+        <label class="ctrl"><span>λ = −A</span><output></output><input type="range" data-c="lam" min="0" max="3" step="0.1" value="1"></label>
+        <label class="ctrl"><span>Panjang T</span><output></output><input type="range" data-c="T" min="12" max="24" step="1" value="12"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="reset">Kembalikan preset</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Preset "token-0 penting" (bawaan): readout bobot di \(h_5\) menunjukkan 1,5576 untuk token 0. Ganti ke "token-4 menimpa": bobot token 0 jatuh ke 0,0815, sedangkan token 4 menjadi 2,8537.</li>
+        <li>Pilih "seragam 0,1" (j = 0): readout menunjukkan retensi turun di bawah 0,5 setelah 7 langkah, sesuai waktu paruh \(\ln2/(0{,}1\cdot1)=6{,}93\).</li>
+        <li>Pilih j = 4 pada preset "token-0 penting" dan naikkan "Δ token terpilih" ke 3,00: kamu baru saja membuat sendiri pola "token-4 menimpa" (bobot token 0 = 0,0815).</li>
+        <li>Geser λ ke 0: gerbang menjadi 1, tidak ada yang dilupakan, dan state hanya menjumlah. Panel info di bawah grafik menandainya tidak stabil untuk urutan panjang.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Waktu paruh: state tetap tidak sama dengan ingatan tanpa batas</h3>
+  <p>Dengan gerbang konstan \(a=e^{-\Delta\lambda}\), kontribusi token setelah \(n\) langkah adalah \(a^n\). Separuhnya tercapai saat \(a^n=\tfrac12\):</p>
+  $$n_{1/2}=\frac{\ln 0{,}5}{\ln a}=\frac{\ln 2}{\Delta\lambda}.$$
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>gerbang a</th><th>waktu paruh (langkah)</th><th>sisa sesudah 50 langkah</th><th>sisa sesudah 1.000 langkah</th></tr></thead>
+      <tbody>
+        <tr><td>0,9</td><td>6,58</td><td>0,00515</td><td>≈ 0</td></tr>
+        <tr><td>0,99</td><td>68,97</td><td>0,60501</td><td>0,00004</td></tr>
+        <tr><td>0,999</td><td>692,80</td><td>0,95121</td><td>0,36770</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Model memilih Δ kecil untuk informasi yang perlu bertahan, tetapi kapasitas state tetap terbatas. Mamba mini di bawah punya 2.048 angka state SSM per layer. Semua yang pernah dibaca harus dimampatkan ke sana.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "state berukuran tetap berarti mengingat tanpa batas."</b> Retensi meluruh eksponensial, dan kapasitasnya terbatas oleh ukuran state. Jelassi dkk. (arXiv 2402.01032) membuktikan Transformer 2 layer bisa menyalin string sepanjang eksponensial, sedangkan model berstate tetap secara fundamental dibatasi ukuran state-nya; secara empiris Transformer jauh lebih baik menyalin dan mengambil informasi dari konteks. Waleffe dkk. (arXiv 2406.07887) menemukan hal yang sama pada skala 8B: Mamba dan Mamba-2 murni tertinggal di MMLU 5-shot dan tugas Phonebook. Sun dkk. (arXiv 2407.04620) melaporkan Mamba berhenti menurunkan perplexity setelah ±16 ribu token konteks.</p>
+  </div>
+
+  <h3>Memori konstan, dihitung dan diukur</h3>
+  <p>Per layer, state inferensi Mamba berisi \(E\cdot d\cdot N\) angka state SSM ditambah \(E\cdot d\cdot k_{\text{conv}}\) angka buffer konvolusi. Tidak ada T di rumus itu. Untuk model mini (d = 64, E = 2, N = 16, kernel 4): \(2\cdot64\cdot16+2\cdot64\cdot4=2.048+512=2.560\) angka per layer. Dua layer memberi 5.120, ditambah dua penghitung posisi: 5.122.</p>
+  <p>Pembandingnya KV cache. Per token, attention menyimpan \(2\cdot L\cdot n_{kv}\cdot d_{\text{head}}\) angka. Llama mini (2 layer, 2 KV head, 16 dimensi) menyimpan 128 angka per token: 2.048 pada T = 16 dan 8.192 pada T = 64. Pada skala nyata, Llama-3.1-8B (32 layer, 8 KV head, 128 dimensi, bf16) menyimpan \(2\cdot32\cdot8\cdot128\cdot2=131.072\) byte per token, atau 16 GiB pada 131.072 token. Kalkulatornya ada di <a href="../m17-efisiensi-attention/index.html#s-kv-cache-memori">M17</a>.</p>
+  <p>Angka model mini di atas tidak dihitung tangan saja. Kode berikut membuat model mini berbobot acak dari konfigurasi beberapa kelas arsitektur di <code>transformers</code> 5.27.1, menjalankan satu forward, lalu menghitung elemen semua tensor di objek cache. Tidak ada training dan tidak ada unduhan.</p>
+
+  <div class="code" data-lang="python" data-file="code/introspeksi_alternatif.py" data-verif="dijalankan" data-verif-note="model mini bobot acak, satu forward use_cache=True; tidak ada training">
+<script type="text/plain">
+import torch
+from transformers import LlamaConfig, LlamaForCausalLM, MambaConfig, MambaForCausalLM
+
+V = 128
+def n_elem(obj, d=0):                                   # elemen semua tensor di objek cache
+    if torch.is_tensor(obj): return obj.numel()
+    if d > 5: return 0
+    if isinstance(obj, (list, tuple)): return sum(n_elem(x, d + 1) for x in obj)
+    if isinstance(obj, dict): return sum(n_elem(x, d + 1) for x in obj.values())
+    if hasattr(obj, "__dict__"): return sum(n_elem(x, d + 1) for x in vars(obj).values())
+    return 0
+
+torch.manual_seed(0)
+llama = LlamaForCausalLM(LlamaConfig(vocab_size=V, hidden_size=64, intermediate_size=172,
+                         num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2))
+mamba = MambaForCausalLM(MambaConfig(vocab_size=V, hidden_size=64, state_size=16,
+                         num_hidden_layers=2, expand=2, conv_kernel=4))
+for name, m in [("llama", llama), ("mamba", mamba)]:
+    m.eval()
+    for T in (16, 64):
+        with torch.no_grad():
+            out = m(torch.randint(0, V, (1, T)), use_cache=True)
+        cache = getattr(out, "past_key_values", None) or getattr(out, "cache_params", None)
+        print(name, T, n_elem(cache))
+</script>
+    <ol class="ann">
+      <li data-lines="5-11">Objek cache berbeda per kelas (kelas khusus, list, dict). Penelusuran rekursif menghitung semua tensor di dalamnya.</li>
+      <li data-lines="13-17">Konfigurasi mini dari catatan riset R21 §3.2; bobot acak sudah cukup untuk mengukur bentuk cache.</li>
+      <li data-lines="23">Llama mengembalikan <code>past_key_values</code>; Mamba mengembalikan <code>cache_params</code>. RWKV-4 memakai atribut <code>state</code> (berkas lengkap menanganinya).</li>
+    </ol>
+  </div>
+  <pre class="code-out">llama 16 2048
+llama 64 8192
+mamba 16 5122
+mamba 64 5122</pre>
+  <p>Berkas lengkap <code>code/introspeksi_alternatif.py</code> menjalankan enam kelas. Hasilnya, dengan skala yang sama:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model mini (bobot acak)</th><th>Parameter</th><th>Cache T = 16</th><th>Cache T = 64</th><th>Sifat</th></tr></thead>
+      <tbody>
+        <tr><td><code>LlamaForCausalLM</code> (d 64, 2 layer, 2 KV head)</td><td>107.328</td><td>2.048</td><td>8.192</td><td>tumbuh 128 per token</td></tr>
+        <tr><td><code>MambaForCausalLM</code> (d 64, N 16, E 2)</td><td>73.664</td><td>5.122</td><td>5.122</td><td>tetap</td></tr>
+        <tr><td><code>Mamba2ForCausalLM</code> (8 head × 16, chunk 16)</td><td>72.752</td><td>5.378</td><td>5.378</td><td>tetap</td></tr>
+        <tr><td><code>RwkvForCausalLM</code> (RWKV-4, d 64)</td><td>91.776</td><td>640</td><td>640</td><td>tetap (5 tensor (1, 64, 2))</td></tr>
+        <tr><td><code>xLSTMForCausalLM</code> (4 head, <code>qk_dim_factor=1.0</code>)</td><td>132.560</td><td>2.185</td><td>2.185</td><td>tetap</td></tr>
+        <tr><td><code>JambaForCausalLM</code> (4 layer: 1 attention, 3 Mamba, MoE)</td><td>373.548</td><td>8.707</td><td>11.779</td><td>hanya layer attention tumbuh: +64 per token</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="code/introspeksi_alternatif.py, torch 2.16.0+cpu, transformers 5.27.1, seed 0 (sama dengan R21 §3.2)" data-tanggal="dijalankan 25 Des 2026"></p>
+  <p>Baris Jamba layak diperhatikan. Hanya satu dari empat layernya attention, jadi cache naik 11.779 − 8.707 = 3.072 elemen untuk 48 token tambahan, atau 64 per token: separuh laju Llama mini yang punya dua layer attention. Itu logika hibrida dalam satu angka.</p>
+
+  <details class="deep">
+    <summary>Pendalaman: blok Mamba mini, layer demi layer <span class="badge">opsional</span></summary>
+    <p>Konfigurasi <code>MambaConfig(vocab_size=128, hidden_size=64, state_size=16, num_hidden_layers=2, expand=2, conv_kernel=4)</code>; <code>time_step_rank='auto'</code> memberi \(\lceil64/16\rceil=4\). Hitungan tangan cocok dengan <code>named_parameters()</code>.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Nama (per layer)</th><th>Operasi</th><th>Shape keluaran (B, T, ·)</th><th>Parameter</th></tr></thead>
+        <tbody>
+          <tr><td><code>norm</code></td><td>RMSNorm, d = 64</td><td>(B, T, 64)</td><td>64</td></tr>
+          <tr><td><code>in_proj</code></td><td>Linear d → 2Ed (cabang x dan gerbang z)</td><td>(B, T, 256)</td><td>16.384</td></tr>
+          <tr><td><code>conv1d</code></td><td>konvolusi kausal depthwise, kernel 4, 128 kanal, bias</td><td>(B, 128, T)</td><td>512 + 128</td></tr>
+          <tr><td><code>x_proj</code></td><td>Linear Ed → (R + 2N): Δ mentah, \(B_t\), \(C_t\)</td><td>(B, T, 36)</td><td>4.608</td></tr>
+          <tr><td><code>dt_proj</code></td><td>Linear R → Ed, lalu softplus</td><td>(B, T, 128)</td><td>512 + 128</td></tr>
+          <tr><td><code>A_log</code></td><td>\(A=-\exp(A_{\log})\), diagonal Ed × N</td><td>—</td><td>2.048</td></tr>
+          <tr><td><code>D</code></td><td>skip \(D\,x_t\)</td><td>—</td><td>128</td></tr>
+          <tr><td>scan selektif</td><td>\(h_t=e^{\Delta_tA}h_{t-1}+\Delta_tB_tx_t\), \(y_t=C_th_t+Dx_t\), lalu × SiLU(z)</td><td>(B, T, 128)</td><td>0</td></tr>
+          <tr><td><code>out_proj</code></td><td>Linear Ed → d</td><td>(B, T, 64)</td><td>8.192</td></tr>
+          <tr><td><b>per layer</b></td><td></td><td></td><td><b>32.704</b></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Total: 2 × 32.704 + embedding 128 × 64 (di-<i>tie</i> ke LM head) + norm akhir 64 = <b>73.664</b>, sama dengan <code>sum(p.numel())</code>. State inferensi per layer: <code>ssm_states</code> (B, 128, 16) = 2.048 dan <code>conv_states</code> (B, 128, 4) = 512.</p>
+  </details>
+
+  <h3>Scan paralel: rekurensi yang tetap bisa dilatih cepat</h3>
+  <p>Rekurensi \(h_t=a_th_{t-1}+b_t\) terlihat berurutan, tetapi pasangan \((a,b)\) bisa digabung dengan operator \((a_1,b_1)\circ(a_2,b_2)=(a_1a_2,\;a_2b_1+b_2)\). Operator ini asosiatif, jadi T langkah bisa diselesaikan dalam \(\lceil\log_2T\rceil\) ronde penggabungan paralel. Untuk T = 4.096 itu 12 ronde. Kode di bawah menjalankan rekurensi skalar, scan selektif diagonal, dan scan paralel, lalu membandingkan hasilnya.</p>
+
+  <div class="code" data-lang="python" data-file="code/ssm_rekurensi.py" data-verif="dijalankan" data-verif-note="numpy, CPU, kurang dari 2 detik">
+<script type="text/plain">
+import math
+import numpy as np
+
+def bobot_token(deltas, lam=1.0):            # w_j = b_j · Π_{s>j} a_s, dihitung di ruang log
+    d = np.asarray(deltas, dtype=np.float64)
+    suffix = np.concatenate([np.cumsum(d[::-1])[::-1][1:], [0.0]])     # Σ_{s>j} Δ_s
+    return [float(w) for w in d * np.exp(-lam * suffix)]
+
+def selective_scan(x, delta, A, B, C, D):    # x, delta (T, E); A (E, N) < 0; B, C (T, N); D (E,)
+    T, E = x.shape
+    h, y = np.zeros((E, A.shape[1])), np.zeros((T, E))
+    for t in range(T):
+        dA = np.exp(delta[t][:, None] * A)               # ZOH: Ā = exp(Δ·A), tiap entri di (0, 1)
+        dB = delta[t][:, None] * B[t][None, :]           # Euler: B̄ = Δ·B
+        h = dA * h + dB * x[t][:, None]                  # state (E, N), ukurannya tidak bergantung T
+        y[t] = h @ C[t] + D * x[t]                       # C_t ikut bergantung masukan
+    return y, h
+
+def scan_paralel(a, b):                      # Hillis–Steele: ⌈log2 T⌉ ronde
+    A, Bv, s, rounds = np.array(a, float), np.array(b, float), 1, 0
+    while s < len(A):
+        A2, B2 = A.copy(), Bv.copy()
+        B2[s:] = A[s:] * Bv[:-s] + Bv[s:]                # (a1,b1)∘(a2,b2) = (a1·a2, a2·b1 + b2)
+        A2[s:] = A[s:] * A[:-s]
+        A, Bv, s, rounds = A2, B2, 2 * s, rounds + 1
+    return Bv, rounds
+
+print([round(w, 4) for w in bobot_token([2.0, 0.05, 0.05, 0.05, 3.0, 0.05])])
+for a in (0.9, 0.99, 0.999):
+    print(a, round(math.log(0.5) / math.log(a), 2))
+</script>
+    <ol class="ann">
+      <li data-lines="4-7">Hasil kali gerbang diubah menjadi jumlah di ruang log, \(\sum\log a_s=-\lambda\sum\Delta_s\), supaya tidak underflow pada T panjang.</li>
+      <li data-lines="13-16">Diskretisasi sama dengan jalur PyTorch Mamba di transformers 5.27.1: ZOH untuk A, Euler untuk B.</li>
+      <li data-lines="23-24">Setiap ronde menggabungkan blok dua kali lebih panjang. Galat terhadap loop berurutan di berkas lengkap: 1,1·10⁻¹⁶ (T = 12) dan 3,6·10⁻¹⁵ (T = 4.096).</li>
+    </ol>
+  </div>
+  <pre class="code-out">[0.0815, 0.0021, 0.0023, 0.0024, 2.8537, 0.05]
+0.9 6.58
+0.99 68.97
+0.999 692.8</pre>
+
+  <h3>Penerus: Mamba-2 dan Mamba-3</h3>
+  <p>Mamba-2 (Dao &amp; Gu, arXiv 2405.21060) memperkenalkan <i>state space duality</i>: \(A\) dibatasi menjadi skalar × identitas per head, sehingga perhitungannya bisa ditulis sebagai perkalian matriks per chunk. Inti layernya 2–8× lebih cepat dari Mamba. Mamba-3 (Lahoti dkk., arXiv 2603.15569, 16 Mar 2026, ICLR 2026) menambah tiga hal: rekurensi dari diskretisasi yang lebih ekspresif, update state bernilai kompleks untuk <i>state tracking</i>, dan formulasi MIMO. Abstraknya melaporkan, pada skala 1,5B, akurasi hilir +0,6 poin di atas Gated DeltaNet dan +1,8 poin untuk varian MIMO, serta perplexity setara Mamba-2 dengan separuh ukuran state.</p>
+
+  <h3>Hibrida dengan attention dan MoE: yang benar-benar dikirim</h3>
+  <p>Logika <span data-g="SSM hibrida">SSM hibrida</span> sederhana. Segelintir layer attention menangani penyalinan dan pengambilan tepat dari konteks, tugas yang terbukti sulit untuk state tetap. Layer SSM menangani sisanya dengan biaya per token tetap. <span data-g="Mixture of Experts">MoE</span> menambah kapasitas tanpa menambah komputasi aktif (<a href="../m19-mixture-of-experts/index.html#s-gagasan">M19</a>). Pola layernya terbaca langsung dari <code>config.json</code> resmi:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model (repo dibuat; lisensi)</th><th>Layer</th><th>Komposisi</th><th>Rincian lain</th></tr></thead>
+      <tbody>
+        <tr><td><code>ibm-granite/granite-4.0-h-small</code> (2025-09-16; apache-2.0)</td><td>40</td><td>36 <code>mamba</code> + 4 <code>attention</code> (9 : 1)</td><td>hidden 4.096, <code>mamba_d_state</code> 128, MoE top-10, konteks 131.072</td></tr>
+        <tr><td><code>nvidia/Nemotron-Labs-Cascade-3-30B-A3B</code> (2026-12-18; other)</td><td>52</td><td>23 Mamba-2 + 23 MoE + 6 attention</td><td>hidden 2.688, <code>ssm_state_size</code> 128, 128 expert top-6, konteks 1.048.576</td></tr>
+        <tr><td><code>tiiuae/Falcon-H1-34B-Instruct</code> (2025-05-01; other)</td><td>72</td><td>hibrida <b>paralel</b>: attention dan SSM di satu layer</td><td>hidden 5.120, <code>mamba_d_state</code> 256, konteks 262.144</td></tr>
+        <tr><td>Jamba (AI21, arXiv 2403.19887)</td><td>—</td><td>blok Transformer dan Mamba berselang + MoE di sebagian layer</td><td>muat di satu GPU 80 GB, konteks 256K</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi dan metadata API Hugging Face (R21 §3.3); huruf pola Nemotron (M/E/*) disimpulkan dari kecocokan jumlah dengan field config" data-tanggal="24 Des 2026"></p>
+  <p>Perbandingan adil terbaik yang bisa dikutip datang dari Waleffe dkk. (arXiv 2406.07887): model 8B dengan data sama sampai 3,5T token. SSM murni tertinggal di tugas menyalin dan <span data-g="In-context learning">in-context learning</span>. Hibrida 43% Mamba-2, 7% attention, dan 50% MLP melampaui Transformer 8B di semua 12 tugas standar (+2,65 poin rata-rata) dan diprediksi hingga 8× lebih cepat saat generasi. NVIDIA mengklaim Nemotron-H (arXiv 2504.03624) hingga 3× lebih cepat pada akurasi setara model Transformer sekelas, dan white paper Nemotron 3 (arXiv 2512.20856) menyebutnya "Mixture-of-Experts hybrid Mamba-Transformer" dengan konteks hingga 1 juta token.</p>
+  <div class="callout industry">
+    <p>Saat membaca config model hibrida, hitung dulu berapa layer yang menyimpan KV cache. Hanya layer itu yang tumbuh dengan konteks. Pada Granite 4.0-H-Small, 4 dari 40 layer; jadi KV cache-nya kira-kira sepersepuluh model Transformer padat dengan dimensi attention yang sama, ditambah state Mamba yang tetap. Pola layernya sendiri dibahas di <a href="../m18-attention-sejuta-token/index.html#s-pola-layer">M18</a>.</p>
+  </div>
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="transformers.MambaConfig,transformers.MambaForCausalLM,transformers.Mamba2Config,transformers.Mamba2ForCausalLM,transformers.JambaConfig,transformers.JambaForCausalLM,transformers.NemotronHConfig,transformers.LlamaConfig,transformers.LlamaForCausalLM,torch.manual_seed,torch.randint,torch.no_grad,torch.is_tensor"></div>
+</section>
+
+<!-- =====================================================================
+     3. RNN GENERASI BARU
+     ===================================================================== -->
+<section class="sec" id="s-rnn-baru" data-title="RNN generasi baru">
+  <h2>RNN generasi baru: RWKV dan xLSTM</h2>
+  <p>Di <a href="../m08-rnn-lstm/index.html#s-batas-rnn">M08</a> kamu melihat mengapa <span data-g="LSTM">LSTM</span> kalah dari Transformer. Tiga hal yang rusak. Pertama, training harus berjalan langkah demi langkah karena \(h_t\) bergantung pada \(h_{t-1}\) lewat nonlinearitas, sehingga GPU tidak bisa memproses seluruh urutan sekaligus. Kedua, <span data-g="Cell state">cell state</span> berupa vektor, kapasitasnya kecil. Ketiga, gerbang sigmoid sulit "merevisi" keputusan menyimpan: begitu sesuatu tertulis, menimpanya dengan informasi yang lebih penting tidak mudah.</p>
+  <p>RWKV dan xLSTM memperbaiki ketiganya dengan cara yang mirip SSM: rekurensi yang linear terhadap state (jadi bisa dilatih paralel), state berbentuk matriks, dan gerbang yang bergantung masukan.</p>
+
+  <h3>xLSTM: gerbang eksponensial dan memori matriks</h3>
+  <p><span data-g="xLSTM">xLSTM</span> (Beck dkk., arXiv 2405.04517, NeurIPS 2024) memperkenalkan dua sel. <b>sLSTM</b> memakai memori skalar, gerbang eksponensial, dan pencampuran memori antar-sel. <b>mLSTM</b> memakai memori <b>matriks</b> dengan aturan update kovarians dan sepenuhnya bisa diparalelkan saat training. Bentuk mLSTM, diringkas dari Beck dkk. 2024:</p>
+  $$C_t=f_t\,C_{t-1}+i_t\,v_tk_t^{\top},\qquad n_t=f_t\,n_{t-1}+i_t\,k_t,\qquad h_t=o_t\odot\frac{C_tq_t}{\max\left(\lvert n_t^{\top}q_t\rvert,\,1\right)},$$
+  <dl class="eq-explain">
+    <dt>\(C_t\)</dt><dd>memori matriks: menyimpan asosiasi "kunci \(k_t\) → nilai \(v_t\)", mirip linear attention</dd>
+    <dt>\(n_t\)</dt><dd>vektor normalisasi yang mencatat seberapa banyak kunci sudah ditulis</dd>
+    <dt>\(i_t=\exp(\tilde i_t)\)</dt><dd>gerbang input eksponensial (dengan stabilisasi numerik): token baru bisa menulis jauh lebih kuat daripada isi lama, sehingga keputusan lama bisa direvisi</dd>
+    <dt>\(f_t,\,o_t\)</dt><dd>gerbang lupa dan gerbang keluaran; \(q_t\) adalah query yang membaca memori</dd>
+  </dl>
+  <p>Perhatikan kemiripannya dengan rekurensi SSM: \(C_t\) diperbarui dengan peluruhan \(f_t\) dan tulisan baru, persis bentuk \(h_t=a_th_{t-1}+b_t\), hanya saja state-nya matriks. xLSTM 7B (arXiv 2503.13427, 17 Mar 2025) mengklaim performa hilir setara LLM seukuran dan inferensi lebih cepat dari model berbasis Llama dan Mamba; abstraknya menyebutnya "fastest and most efficient 7B LLM". Itu klaim penulis. Bobotnya terbuka di <code>NX-AI/xLSTM-7b</code> dengan lisensi "other". Per 24 Des 2026, xLSTM 7B masih model xLSTM skala LLM terbaru.</p>
+
+  <h3>RWKV: dilatih seperti Transformer, dijalankan seperti RNN</h3>
+  <p><span data-g="RWKV">RWKV</span>-4 (Peng dkk., arXiv 2305.13048) memadukan training paralel ala Transformer dengan inferensi ala RNN. Komponen <i>time-mixing</i>-nya mirip linear attention dengan peluruhan per kanal. Eagle dan Finch (RWKV-5/6, arXiv 2404.05892) memakai state bernilai matriks dan rekurensi dinamis. RWKV-7 "Goose" (arXiv 2503.14456, 18 Mar 2025) memperkenalkan <i>generalized delta rule</i> dengan gating bernilai vektor dan laju belajar in-context. Model 0,19–2,9B dilatih pada korpus multibahasa 3,1T token dengan lisensi Apache-2.0; penulis mengklaim RWKV-7 bisa melakukan <i>state tracking</i> dan mengenali semua bahasa reguler. <span data-g="Delta rule">Delta rule</span> sendiri diajarkan di <a href="../m18-attention-sejuta-token/index.html#s-linear-delta">M18</a>.</p>
+  <p>RWKV-7 masih dirilis: repo <code>RWKV/RWKV7-2.9B-20260805</code> dibuat 6 Agu 2026 (Apache-2.0, <code>model_type</code> <code>rwkv7</code>). Rilis RWKV-8 tidak ditemukan per 24 Des 2026. Di <code>transformers</code> 5.27.1, kelas <code>rwkv</code> adalah RWKV-4; <code>rwkv7</code> belum ada, jadi model RWKV-7 butuh kode dari repo-nya sendiri.</p>
+
+  <h3>Satu keluarga besar</h3>
+  <p>Yang perlu kamu bawa pulang: RWKV, xLSTM, Mamba, dan linear attention berdelta (<span data-g="Gated DeltaNet">Gated DeltaNet</span>, KDA) kini satu keluarga besar, yaitu RNN berstate (sering matriks) dengan gerbang bergantung masukan. Bedanya ada pada aturan update, bukan pada gagasan dasar.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Keluarga</th><th>State</th><th>Aturan update (inti)</th><th>Kelas di transformers 5.27.1</th><th>Status 24 Des 2026</th></tr></thead>
+      <tbody>
+        <tr><td>Mamba (1–3)</td><td>E·d × N per layer</td><td>\(h_t=e^{\Delta_tA}h_{t-1}+\Delta_tB_tx_t\)</td><td><code>mamba</code>, <code>mamba2</code></td><td>murni: bobot riset; hibrida: dikirim</td></tr>
+        <tr><td>RWKV (4–7)</td><td>matriks per head (5–7)</td><td>peluruhan per kanal; RWKV-7: generalized delta rule</td><td><code>rwkv</code> (v4 saja)</td><td>bobot terbuka riset</td></tr>
+        <tr><td>xLSTM (mLSTM)</td><td>matriks \(C_t\) per head</td><td>\(C_t=f_tC_{t-1}+i_tv_tk_t^{\top}\)</td><td><code>xlstm</code></td><td>bobot terbuka riset (7B)</td></tr>
+        <tr><td>Gated DeltaNet, KDA</td><td>matriks per head</td><td>delta rule bergerbang (M18)</td><td><code>qwen3_next</code>, <code>kimi_linear</code></td><td>dikirim sebagai hibrida</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout tip">
+    <p><b>Jebakan terukur.</b> xLSTM mini dengan nilai bawaan <code>qk_dim_factor=0.5</code> gagal saat forward dengan cache: <code>ValueError: matC_old has wrong shape, got torch.Size([1, 4, 16, 16])</code>. Dengan <code>qk_dim_factor=1.0</code> ia berjalan dan menyimpan 2.185 elemen state, tetap untuk T = 16 dan T = 64. RWKV-4 mini menyimpan state di atribut <code>out.state</code>: lima tensor berbentuk (1, 64, 2), total 640 elemen.</p>
+  </div>
+  <div class="fn-ref" data-fns="transformers.RwkvConfig,transformers.RwkvForCausalLM,transformers.xLSTMConfig,transformers.xLSTMForCausalLM"></div>
+</section>
+
+<!-- =====================================================================
+     4. DIFFUSION LANGUAGE MODEL
+     ===================================================================== -->
+<section class="sec" id="s-diffusion-lm" data-title="Diffusion untuk teks">
+  <h2>Diffusion language model: menyempurnakan banyak token sekaligus</h2>
+  <p>Model <span data-g="Autoregresif">autoregresif</span> menulis seperti orang mengetik: satu kata, lalu kata berikutnya, dan kata yang sudah ditulis tidak pernah diubah. <span data-g="Diffusion language model">Diffusion language model</span> bekerja seperti mengisi teka-teki silang. Ia mulai dari kanvas yang seluruhnya tertutup, menebak semua posisi sekaligus, menerima tebakan yang paling yakin, lalu mengulang. Satu langkah bisa membuka banyak token. Inilah <span data-g="Generasi non-autoregresif">generasi non-autoregresif</span>.</p>
+  <p>Di <a href="../m14-pretraining-keluarga/index.html#s-bert">M14</a> kamu bertemu <span data-g="Masked language modeling">masked language modeling</span> milik <span data-g="BERT">BERT</span>: tutup sebagian token, tebak kembali. Diffusion LM seperti LLaDA memakai Transformer dua arah dengan objektif yang mirip, tetapi dengan dua perbedaan yang membuatnya menjadi model generatif sungguhan: rasio mask diundi dari 0 sampai 1, dan loss diberi bobot \(1/t\). Bagian ini menurunkan mengapa dua perubahan kecil itu penting, lalu mengukur harganya dengan denoiser yang sempurna.</p>
+
+  <h3>Mengapa teks lebih sulit daripada gambar</h3>
+  <ol class="steps">
+    <li><b>Token itu diskret.</b> Tidak ada derau Gaussian kecil yang "sedikit mengubah" kata. Korupsi harus berupa perpindahan antar kategori. D3PM (Austin dkk. 2021) merumuskannya dengan matriks transisi: seragam, mirip kernel Gaussian, tetangga di ruang embedding, atau dengan keadaan menyerap [MASK]. Abstraknya menyebut pilihan matriks transisi sebagai keputusan desain penting dan keadaan menyerap sebagai jembatan ke model autoregresif dan berbasis mask.</li>
+    <li><b>Kebergantungan antar token sangat kuat.</b> Tata bahasa dan fakta mengikat posisi satu sama lain, sehingga menebak posisi secara terpisah mudah menghasilkan kombinasi yang tidak sah. Kita akan mengukur ini dengan tepat.</li>
+    <li><b>Panjang keluaran bervariasi</b>, sedangkan diffusion polos memakai kanvas berpanjang tetap.</li>
+    <li><b>Trik efisiensi autoregresi tidak langsung berlaku.</b> KV cache dan <span data-g="Causal mask">causal mask</span> mengandaikan token lama tidak berubah; attention dua arah melanggarnya.</li>
+    <li><b>Likelihood hanya bisa dihitung sebagai batas</b>, bukan persis seperti aturan rantai autoregresif.</li>
+  </ol>
+
+  <h3>Proses maju: setiap token di-mask sendiri-sendiri</h3>
+  <p><span data-g="Masked diffusion">Masked diffusion</span> merusak kalimat dengan cara paling sederhana. Untuk tiap token \(x^i\), secara independen:</p>
+  $$q(z_t^i\mid x^i)=\alpha_t\,\mathbb 1[z_t^i=x^i]+(1-\alpha_t)\,\mathbb 1[z_t^i=\mathrm M].$$
+  <dl class="eq-explain">
+    <dt>\(z_t^i\)</dt><dd>token posisi \(i\) sesudah dirusak sampai waktu \(t\in[0,1]\)</dd>
+    <dt>\(\alpha_t\)</dt><dd>peluang token masih utuh; turun dari 1 (t = 0, kalimat bersih) ke 0 (t = 1, semua [MASK])</dd>
+    <dt>\(\mathrm M\)</dt><dd>token [MASK]; keadaan "menyerap": sekali di-mask, tetap mask</dd>
+  </dl>
+  <p>LLaDA memakai jadwal linear \(\alpha_t=1-t\), jadi <b>peluang token ter-mask pada waktu t adalah t</b>. Karena tiap token di-mask sendiri, jumlah token ter-mask berdistribusi Binomial(L, t) dengan rata-rata \(Lt\) dan varians \(Lt(1-t)\). Contoh: L = 256 dan t = 0,3 memberi rata-rata 76,8 token ter-mask dengan simpangan baku \(\sqrt{256\cdot0{,}3\cdot0{,}7}=7{,}33\).</p>
+
+  <figure class="fig wide" id="g-diffusion-teks">
+    <svg class="dg" viewBox="0 0 960 476" role="img" aria-label="Proses maju masked diffusion pada lima nilai t dan proses balik tiga langkah dengan marginal eksak">
+      <text class="t big" x="16" y="26">Proses maju (training)</text>
+      <text class="s" x="16" y="44">tiap token di-mask independen, P(mask) = t; u_i contoh tetap → mask hanya bertambah</text>
+      <text class="s m" x="16" y="74">u_i</text>
+      <text class="s m" x="120" y="74" text-anchor="middle">0,62</text><text class="s m" x="192" y="74" text-anchor="middle">0,81</text><text class="s m" x="264" y="74" text-anchor="middle">0,33</text><text class="s m" x="336" y="74" text-anchor="middle">0,12</text><text class="s m" x="408" y="74" text-anchor="middle">0,47</text>
+      <g data-tip="<b>t = 0</b><br>Kalimat bersih.">
+        <text class="s m" x="16" y="103">t = 0</text>
+        <rect class="box yellow" x="87" y="86" width="66" height="26" rx="6"/><text class="s m" x="120" y="103" text-anchor="middle" style="fill:var(--ink)">hewan</text>
+        <rect class="box yellow" x="159" y="86" width="66" height="26" rx="6"/><text class="s m" x="192" y="103" text-anchor="middle" style="fill:var(--ink)">budi</text>
+        <rect class="box yellow" x="231" y="86" width="66" height="26" rx="6"/><text class="s m" x="264" y="103" text-anchor="middle" style="fill:var(--ink)">adalah</text>
+        <rect class="box yellow" x="303" y="86" width="66" height="26" rx="6"/><text class="s m" x="336" y="103" text-anchor="middle" style="fill:var(--ink)">anjing</text>
+        <rect class="box yellow" x="375" y="86" width="66" height="26" rx="6"/><text class="s m" x="408" y="103" text-anchor="middle" style="fill:var(--ink)">.</text>
+      </g>
+      <g data-tip="<b>t = 0,25</b><br>Hanya posisi dengan u_i &lt; 0,25 yang di-mask (posisi 3).">
+        <text class="s m" x="16" y="147">t = 0,25</text>
+        <rect class="box yellow" x="87" y="130" width="66" height="26" rx="6"/><text class="s m" x="120" y="147" text-anchor="middle" style="fill:var(--ink)">hewan</text>
+        <rect class="box yellow" x="159" y="130" width="66" height="26" rx="6"/><text class="s m" x="192" y="147" text-anchor="middle" style="fill:var(--ink)">budi</text>
+        <rect class="box yellow" x="231" y="130" width="66" height="26" rx="6"/><text class="s m" x="264" y="147" text-anchor="middle" style="fill:var(--ink)">adalah</text>
+        <rect class="box dash" x="303" y="130" width="66" height="26" rx="6"/><text class="s m" x="336" y="147" text-anchor="middle">[M]</text>
+        <rect class="box yellow" x="375" y="130" width="66" height="26" rx="6"/><text class="s m" x="408" y="147" text-anchor="middle" style="fill:var(--ink)">.</text>
+      </g>
+      <g data-tip="<b>t = 0,5</b><br>Rata-rata L·t = 2,5 token ter-mask; di contoh ini 3.">
+        <text class="s m" x="16" y="191">t = 0,5</text>
+        <rect class="box yellow" x="87" y="174" width="66" height="26" rx="6"/><text class="s m" x="120" y="191" text-anchor="middle" style="fill:var(--ink)">hewan</text>
+        <rect class="box yellow" x="159" y="174" width="66" height="26" rx="6"/><text class="s m" x="192" y="191" text-anchor="middle" style="fill:var(--ink)">budi</text>
+        <rect class="box dash" x="231" y="174" width="66" height="26" rx="6"/><text class="s m" x="264" y="191" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="303" y="174" width="66" height="26" rx="6"/><text class="s m" x="336" y="191" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="375" y="174" width="66" height="26" rx="6"/><text class="s m" x="408" y="191" text-anchor="middle">[M]</text>
+      </g>
+      <g data-tip="<b>t = 0,75</b>">
+        <text class="s m" x="16" y="235">t = 0,75</text>
+        <rect class="box dash" x="87" y="218" width="66" height="26" rx="6"/><text class="s m" x="120" y="235" text-anchor="middle">[M]</text>
+        <rect class="box yellow" x="159" y="218" width="66" height="26" rx="6"/><text class="s m" x="192" y="235" text-anchor="middle" style="fill:var(--ink)">budi</text>
+        <rect class="box dash" x="231" y="218" width="66" height="26" rx="6"/><text class="s m" x="264" y="235" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="303" y="218" width="66" height="26" rx="6"/><text class="s m" x="336" y="235" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="375" y="218" width="66" height="26" rx="6"/><text class="s m" x="408" y="235" text-anchor="middle">[M]</text>
+      </g>
+      <g data-tip="<b>t = 1</b><br>Semua [MASK]: titik awal proses balik.">
+        <text class="s m" x="16" y="279">t = 1</text>
+        <rect class="box dash" x="87" y="262" width="66" height="26" rx="6"/><text class="s m" x="120" y="279" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="159" y="262" width="66" height="26" rx="6"/><text class="s m" x="192" y="279" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="231" y="262" width="66" height="26" rx="6"/><text class="s m" x="264" y="279" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="303" y="262" width="66" height="26" rx="6"/><text class="s m" x="336" y="279" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="375" y="262" width="66" height="26" rx="6"/><text class="s m" x="408" y="279" text-anchor="middle">[M]</text>
+      </g>
+      <rect class="box acc" x="16" y="318" width="420" height="96" rx="9"/>
+      <text class="t" x="30" y="342">Objektif (LLaDA Pers. 3)</text>
+      <text class="s m" x="30" y="364" style="fill:var(--ink)">L = −E_t [ (1/t) · Σ_i 1[x_t^i = M] · log p(x_0^i | x_t) ]</text>
+      <text class="s" x="30" y="384">hanya posisi [M] yang dihitung; bobot 1/t membuat L ≥ −log p(x)</text>
+      <text class="s" x="30" y="402">E[#mask] = L·t; jumlah mask ~ Binomial(L, t)</text>
+      <text class="t big" x="480" y="26">Proses balik (generasi)</text>
+      <text class="s" x="480" y="44">k = 3 langkah, urutan paling yakin, jadwal [2, 2, 1]; angka = marginal eksak</text>
+      <g data-tip="<b>Awal</b><br>Kanvas penuh [M]. Keyakinan tertinggi: posisi 4 ('.' pasti) dan posisi 2 (0,31). Keduanya dibuka, token diambil saling bebas dari marginal.">
+        <text class="s m" x="484" y="83">0</text>
+        <rect class="box dash" x="502" y="66" width="76" height="26" rx="6"/><text class="s m" x="540" y="83" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="586" y="66" width="76" height="26" rx="6"/><text class="s m" x="624" y="83" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="670" y="66" width="76" height="26" rx="6" style="stroke:var(--accent);stroke-width:2"/><text class="s m" x="708" y="83" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="754" y="66" width="76" height="26" rx="6"/><text class="s m" x="792" y="83" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="838" y="66" width="76" height="26" rx="6" style="stroke:var(--accent);stroke-width:2"/><text class="s m" x="876" y="83" text-anchor="middle">[M]</text>
+        <text class="s m" x="540" y="108" text-anchor="middle">hewan 0,15</text><text class="s m" x="540" y="121" text-anchor="middle">budi 0,08</text>
+        <text class="s m" x="624" y="108" text-anchor="middle">tinggal 0,15</text><text class="s m" x="624" y="121" text-anchor="middle">pergi 0,11</text>
+        <text class="s m" x="708" y="108" text-anchor="middle">di 0,31</text><text class="s m" x="708" y="121" text-anchor="middle">adalah 0,15</text>
+        <text class="s m" x="792" y="108" text-anchor="middle">sawah 0,13</text><text class="s m" x="792" y="121" text-anchor="middle">dapur 0,10</text>
+        <text class="s m" x="876" y="108" text-anchor="middle">. 1,00</text>
+      </g>
+      <g data-tip="<b>Sesudah langkah 1</b><br>Terambil 'adalah' (peluang 0,15) dan '.'. Kini posisi 0 pasti 'hewan' dan posisi 3 tinggal 4 kandidat.">
+        <text class="s m" x="484" y="175">1</text>
+        <rect class="box dash" x="502" y="158" width="76" height="26" rx="6" style="stroke:var(--accent);stroke-width:2"/><text class="s m" x="540" y="175" text-anchor="middle">[M]</text>
+        <rect class="box dash" x="586" y="158" width="76" height="26" rx="6"/><text class="s m" x="624" y="175" text-anchor="middle">[M]</text>
+        <rect class="box green" x="670" y="158" width="76" height="26" rx="6"/><text class="s m" x="708" y="175" text-anchor="middle" style="fill:var(--ink)">adalah</text>
+        <rect class="box dash" x="754" y="158" width="76" height="26" rx="6" style="stroke:var(--accent);stroke-width:2"/><text class="s m" x="792" y="175" text-anchor="middle">[M]</text>
+        <rect class="box green" x="838" y="158" width="76" height="26" rx="6"/><text class="s m" x="876" y="175" text-anchor="middle" style="fill:var(--ink)">.</text>
+        <text class="s m" x="540" y="200" text-anchor="middle">hewan 1,00</text>
+        <text class="s m" x="624" y="200" text-anchor="middle">6 nama 0,17</text>
+        <text class="s m" x="792" y="200" text-anchor="middle">anjing 0,33</text><text class="s m" x="792" y="213" text-anchor="middle">ayam 0,33</text>
+      </g>
+      <g data-tip="<b>Sesudah langkah 2</b><br>'hewan' dan 'anjing' dibuka bersama. Aman karena 'hewan' sudah pasti. Sisa: nama yang hewannya anjing.">
+        <text class="s m" x="484" y="267">2</text>
+        <rect class="box green" x="502" y="250" width="76" height="26" rx="6"/><text class="s m" x="540" y="267" text-anchor="middle" style="fill:var(--ink)">hewan</text>
+        <rect class="box dash" x="586" y="250" width="76" height="26" rx="6" style="stroke:var(--accent);stroke-width:2"/><text class="s m" x="624" y="267" text-anchor="middle">[M]</text>
+        <rect class="box green" x="670" y="250" width="76" height="26" rx="6"/><text class="s m" x="708" y="267" text-anchor="middle" style="fill:var(--ink)">adalah</text>
+        <rect class="box green" x="754" y="250" width="76" height="26" rx="6"/><text class="s m" x="792" y="267" text-anchor="middle" style="fill:var(--ink)">anjing</text>
+        <rect class="box green" x="838" y="250" width="76" height="26" rx="6"/><text class="s m" x="876" y="267" text-anchor="middle" style="fill:var(--ink)">.</text>
+        <text class="s m" x="624" y="292" text-anchor="middle">budi 0,50</text><text class="s m" x="624" y="305" text-anchor="middle">made 0,50</text>
+      </g>
+      <g data-tip="<b>Selesai</b><br>Kalimat sah. Untuk lintasan lain (mis. posisi 2 = 'di' di langkah 1) dua posisi yang dibuka bersama di langkah 2 tidak lagi pasti, dan hasilnya bisa tidak sah.">
+        <text class="s m" x="484" y="359">3</text>
+        <rect class="box green" x="502" y="342" width="76" height="26" rx="6"/><text class="s m" x="540" y="359" text-anchor="middle" style="fill:var(--ink)">hewan</text>
+        <rect class="box green" x="586" y="342" width="76" height="26" rx="6"/><text class="s m" x="624" y="359" text-anchor="middle" style="fill:var(--ink)">budi</text>
+        <rect class="box green" x="670" y="342" width="76" height="26" rx="6"/><text class="s m" x="708" y="359" text-anchor="middle" style="fill:var(--ink)">adalah</text>
+        <rect class="box green" x="754" y="342" width="76" height="26" rx="6"/><text class="s m" x="792" y="359" text-anchor="middle" style="fill:var(--ink)">anjing</text>
+        <rect class="box green" x="838" y="342" width="76" height="26" rx="6"/><text class="s m" x="876" y="359" text-anchor="middle" style="fill:var(--ink)">.</text>
+      </g>
+      <text class="s" x="502" y="398">kotak bergaris merah muda = posisi yang dibuka di langkah berikutnya</text>
+      <text class="t" x="502" y="426">NFE = k = 3 forward berurutan (autoregresif: L = 5)</text>
+      <text class="s" x="502" y="446">tiap forward memproses seluruh 5 posisi → 15 token-pass (AR dengan KV cache: 5)</text>
+    </svg>
+    <figcaption><b>Gambar 21.3.</b> Proses maju dan balik diffusion teks pada Bahasa Mini. Kiri: masking dengan u_i contoh yang tetap. Kanan: satu lintasan generasi dengan denoiser eksak (marginal dihitung dari seluruh 4.116 kalimat sepanjang 5 token). Sumber rumus: LLaDA Pers. 3; angka: dihitung dengan <code>code/masked_diffusion_mini.py</code> (sama dengan R21).</figcaption>
+  </figure>
+
+  <h3>Objektif berbobot 1/t, dan mengapa bobotnya 1/t</h3>
+  <p>Denoiser \(p_\theta\) adalah Transformer tanpa causal mask yang menerima kalimat rusak \(x_t\) dan mengeluarkan distribusi token untuk setiap posisi. LLaDA (Nie dkk. 2025, Pers. 3) melatihnya dengan</p>
+  $$\mathcal L(\theta)=-\mathbb E_{t\sim U[0,1],\,x_0,\,x_t}\left[\frac1t\sum_{i=1}^{L}\mathbb 1[x_t^i=\mathrm M]\,\log p_\theta(x_0^i\mid x_t)\right]\;\ge\;-\mathbb E\log p_\theta(x_0).$$
+  <dl class="eq-explain">
+    <dt>\(x_0, x_t\)</dt><dd>kalimat bersih dan kalimat yang sudah di-mask pada waktu \(t\)</dd>
+    <dt>\(\mathbb 1[x_t^i=\mathrm M]\)</dt><dd>hanya posisi ter-mask yang menyumbang loss</dd>
+    <dt>\(1/t\)</dt><dd>bobot: loss pada \(t\) kecil (sedikit mask) dibesarkan</dd>
+  </dl>
+  <p>MDLM (Sahoo dkk. 2024) menulis bentuk umum untuk jadwal apa pun sebagai NELBO (<i>negative evidence lower bound</i>: negatif dari batas bawah log-likelihood, jadi batas atas \(-\log p(x)\)), \(\mathcal L_{\text{NELBO}}=\mathbb E_q\int_0^1\frac{\alpha_t'}{1-\alpha_t}\sum_\ell\log\langle x_\theta^\ell(z_t),x^\ell\rangle\,dt\). Untuk \(\alpha_t=1-t\), \(\alpha_t'/(1-\alpha_t)=-1/t\), dan kita kembali ke rumus LLaDA.</p>
+  <p><b>Mengapa 1/t?</b> Ambil kalimat dengan L token. Pada waktu t, peluang bahwa himpunan ter-mask adalah himpunan tertentu \(M\) berukuran \(k\) sama dengan \(t^k(1-t)^{L-k}\). Kalikan dengan bobot \(1/t\) dan integralkan terhadap t:</p>
+  $$\int_0^1\frac1t\,t^k(1-t)^{L-k}\,dt=\int_0^1 t^{k-1}(1-t)^{L-k}\,dt=B(k,\,L-k+1)=\frac{(k-1)!\,(L-k)!}{L!}.$$
+  <p>Sekarang bayangkan model autoregresif yang membuka token dalam <b>urutan acak seragam</b>. Berapa peluang token \(i\) diprediksi tepat ketika himpunan terbuka adalah \(U=M^c\) (berukuran \(L-k\))? Hitung urutan yang cocok: susun \(U\) lebih dulu dalam \((L-k)!\) cara, lalu \(i\), lalu sisa \(k-1\) token dalam \((k-1)!\) cara, dari total \(L!\) urutan. Hasilnya \(\frac{(L-k)!\,(k-1)!}{L!}\), persis integral tadi. Cek kecil: L = 5, k = 2 memberi \(1!\cdot3!/5!=6/120=0{,}05\) dari kedua sisi. Jadi</p>
+  $$\mathcal L=\mathbb E_{\sigma}\Big[\sum_{j=1}^{L}-\log p_\theta\big(x_{\sigma(j)}\mid x_{\sigma(\lt j)}\big)\Big],$$
+  <p>yaitu rata-rata loss autoregresif atas semua urutan pembukaan. Untuk denoiser <b>eksak</b>, setiap urutan memberi faktorisasi aturan rantai yang sama, sehingga \(\mathcal L=-\log p(x)\): batasnya ketat. Celah antara objektif dan NLL pada model nyata muncul karena denoiser tidak eksak dan tidak konsisten antar urutan.</p>
+  <p><b>Cek numerik</b> dengan denoiser eksak Bahasa Mini (bersyarat panjang L), dihitung dengan menjumlahkan \(B(k,L-k+1)\) atas semua \(2^L-1\) himpunan mask:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kalimat</th><th>L</th><th>NELBO eksak (nat)</th><th>\(-\log p(x\mid L)\)</th></tr></thead>
+      <tbody>
+        <tr><td>hewan budi adalah anjing .</td><td>5</td><td>3,657357</td><td>3,657357</td></tr>
+        <tr><td>budi tidur di pasar .</td><td>5</td><td>6,969759</td><td>6,969759</td></tr>
+        <tr><td>kucing besar itu tidur .</td><td>5</td><td>10,342786</td><td>10,342786</td></tr>
+        <tr><td>budi makan nasi .</td><td>4</td><td>5,523931</td><td>5,523931</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Baris pertama bisa dicek dengan tangan lewat urutan kiri-ke-kanan saja: \(p(\text{hewan})=0{,}1548\), \(p(\text{budi}\mid\text{hewan})=0{,}1667\), lalu tiga token sisanya pasti. \(-\ln0{,}1548-\ln0{,}1667=1{,}866+1{,}792=3{,}657\). Selisih NELBO dan NLL di skrip: ±2·10⁻¹⁴.</p>
+  <div class="callout note">
+    <p><b>Bukan BERT.</b> BERT memakai rasio mask tetap (±15%) dan tanpa bobot \(1/t\); MaskGIT juga tanpa \(1/t\). Keduanya karena itu bukan model generatif berbasis likelihood (LLaDA §2). Literatur terkait menunjukkan hal yang lebih kuat: RADD (Ou dkk., arXiv 2406.03736) membuktikan absorbing diffusion sebenarnya memodelkan distribusi bersyarat data bersih, sehingga input waktu \(t\) tidak diperlukan; MD4 (Shi dkk., arXiv 2406.04329) memberi bentuk umum yang serupa.</p>
+  </div>
+  <p>Kode training mengikuti rumus itu baris demi baris. Fungsi di bawah dipakai dalam uji asap kecil: Transformer dua arah ±79 ribu parameter, 300 langkah pada kalimat Bahasa Mini sepanjang 5 token. Uji itu hanya membuktikan dua hal: loss awal mendekati \(L\ln V\) (karena \(\mathbb E[\#\text{mask}/t]=L\)) dan loss turun.</p>
+  <div class="code" data-lang="python" data-file="code/latih_mdlm_smoke.py" data-verif="smoke" data-verif-note="300 langkah pada model mainan, 4–11 detik di CPU (satu mesin, beban paralel); bukan training sungguhan">
+<script type="text/plain">
+import torch
+import torch.nn.functional as F
+
+def llada_loss(model, x0, mask_id):
+    """−E_t [ (1/t) Σ_i 1[x_t^i = M] log p(x_0^i | x_t) ], dirata-rata atas batch."""
+    B, n = x0.shape
+    t = 1.0 - torch.rand(B, 1)                       # t ∈ (0, 1]: hindari t = 0 (bobot 1/t)
+    masked = torch.rand(B, n) < t                    # tiap token di-mask INDEPENDEN, peluang t
+    xt = torch.where(masked, torch.full_like(x0, mask_id), x0)
+    logits = model(xt)                               # (B, n, V): Transformer TANPA causal mask
+    ce = F.cross_entropy(logits.transpose(1, 2), x0, reduction="none")    # (B, n)
+    return ((ce * masked) / t).sum() / B             # hanya posisi ter-mask, bobot 1/t
+</script>
+    <ol class="ann">
+      <li data-lines="7">Satu t per kalimat. <code>torch.rand</code> bisa menghasilkan 0 tepat; \(1-u\) menjaga t di (0, 1].</li>
+      <li data-lines="8-9">Proses maju persis \(q(z_t^i\mid x^i)\): undian independen per token.</li>
+      <li data-lines="12">Loss posisi yang tidak ter-mask dibuang, lalu dibagi t. Membagi juga dengan n hanya menskalakan loss.</li>
+    </ol>
+  </div>
+  <pre class="code-out">parameter: 78680 | loss awal (rata-rata 20 undian t) = 23.860 | L·ln V = 22.387
+rata-rata loss 30 langkah pertama = 17.654 | 30 langkah terakhir = 7.463
+lantai teoretis (denoiser eksak) = H(X | L = 5) = 5.9285 nat
+LOLOS (loss awal ≈ L·ln V, loss turun) dalam 5.3 detik</pre>
+  <p>Baris ketiga menyambungkan semuanya. Karena NELBO dengan denoiser eksak sama dengan \(-\log p(x\mid L)\), harapan objektif terbaik yang mungkin adalah entropi gabungan kalimat sepanjang 5 token, 5,9285 nat. Model mainan sesudah 300 langkah berada di 7,46. Training sungguhan (LLaDA 8B: 2,3T token, 0,13 juta jam GPU H800) tidak dijalankan di kursus ini.</p>
+
+  <h3>Proses balik: tebak semua, buka sebagian, ulangi</h3>
+  <figure class="fig" id="video-diffusion-teks">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-diffusion-teks.jpg" src="../../videos/v-diffusion-teks.mp4" aria-label="Video: Model bahasa yang tidak menulis dari kiri ke kanan"></video>
+    <figcaption><b>Video 187 detik, bernarasi.</b> Lintasan yang sama dengan Gambar 21.3 ditelusuri sampai selesai: lima posisi tertutup menjadi kalimat dalam tiga putaran. Lalu semuanya dibuka sekaligus, dan hanya 4% hasilnya yang sah walau penebaknya sempurna. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Generasi LLaDA dimulai dari respons yang seluruhnya [MASK] sepanjang L, dengan L sebagai hiperparameter. Pada langkah dari t ke s &lt; t, model memprediksi semua token ter-mask sekaligus, lalu mengembalikan sebagian prediksi ke [MASK] supaya keadaan kanvas konsisten dengan proses maju pada waktu s. Itulah <span data-g="Remasking">remasking</span>. Remasking acak adalah versi berprinsip; LLaDA juga memakai <i>low-confidence remasking</i> (token berkeyakinan terendah dikembalikan ke mask), yang di ablation-nya konsisten lebih baik.</p>
+  <p>Di lab modul ini, jumlah token yang dibuka per langkah mengikuti pembagian di kode LLaDA: \(n\) token tertutup dan \(k\) langkah memberi \(\lfloor n/k\rfloor\) token per langkah, ditambah 1 untuk \(n \bmod k\) langkah pertama. Untuk L = 5: k = 2 memberi [3, 2], k = 3 memberi [2, 2, 1].</p>
+
+  <h3>Berapa forward yang dibutuhkan?</h3>
+  <p><span data-g="NFE">NFE</span> (number of function evaluations) adalah jumlah forward pass berurutan. Untuk N token:</p>
+  <ul>
+    <li><b>Autoregresif</b>: N forward berurutan. Dengan KV cache, tiap forward hanya memproses 1 token baru, jadi total "token-pass" N.</li>
+    <li><b>Diffusion satu kanvas, k langkah</b>: k forward berurutan, tetapi tiap forward memproses seluruh N posisi: kN token-pass.</li>
+    <li><b>Diffusion per blok</b> berukuran B: (N/B) blok × \(k_b\) langkah; token-pass per blok \(k_bB\).</li>
+  </ul>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>k langkah per blok 256 token</th><th>Forward berurutan (AR: 256)</th><th>Token-pass (AR: 256)</th><th>Faktor FLOP token vs AR</th></tr></thead>
+      <tbody>
+        <tr><td>256 (1 token per langkah)</td><td>256</td><td>65.536</td><td>256×</td></tr>
+        <tr><td>64</td><td>64</td><td>16.384</td><td>64×</td></tr>
+        <tr><td>32</td><td>32</td><td>8.192</td><td>32×</td></tr>
+        <tr><td>16</td><td>16</td><td>4.096</td><td>16×</td></tr>
+        <tr><td>8</td><td>8</td><td>2.048</td><td>8×</td></tr>
+        <tr><td>1 (semua sekaligus)</td><td>1</td><td>256</td><td>1×</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Diffusion menurunkan jumlah langkah berurutan, tetapi menaikkan FLOP token sebanyak k kali. Kapan itu untung? Pada batch kecil, decoding autoregresif dibatasi <span data-g="Bandwidth memori">bandwidth memori</span>: seluruh bobot dibaca ulang setiap forward, sementara unit hitung GPU banyak menganggur (<a href="../m17-efisiensi-attention/index.html#s-biaya-attention">M17</a>). Di situ yang menentukan latensi adalah jumlah forward berurutan, jadi k kecil menang. Pada batch besar, unit hitung sudah sibuk, dan FLOP tambahan mulai merugikan (<a href="../m39-inference-serving/index.html#s-batching">M39</a>). Itu sebabnya klaim kecepatan diffusion selalu harus menyebut kondisinya.</p>
+  <p>Lab 3D berikut memvisualkan tukar-tambah itu dengan distribusi eksak Bahasa Mini. Setiap kolom adalah satu posisi token, setiap baris ke belakang satu forward pass, dan tinggi kolom adalah keyakinan denoiser (peluang terbesar di posisi itu).</p>
+
+  <div class="lab" id="lab-ar-vs-diffusion-3d" data-tags="3D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kiri-ke-Kanan vs Menyempurnakan Sekaligus</h3></div>
+    <p class="lab-goal">Yang harus disadari: diffusion menukar jumlah langkah dengan paralelisme. Sedikit langkah berarti sedikit forward berurutan, tetapi kurang teliti; autoregresi selalu butuh L langkah dan selalu menghasilkan kalimat sah dari distribusi yang benar.</p>
+    <div class="lab-body">
+      <div class="lab-stage"><div class="v3-host"></div>
+        <p class="stage-cap"><b>Biru (kiri):</b> autoregresif, satu token per forward. <b>Oranye (kanan):</b> diffusion, beberapa token per forward. <b>Merah:</b> kombinasi yang bukan kalimat sah. Kolom penuh = token sudah dibuka (peluang 1); kolom transparan = keyakinan denoiser.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Langkah diffusion k</span><output></output><input type="range" data-c="k" min="1" max="5" step="1" value="2"></label>
+        <label class="ctrl"><span>Panjang L</span><output></output><input type="range" data-c="L" min="4" max="6" step="1" value="5"></label>
+        <label class="ctrl"><span>Urutan diffusion</span><select data-c="order"><option value="yakin">paling yakin dulu</option><option value="acak">acak</option></select></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="play">Putar per forward</button><button class="btn sm" type="button" data-c="seed">Sampel lain</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (L = 5, k = 2, paling yakin): diffusion selesai dalam 2 forward, AR dalam 5. Readout menunjukkan peluang eksak kalimat akhir diffusion sah: 0,5409 (54,1%). AR selalu 1,0000.</li>
+        <li>Geser k ke 1: semua token dibuka sekaligus. P(sah) turun ke 0,0408 (4,08%). Klik "Sampel lain" beberapa kali dan hitung berapa kali kolom oranye menjadi merah.</li>
+        <li>Geser k ke 5 (= L): diffusion menjadi sama lambatnya dengan AR, dan P(sah) naik ke 1,0000.</li>
+        <li>Klik "Putar per forward": kedua sisi maju satu forward per ketukan. Diffusion selesai lebih dulu; AR masih berjalan.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Masalah independensi: denoiser sempurna pun bisa gagal</h3>
+  <p>Denoiser memberi <b>marginal</b> per posisi, \(p(x^i\mid x_{\text{terbuka}})\). Bila beberapa posisi dibuka dalam satu langkah, token-tokennya diambil <b>saling bebas</b> dari marginal masing-masing, padahal distribusi gabungannya tidak terfaktorisasi. Fast-dLLM (Wu dkk., arXiv 2505.22618) menyebut ini akar penurunan kualitas decoding paralel: "disruption of token dependencies under the conditional independence assumption".</p>
+  <p>Contoh eksak Bahasa Mini dengan L = 5 dan semua posisi tertutup. Posisi 0 bisa "hewan" (0,1548) atau nama seperti "budi" (0,0789). Posisi 3 bisa "sawah" (0,1272) atau "merah" (0,0976). Mengambil keduanya terpisah mudah menghasilkan "hewan budi berwarna sawah .", yang bukan kalimat Bahasa Mini. Sebaliknya, setelah "hewan budi" terbuka, posisi 2 dan 3 <b>pasti</b> "adalah anjing" dengan peluang 1. Di situ membuka dua token sekaligus gratis. EB-Sampler (Ben-Hamu dkk., arXiv 2505.24857) memanfaatkan persis pengamatan ini: "a given sequence of partially masked tokens determines the values of multiple unknown tokens deterministically".</p>
+  <div class="callout intuition">
+    <p>Bayangkan dua orang mengisi "hewan ___ adalah ___ ." tanpa saling melihat. Orang pertama memilih nama dari marginal yang benar: enam nama, masing-masing 1/6. Orang kedua memilih hewan, juga dari marginal yang benar: anjing 1/3, ayam 1/3, kucing 1/6, kambing 1/6. Setiap tebakan masuk akal sendiri-sendiri. Tetapi di dunia Bahasa Mini setiap nama hanya punya satu hewan (budi dan made: anjing; ucok dan agus: ayam; dewi: kucing; sari: kambing), sehingga pasangan tebakan mereka cocok hanya dengan peluang \(4\cdot\tfrac16\cdot\tfrac13+2\cdot\tfrac16\cdot\tfrac16=0{,}2778\). Denoiser yang membuka dua posisi itu dalam satu langkah berada di posisi kedua orang tadi. Bila namanya dibuka lebih dulu, hewannya menjadi pasti, dan peluang itu naik ke 1.</p>
+  </div>
+  <p>Peluang semua token yang dibuka dalam satu langkah membentuk kalimat sah bisa dihitung eksak:</p>
+  $$P(\text{sah})=\sum_{s\in S_L}\prod_{i=1}^{L}m_i(s_i),$$
+  <p>dengan \(S_L\) himpunan kalimat sah sepanjang L dan \(m_i\) marginal posisi \(i\). Hanya kombinasi yang membentuk kalimat sah yang dijumlahkan; sisanya adalah massa peluang yang terbuang ke kalimat tak sah. Ukuran yang tepat untuk "seberapa saling bergantung" adalah <span data-g="Total correlation">total correlation</span>:</p>
+  $$TC=\sum_{i}H(X_i)-H(X_1,\dots,X_L),$$
+  <p>yang bernilai 0 bila token saling bebas.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>L</th><th>Kalimat</th><th>H gabungan (nat)</th><th>Σ H marginal (nat)</th><th>TC (nat)</th><th>P(sah) bila semua dibuka dalam 1 langkah</th></tr></thead>
+      <tbody>
+        <tr><td>3</td><td>42</td><td>3,7002</td><td>3,7002</td><td>0,0000</td><td>1,0000</td></tr>
+        <tr><td>4</td><td>546</td><td>5,6385</td><td>7,1745</td><td>1,5360</td><td>0,3699</td></tr>
+        <tr><td>5</td><td>4.116</td><td>5,9285</td><td>10,3563</td><td>4,4279</td><td>0,0408</td></tr>
+        <tr><td>6</td><td>9.648</td><td>8,2447</td><td>11,2029</td><td>2,9582</td><td>0,1176</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Polanya konsisten: makin besar TC, makin banyak massa terbuang bila semua dibuka sekaligus. L = 3 adalah kontrol yang bagus: tokennya saling bebas bila panjang diketahui, sehingga satu langkah pun selalu sah. Kode berikut menghitung baris L = 5 dari nol.</p>
+
+  <div class="code" data-lang="python" data-file="code/denoiser_eksak_ringkas.py" data-verif="dijalankan" data-verif-note="numpy, kurang dari 3 detik; distribusi eksak dari enumerasi Bahasa Mini">
+<script type="text/plain">
+import sys
+from pathlib import Path
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "project"))
+from llm_mini import bahasa_mini as bm
+
+lang, _ = bm.language()                                      # 120.377 kalimat Bahasa Mini v1 → peluang
+L = 5
+items = sorted((s, q) for s, q in lang.items() if len(s) == L)
+idx = {w: i for i, w in enumerate(bm.VOCAB)}
+S = np.array([[idx[w] for w in s] for s, _ in items])        # (4116, 5) id token
+p = np.array([q for _, q in items])
+p /= p.sum()                                                 # p(x | L = 5)
+
+def marg(rev):                                               # denoiser eksak: marginal tiap posisi tertutup
+    m = np.ones(len(p), bool)
+    for i, w in rev.items():
+        m &= S[:, i] == idx[w]
+    Z = p[m].sum()
+    return {i: np.bincount(S[m, i], weights=p[m], minlength=len(bm.VOCAB)) / Z
+            for i in range(L) if i not in rev}
+
+mg = marg({})
+print(S.shape, [round(float(mg[i].max()), 4) for i in range(L)])
+print({bm.VOCAB[j]: round(float(mg[0][j]), 4) for j in np.argsort(-mg[0], kind="stable")[:3]})
+# buka kelima posisi dalam SATU langkah, saling bebas: P(sah) = Σ_s Π_i m_i(s_i)
+print(round(float(sum(np.prod([mg[i][s[i]] for i in range(L)]) for s in S)), 6))
+print({i: round(float(m.max()), 4) for i, m in marg({0: "hewan"}).items()})
+</script>
+    <ol class="ann">
+      <li data-lines="8-14">Distribusi bersyarat panjang \(p(x\mid L)\): semua kalimat sepanjang 5 token dan peluangnya dinormalkan. Tanpa syarat panjang, marginal posisi terakhir tidak selalu ".".</li>
+      <li data-lines="16-22">Denoiser eksak: saring kalimat yang cocok dengan token terbuka, lalu jumlahkan peluangnya per token di tiap posisi.</li>
+      <li data-lines="27-28">Rumus \(\sum_s\prod_i m_i(s_i)\): hanya 4.116 kombinasi sah yang dijumlahkan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">(4116, 5) [0.1548, 0.1548, 0.315, 0.1272, 1.0]
+{'hewan': 0.1548, 'budi': 0.0789, 'sari': 0.0789}
+0.040827
+{1: 0.1667, 2: 1.0, 3: 0.3333, 4: 1.0}</pre>
+
+  <p>Lab berikut memakai denoiser eksak yang sama, dihitung di browser dari tata bahasa Bahasa Mini (tanpa model terlatih). Panel atas memperlihatkan proses maju pada satu kalimat. Panel tengah menjalankan proses balik dari kanvas penuh [MASK]. Panel bawah menghitung P(sah) <b>eksak</b> (bukan Monte Carlo) untuk semua k dan tiga urutan pembukaan.</p>
+
+  <div class="lab" id="lab-denoise-teks" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Diffusion Teks dengan Denoiser Eksak</h3></div>
+    <p class="lab-goal">Yang harus disadari: bahkan dengan denoiser sempurna, membuka terlalu banyak token sekaligus merusak koherensi, karena token di satu langkah dipilih secara terpisah. Masalahnya bukan denoiser, tetapi pengambilan yang saling bebas; jumlah langkah dan urutan pembukaan menentukan kualitas.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="maju" aria-label="Proses maju: kalimat dengan token yang di-mask pada waktu t"></canvas>
+        <canvas data-role="balik" aria-label="Proses balik: kanvas token dan tiga kandidat teratas di tiap posisi tertutup"></canvas>
+        <canvas data-role="kurva" aria-label="Peluang kalimat sah terhadap jumlah langkah untuk tiga urutan dan titik sampler entropy-bound"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Panjang L</span><select data-c="L"><option value="3">3</option><option value="4">4</option><option value="5" selected>5</option><option value="6">6</option></select></label>
+        <label class="ctrl"><span>Langkah k</span><output></output><input type="range" data-c="k" min="1" max="5" step="1" value="2"></label>
+        <label class="ctrl"><span>Urutan pembukaan</span><select data-c="order"><option value="yakin">paling yakin</option><option value="acak">acak</option><option value="kiri-kanan">kiri-ke-kanan</option><option value="eb">entropy-bound (γ)</option></select></label>
+        <label class="ctrl" data-role="gamma-ctrl"><span>γ (entropy bound)</span><output></output><input type="range" data-c="gamma" min="0.01" max="3" step="0.01" value="0.1"></label>
+        <label class="ctrl"><span>t proses maju</span><output></output><input type="range" data-c="t" min="0" max="1" step="0.05" value="0.5"></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="step">Denoise satu langkah</button><button class="btn sm" type="button" data-c="all">Jalankan semua</button><button class="btn sm" type="button" data-c="again">Ulangi (sampel lain)</button><button class="btn sm" type="button" data-c="sent">Kalimat lain</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="dihitung di browser dari enumerasi Bahasa Mini v1 (TXT.mini, 120.377 kalimat); angka sama dengan code/masked_diffusion_mini.py dan R21 §7.2" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (L = 5, k = 2, paling yakin): P(sah) eksak 0,5409. Pindah ke k = 1: 0,0408. Denoiser-nya tidak berubah; yang berubah hanya berapa token diambil saling bebas dalam satu langkah.</li>
+        <li>Pilih L = 3: semua garis di grafik menempel di 1,0 untuk k berapa pun, karena readout TC 0,0000 nat. Kembali ke L = 5: TC 4,4279 nat.</li>
+        <li>Pilih L = 6, k = 2: urutan "paling yakin" (0,2611) kalah dari "acak" (0,5128). Naikkan k ke 3: "paling yakin" melonjak ke 0,9878. Heuristik keyakinan bukan jaminan.</li>
+        <li>Pilih urutan entropy-bound pada L = 5. Dengan γ = 0,10 readout menunjukkan P(sah) 1,0000 dengan E[forward berurutan] 3,7678, bukan 5. Naikkan γ ke 2,00: E[forward] 2,7284, P(sah) 0,7714. Itulah tombol kecepatan ↔ kualitas.</li>
+        <li>Geser t di panel atas: readout "NELBO" untuk kalimat itu selalu sama dengan \(-\log p(x\mid L)\), berapa pun t yang kamu lihat. Bobot \(1/t\) bekerja pada rata-rata semua t.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Tabel lengkap P(sah) untuk ketiga urutan, dihitung eksak (angka L = 5 k = 4 dan L = 6 k = 4–5 tidak ada di catatan riset; dihitung builder dengan dua implementasi independen, Python dan JavaScript, yang cocok sampai 6 desimal):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>L</th><th>k</th><th>jadwal</th><th>acak</th><th>kiri-ke-kanan</th><th>paling yakin</th></tr></thead>
+      <tbody>
+        <tr><td>3</td><td>1, 2, 3</td><td>—</td><td>1</td><td>1</td><td>1</td></tr>
+        <tr><td>4</td><td>1</td><td>[4]</td><td>0,369880</td><td>0,369880</td><td>0,369880</td></tr>
+        <tr><td>4</td><td>2</td><td>[2, 2]</td><td>0,767884</td><td>0,847164</td><td>0,984369</td></tr>
+        <tr><td>4</td><td>3</td><td>[2, 1, 1]</td><td>0,854083</td><td>0,847164</td><td>1,000000</td></tr>
+        <tr><td>5</td><td>1</td><td>[5]</td><td>0,040827</td><td>0,040827</td><td>0,040827</td></tr>
+        <tr><td>5</td><td>2</td><td>[3, 2]</td><td>0,305552</td><td>0,119010</td><td>0,540929</td></tr>
+        <tr><td>5</td><td>3</td><td>[2, 2, 1]</td><td>0,565558</td><td>0,532878</td><td>0,883240</td></tr>
+        <tr><td>5</td><td>4</td><td>[2, 1, 1, 1]</td><td>0,680966</td><td>0,534150</td><td>1,000000</td></tr>
+        <tr><td>6</td><td>1</td><td>[6]</td><td>0,117640</td><td>0,117640</td><td>0,117640</td></tr>
+        <tr><td>6</td><td>2</td><td>[3, 3]</td><td>0,512795</td><td>0,145168</td><td>0,261073</td></tr>
+        <tr><td>6</td><td>3</td><td>[2, 2, 2]</td><td>0,732600</td><td>0,573101</td><td>0,987824</td></tr>
+        <tr><td>6</td><td>4</td><td>[2, 2, 1, 1]</td><td>0,771948</td><td>0,573101</td><td>1,000000</td></tr>
+        <tr><td>6</td><td>5</td><td>[2, 1, 1, 1, 1]</td><td>0,845006</td><td>0,616755</td><td>1,000000</td></tr>
+        <tr><td>semua</td><td>k = L</td><td>[1, …, 1]</td><td>1</td><td>1</td><td>1</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Baris terakhir bukan kebetulan. Bila setiap langkah membuka satu token dari distribusi bersyarat yang benar, apa pun urutannya, hasilnya adalah sampel eksak dari \(p(x\mid L)\) menurut aturan rantai. Diffusion dengan k = L adalah autoregresi dalam urutan lain, dan tidak lebih cepat.</p>
+
+  <h3>Sampler entropy-bound: berapa token boleh dibuka?</h3>
+  <p>Jadwal tetap memaksa jumlah token per langkah yang sama di mana pun. Padahal di Bahasa Mini ada posisi yang sudah pasti (entropi 0) dan ada yang masih terbuka lebar. <span data-g="Sampler entropy-bound">Sampler entropy-bound</span> (EB) memutuskan secara adaptif: urutkan posisi tertutup dari entropi terendah, lalu terima selama</p>
+  $$\sum_{i\le k}H_i-\max(H_1,\dots,H_k)\le\gamma .$$
+  <p>Docstring <code>EntropyBoundSampler.accept_canvas</code> di <code>transformers</code> 5.27.1 menyebut ruas kiri sebagai "upper bound on the joint mutual information between these tokens". Token berentropi nol selalu gratis. Kode berikut adalah logika <code>accept_canvas</code>, diterapkan pada entropi eksak langkah pertama Bahasa Mini L = 5.</p>
+  <div class="code" data-lang="python" data-file="sampler_eb.py" data-verif="dijalankan" data-verif-note="logika accept_canvas transformers 5.27.1 pada entropi eksak Bahasa Mini; torch CPU">
+<script type="text/plain">
+import torch
+
+# entropi marginal eksak Bahasa Mini L = 5, semua posisi tertutup (nat); posisi 4 = "." pasti
+H = torch.tensor([[2.599, 2.792, 2.190, 2.776, 0.0]])
+gamma = 0.1                                               # entropy_bound bawaan DiffusionGemma
+s, order = torch.sort(H, dim=-1)                          # entropi naik: [0.0, 2.19, 2.599, ...]
+sel = (torch.cumsum(s, dim=-1) - s) <= gamma              # Σ H − H_terbesar ≤ γ (prefiks terurut)
+accept = torch.zeros_like(sel).scatter(-1, order, sel)    # kembalikan ke posisi asli
+print(s, sel, accept, sep="\n")
+for g in (1.0, 2.5, 5.0):
+    print(g, torch.zeros_like(sel).scatter(-1, order, (torch.cumsum(s, -1) - s) <= g).int().tolist())
+</script>
+    <ol class="ann">
+      <li data-lines="7">Karena entropi sudah terurut naik, "entropi terbesar sejauh ini" adalah entropi token itu sendiri, jadi syaratnya cukup <code>cumsum − s ≤ γ</code>.</li>
+      <li data-lines="8">Topeng di urutan terurut dikembalikan ke posisi kanvas dengan <code>scatter</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">tensor([[0.0000, 2.1900, 2.5990, 2.7760, 2.7920]])
+tensor([[ True,  True, False, False, False]])
+tensor([[False, False,  True, False,  True]])
+1.0 [[0, 0, 1, 0, 1]]
+2.5 [[1, 0, 1, 0, 1]]
+5.0 [[1, 0, 1, 1, 1]]</pre>
+  <p>Dengan γ = 0,1, posisi 4 (".") dan posisi 2 diterima: menambah posisi ketiga akan membuat ruas kiri 2,190 &gt; 0,1. Hasil eksak sampler ini pada L = 5, dengan harapan jumlah forward (lintasan yang gagal dihitung berhenti saat gagal, sehingga angka γ ≥ 2 sedikit di bawah nilai sebenarnya):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>γ</th><th>0,01</th><th>0,1</th><th>0,5</th><th>1,0</th><th>2,0</th><th>3,0</th></tr></thead>
+      <tbody>
+        <tr><td>P(sah), L = 5</td><td>1</td><td>1</td><td>1</td><td>1</td><td>0,771437</td><td>0,540929</td></tr>
+        <tr><td>E[langkah], L = 5</td><td>3,7678</td><td>3,7678</td><td>3,6810</td><td>3,4342</td><td>2,7284</td><td>1,5920</td></tr>
+        <tr><td>P(sah), L = 6 (builder)</td><td>1</td><td>1</td><td>1</td><td>1</td><td>0,704636</td><td>0,530090</td></tr>
+        <tr><td>E[langkah], L = 6 (builder)</td><td>4,5752</td><td>4,5752</td><td>4,5752</td><td>4,4611</td><td>2,5696</td><td>2,1371</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Untuk γ ≤ 1, sampler ini selalu menghasilkan kalimat sah dengan rata-rata 3,4–3,8 forward, bukan 5. Penghematannya datang dari token yang sudah pasti. Pada model nyata, EB-Sampler dilaporkan ±2–3× lebih cepat pada benchmark kode dan matematika tanpa kehilangan performa (abstrak 2505.24857), dan Fast-dLLM melaporkan hingga 27,6× throughput pada LLaDA dan Dream dengan KV cache per blok ditambah decoding paralel berambang keyakinan (abstrak 2505.22618).</p>
+
+  <h3>Penyempurnaan per blok</h3>
+  <p>Block Diffusion atau BD3-LM (Arriola dkk., arXiv 2503.09573, ICLR 2025) menggabungkan dua dunia: autoregresif antar blok, diffusion di dalam blok. Panjang keluaran menjadi fleksibel, dan blok yang selesai bisa masuk KV cache. LLaDA juga mendukung remasking semi-autoregresif tanpa training ulang. Di ablation LLaDA 8B Instruct, sampling per blok memberi GSM8K 78,6 dan Math 42,2, dibanding 69,4 dan 31,9 dengan low-confidence remasking murni; penulis mengaitkannya dengan padding |EOS| di data SFT. LLaDA2.0 (arXiv 2512.15745) mengonversi model autoregresif menjadi dLLM dengan jadwal blok WSD tiga fase (blok membesar → diffusion penuh → blok kecil lagi), menghasilkan LLaDA2.0-mini (16B) dan -flash (100B), keduanya MoE.</p>
+
+  <div class="callout key">
+    <p><b>Tidak semua diffusion teks adalah masked diffusion.</b> DiffusionGemma, model diffusion terbuka terbesar dari lab frontier per Desember 2026, memakai <span data-g="Uniform diffusion">uniform diffusion</span>. Laporan teknisnya (arXiv 2608.00146) menulis: "Our denoising iteration … uses multinomial (or uniform) diffusion rather than masked diffusion … the model can continuously correct its own errors". Proses majunya mengganti token dengan token <b>acak seragam</b>, bukan [MASK], sehingga <span data-g="Kanvas diffusion">kanvas</span> awalnya berisi token acak dan token yang sudah diterima masih bisa diganti. Di <code>transformers</code> 5.27.1, <code>EntropyBoundSampler.initialize_canvas</code> memang mengembalikan token acak seragam.</p>
+    <p>Arsitekturnya menurut model card: encoder autoregresif memproses prompt dan mengisi KV cache; decoder memakai attention dua arah atas kanvas 256 token dan membaca konteks lewat cross-attention; kanvas yang selesai diproses encoder dan ditambahkan ke KV cache, lalu kanvas berikutnya dibuat ("block-autoregressive multi-canvas sampling"). Parameter sampler: maksimal 48 langkah, γ = 0,1, token yang tidak terpilih diacak ulang, berhenti bila rata-rata entropi kanvas &lt; 0,005 atau prediksi teratas tidak berubah dua langkah berturut-turut. Model ini dibuat dengan fine-tuning Gemma 4 26B A4B memakai &lt; 10% anggaran token model autoregresif asalnya (SFT dua arah, lalu RL dan distilasi sampler).</p>
+  </div>
+
+  <h3>Kualitas dan kecepatan dibanding autoregresi, dengan kondisinya</h3>
+  <p>LLaDA 8B Base dilatih dari nol dengan 2,3T token dan dibandingkan dengan LLaMA3 8B Base (15T token). Angka dari Tabel 1 LLaDA (shot di dalam kurung, protokol penulis):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Benchmark</th><th>LLaDA 8B (2,3T token)</th><th>LLaMA3 8B (15T)</th><th>LLaMA2 7B (2T)</th></tr></thead>
+      <tbody>
+        <tr><td>MMLU (5)</td><td>65,9</td><td>65,4</td><td>45,9</td></tr>
+        <tr><td>BBH (3)</td><td>49,7</td><td>62,1</td><td>39,4</td></tr>
+        <tr><td>ARC-C (0)</td><td>45,9</td><td>53,1</td><td>46,3</td></tr>
+        <tr><td>HellaSwag (0)</td><td>70,5</td><td>79,1</td><td>76,0</td></tr>
+        <tr><td>TruthfulQA (0)</td><td>46,1</td><td>44,0</td><td>39,0</td></tr>
+        <tr><td>WinoGrande (5)</td><td>74,8</td><td>77,3</td><td>72,5</td></tr>
+        <tr><td>PIQA (0)</td><td>73,6</td><td>80,6</td><td>79,1</td></tr>
+        <tr><td>GSM8K (4)</td><td>70,3</td><td>48,7</td><td>13,1</td></tr>
+        <tr><td>Math (4)</td><td>31,4</td><td>16,0</td><td>4,3</td></tr>
+        <tr><td>GPQA (5)</td><td>25,2</td><td>25,9</td><td>25,7</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="LLaDA, arXiv 2502.09992, Tabel 1 (klaim penulis); kondisi: langkah = panjang generasi = 1.024 untuk Base" data-tanggal="dibaca 24 Des 2026"></p>
+  <p>Baca kondisinya. Untuk benchmark berbasis generasi, panjang generasi dan jumlah langkah sama-sama 1.024, jadi <b>satu token per langkah</b>. Angka "setara LLaMA3 8B" adalah klaim kualitas, bukan klaim kecepatan. Klaim kecepatan LLaDA terpisah: pada GSM8K dan Math, LLaDA 8B Base disebut setara LLaMA3 8B Base dengan throughput 1,5× dan 1,8× lebih tinggi (Lampiran B: satu A100-80GB, batch 1, bf16, keluaran LLaDA tetap 256 token dengan jumlah langkah diatur; LLaMA3 memakai KV cache, LLaDA tanpa optimasi inferensi). Satu keunggulan kualitatif yang konsisten: LLaDA tidak terkena <i>reversal curse</i> pada tugas melengkapi puisi Tionghoa (496 pasangan) dan mengungguli GPT-4o di arah mundur, menurut penulis <span class="claim" data-claim="terukur"></span>.</p>
+  <p>DiffusionGemma dibandingkan Google langsung dengan model autoregresif asalnya (model card resmi, instruction-tuned, sampler EB yang direkomendasikan):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Benchmark</th><th>DiffusionGemma 26B A4B</th><th>Gemma 4 26B A4B</th></tr></thead>
+      <tbody>
+        <tr><td>MMLU Pro</td><td>77,6%</td><td>82,6%</td></tr>
+        <tr><td>AIME 2026 tanpa tool</td><td>69,1%</td><td>88,3%</td></tr>
+        <tr><td>LiveCodeBench v6</td><td>69,1%</td><td>77,1%</td></tr>
+        <tr><td>Codeforces ELO</td><td>1.429</td><td>1.718</td></tr>
+        <tr><td>GPQA Diamond</td><td>73,2%</td><td>82,3%</td></tr>
+        <tr><td>Tau2 (rata-rata 3)</td><td>56,2%</td><td>68,2%</td></tr>
+        <tr><td>HLE tanpa tool</td><td>11,0%</td><td>8,7%</td></tr>
+        <tr><td>HLE dengan pencarian</td><td>11,9%</td><td>17,2%</td></tr>
+        <tr><td>BigBench Extra Hard</td><td>47,6%</td><td>64,8%</td></tr>
+        <tr><td>MMMLU</td><td>81,5%</td><td>86,3%</td></tr>
+        <tr><td>MMMU Pro</td><td>54,3%</td><td>73,8%</td></tr>
+        <tr><td>MRCR v2 8 needle 128k</td><td>32,0%</td><td>44,1%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="model card resmi DiffusionGemma (gemma.ai), angka vendor" data-tanggal="dibaca 24 Des 2026"></p>
+  <p>Menurut angka Google sendiri <span class="claim" data-claim="resmi"></span>, DiffusionGemma di bawah induknya di 11 dari 12 baris; satu-satunya pengecualian HLE tanpa tool. Klaim kecepatannya juga datang dengan kondisi yang berbeda-beda: ±20 token per forward pass dan ±1.500 token/detik di satu H100 (abstrak laporan teknis, rata-rata seluruh suite evaluasi); model card menyebut 15–20 token per forward pass dan lebih dari 1.100 token/detik per pengguna pada batch kecil (H100, FP8); blog Google (10 Jun 2026) menyebut hingga 4× lebih cepat di GPU khusus dan menargetkan pemakaian berkonkurensi rendah. Parameter aktifnya ±3,8B menurut laporan dan blog, ±4B menurut dokumentasi developer. Mercury Coder Mini dan Small dari Inception, yang dijual lewat API, diukur Artificial Analysis pada 1.109 dan 737 token/detik di H100 (abstrak arXiv 2506.17298) <span class="claim" data-claim="terukur"></span>. LLaDA MoE v2 (30B-A3B, 23,5T token, ±65% token pretraining Qwen3) disebut "approaches Qwen3" pada beberapa benchmark (abstrak 2608.03457).</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "diffusion LM selalu lebih cepat."</b> Kecepatan adalah fungsi jumlah langkah, ukuran blok, batch, hardware, dan kualitas yang dituntut. Jumlah forward berurutan memang turun dari N ke k, tetapi FLOP token naik k kali. Dengan langkah = panjang (pengaturan benchmark utama LLaDA) tidak ada untung urutan sama sekali. Dengan langkah sedikit, kualitas turun; lab di atas membuktikannya bahkan untuk denoiser sempurna. Google sendiri menyebut DiffusionGemma cocok untuk konkurensi rendah.</p>
+  </div>
+  <div class="callout industry">
+    <p>Aturan praktis kursus (bukan fakta bersumber): bandingkan token/detik hanya pada hardware, presisi, dan batch yang sama, dan laporkan jumlah langkah serta ukuran blok bersama skor kualitas. Angka 1.500 token/detik di H100 dan angka model autoregresif di GPU lain tidak bisa dibandingkan langsung.</p>
+  </div>
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.rand,torch.where,torch.full_like,torch.Tensor.transpose,torch.nn.functional.cross_entropy,numpy.unique,numpy.bincount,numpy.argsort,torch.tensor,torch.sort,torch.cumsum,torch.zeros_like,torch.Tensor.scatter,transformers.EntropyBoundSampler,transformers.EntropyBoundSamplerConfig"></div>
+</section>
+
+<!-- =====================================================================
+     5. RECURRENT DEPTH DAN LOOP
+     ===================================================================== -->
+<section class="sec" id="s-loop" data-title="Recurrent depth dan loop">
+  <h2>Recurrent depth dan loop: kedalaman dari pengulangan</h2>
+  <p>Kedalaman, yaitu jumlah layer yang dilewati berurutan, membatasi berapa langkah komputasi serial yang bisa dilakukan model sebelum satu token keluar. Model yang perlu "berpikir" lebih banyak langkah dalam satu token butuh lebih banyak layer, dan biasanya lebih banyak parameter. <span data-g="Loop Transformer">Loop Transformer</span> menambah langkah serial dengan cara lain: menjalankan ulang blok layer yang sama, seperti memanggil subrutin beberapa kali.</p>
+
+  <h3>Rumus kedalaman efektif</h3>
+  <p>Bagi tumpukan layer menjadi tiga bagian: <b>prelude</b> P layer yang dijalankan sekali, <b>blok loop</b> R layer yang diulang c siklus, dan <b>coda</b> K layer yang dijalankan sekali di akhir.</p>
+  $$D_{\text{eff}}=P+R\cdot c+K,\qquad \#\text{layer unik}=P+R+K,\qquad \text{FLOP/token}\;\propto\;D_{\text{eff}} .$$
+  <dl class="eq-explain">
+    <dt>\(D_{\text{eff}}\)</dt><dd><span data-g="Kedalaman efektif">kedalaman efektif</span>: jumlah aplikasi layer berurutan per token</dd>
+    <dt>\(c\)</dt><dd>jumlah siklus (pass) blok loop; c = 1 berarti tanpa loop</dd>
+    <dt>\(P+R+K\)</dt><dd>layer yang benar-benar disimpan; parameter mengikuti angka ini, bukan \(D_{\text{eff}}\)</dd>
+  </dl>
+  <p>Parameter tidak bertambah dengan c; komputasi dan latensi serial bertambah linear. Empat contoh dari konfigurasi resmi:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>(P, R, c, K)</th><th>Layer unik</th><th>Kedalaman efektif</th><th>Rasio</th><th>Sumber struktur</th></tr></thead>
+      <tbody>
+        <tr><td>GLM-5.4 (Z.ai)</td><td>(26, 28, 2, 24)</td><td>78</td><td>106</td><td>1,359</td><td>config resmi + dokumen Z.ai</td></tr>
+        <tr><td>Inkling 2 Mini (Thinking Machines)</td><td>(6, 12, 3, 6)</td><td>24</td><td>48</td><td>2,000</td><td>blog resmi + kode transformers 5.27.1</td></tr>
+        <tr><td>Huginn-0125, r = 32</td><td>(2, 4, 32, 2)</td><td>8</td><td>132</td><td>16,5</td><td>config; r bisa diubah saat inferensi</td></tr>
+        <tr><td>Ouro-1.4B</td><td>(0, 24, 4, 0)</td><td>24</td><td>96</td><td>4,0</td><td>config (<code>total_ut_steps</code> 4)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi (GLM-5.4, Huginn-0125, Ouro), blog Thinking Machines + transformers 5.27.1 (Inkling 2 Mini); R21 §3.5" data-tanggal="24 Des 2026"></p>
+  <p>Struktur Inkling 2 Mini bisa dibaca langsung dari kelas konfigurasinya di <code>transformers</code> 5.27.1, tanpa bobot:</p>
+  <div class="code" data-lang="python" data-file="loop_dari_config.py" data-verif="dijalankan" data-verif-note="hanya membuat objek config, tanpa bobot dan tanpa unduhan">
+<script type="text/plain">
+from transformers import BltConfig, Inkling2LoopTextConfig
+
+cfg = Inkling2LoopTextConfig()                       # nilai bawaan kelas (auto_docstring: Inkling-2-Mini)
+P = cfg.loop_layer_index_start                        # prelude: layer 0..5
+R = cfg.loop_layer_index_end - cfg.loop_layer_index_start   # blok loop: layer 6..17
+K = cfg.num_hidden_layers - cfg.loop_layer_index_end  # coda: layer 18..23
+c = cfg.loop_num_passes
+print("P, R, K, c =", P, R, K, c)
+print("layer unik =", P + R + K, "| kedalaman efektif =", P + R * c + K)
+print("salinan KV cache layer =", cfg.num_hidden_layers + (c - 1) * R)
+b = BltConfig()
+print("BLT:", b.vocab_size, b.patching_mode, b.patching_threshold, b.patch_size, b.max_patch_length)
+</script>
+    <ol class="ann">
+      <li data-lines="4-7">Batas blok loop disimpan sebagai indeks layer [start, end). Validasi kelas mensyaratkan keduanya kelipatan <code>n_layers_per_attn_res_block</code> (6).</li>
+      <li data-lines="10">Kode <code>Inkling2LoopTextModel</code> memperpanjang cache menjadi <code>num_hidden_layers + (passes − 1) × num_loop_layers</code>: tiap pass punya KV cache sendiri.</li>
+      <li data-lines="11-12">Bonus untuk bagian byte nanti: nilai bawaan konfigurasi Byte Latent Transformer.</li>
+    </ol>
+  </div>
+  <pre class="code-out">P, R, K, c = 6 12 6 3
+layer unik = 24 | kedalaman efektif = 48
+salinan KV cache layer = 48
+BLT: 260 entropy 1.335442066192627 4 None</pre>
+
+  <figure class="fig wide" id="g-loop">
+    <svg class="dg" viewBox="0 0 960 600" role="img" aria-label="Menara loop GLM-5.4 dan tiga pass Inkling 2 Mini dengan kedalaman efektif">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      <marker id="ah-g4o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--orange)"/></marker></defs>
+      <text class="t big" x="40" y="38">GLM-5.4 (Z.ai)</text>
+      <text class="s" x="40" y="56">78 layer unik · 106 aplikasi layer</text>
+      <g data-tip="<b>Coda</b><br>24 layer terakhir, dijalankan sekali."><rect class="box cyan" x="40" y="205" width="210" height="82" rx="9"/><text class="t" x="145" y="242" text-anchor="middle">coda</text><text class="s m" x="145" y="260" text-anchor="middle">24 layer</text></g>
+      <g data-tip="<b>Blok loop</b><br>28 layer dari base model GLM-5 dijalankan dua iterasi. Menurut dokumen Z.ai, gerbang per token per iterasi menulis pembaruan ke residual stream; iterasi kedua melanjutkan state iterasi pertama."><rect x="40" y="290" width="210" height="92" rx="9" style="fill:var(--orange-soft);stroke:var(--orange);stroke-width:1.4"/><text class="t" x="145" y="330" text-anchor="middle">blok loop</text><text class="s m" x="145" y="348" text-anchor="middle">28 layer × 2</text></g>
+      <g data-tip="<b>Prelude</b><br>26 layer pertama, dijalankan sekali."><rect class="box green" x="40" y="385" width="210" height="88" rx="9"/><text class="t" x="145" y="425" text-anchor="middle">prelude</text><text class="s m" x="145" y="443" text-anchor="middle">26 layer</text></g>
+      <path d="M252 300 C 304 312, 304 362, 254 372" style="fill:none;stroke:var(--orange);stroke-width:1.8" marker-end="url(#ah-g4o)"/>
+      <text class="s" x="300" y="318">siklus 2 melanjutkan</text><text class="s" x="300" y="333">state siklus 1</text><text class="s" x="300" y="348">(gerbang per iterasi)</text>
+      <path class="ln" d="M145 492V476" marker-end="url(#ah-g4)"/><text class="s m" x="145" y="506" text-anchor="middle">token masuk</text>
+      <text class="s" x="40" y="528">KV pass 2 = KV jarang pass 1 + jendela geser</text>
+      <text class="s" x="40" y="544">(pemetaan ke field config = inferensi)</text>
+      <text class="t big" x="420" y="38">Inkling 2 Mini (Thinking Machines)</text>
+      <text class="s" x="420" y="56">24 layer unik · 48 aplikasi layer · tiap pass mulai dari keluaran prelude</text>
+      <g data-tip="<b>Coda</b><br>Layer 18–23, menerima keluaran pass ketiga."><rect class="box cyan" x="760" y="122" width="150" height="50" rx="9"/><text class="t" x="835" y="144" text-anchor="middle">coda</text><text class="s m" x="835" y="161" text-anchor="middle">layer 18–23</text></g>
+      <g data-tip="<b>Pass 1</b><br>Layer 6–17. KV cache sendiri."><rect x="430" y="250" width="150" height="104" rx="9" style="fill:var(--orange-soft);stroke:var(--orange);stroke-width:1.4"/><text class="t" x="505" y="288" text-anchor="middle">pass 1</text><text class="s m" x="505" y="306" text-anchor="middle">layer 6–17</text><text class="s" x="505" y="330" text-anchor="middle">KV cache sendiri</text></g>
+      <g data-tip="<b>Pass 2</b><br>Mulai ulang dari keluaran prelude, ditambah 'message' dari pass 1 lewat gerbang yang awalnya menutup total."><rect x="595" y="250" width="150" height="104" rx="9" style="fill:var(--orange-soft);stroke:var(--orange);stroke-width:1.4"/><text class="t" x="670" y="288" text-anchor="middle">pass 2</text><text class="s m" x="670" y="306" text-anchor="middle">layer 6–17</text><text class="s" x="670" y="330" text-anchor="middle">KV cache sendiri</text></g>
+      <g data-tip="<b>Pass 3</b><br>Mulai ulang dari keluaran prelude + 'message' dari pass 2."><rect x="760" y="250" width="150" height="104" rx="9" style="fill:var(--orange-soft);stroke:var(--orange);stroke-width:1.4"/><text class="t" x="835" y="288" text-anchor="middle">pass 3</text><text class="s m" x="835" y="306" text-anchor="middle">layer 6–17</text><text class="s" x="835" y="330" text-anchor="middle">KV cache sendiri</text></g>
+      <g data-tip="<b>Prelude</b><br>Layer 0–5, dijalankan sekali; keluarannya menjadi titik awal setiap pass."><rect class="box green" x="560" y="430" width="220" height="46" rx="9"/><text class="t" x="670" y="452" text-anchor="middle">prelude</text><text class="s m" x="670" y="468" text-anchor="middle">layer 0–5</text></g>
+      <path class="ln" d="M640 430L512 358" marker-end="url(#ah-g4)"/><path class="ln" d="M670 430V358" marker-end="url(#ah-g4)"/><path class="ln" d="M700 430L828 358" marker-end="url(#ah-g4)"/>
+      <path class="ln" d="M835 250V176" marker-end="url(#ah-g4)"/>
+      <path d="M520 248 Q 590 205 655 246" style="fill:none;stroke:var(--orange);stroke-width:1.5;stroke-dasharray:5 4" marker-end="url(#ah-g4o)"/>
+      <path d="M685 248 Q 755 205 820 246" style="fill:none;stroke:var(--orange);stroke-width:1.5;stroke-dasharray:5 4" marker-end="url(#ah-g4o)"/>
+      <text class="s" x="588" y="214" text-anchor="middle">message (gerbang)</text><text class="s" x="752" y="214" text-anchor="middle">message (gerbang)</text>
+      <path class="ln" d="M670 496V480" marker-end="url(#ah-g4)"/><text class="s m" x="670" y="510" text-anchor="middle">token masuk</text>
+      <rect class="box acc" x="20" y="556" width="920" height="34" rx="8"/>
+      <text class="t" x="480" y="578" text-anchor="middle">D_eff = P + R·c + K   ·   parameter ∝ P + R + K   ·   FLOP/token ∝ D_eff   ·   GLM-5.4: 26 + 28×2 + 24 = 106   ·   Inkling: 6 + 12×3 + 6 = 48</text>
+    </svg>
+    <figcaption><b>Gambar 21.4.</b> Blok loop dan kedalaman efektif. Kiri: GLM-5.4, iterasi kedua melanjutkan state iterasi pertama lewat gerbang per iterasi (dokumen Z.ai). Kanan: Inkling 2 Mini, setiap pass mulai ulang dari keluaran prelude dan menerima "message" dari pass sebelumnya; setiap pass punya KV cache sendiri (kode transformers 5.27.1). Diadaptasi dari diagram blog Thinking Machines (20 Nov 2026), digambar ulang.</figcaption>
+  </figure>
+
+  <h3>Akar sejarah: Universal Transformer sampai Ouro</h3>
+  <p>Gagasannya tidak baru. Universal Transformer (Dehghani dkk., arXiv 1807.03819, Juli 2018) sudah mengulang blok yang sama. Saunshi dkk. (arXiv 2502.17416, ICLR 2025) menunjukkan bahwa untuk banyak masalah penalaran sintetis, Transformer k layer yang di-loop L kali "nearly matches" model kL layer tanpa loop, dan model loop secara implisit menghasilkan "latent thoughts".</p>
+  <p>Dua model <span data-g="Recurrent depth">recurrent depth</span> berbobot terbuka menguji gagasan ini pada skala bahasa. Huginn (Geiping dkk., arXiv 2502.05171) memakai prelude–blok rekuren–coda dan mengacak jumlah rekurensi saat training, sehingga model bisa diperdalam saat inferensi. Proof-of-concept-nya 3,5B parameter dengan 800B token; abstraknya melaporkan performa penalaran naik hingga beban komputasi setara 50B parameter. Config <code>tomg-group-umd/huginn-0125</code>: prelude 2, blok rekuren 4, coda 2, <code>mean_recurrence</code> 32. Ouro dari ByteDance Seed (Zhu dkk., arXiv 2510.25741) melatih LoopLM 1,4B dan 2,6B dengan 7,7T token, memakai objektif dengan regularisasi entropi untuk memilih kedalaman (keluar lebih awal), dan mengklaim menyamai LLM hingga 12B.</p>
+
+  <div class="lab" id="lab-loop-kedalaman" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kedalaman dari Pengulangan</h3></div>
+    <p class="lab-goal">Yang harus disadari: parameter tetap, sedangkan komputasi dan latensi serial naik linear dengan jumlah siklus. Loop menambah langkah berpikir per token, bukan kapasitas menyimpan pengetahuan.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid">
+          <canvas data-role="tower" aria-label="Menara layer yang disimpan dan menara layer yang dijalankan per token"></canvas>
+          <canvas data-role="curve" aria-label="Kedalaman efektif dan parameter relatif terhadap jumlah siklus"></canvas>
+        </div>
+        <div class="info-panel" data-role="info" style="margin-top:12px"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset</span><select data-c="preset">
+          <option value="inkling" selected>Inkling 2 Mini (6, 12, 3, 6)</option>
+          <option value="glm">GLM-5.4 (26, 28, 2, 24)</option>
+          <option value="huginn">Huginn-0125 (2, 4, r, 2)</option>
+          <option value="ouro14">Ouro-1.4B (0, 24, 4, 0)</option>
+          <option value="ouro26">Ouro-2.6B (0, 48, 4, 0)</option>
+          <option value="trm">TRM (bukan LLM)</option>
+          <option value="bebas">bebas</option>
+        </select></label>
+        <label class="ctrl"><span>Prelude P (layer)</span><input type="number" data-c="P" min="0" max="100" step="1" value="6" aria-label="Jumlah layer prelude"></label>
+        <label class="ctrl"><span>Blok loop R (layer)</span><input type="number" data-c="R" min="0" max="100" step="1" value="12" aria-label="Jumlah layer blok loop"></label>
+        <label class="ctrl"><span>Coda K (layer)</span><input type="number" data-c="K" min="0" max="100" step="1" value="6" aria-label="Jumlah layer coda"></label>
+        <label class="ctrl"><span>Siklus c</span><output></output><input type="range" data-c="c" min="1" max="64" step="1" value="3"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="config.json resmi, blog Thinking Machines (20 Nov 2026), dokumen Z.ai, arXiv 2510.04871 Tabel 1 (R21 sidecar loop_preset)" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Preset Inkling 2 Mini: 24 layer unik, 48 aplikasi layer, rasio ×2,000. Readout aktivasi bobot menunjukkan 5,4B pada c = 3 dan 3,4B pada c = 1; selisihnya 1,0B per pass tambahan (dihitung dari dua angka resmi).</li>
+        <li>Geser c dari 3 ke 6 pada preset mana pun: garis "layer unik" di grafik kanan tetap datar, garis kedalaman efektif naik lurus.</li>
+        <li>Pilih Huginn-0125 dan geser c ke 4, lalu ke 64: kedalaman efektif 20 dan 260 dari 8 layer yang sama.</li>
+        <li>Pilih GLM-5.4: KV cache gaya "salinan per pass" akan menjadi 106 layer-ekuivalen, tetapi dokumen Z.ai menyebut loop kedua hanya menambah satu jendela geser. Panel info menjelaskan perbedaannya.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Jaringan mungil untuk teka-teki: klaim dan kritik berdampingan</h3>
+  <p>Pada 2025 beberapa jaringan sangat kecil yang diulang berkali-kali dilaporkan kuat pada teka-teki seperti Sudoku, labirin, dan ARC-AGI. Klaim penulis dan pemeriksaan independen perlu dibaca bersama:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Klaim penulis</th><th>Pemeriksaan independen</th></tr></thead>
+      <tbody>
+        <tr><td><b>HRM</b> (Wang dkk., arXiv 2506.21734): dua modul rekuren (lambat-abstrak dan cepat-rinci), 27M parameter, ±1.000 contoh latih, tanpa pretraining atau CoT; hampir sempurna di Sudoku sulit dan labirin; mengungguli model jauh lebih besar di ARC.</td><td>ARC Prize (15 Agu 2025): 32% ARC-AGI-1 dan 2% ARC-AGI-2 pada set semi-privat. "The 'hierarchical' architecture had minimal performance impact when compared to a similarly sized transformer." Loop penyempurnaan luar adalah pendorong utama (±13 poin dari 1 ke 2 loop); 300 augmentasi sudah hampir maksimal; modelnya transduktif: hanya bisa dipakai pada <code>puzzle_id</code> yang dilihat saat training.</td></tr>
+        <tr><td><b>TRM</b> (Jolicoeur-Martineau, arXiv 2510.04871): satu jaringan 2 layer, 7M parameter, 45% ARC-AGI-1 dan 8% ARC-AGI-2; kedalaman efektif per langkah supervisi \(T(n+1)\,n_{\text{layer}}=3\cdot7\cdot2=42\), hingga 16 langkah supervisi.</td><td>Studi lanjutan antara lain Ge dkk. (arXiv 2510.00355; v2 mencabut sebagian hasil v1) dan Roye-Azar dkk. (arXiv 2512.11847). TRM sendiri mengutip analisis ARC Prize: <i>deep supervision</i> menggandakan akurasi dari 19% ke 39%.</td></tr>
+        <tr><td><b>URM</b> (Gao dkk., arXiv 2512.14693): perbaikan pada Universal Transformer berasal dari bias induktif rekuren dan nonlinearitas kuat; 53,8% pass@1 ARC-AGI-1, 16,0% ARC-AGI-2.</td><td>Belum ditemukan pemeriksaan independen per 24 Des 2026.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Pelajarannya berlaku jauh di luar teka-teki: bandingkan dengan baseline seukuran, pisahkan efek arsitektur dari efek prosedur (loop luar, augmentasi, data uji yang ikut dilatih), dan perhatikan set evaluasinya (publik vs semi-privat). Skor HRM yang sering dikutip media berasal dari set publik; ARC Prize mencatat penurunan 9 poin ke set semi-privat.</p>
+
+  <h3>Loop di model besar: Inkling 2 Mini dan GLM-5.4</h3>
+  <p><b>Inkling 2 Mini</b> (Thinking Machines Lab, 20 Nov 2026, Apache-2.0) adalah MoE dengan 26,4B parameter total, 3,4B aktif, dan "5.4B weight activations per token to account for looping". Dua puluh empat layernya tersusun dalam 4 blok × 6; dua blok tengah (layer 6–17) dijalankan tiga kali. Motivasinya: layer tengah membawa penalaran abstrak, dan me-loop 12 layer tengah lebih baik daripada me-loop 12 layer akhir pada 27 dari 28 evaluasi. Setiap pass dimulai dari keluaran prelude; pass kedua dan ketiga juga membaca keluaran blok tengah pass sebelumnya ("message") lewat gerbang yang awalnya menutup total, sehingga awal training identik dengan model tanpa loop. Kode <code>Inkling2LoopTextModel.forward</code> di transformers 5.27.1 mengonfirmasi: pass 2 dan 3 me-reset <code>hidden_states</code> ke keadaan pra-loop, menerima <code>messages</code>, dan tiap pass punya salinan KV cache sendiri. Dari dua angka resmi itu kita bisa menurunkan \((5{,}4-3{,}4)/(3-1)\approx1{,}0\)B parameter aktif per pass di blok loop (hitungan turunan, bukan angka vendor). Klaim efisiensinya: model tanpa loop 7,5% lebih murah dilatih, tetapi butuh lebih dari 1,5× compute training untuk menyamai loss versi loop; pada langkah 2.000, gain setara compute 1,51–1,91× untuk loop tengah vs 1,24–1,36× untuk loop akhir <span class="claim" data-claim="resmi"></span>.</p>
+  <p><b>GLM-5.4</b> (Z.ai) disebut dokumentasi resminya sebagai model flagship pertama "built on the Loop Transformer architecture", yang "reuses 28 layers of the GLM-5 base model across two iterations", dengan klaim kecerdasan setara model 2T–3T parameter dan konteks 1M <span class="claim" data-claim="resmi"></span>. Config resmi <code>zai-org/GLM-5.4</code> (repo 1 Des 2026, lisensi "other", 753.985.860.610 parameter tersimpan) memuat <code>loop_prelude_layers</code> 26, <code>loop_layers</code> 28, <code>loop_cycles</code> 2, <code>loop_coda_layers</code> 24, <code>loop_swa_window</code> 128, <code>num_hidden_layers</code> 78, dan dua modul <code>loop_damp_gates</code>. Bagian "The Loop Architecture" di dokumen yang sama merinci empat hal:</p>
+  <ol class="steps">
+    <li><b>Tidak dilatih dari nol.</b> Base model GLM-5 dikonversi menjadi Loop Transformer lewat <i>continued training</i>; menurut Z.ai, model loop yang dilatih dari nol masih tertinggal dari model tanpa berbagi bobot pada compute pretraining yang sama. Arsitekturnya divalidasi bertahap pada base 1B, 4B, 30B, dan 750B.</li>
+    <li><b>Gated Progressive Updates.</b> Gerbang per token, terpisah untuk tiap iterasi, menulis pembaruan ke residual stream secara proporsional: pass pertama menulis hati-hati, pass kedua memakai ulang state itu untuk menyempurnakan keluaran. Jadi siklus kedua <b>melanjutkan</b> state siklus pertama, tidak mulai ulang dari keluaran prelude seperti Inkling.</li>
+    <li><b>Hybrid KV Cache.</b> Loop kedua memakai ulang KV jarang yang dipilih pass pertama dan hanya menyimpan KV barunya sendiri dalam <span data-g="Sliding-window attention">jendela geser</span>, sehingga satu loop tambahan hanya menambah satu jendela geser KV, bukan cache konteks penuh.</li>
+    <li><b>Sparse Attention Index Reuse.</b> Loop kedua memakai ulang indeks attention dari <span data-g="Indexer">indexer</span> pass pertama (indexer dibahas di <a href="../m18-attention-sejuta-token/index.html#s-sparse-indexed">M18</a>).</li>
+  </ol>
+  <p>Pemetaan nama field config ke mekanisme itu (<code>loop_damp_gates</code> = gerbang per iterasi, <code>loop_swa_window</code> 128 = ukuran jendela geser pass kedua) adalah <b>inferensi</b> dari kecocokan nama dan jumlah, bukan pernyataan resmi. <code>model_type</code> <code>glm_loop</code> meminta transformers 5.28.0, yang belum ada di venv kursus (5.27.1).</p>
+  <div class="callout note">
+    <p><b>Loop dan pengawasan.</b> Thinking Machines menulis bahwa loop menaikkan kedalaman serial sehingga sebagian penalaran tidak perlu ditulis sebagai chain-of-thought. Pada varian riset <code>TML-d24-varloop-research</code> (1–5 pass), horizon tugas tanpa CoT naik dari 16 detik (1 pass) ke 37 detik (3 pass); CoT memendek tetapi tetap terbaca, dan tidak ada tren kenaikan pada uji sabotase agentik. Ini relevan untuk pemantauan penalaran (<a href="../m25-reasoning/index.html#s-penalaran-laten">M25</a>) dan keselamatan (<a href="../m43-safety-regulasi/index.html#s-alignment">M43</a>).</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "loop = model lebih besar."</b> Kapasitas menyimpan pengetahuan mengikuti parameter yang disimpan; loop menambah komputasi per token. Thinking Machines melaporkan skor benchmark pengetahuan (AA-Omniscience, SimpleQA Verified) tidak naik dengan pass tambahan. Penulis Ouro menulis keunggulan model loop "not from increased knowledge capacity, but from superior knowledge manipulation".</p>
+  </div>
+  <div class="fn-ref" data-fns="transformers.Inkling2LoopTextConfig,transformers.BltConfig"></div>
+</section>
+
+<!-- =====================================================================
+     6. MEMORI SAAT INFERENSI
+     ===================================================================== -->
+<section class="sec" id="s-memori-inferensi" data-title="Memori saat inferensi">
+  <h2>Memori yang diperbarui saat inferensi</h2>
+  <p>Konteks adalah meja kerja: semua dokumen terhampar, dan meja yang panjang mahal. <span data-g="Memori saat inferensi">Memori saat inferensi</span> adalah buku catatan yang <i>dipelajari</i>: selama membaca, model menulis ringkasan ke bobot kecil miliknya sendiri, dengan aturan "catat yang mengejutkan". Bobot itu berubah saat inferensi, berbeda dari semua model lain di kursus ini yang bobotnya beku setelah training.</p>
+
+  <h3>TTT: hidden state yang berupa model</h3>
+  <p>Sun dkk. (arXiv 2407.04620) menjadikan <span data-g="Hidden state">hidden state</span> sebuah model machine learning kecil (linear atau MLP 2 layer), dan aturan update-nya satu langkah <i>self-supervised learning</i>, bahkan pada urutan uji. Pada skala 125M–1,3B, TTT-Linear dan TTT-MLP terus menurunkan perplexity dengan konteks yang lebih panjang, sedangkan Mamba berhenti membaik setelah ±16 ribu token.</p>
+
+  <h3>Titans: surprise, momentum, dan lupa</h3>
+  <p>Titans (Behrouz, Zhong, Mirrokni; arXiv 2501.00663) memakai memori jangka panjang \(\mathcal M\) berupa jaringan yang dilatih <i>online</i> dengan loss asosiatif \(\ell(\mathcal M_{t-1};x_t)=\lVert\mathcal M_{t-1}(k_t)-v_t\rVert_2^2\): diberi kunci \(k_t\), memori harus mengeluarkan nilai \(v_t\). <span data-g="Surprise (Titans)">Surprise</span> adalah gradien loss itu:</p>
+  $$S_t=\eta_t\,S_{t-1}-\theta_t\,\nabla\ell(\mathcal M_{t-1};x_t),\qquad \mathcal M_t=(1-\alpha_t)\,\mathcal M_{t-1}+S_t .$$
+  <dl class="eq-explain">
+    <dt>\(\eta_t S_{t-1}\)</dt><dd><i>past surprise</i>: momentum, dengan peluruhan \(\eta_t\) yang bergantung data</dd>
+    <dt>\(\theta_t\nabla\ell\)</dt><dd><i>momentary surprise</i>: seberapa salah memori pada token ini</dd>
+    <dt>\(\alpha_t\in[0,1]\)</dt><dd>gerbang lupa; \(\alpha\to1\) menghapus memori</dd>
+  </dl>
+  <p>Penulis menyebutnya setara gradient descent dengan momentum dan weight decay. Attention tetap dipakai sebagai memori jangka pendek, dan tiga varian (MAC, MAG, MAL) memasang memori jangka panjang dengan cara berbeda. Klaimnya: skala ke lebih dari 2 juta token konteks dengan akurasi needle-in-a-haystack lebih tinggi dari baseline.</p>
+  <p><b>Contoh mainan, dihitung.</b> Ambil memori linear \(\mathcal M\in\mathbb R^{2\times2}\), sehingga \(\nabla\ell=2(\mathcal Mk-v)k^{\top}\), dengan \(\theta=0{,}5\), \(\eta=0\), \(\alpha=0\). Tiga token datang berurutan:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Token</th><th>Kunci k → nilai v</th><th>Surprise \(\lVert\mathcal Mk-v\rVert^2\) sebelum tulis</th><th>\(\mathcal M\) sesudah tulis</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>[1, 0] → [0, 1]</td><td>1,000</td><td>[[0, 0], [1, 0]]</td></tr>
+        <tr><td>1</td><td>[0, 1] → [1, 1]</td><td>2,000</td><td>[[0, 1], [1, 1]]</td></tr>
+        <tr><td>2 (ulangan token 0)</td><td>[1, 0] → [0, 1]</td><td>0,000</td><td>[[0, 1], [1, 1]] (tidak berubah)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Token ketiga sudah diingat, jadi surprise-nya nol dan tidak ada yang ditulis. Itulah "catat yang mengejutkan". Dengan gerbang lupa \(\alpha=0{,}5\), memori yang sama mengingat lebih samar: \(\mathcal M[1,0]^{\top}=[0;\,0{,}75]\) alih-alih \([0;\,1]\). Angka ini dihitung oleh <code>code/ssm_rekurensi.py</code> bagian 6.</p>
+
+  <h3>Penerus dan status</h3>
+  <p>Miras (arXiv 2504.13173) membingkai ulang Transformer, Titans, dan RNN modern sebagai memori asosiatif dengan pilihan <i>attentional bias</i>, retensi, dan algoritme optimasi online. ATLAS (arXiv 2505.23735) belajar mengingat konteks secara optimal saat uji. <i>Nested Learning</i> dan arsitektur Hope (NeurIPS 2025; blog Google Research 7 Nov 2025) memandang model sebagai optimasi bersarang dengan frekuensi update berbeda; Hope adalah varian Titans dengan <i>continuum memory system</i>, dan blognya mengklaim perplexity lebih rendah dari RNN modern dan Transformer standar. Per 24 Des 2026, tidak ditemukan produk yang memakai memori jenis ini.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Konteks / KV cache</th><th>Memori saat inferensi</th><th>Fine-tuning</th></tr></thead>
+      <tbody>
+        <tr><td>Disimpan di</td><td>aktivasi K, V per token</td><td>bobot modul memori</td><td>bobot model</td></tr>
+        <tr><td>Ukuran</td><td>tumbuh linear dengan panjang</td><td>tetap</td><td>tetap</td></tr>
+        <tr><td>Kapan ditulis</td><td>setiap token, tanpa memilih</td><td>setiap token, ditimbang surprise dan gerbang lupa</td><td>sebelum dipakai, pada dataset</td></tr>
+        <tr><td>Ketelitian</td><td>eksak (dalam jendela)</td><td>terkompresi, bisa lupa</td><td>umum, bukan per dokumen</td></tr>
+        <tr><td>Status 24 Des 2026</td><td>standar</td><td>riset (tidak ditemukan produk)</td><td>standar (M23)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Titans = RAG."</b> RAG mengambil dokumen eksternal dan menaruhnya di konteks; model tidak berubah. Titans menulis ke bobot memori internal lewat gradien saat inferensi; tidak ada dokumen yang diambil. Keduanya bisa dipakai bersama, tetapi menjawab masalah berbeda.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     7. BYTE DAN RUANG EMBEDDING
+     ===================================================================== -->
+<section class="sec" id="s-byte-jepa" data-title="Byte dan ruang embedding">
+  <h2>Model tingkat byte dan prediksi di ruang embedding</h2>
+  <p>Dua sumbu terakhir menyentuh ujung pipeline. Satuan masukan menentukan apa yang dilihat model; objektif menentukan apa yang harus ditebaknya. Keduanya masih riset per Desember 2026, jadi bagian ini fokus pada gagasan dan klaim yang bisa diperiksa.</p>
+
+  <h3>Byte Latent Transformer: tanpa tokenizer, dengan patch dinamis</h3>
+  <p>Tokenizer adalah langkah praproses tetap yang dilatih terpisah (<a href="../m06-tokenisasi/index.html#s-dampak">M06</a>). <span data-g="Model tingkat byte">Model tingkat byte</span> membaca byte mentah, tetapi deretnya menjadi empat sampai lima kali lebih panjang. Byte Latent Transformer atau BLT (Pagnoni dkk., Meta, arXiv 2412.09871) menjawabnya dengan <span data-g="Patch dinamis">patch dinamis</span>: byte dikelompokkan menjadi patch yang batasnya ditentukan entropi byte berikutnya menurut model byte kecil. Bagian yang mudah ditebak menjadi patch panjang; bagian sulit dipecah sehingga mendapat lebih banyak komputasi.</p>
+  <p>Arsitekturnya tiga bagian: encoder lokal (byte → patch, lewat cross-attention), <i>latent global transformer</i> yang bekerja atas patch, dan decoder lokal (patch → byte). Klaim paper: studi scaling terkontrol FLOP pertama untuk model byte, sampai 8B parameter dan 4T byte; menyamai Llama 3 dengan hingga 50% lebih sedikit FLOP inferensi; ukuran patch dan model bisa dinaikkan bersama pada biaya inferensi tetap. Bobot <code>facebook/blt-1b</code> dan <code>facebook/blt-7b</code> dibuat 15 Apr 2025, bergerbang dengan akses manual dan lisensi non-komersial riset. Di <code>transformers</code> 5.27.1, <code>BltConfig</code> bawaan memakai <code>vocab_size</code> 260 (256 byte + token khusus), <code>patching_mode</code> "entropy", dan <code>patching_threshold</code> 1,3354 (keluaran kode di bagian loop).</p>
+  <p>Untuk merasakan gagasannya, kita bisa memakai analogi pada tingkat <b>token</b> Bahasa Mini, karena distribusi token berikutnya diketahui eksak. Entropi sebelum tiap token (nat), dihitung dengan <code>bahasa_mini.next_dist</code>; dengan ambang ilustratif 1,0 nat, posisi berentropi tinggi memulai patch baru:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kalimat</th><th>Entropi sebelum tiap token (nat)</th><th>Patch (ambang 1,0)</th></tr></thead>
+      <tbody>
+        <tr><td>hewan budi adalah anjing .</td><td>2,944 · 1,792 · 0 · 0 · 0</td><td>[hewan] [budi adalah anjing .]</td></tr>
+        <tr><td>sari membeli buku . dia membaca buku itu .</td><td>2,944 · 2,111 · 2,342 · 0,516 · 0,253 · 0,693 · 0 · 0 · 0</td><td>[sari] [membeli] [buku . dia membaca buku itu .]</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Begitu "sari membeli buku ." terbaca, sisa kalimat hampir pasti, dan seluruhnya masuk satu patch. BLT melakukan hal serupa pada byte dengan model entropi byte kecil; ini analogi, bukan cara BLT dihitung. <b>H-Net</b> (Hwang, Wang, Gu; arXiv 2507.07955) melangkah lebih jauh dengan <i>dynamic chunking</i> yang dipelajari ujung-ke-ujung. H-Net satu tingkat di level byte mengungguli Transformer BPE pada compute dan data setara, dan keunggulannya membesar untuk bahasa dan modalitas dengan heuristik tokenisasi lemah (Tionghoa, kode, DNA). Apakah itu berlaku untuk Bahasa Indonesia, yang membayar lebih banyak token di tokenizer Inggris-sentris, masih pertanyaan terbuka (<a href="../m06-tokenisasi/index.html#s-arah-baru">M06</a>).</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "BLT adalah tokenizer baru."</b> BLT menghapus tokenizer. Tidak ada kosakata subword tetap; batas patch ditentukan saat itu juga oleh model entropi byte, sehingga teks yang sama bisa dipotong berbeda bergantung konteksnya. Semua flagship 2026 yang dicek masih memakai tokenizer subword.</p>
+  </div>
+
+  <h3>Prediksi di ruang embedding</h3>
+  <p>Gagasan <span data-g="JEPA">JEPA</span> (LeCun): prediksi representasi abstrak target, bukan isi mentahnya. I-JEPA (arXiv 2301.08243) melakukannya untuk gambar dan V-JEPA 2 (arXiv 2506.09985) untuk video; yang kedua dibahas di <a href="../m37-world-model-vla/index.html#s-prediksi-laten">M37</a>. Untuk bahasa ada empat arah riset:</p>
+  <ul>
+    <li><b>LLM-JEPA</b> (Huang, LeCun, Balestriero; arXiv 2509.14252) menambah objektif JEPA pada training LLM dan mengklaim unggul "by a significant margin" pada NL-RX, GSM8K, Spider, dan RottenTomatoes lintas Llama3, OpenELM, Gemma2, dan OLMo.</li>
+    <li><b>Large Concept Model</b> (Meta, arXiv 2412.08821) memprediksi kalimat berikutnya di ruang embedding SONAR (200 bahasa); 1,6B dengan 1,3T token, lalu 7B dengan 2,7T token.</li>
+    <li><b>CALM</b> (Shao dkk., arXiv 2510.27688): autoencoder memampatkan K token menjadi satu vektor kontinu dengan rekonstruksi di atas 99,9%, sehingga langkah generatif berkurang K kali.</li>
+    <li><b>VL-JEPA</b> (arXiv 2512.10942) membawa gagasan yang sama ke vision-language.</li>
+  </ul>
+  <p>Per 24 Des 2026, semuanya berupa paper dan kode riset; tidak ditemukan model produksi berbasis objektif ruang embedding.</p>
+</section>
+
+<!-- =====================================================================
+     8. STATUS BERTANGGAL
+     ===================================================================== -->
+<section class="sec" id="s-status" data-title="Peta status bertanggal">
+  <h2>Peta status bertanggal dan cara membaca klaim arsitektur baru</h2>
+  <p>Status setiap keluarga di modul ini memakai tujuh nilai. <b>riset</b>: paper dan kode riset saja. <b>bobot-terbuka-riset</b>: ada bobot terbuka, tetapi tidak ditemukan pemakaian produk atau flagship. <b>dikirim-hibrida</b>: dipakai sebagai bagian hibrida dalam model yang dirilis. <b>dikirim-api</b>: dijual sebagai layanan API. <b>dikirim-bobot-terbuka</b>: model utuh berbobot terbuka dari lab besar. <b>eksperimental</b>: dirilis lab besar dengan label eksperimen atau kualitas di bawah lini utamanya. <b>tidak-diketahui</b>: tidak ada sumber resmi.</p>
+
+  <figure class="fig wide" id="g-status">
+<svg class="dg" viewBox="0 0 960 518" role="img" aria-label="Linimasa paper kunci dan status 16 keluarga arsitektur alternatif per 24 Desember 2026"><line class="ln" x1="291.3" y1="46" x2="291.3" y2="454" style="stroke:var(--line);stroke-width:1"/><text class="s m" x="291.3" y="40" text-anchor="middle">2019</text><line class="ln" x1="349.9" y1="46" x2="349.9" y2="454" style="stroke:var(--line);stroke-width:1"/><text class="s m" x="349.9" y="40" text-anchor="middle">2020</text><line class="ln" x1="408.5" y1="46" x2="408.5" y2="454" style="stroke:var(--line);stroke-width:1"/><text class="s m" x="408.5" y="40" text-anchor="middle">2021</text><line class="ln" x1="467.1" y1="46" x2="467.1" y2="454" style="stroke:var(--line);stroke-width:1"/><text class="s m" x="467.1" y="40" text-anchor="middle">2022</text><line class="ln" x1="525.6" y1="46" x2="525.6" y2="454" style="stroke:var(--line);stroke-width:1"/><text class="s m" x="525.6" y="40" text-anchor="middle">2023</text><line class="ln" x1="584.2" y1="46" x2="584.2" y2="454" style="stroke:var(--line);stroke-width:1"/><text class="s m" x="584.2" y="40" text-anchor="middle">2024</text><line class="ln" x1="642.8" y1="46" x2="642.8" y2="454" style="stroke:var(--line);stroke-width:1"/><text class="s m" x="642.8" y="40" text-anchor="middle">2025</text><line class="ln" x1="701.4" y1="46" x2="701.4" y2="454" style="stroke:var(--line);stroke-width:1"/><text class="s m" x="701.4" y="40" text-anchor="middle">2026</text><line class="ln dash" x1="758.8" y1="46" x2="758.8" y2="454" style="stroke:var(--accent)"/><text class="s" x="758.8" y="470" text-anchor="middle" style="fill:var(--accent)">dicek 24 Des 2026</text><g data-tip="<b>SSM selektif murni (Mamba, Mamba-2, Mamba-3)</b><br>State berukuran tetap yang diperbarui selektif oleh masukan; biaya per token konstan.<br><i>bobot-terbuka-riset</i> · dicek 2026-12-24"><rect x="8" y="54.0" width="944" height="25" rx="4" style="fill:var(--panel-2);opacity:.55"/><text class="t" x="16" y="71.0" style="font-size:12.5px">SSM murni (Mamba 1–3)</text><line x1="579.4" y1="66.5" x2="758.8" y2="66.5" style="stroke:var(--yellow);stroke-width:2;opacity:.45"/><circle cx="579.4" cy="66.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>Mamba · arXiv 2312.00752 · 2023-12-01</title></circle><circle cx="608.6" cy="66.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>Mamba-2 (SSD) · arXiv 2405.21060 · 2024-05-31</title></circle><circle cx="713.6" cy="66.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>Mamba-3 · arXiv 2603.15569 · 2026-03-16</title></circle><rect x="780" y="57.5" width="170" height="18" rx="9" style="fill:var(--yellow);opacity:.18"/><text class="s m" x="865" y="70.5" text-anchor="middle" style="fill:var(--ink-2)">bobot-terbuka-riset</text></g><g data-tip="<b>SSM hibrida dengan attention dan MoE (Jamba, Nemotron-H, Granite 4.0-H, Falcon-H1, Nemotron 3)</b><br>Mayoritas layer Mamba-2 untuk biaya tetap, segelintir layer attention untuk penyalinan tepat.<br><i>dikirim-hibrida</i> · dicek 2026-12-24"><text class="t" x="16" y="96.0" style="font-size:12.5px">SSM hibrida + attention/MoE</text><line x1="598.3" y1="91.5" x2="758.8" y2="91.5" style="stroke:var(--green);stroke-width:2;opacity:.45"/><circle cx="598.3" cy="91.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>Jamba · arXiv 2403.19887 · 2024-03-28</title></circle><circle cx="658.0" cy="91.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>Nemotron-H · arXiv 2504.03624 · 2025-04-04</title></circle><circle cx="700.2" cy="91.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>Nemotron 3 · arXiv 2512.20856 · 2025-12-24</title></circle><rect x="780" y="82.5" width="170" height="18" rx="9" style="fill:var(--green);opacity:.18"/><text class="s m" x="865" y="95.5" text-anchor="middle" style="fill:var(--ink-2)">dikirim-hibrida</text></g><g data-tip="<b>Linear attention berdelta hibrida (Gated DeltaNet, KDA) — rincian di M18</b><br>RNN berstate matriks dengan delta rule dan gerbang, dipasang berselang dengan attention penuh.<br><i>dikirim-hibrida</i> · dicek 2026-12-24"><rect x="8" y="104.0" width="944" height="25" rx="4" style="fill:var(--panel-2);opacity:.55"/><text class="t" x="16" y="121.0" style="font-size:12.5px">Linear attention berdelta (M18)</text><line x1="639.2" y1="116.5" x2="758.8" y2="116.5" style="stroke:var(--green);stroke-width:2;opacity:.45"/><circle cx="639.2" cy="116.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>Gated Delta Networks · arXiv 2412.06464 · 2024-12-09</title></circle><circle cx="691.4" cy="116.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>Kimi Linear · arXiv 2510.26692 · 2025-10-30</title></circle><rect x="780" y="107.5" width="170" height="18" rx="9" style="fill:var(--green);opacity:.18"/><text class="s m" x="865" y="120.5" text-anchor="middle" style="fill:var(--ink-2)">dikirim-hibrida</text></g><g data-tip="<b>RWKV (RWKV-4 s.d. RWKV-7 Goose)</b><br>RNN yang dilatih paralel seperti Transformer; RWKV-7 memakai generalized delta rule.<br><i>bobot-terbuka-riset</i> · dicek 2026-12-24"><text class="t" x="16" y="146.0" style="font-size:12.5px">RWKV-4 … RWKV-7</text><line x1="548.5" y1="141.5" x2="758.8" y2="141.5" style="stroke:var(--yellow);stroke-width:2;opacity:.45"/><circle cx="548.5" cy="141.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>RWKV · arXiv 2305.13048 · 2023-05-22</title></circle><circle cx="600.0" cy="141.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>Eagle and Finch (RWKV-5/6) · arXiv 2404.05892 · 2024-04-08</title></circle><circle cx="655.3" cy="141.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>RWKV-7 Goose · arXiv 2503.14456 · 2025-03-18</title></circle><rect x="780" y="132.5" width="170" height="18" rx="9" style="fill:var(--yellow);opacity:.18"/><text class="s m" x="865" y="145.5" text-anchor="middle" style="fill:var(--ink-2)">bobot-terbuka-riset</text></g><g data-tip="<b>xLSTM (sLSTM, mLSTM)</b><br>LSTM dengan gerbang eksponensial dan memori matriks yang bisa diparalelkan.<br><i>bobot-terbuka-riset</i> · dicek 2026-12-24"><rect x="8" y="154.0" width="944" height="25" rx="4" style="fill:var(--panel-2);opacity:.55"/><text class="t" x="16" y="171.0" style="font-size:12.5px">xLSTM</text><line x1="604.7" y1="166.5" x2="758.8" y2="166.5" style="stroke:var(--yellow);stroke-width:2;opacity:.45"/><circle cx="604.7" cy="166.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>xLSTM · arXiv 2405.04517 · 2024-05-07</title></circle><circle cx="655.2" cy="166.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>xLSTM 7B · arXiv 2503.13427 · 2025-03-17</title></circle><rect x="780" y="157.5" width="170" height="18" rx="9" style="fill:var(--yellow);opacity:.18"/><text class="s m" x="865" y="170.5" text-anchor="middle" style="fill:var(--ink-2)">bobot-terbuka-riset</text></g><g data-tip="<b>Masked diffusion LM bobot terbuka (LLaDA, LLaDA2.0, LLaDA MoE v2, Dream)</b><br>Transformer dua arah menebak token ter-mask; generasi dengan membuka banyak token per langkah.<br><i>dikirim-bobot-terbuka</i> · dicek 2026-12-24"><text class="t" x="16" y="196.0" style="font-size:12.5px">Masked diffusion terbuka</text><line x1="610.3" y1="191.5" x2="758.8" y2="191.5" style="stroke:var(--green);stroke-width:2;opacity:.45"/><circle cx="610.3" cy="191.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>MDLM · arXiv 2406.07524 · 2024-06-11</title></circle><circle cx="649.8" cy="191.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>LLaDA · arXiv 2502.09992 · 2025-02-14</title></circle><circle cx="698.0" cy="191.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>LLaDA2.0 · arXiv 2512.15745 · 2025-12-10</title></circle><circle cx="736.1" cy="191.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>LLaDA MoE v2 · arXiv 2608.03457 · 2026-08-04</title></circle><rect x="780" y="182.5" width="170" height="18" rx="9" style="fill:var(--green);opacity:.18"/><text class="s m" x="865" y="195.5" text-anchor="middle" style="fill:var(--ink-2)">dikirim-bobot-terbuka</text></g><g data-tip="<b>Diffusion LM komersial lewat API (Mercury, Mercury Coder)</b><br>Model diffusion tertutup yang dijual sebagai API berkecepatan tinggi.<br><i>dikirim-api</i> · dicek 2026-12-24"><rect x="8" y="204.0" width="944" height="25" rx="4" style="fill:var(--panel-2);opacity:.55"/><text class="t" x="16" y="221.0" style="font-size:12.5px">Diffusion lewat API (Mercury)</text><line x1="669.8" y1="216.5" x2="758.8" y2="216.5" style="stroke:var(--green);stroke-width:2;opacity:.45"/><circle cx="669.8" cy="216.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>Mercury · arXiv 2506.17298 · 2025-06-17</title></circle><rect x="780" y="207.5" width="170" height="18" rx="9" style="fill:var(--green);opacity:.18"/><text class="s m" x="865" y="220.5" text-anchor="middle" style="fill:var(--ink-2)">dikirim-api</text></g><g data-tip="<b>Diffusion LM eksperimental dari lab besar (DiffusionGemma, Gemini Diffusion, Nemotron-Labs-Diffusion)</b><br>Fine-tune atau desain ulang model AR besar menjadi diffusion per blok untuk decoding cepat (DiffusionGemma, Nemotron-Labs-Diffusion). Gemini Diffusion tertutup dan metodenya tidak dicek di kursus ini.<br><i>eksperimental</i> · dicek 2026-12-24"><text class="t" x="16" y="246.0" style="font-size:12.5px">Diffusion lab besar (eksperimen)</text><line x1="735.5" y1="241.5" x2="758.8" y2="241.5" style="stroke:var(--green);stroke-width:2;opacity:.45"/><circle cx="735.5" cy="241.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>DiffusionGemma Technical Report · arXiv 2608.00146 · 2026-07-31</title></circle><rect x="780" y="232.5" width="170" height="18" rx="9" style="fill:var(--green);opacity:.18"/><text class="s m" x="865" y="245.5" text-anchor="middle" style="fill:var(--ink-2)">eksperimental</text></g><g data-tip="<b>Penyempurnaan per blok (Block Diffusion, semi-autoregresif)</b><br>Autoregresif antar blok, diffusion di dalam blok; KV cache untuk blok yang selesai.<br><i>dikirim-bobot-terbuka</i> · dicek 2026-12-24"><rect x="8" y="254.0" width="944" height="25" rx="4" style="fill:var(--panel-2);opacity:.55"/><text class="t" x="16" y="271.0" style="font-size:12.5px">Penyempurnaan per blok</text><line x1="654.4" y1="266.5" x2="758.8" y2="266.5" style="stroke:var(--green);stroke-width:2;opacity:.45"/><circle cx="654.4" cy="266.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>Block Diffusion (BD3-LM) · arXiv 2503.09573 · 2025-03-12</title></circle><rect x="780" y="257.5" width="170" height="18" rx="9" style="fill:var(--green);opacity:.18"/><text class="s m" x="865" y="270.5" text-anchor="middle" style="fill:var(--ink-2)">dikirim-bobot-terbuka</text></g><g data-tip="<b>Recurrent depth mungil untuk teka-teki (HRM, TRM, URM)</b><br>Jaringan sangat kecil yang diulang berkali-kali plus loop penyempurnaan jawaban.<br><i>riset</i> · dicek 2026-12-24"><text class="t" x="16" y="296.0" style="font-size:12.5px">Recurrent depth mungil (HRM, TRM)</text><line x1="671.2" y1="291.5" x2="758.8" y2="291.5" style="stroke:var(--muted);stroke-width:2;opacity:.45"/><circle cx="671.2" cy="291.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>HRM · arXiv 2506.21734 · 2025-06-26</title></circle><circle cx="687.6" cy="291.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>TRM · arXiv 2510.04871 · 2025-10-06</title></circle><circle cx="698.9" cy="291.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>URM · arXiv 2512.14693 · 2025-12-16</title></circle><rect x="780" y="282.5" width="170" height="18" rx="9" style="fill:var(--muted);opacity:.18"/><text class="s m" x="865" y="295.5" text-anchor="middle" style="fill:var(--ink-2)">riset</text></g><g data-tip="<b>Recurrent depth LM (Huginn, Ouro)</b><br>Blok rekuren diulang saat inferensi untuk menambah komputasi laten per token.<br><i>bobot-terbuka-riset</i> · dicek 2026-12-24"><rect x="8" y="304.0" width="944" height="25" rx="4" style="fill:var(--panel-2);opacity:.55"/><text class="t" x="16" y="321.0" style="font-size:12.5px">Recurrent depth LM (Huginn, Ouro)</text><line x1="648.7" y1="316.5" x2="758.8" y2="316.5" style="stroke:var(--yellow);stroke-width:2;opacity:.45"/><circle cx="648.7" cy="316.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>Recurrent Depth (Huginn) · arXiv 2502.05171 · 2025-02-07</title></circle><circle cx="691.3" cy="316.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>Ouro LoopLM · arXiv 2510.25741 · 2025-10-29</title></circle><rect x="780" y="307.5" width="170" height="18" rx="9" style="fill:var(--yellow);opacity:.18"/><text class="s m" x="865" y="320.5" text-anchor="middle" style="fill:var(--ink-2)">bobot-terbuka-riset</text></g><g data-tip="<b>Loop Transformer di model besar (Inkling 2 Mini, GLM-5.4)</b><br>Blok layer tengah dijalankan beberapa kali per token; parameter tetap, kedalaman efektif naik.<br><i>dikirim-bobot-terbuka</i> · dicek 2026-12-24"><text class="t" x="16" y="346.0" style="font-size:12.5px">Loop Transformer model besar</text><line x1="263.4" y1="341.5" x2="758.8" y2="341.5" style="stroke:var(--green);stroke-width:2;opacity:.45"/><circle cx="263.4" cy="341.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>Universal Transformers · arXiv 1807.03819 · 2018-07-10</title></circle><circle cx="651.4" cy="341.5" r="5" style="fill:var(--green);stroke:var(--bg);stroke-width:1.2"><title>Looped Transformers for reasoning · arXiv 2502.17416 · 2025-02-24</title></circle><rect x="780" y="332.5" width="170" height="18" rx="9" style="fill:var(--green);opacity:.18"/><text class="s m" x="865" y="345.5" text-anchor="middle" style="fill:var(--ink-2)">dikirim-bobot-terbuka</text></g><g data-tip="<b>Memori yang belajar saat inferensi (TTT, Titans, ATLAS, Miras, Hope)</b><br>Modul memori diperbarui dengan gradien 'surprise' selama membaca; ukuran tetap.<br><i>riset</i> · dicek 2026-12-24"><rect x="8" y="354.0" width="944" height="25" rx="4" style="fill:var(--panel-2);opacity:.55"/><text class="t" x="16" y="371.0" style="font-size:12.5px">Memori saat inferensi</text><line x1="614.2" y1="366.5" x2="758.8" y2="366.5" style="stroke:var(--muted);stroke-width:2;opacity:.45"/><circle cx="614.2" cy="366.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>TTT layers · arXiv 2407.04620 · 2024-07-05</title></circle><circle cx="642.8" cy="366.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>Titans · arXiv 2501.00663 · 2024-12-31</title></circle><circle cx="660.0" cy="366.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>Miras · arXiv 2504.13173 · 2025-04-17</title></circle><circle cx="666.8" cy="366.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>ATLAS · arXiv 2505.23735 · 2025-05-29</title></circle><rect x="780" y="357.5" width="170" height="18" rx="9" style="fill:var(--muted);opacity:.18"/><text class="s m" x="865" y="370.5" text-anchor="middle" style="fill:var(--ink-2)">riset</text></g><g data-tip="<b>Model tingkat byte (BLT, H-Net)</b><br>Tanpa tokenizer: byte dikelompokkan menjadi patch dinamis berdasarkan entropi atau chunking yang dipelajari.<br><i>bobot-terbuka-riset</i> · dicek 2026-12-24"><text class="t" x="16" y="396.0" style="font-size:12.5px">Model tingkat byte (BLT, H-Net)</text><line x1="639.9" y1="391.5" x2="758.8" y2="391.5" style="stroke:var(--yellow);stroke-width:2;opacity:.45"/><circle cx="639.9" cy="391.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>Byte Latent Transformer · arXiv 2412.09871 · 2024-12-13</title></circle><circle cx="673.6" cy="391.5" r="5" style="fill:var(--yellow);stroke:var(--bg);stroke-width:1.2"><title>H-Net · arXiv 2507.07955 · 2025-07-10</title></circle><rect x="780" y="382.5" width="170" height="18" rx="9" style="fill:var(--yellow);opacity:.18"/><text class="s m" x="865" y="395.5" text-anchor="middle" style="fill:var(--ink-2)">bobot-terbuka-riset</text></g><g data-tip="<b>Prediksi di ruang embedding (LLM-JEPA, Large Concept Model, CALM, VL-JEPA)</b><br>Memprediksi representasi (kalimat, vektor K token) alih-alih token berikutnya.<br><i>riset</i> · dicek 2026-12-24"><rect x="8" y="404.0" width="944" height="25" rx="4" style="fill:var(--panel-2);opacity:.55"/><text class="t" x="16" y="421.0" style="font-size:12.5px">Prediksi di ruang embedding</text><line x1="639.5" y1="416.5" x2="758.8" y2="416.5" style="stroke:var(--muted);stroke-width:2;opacity:.45"/><circle cx="639.5" cy="416.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>Large Concept Models · arXiv 2412.08821 · 2024-12-11</title></circle><circle cx="683.5" cy="416.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>LLM-JEPA · arXiv 2509.14252 · 2025-09-11</title></circle><circle cx="691.6" cy="416.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>CALM · arXiv 2510.27688 · 2025-10-31</title></circle><circle cx="698.1" cy="416.5" r="5" style="fill:var(--muted);stroke:var(--bg);stroke-width:1.2"><title>VL-JEPA · arXiv 2512.10942 · 2025-12-11</title></circle><rect x="780" y="407.5" width="170" height="18" rx="9" style="fill:var(--muted);opacity:.18"/><text class="s m" x="865" y="420.5" text-anchor="middle" style="fill:var(--ink-2)">riset</text></g><g data-tip="<b>Arsitektur model tertutup (GPT-6.x, Claude 5.x, Gemini 4.x)</b><br>Vendor tidak mempublikasikan arsitektur, jumlah parameter, atau compute.<br><i>tidak-diketahui</i> · dicek 2026-12-24"><text class="t" x="16" y="446.0" style="font-size:12.5px">Arsitektur model tertutup</text><rect x="780" y="432.5" width="170" height="18" rx="9" style="fill:none;stroke:var(--muted);stroke-dasharray:4 3"/><text class="s m" x="865" y="445.5" text-anchor="middle" style="fill:var(--ink-2)">tidak-diketahui</text></g><circle cx="20" cy="492" r="5" style="fill:var(--green)"/><text class="s" x="30" y="496">dikirim: hibrida, bobot terbuka, API, atau eksperimental</text><circle cx="372" cy="492" r="5" style="fill:var(--yellow)"/><text class="s" x="382" y="496">bobot terbuka, status riset</text><circle cx="566" cy="492" r="5" style="fill:var(--muted)"/><text class="s" x="576" y="496">riset</text><rect x="622" y="486" width="22" height="12" rx="6" style="fill:none;stroke:var(--muted);stroke-dasharray:4 3"/><text class="s" x="650" y="496">tidak diketahui (tanpa sumber resmi)</text><text class="s" x="16" y="24">titik = paper kunci (tanggal versi pertama arXiv); garis = dari paper pertama sampai tanggal cek; kanan = status per 24 Des 2026</text></svg>
+    <figcaption><b>Gambar 21.5.</b> Tabel status bertanggal: 16 keluarga, paper kunci (tanggal versi pertama arXiv), dan status per 24 Des 2026. Arahkan kursor ke baris untuk gagasan satu kalimatnya. Model tertutup: arsitektur tidak dipublikasikan; klaim media tidak dihitung sebagai bukti. Sumber: sidecar R21 <code>tabel_status</code> (aset <code>tabel-alternatif</code>).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-peta-status" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Riset atau Sudah Dikirim?</h3></div>
+    <p class="lab-goal">Yang harus disadari: "dikirim" hampir selalu berarti hibrida atau eksperimental, dan ketiadaan di flagship tidak berarti gagal. Setiap baris membawa bukti dan tanggal cek.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="strip" aria-label="Linimasa paper kunci untuk keluarga yang lolos filter, berwarna menurut status"></canvas>
+        <div class="table-wrap" data-role="tabel" style="max-height:430px;overflow-y:auto"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Sumbu</span><select data-c="sumbu">
+          <option value="">semua sumbu</option>
+          <option value="mixer urutan">mixer urutan</option>
+          <option value="arah generasi">arah generasi</option>
+          <option value="kedalaman">kedalaman</option>
+          <option value="memori">memori</option>
+          <option value="satuan masukan">satuan masukan</option>
+          <option value="objektif">objektif</option>
+          <option value="tidak diketahui">tidak diketahui</option>
+        </select></label>
+        <div class="ctrl"><span>Status</span><div data-role="chips"></div></div>
+        <label class="ctrl"><span>Cari (keluarga, gagasan, bukti)</span><input type="text" data-c="q" maxlength="40" placeholder="mis. loop" aria-label="Cari teks di kolom keluarga, gagasan, dan bukti"></label>
+        <div class="info-panel" data-role="detail"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="aset tabel-alternatif (sidecar R21 tabel_status: arXiv API, config.json/API Hugging Face, blog dan model card resmi)" data-tanggal="dicek 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Tanpa filter: 16 baris, 7 di antaranya "dikirim-*" atau "eksperimental". Klik baris-baris itu: model berbobot terbuka di dalamnya (Granite, Nemotron, LLaDA, DiffusionGemma, Inkling 2 Mini, GLM-5.4) masih memuat attention.</li>
+        <li>Pilih sumbu "arah generasi": 4 baris, dan tidak satu pun berstatus "riset" saja. Pilih "memori": 1 baris, berstatus riset.</li>
+        <li>Ketik "loop": 2 baris (jaringan mungil teka-teki dan Loop Transformer model besar), satu berstatus riset dan satu dikirim. Titik paling kiri di linimasa adalah Universal Transformer (Juli 2018).</li>
+        <li>Klik baris "Arsitektur model tertutup": tidak ada URL, karena tidak ada sumber resmi.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Daftar periksa membaca klaim arsitektur baru</h3>
+  <ol class="steps">
+    <li><b>Baseline seukuran dan data sama?</b> Waleffe dkk. adalah contoh baik; analisis ARC Prize menunjukkan HRM vs Transformer seukuran.</li>
+    <li><b>Skala?</b> Hasil pada 125M–1,5B sering tidak bertahan di 8B ke atas.</li>
+    <li><b>Yang diukur kualitas atau kecepatan, dan dengan pengaturan apa?</b> LLaDA: langkah = panjang; token/detik vendor: hardware dan batch berbeda.</li>
+    <li><b>Efek arsitektur atau efek prosedur?</b> Loop luar dan augmentasi pada HRM.</li>
+    <li><b>Ada bobot dan kode?</b> Bobot terbuka memungkinkan verifikasi; "demo eksperimental" belum.</li>
+    <li><b>Siapa yang mengukur?</b> Pisahkan klaim penulis, pengukuran pihak ketiga, dan spekulasi.</li>
+    <li><b>Tanggal.</b> Status berubah dalam hitungan bulan; setiap baris tabel status bertanggal.</li>
+  </ol>
+
+  <div class="callout note">
+    <p><b>Bagaimana dengan model tertutup?</b> Arsitektur, jumlah parameter, dan compute training GPT-6.x, Claude 5.x, dan Gemini 4.x tidak dipublikasikan. Riset modul ini tidak menemukan dokumen resmi OpenAI, Anthropic, atau Google yang menyatakan arsitektur alternatif tertentu pada model-model itu. Liputan The Decoder menulis "OpenAI has used a similar architecture since GPT-6 Astra" (merujuk loop); klaim itu hanya ada di liputan sekunder <span class="claim" data-claim="spekulasi"></span> dan tidak boleh ditulis sebagai fakta. Cara membaca pernyataan vendor tertutup dibahas di <a href="../m44-frontier-2026/index.html#s-resmi-vs-spekulasi">M44</a>.</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "kalau belum dipakai flagship, berarti idenya gagal."</b> Mamba murni tidak ada di flagship, tetapi gagasannya hidup di hibrida (Nemotron, Granite) dan di linear attention berdelta (M18). Diffusion LM baru masuk bobot terbuka lab besar pada 2025–2026. Loop baru masuk flagship terbuka pada akhir 2026, sekitar delapan tahun setelah Universal Transformer (arXiv Juli 2018).</p>
+  </div>
+  <div class="callout industry">
+    <p>Untuk keputusan teknis (memilih model untuk produk), status "dikirim" saja tidak cukup. Tanyakan juga apakah mesin inferensi yang kamu pakai mendukung arsitektur itu: per transformers 5.27.1, <code>glm_loop</code>, <code>rwkv7</code>, dan LLaDA belum ada di pustaka dan butuh kode dari repo masing-masing. Kode jarak jauh (<code>trust_remote_code</code>) harus dibaca dulu sebelum dijalankan; kursus ini tidak memakainya.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     LATIHAN, RINGKASAN, PENUTUP
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 21.1 — Satu langkah untuk L = 4, dengan tangan lalu kode</h3>
+    <div class="meta">±30 menit · Python + numpy</div>
+    <p>Ubah <code>L = 5</code> menjadi <code>L = 4</code> di <code>code/denoiser_eksak_ringkas.py</code>. Hitung P(sah) bila keempat token dibuka dalam satu langkah dengan \(\sum_{s\in S_4}\prod_im_i(s_i)\), lalu cocokkan dengan 0,369880 di tabel dan di lab. Kemudian jelaskan dengan kata-katamu mengapa urutan "paling yakin" dengan k = 3 (jadwal [2, 1, 1]) mencapai tepat 1,0: posisi mana yang dibuka di langkah pertama, dan mengapa membukanya bersama tidak pernah merusak?</p>
+    <div class="accept"><b>Kriteria selesai:</b> angka cocok sampai 6 desimal, dan penjelasanmu menyebut entropi nol pada posisi yang dibuka bersama.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 21.2 — Sampler entropy-bound dan varian ambang keyakinan</h3>
+    <div class="meta">±60 menit · Python</div>
+    <p>Pakai fungsi <code>solve</code> di <code>code/masked_diffusion_mini.py</code> untuk mereproduksi tabel γ (L = 4 dan 5). Lalu tambahkan urutan baru gaya Fast-dLLM: di tiap langkah buka semua posisi dengan peluang maksimum ≥ τ (minimal satu posisi). Gambar kurva P(sah) terhadap harapan jumlah langkah untuk τ ∈ {0,3; 0,5; 0,7; 0,9} dan bandingkan dengan titik-titik EB.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel γ sama persis dengan halaman; kurva baru menunjukkan tukar-tambah langkah ↔ P(sah), dan kamu bisa menjelaskan mengapa τ = 1,0 hanya membuka token berentropi nol (plus satu token paksa).</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 21.3 — Membedah config loop</h3>
+    <div class="meta">±30 menit · kertas</div>
+    <p>Dari field config GLM-5.4 (<code>loop_prelude_layers</code> 26, <code>loop_layers</code> 28, <code>loop_cycles</code> 2, <code>loop_coda_layers</code> 24) dan nilai bawaan <code>Inkling2LoopTextConfig</code>, hitung kedalaman efektif dan rasio FLOP per token terhadap versi tanpa loop. Lalu tulis daftar hal yang <i>tidak</i> bisa dipastikan dari config saja (minimal tiga), misalnya apakah siklus kedua mulai ulang atau melanjutkan.</p>
+    <div class="accept"><b>Kriteria selesai:</b> 106 dan 1,359 untuk GLM-5.4; 48 dan 2,0 untuk Inkling; daftarmu memisahkan yang terbaca dari config, yang dinyatakan dokumen resmi, dan yang masih inferensi.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 21.4 — Mendesain Δ untuk ingatan panjang</h3>
+    <div class="meta">±15 menit · kertas atau lab</div>
+    <p>Sebuah SSM skalar dengan λ = 1 harus menyimpan setidaknya separuh kontribusi sebuah token setelah 100 langkah berikutnya, bila semua token sesudahnya memakai Δ yang sama. Berapa Δ maksimum? Cek arah jawabanmu di lab State Selektif: pilih preset "seragam 0,1" lalu geser λ ke 0,1, sehingga Δλ = 0,01. Readout retensi token 0 sesudah 5 langkah menunjukkan 0,9512 = \(e^{-0{,}05}\). Pangkatkan 20 untuk 100 langkah: \(e^{-1}\approx0{,}37&lt;0{,}5\), jadi Δλ = 0,01 masih terlalu besar.</p>
+    <div class="accept"><b>Kriteria selesai:</b> \(\Delta\le\ln2/100\approx0{,}00693\), dan kamu bisa menjelaskan mengapa Δ sekecil itu juga membuat token baru hampir tidak tertulis (\(b_t=\Delta_t\)).</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Transformer autoregresif adalah enam pilihan sekaligus. Setiap keluarga alternatif menggeser satu atau dua: mixer urutan, arah generasi, kedalaman, memori, satuan masukan, atau objektif.</li>
+      <li>SSM selektif menyimpan state berukuran tetap: Mamba mini 5.122 elemen pada T = 16 maupun 64, sedangkan KV Llama mini 2.048 → 8.192. Harganya: retensi meluruh dengan waktu paruh \(\ln2/(\Delta\lambda)\), dan satu token dengan Δ besar bisa menghapus ingatan.</li>
+      <li>SSM murni belum dipakai flagship; SSM hibrida dikirim (Granite 4.0-H: 36 Mamba + 4 attention). RWKV, xLSTM, Mamba, dan linear attention berdelta adalah satu keluarga RNN berstate dengan gerbang bergantung masukan.</li>
+      <li>Masked diffusion me-mask tiap token dengan peluang t dan melatih cross-entropy berbobot \(1/t\), yang setara rata-rata loss autoregresif atas semua urutan dan ketat untuk denoiser eksak (NELBO = 3,657357 = \(-\log p\)).</li>
+      <li>Denoiser sempurna pun gagal bila membuka banyak token sekaligus: Bahasa Mini L = 5 hanya 4,08% sah dalam satu langkah, 54,1% dalam dua langkah (paling yakin), 100% dalam lima. Penyebabnya pengambilan saling bebas, diukur dengan total correlation.</li>
+      <li>Diffusion menurunkan forward berurutan (k, bukan N) tetapi menaikkan FLOP token k kali. Untung saat memory-bound; angka kualitas LLaDA memakai satu token per langkah, dan DiffusionGemma di bawah Gemma 4 26B A4B di 11 dari 12 benchmark yang ditampilkan Google. Tidak semua diffusion teks masked: DiffusionGemma memakai uniform diffusion.</li>
+      <li>Loop menambah kedalaman efektif tanpa menambah parameter: \(D_{\text{eff}}=P+R\cdot c+K\) (GLM-5.4: 106 dari 78; Inkling 2 Mini: 48 dari 24). Loop menambah penalaran, bukan pengetahuan.</li>
+      <li>Memori saat inferensi (Titans), model tingkat byte (BLT, H-Net), dan prediksi di ruang embedding (JEPA, LCM, CALM) masih riset. Status selalu bertanggal; klaim tentang model tertutup tanpa sumber resmi adalah spekulasi.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, dan durasi sudah dicek dengan <code>tools/yt-verify.mjs</code> (24 Des 2026). Video untuk RWKV/xLSTM, Titans, loop di model besar, dan DiffusionGemma tidak ditemukan atau tidak lolos verifikasi; untuk topik itu andalkan paper dan blog resmi di referensi.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/models/tabel-alternatif.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

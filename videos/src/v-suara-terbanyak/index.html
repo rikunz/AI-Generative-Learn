@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Suara terbanyak: kapan menolong, kapan merusak</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-suara-terbanyak" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M25</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, lebar, kotak, garis, bulat, alur, panah, kurung, pil, campur, grafik, penutup, seg, lerp, clamp, id } = Papan;
+/* Warna tetap: hijau = jawaban benar, merah = jawaban salah, merah muda = suara terbanyak dan garis tengahnya, biru muda = ketepatan sekali jawab (rata-rata), ungu = kekompakan (korelasi), kuning = angka OpenAI o1. */
+const BENAR = C.gre, SALAH = C.red, SUARA = C.acc, RATA = C.cyan, KOMPAK = C.vio, NYATA = C.yel, isiB = campur('#141821', C.gre, 0.55), isiS = campur('#141821', C.red, 0.42);
+
+/* ---------- hitungan (sekali saja): rumus yang sama dengan bagian "Voting mayoritas" dan "Mengapa korelasi merusak voting" di M25 ---------- */
+const N = 1000, PB = 0.6, PS = 0.4, RHO = 0.3, O1 = { satu: 0.74, n: 64, banyak: 0.83 }, LN = {};
+const lnC = (n) => { const o = [0]; for (let k = 1; k <= n; k++) o[k] = o[k - 1] + Math.log(n - k + 1) - Math.log(k); return o; }, binom = (n, q) => (LN[n] ||= lnC(n)).map((v, k) => Math.exp(v + k * Math.log(q) + (n - k) * Math.log(1 - q)));
+/** banyaknya jawaban benar bila antar-jawabannya berkorelasi r: beta-binomial */
+const bb = (n, q, r) => { if (r < 1e-4) return binom(n, q); const s = 1 / r - 1, a = q * s, b = (1 - q) * s, o = []; let l = 0; for (let i = 0; i < n; i++) l += Math.log((b + i) / (a + b + i)); o[0] = Math.exp(l); for (let k = 0; k < n; k++) { l += Math.log((n - k) / (k + 1)) + Math.log((k + a) / (n - k - 1 + b)); o[k + 1] = Math.exp(l); } return o; };
+const maj = (P) => { const n = P.length - 1; return P.reduce((s, v, k) => s + (2 * k > n ? v : 2 * k === n ? v / 2 : 0), 0); }; // peluang suara terbanyaknya benar; seri dihitung setengah
+/** 1.000 soal diurutkan dari yang paling banyak jawaban benarnya: bagian jawaban benar pada soal ke-i */
+const tangga = (P) => { const n = P.length - 1, H = new Float64Array(N); let k = n, kum = P[n]; for (let i = 0; i < N; i++) { while ((i + 0.5) / N > kum && k > 0) kum += P[--k]; H[i] = k / n; } return H; };
+const T3 = tangga(binom(3, PB)), T5 = tangga(binom(5, PB)), T15 = tangga(binom(15, PB)), T41 = tangga(binom(41, PB)), TR = tangga(bb(1001, PB, RHO)), V = { 1: PB }; [3, 5, 15, 41].forEach((n) => { V[n] = maj(binom(n, PB)); });
+const VS = maj(binom(15, PS)), VK = maj(bb(15, PB, RHO)), VKB = maj(bb(1001, PB, RHO)), VO = maj(binom(O1.n, O1.satu));
+const KOMBO = [[1, 1, 1], [1, 1, 0], [1, 0, 1], [1, 0, 0], [0, 1, 1], [0, 1, 0], [0, 0, 1], [0, 0, 0]].map((v) => ({ v, b: v[0] + v[1] + v[2], n: Math.round(N * v.reduce((a, q) => a * (q ? PB : 1 - PB), 1)) }));
+{ let a = 0; KOMBO.forEach((c) => { c.a = a; a += c.n; }); a = 0; [...KOMBO].sort((x, y) => y.b - x.b).forEach((c) => { c.z = a; a += c.n; }); }
+const GANJIL = [...Array.from({ length: 21 }, (_, k) => 2 * k + 1), 61, 101, 201, 401, 1001], KURVA = { hijau: GANJIL.slice(0, 21).map((n) => [n, maj(binom(n, PB))]), merah: GANJIL.slice(0, 8).map((n) => [n, maj(binom(n, PS))]), ungu: GANJIL.map((n) => [n, maj(bb(n, PB, RHO))]), teori: GANJIL.slice(0, 22).map((n) => [n, maj(binom(n, O1.satu))]) };
+const JUMLAH = [3, 2, 1, 0].map((b) => KOMBO.filter((c) => c.b === b).reduce((s, c) => s + c.n, 0));
+window.UJI = { kelompok: KOMBO.map((c) => c.v.join('') + ':' + c.n), jumlahBenar3210: JUMLAH, menang: JUMLAH[0] + JUMLAH[1], suaraTerbanyak06: V, suara15_04: VS, suara15_korelasi: VK, suara1001_korelasi: VKB, rataTangga: { n15: T15.reduce((a, v) => a + v, 0) / N, korelasi: tangga(bb(15, PB, RHO)).reduce((a, v) => a + v, 0) / N }, o1: O1, o1BilaAcak: VO, kaliLipatJawaban: O1.n };
+
+/* ---------- alat gambar ---------- */
+const persen = (v, d = 1) => id(100 * v, d) + '%', ribu = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'), campurT = (A, B, u) => (u <= 0 ? A : u >= 1 ? B : A.map((v, i) => lerp(v, B[i], u)));
+const centang = (x, y, k = 1, col = C.ink, al = 1) => alur([[x - 15 * k, y], [x - 4 * k, y + 12 * k], [x + 17 * k, y - 14 * k]], { col, lw: Math.max(3, 7 * k), al }), silang = (x, y, k = 1, col = C.ink, al = 1) => redup(al, () => { const lw = Math.max(3, 7 * k); garis(x - 12 * k, y - 12 * k, x + 12 * k, y + 12 * k, { col, lw }); garis(x + 12 * k, y - 12 * k, x - 12 * k, y + 12 * k, { col, lw }); });
+const tanda = (b, x, y, k, al = 1) => (b ? centang(x, y, k, '#dffcee', al) : silang(x, y, k, '#ffdfe3', al));
+/** deretan jawaban: 1 = benar (hijau bercentang), 0 = salah (merah bersilang) */
+const ubin = (U, x, y, s, { jarak = 6, al = 1, buka } = {}) => redup(al, () => U.forEach((v, k) => redup(buka ? buka(k) : 1, () => { const X = x + k * (s + jarak); kotak(X, y, s, s, { isi: v ? isiB : isiS, r: s * 0.2 }); tanda(v, X + s / 2, y + s / 2, s / 62); })));
+const denyut = (t, a) => { const u = clamp((t - a) / 0.9); return u > 0 && u < 1 ? u : 0; }, enam = (n) => Array.from({ length: 10 }, (_, k) => (k < n ? 1 : 0));
+
+/* ---------- 0–3 lima jawaban, satu pemenang ---------- */
+judul('Mana yang kamu percaya?', 0, 1);
+judul('Bisa menolong, bisa merusak', 2, 3);
+lapis(0, 3, (t) => {
+  const J = [42, 42, 41, 42, 40], tuju = [[0, 0], [0, 1], [1, 0], [0, 2], [2, 0]], pergi = seg(t, S(2) - 0.45, S(2)), kumpul = seg(t, saat(1, 'paling') - 0.1, saat(1, 'muncul') + 0.3), t0 = saat(0, 'model'), t1 = saat(0, 'Mana') - 0.5;
+  redup(1 - pergi, () => {
+    kotak(96, 446, 214, 104, { isi: C.panel, tepi: C.line, r: 18 }); txt('satu soal', 203, 510, { sz: 36, w: 700, a: 'center' }); panah(320, 498, 392, 498, { u: p(0, 0.05, 0.3), lw: 6 }); kotak(406, 412, 296, 172, { isi: C.panel, tepi: C.ink2, r: 22, lw: 3 }); txt('model bahasa', 554, 492, { sz: 38, w: 750, a: 'center' }); txt('ditanya 5 kali', 554, 540, { sz: 28, a: 'center', col: C.mut, al: pada(0, 'lima', 0.4) });
+    const tahu = pada(1, 'menang', 0.4), yakin = Math.max(pada(0, 'Mana', 0.5), 0.35 * p(0, 0.1, 0.3)); redup(yakin, () => { kotak(1496, 398, 320, 200, { isi: campur('#141821', SUARA, 0.16 + 0.14 * tahu), tepi: SUARA, r: 24, lw: 4, putus: tahu < 0.5 }); txt(tahu > 0.5 ? 'suara terbanyak' : 'yang dipercaya', 1656, 448, { sz: 30, w: 650, a: 'center', col: C.ink2 }); txt('?', 1656, 560, { sz: 96, w: 800, a: 'center', col: SUARA, al: 1 - tahu }); txt('42', 1656, 562, { sz: 100, w: 800, mono: 1, a: 'center', al: tahu }); });
+    J.forEach((v, k) => { const a = lerp(t0, t1, k / 4), m = seg(t, a, a + 0.4), [r, c] = tuju[k], x = lerp(930, 800 + c * 172, kumpul), y = lerp(238 + k * 112, 300 + r * 146, kumpul), menang = v === 42 ? pada(1, 'menang', 0.5) : 0; if (m <= 0.01) return; panah(710, 498, 710 + (922 - 710) * m, lerp(498, 238 + k * 112 + 46, m), { col: C.mut, lw: 3, al: 1 - kumpul, kepala: 11 }); garis(1094, 238 + k * 112 + 46, lerp(1094, 1488, yakin), lerp(238 + k * 112 + 46, 498, yakin), { col: SUARA, lw: 2.5, al: 0.5 * yakin * (1 - kumpul) });
+      redup(m, () => { kotak(x, y, 156, 92, { isi: campur('#141821', SUARA, 0.3 * menang), tepi: menang > 0.5 ? SUARA : C.ink2, lw: 3.5, r: 16 }); txt(String(v), x + 78, y + 64, { sz: 52, w: 800, a: 'center', mono: 1 }); }); });
+    redup(pada(1, 'satu', 0.5), () => [[3, 0], [1, 1], [1, 2]].forEach(([n, r]) => txt(`${n} suara`, 800 + n * 172 + 6, 300 + r * 146 + 58, { sz: 34, w: 700, col: r ? C.mut : SUARA }))); panah(1452, 346, 1500, 390, { col: SUARA, lw: 6, u: pada(1, 'terbanyak', 0.5) });
+  });
+  // dua akibat yang berlawanan, dihitung dengan 15 jawaban
+  [[96, 6, PB, V[15], BENAR, pada(2, 'sering', 0.5), 'lebih sering benar'], [984, 4, PS, VS, SALAH, pada(2, 'malah', 0.5), 'lebih sering salah']].forEach(([x, n, a, b, col, u, s], k) => redup(seg(t, S(2) - 0.05, S(2) + 0.35), () => redup(Math.max(0.5, u), () => {
+    kotak(x, 236, 840, 430, { isi: C.panel, tepi: u > 0.5 ? col : C.line, lw: 3, r: 24 }); txt(`sekali jawab: benar ${n} dari 10`, x + 40, 300, { sz: 34, col: C.ink2 }); ubin(enam(n), x + 40, 328, 54, { jarak: 10 }); txt(persen(a, 0), x + 40, 548, { sz: 92, w: 800, col: RATA }); panah(x + 268, 516, x + 402, 516 + (k ? 26 : -26), { col, lw: 8, kepala: 24, u }); txt(persen(b), x + 440, 548, { sz: 116, w: 800, col, al: u }); txt('1 jawaban', x + 44, 606, { sz: 30, col: C.mut }); txt('suara terbanyak dari 15 jawaban', x + 444, 606, { sz: 26, col: C.mut, maks: 376, al: u }); })));
+  redup(pada(3, 'hitung', 0.5), () => { [0, 1, 2].forEach((k) => { kotak(760 + k * 140, 704, 120, 80, { isi: C.panel, tepi: SUARA, r: 16, lw: 3.5, putus: true, al: pada(3, 'tiga', 0.35) }); txt('?', 820 + k * 140, 762, { sz: 48, w: 800, a: 'center', col: SUARA, al: pada(3, 'tiga', 0.35) }); }); });
+});
+
+/* ---------- 4–24 papan 1.000 soal: satu kolom satu soal. Kotak hitungan tiga jawaban, lalu tangga ---------- */
+judul('Tiga jawaban, dihitung sampai habis', 4, 10);
+judul('Diurutkan, jadilah tangga', 11, 12);
+judul('Makin banyak jawaban, makin rata', 13, 14);
+judul('Kalau benarnya cuma 4 dari 10?', 15, 18);
+judul('Salah acak, atau salah kompak?', 19, 24);
+const Y0 = 290, kecil = (t) => seg(t, S(11) - 0.55, S(11) + 0.6), papan = (t) => { const z = kecil(t), X0 = lerp(250, 196, z), W = lerp(1574, 984, z), T = lerp(342, 420, z); return { X0, W, T, X: (v) => X0 + (v / N) * W, Y: (v) => Y0 + T * (1 - v), bawah: Y0 + T }; };
+/** keadaan papan pada detik t: tinggi tiap soal, banyaknya jawaban, dan bagian soal yang hasil akhirnya benar */
+const keadaan = (t) => {
+  const a1 = seg(t, saat(12, 'tambah') - 0.1, saat(12, 'tambah') + 0.8), a2 = seg(t, S(13) - 0.05, saat(13, 'tujuh') + 0.1), a3 = seg(t, saat(13, 'Empat') - 0.1, saat(13, 'sembilan', 2) + 0.1), b0 = seg(t, S(15) - 0.35, S(15) + 0.6), turun = seg(t, saat(15, 'empat') + 0.4, saat(16, 'garis') + 0.1), balik = seg(t, S(19) - 0.5, S(19) + 0.6), miring = seg(t, saat(21, 'naikkan') - 0.1, saat(22, 'curam') + 0.2), seribu = seg(t, S(24) - 0.05, saat(24, 'mentok') + 0.2);
+  const q = lerp(PB, PS, turun * (1 - balik)), r = RHO * miring; let H, v, n;
+  if (b0 < 1) { H = campurT(campurT(campurT(campurT(T3, T5, a1), T15, a2), T41, a3), T15, b0); v = lerp(lerp(lerp(lerp(V[3], V[5], a1), V[15], a2), V[41], a3), V[15], b0); n = lerp(lerp(lerp(lerp(3, 5, a1), 15, a2), 41, a3), 15, b0); }
+  else { const P = r > 0 ? bb(15, PB, r) : binom(15, q); H = campurT(tangga(P), TR, seribu); v = lerp(maj(P), VKB, seribu); n = Math.exp(lerp(Math.log(15), Math.log(1001), seribu)); }
+  const diam = (a, b) => clamp(a * 8 - 7) * (1 - clamp(b * 8)); return { H, v, n, q, r, sekat: [[3, 1 - clamp(a1 * 8)], [5, diam(a1, a2)], [15, b0 < 1 ? diam(a2, a3) + clamp(b0 * 8 - 7) : 1 - clamp(seribu * 8)]] };
+};
+/** hijau di bawah, merah di atas, dengan tepi tangganya */
+const gambarTangga = (H, B) => { const L = []; let a = 0; for (let i = 1; i <= N; i++) if (i === N || Math.abs(H[i] - H[a]) > 1e-9) { L.push([B.X(a), B.Y(H[a])], [B.X(i), B.Y(H[a])]); a = i; } g.fillStyle = isiS; g.fillRect(B.X0, Y0, B.W, B.T); g.fillStyle = isiB; g.beginPath(); g.moveTo(B.X0, B.bawah); L.forEach(([x, y]) => g.lineTo(x, y)); g.lineTo(B.X0 + B.W, B.bawah); g.fill(); return L; };
+lapis(4, 24, (t) => {
+  const B = papan(t), z = kecil(t), K = t > saat(12, 'tambah') - 0.15 ? keadaan(t) : null;
+  const samar = 0.4 * seg(t, S(4) - 0.2, S(4) + 0.3); redup(Math.max(samar, pada(4, 'seribu', 0.5)), () => kurung(B.X0, B.X0 + B.W, 262, '1.000 soal', { arah: -1, col: C.ink2, sz: 30 }));
+  if (!K) {
+    // tiap kolom = satu kelompok soal, tiap baris = satu jawaban
+    const kum = seg(t, saat(8, 'kumpulkan') - 0.15, saat(8, 'kumpulkan') + 1.1), jatuh = seg(t, saat(11, 'urutkan') - 0.05, saat(11, 'paling') + 0.9), tb = B.T / 3, isi = [seg(t, saat(4, 'benar', 2) - 0.1, saat(4, 'benar', 2) + 0.9), seg(t, saat(5, 'kedua') - 0.1, saat(5, 'kedua') + 0.9), seg(t, saat(6, 'ketiga') - 0.1, saat(6, 'ketiga') + 0.9)], abu = [Math.max(samar, pada(4, 'seribu', 0.5)), samar, samar], dua = pada(7, 'dua', 0.4), pilih = pada(8, 'minimal', 0.5);
+    [0, 1, 2].forEach((r) => redup(Math.max(abu[r], isi[r]) * (1 - z), () => { kotak(B.X0, Y0 + r * tb + 2, B.W, tb - 4, { isi: '#1b2130', r: 6 }); }));
+    const urut = [...KOMBO].sort((a, b) => (a.b === 2 && !a.v[0] ? 1 : 0) - (b.b === 2 && !b.v[0] ? 1 : 0)); // kelompok yang berpindah digambar terakhir
+    urut.forEach((c) => { const k = KOMBO.indexOf(c), o = lerp(c.a, c.z, kum), angkat = c.a !== c.z && c.b === 2 ? -26 * Math.sin(Math.PI * kum) : 0, naikIdx = (r) => { const m = c.v.filter((q) => !q).length, sebelum = c.v.slice(0, r).filter((q) => q === c.v[r]).length; return c.v[r] ? m + sebelum : sebelum; };
+      const fokus = c.b === 3 ? Math.max(1 - 0.55 * dua, pilih) : c.b === 2 ? 1 : lerp(1, 0.4, Math.max(dua, pilih) * (1 - jatuh));
+      c.v.forEach((q, r) => { const beda = (j) => !KOMBO[j] || KOMBO[j].v.slice(0, r + 1).join('') !== c.v.slice(0, r + 1).join(''), sk = Math.max(0, 1 - 0.8 * jatuh), kiri = 2.5 * (beda(k - 1) ? 1 : kum) * sk, kanan = 2.5 * (beda(k + 1) ? 1 : kum) * sk, y = Y0 + lerp(r, naikIdx(r), jatuh) * tb + angkat, x1 = B.X(o) + kiri, x2 = B.X(o + c.n) - kanan + (beda(k + 1) ? 0 : 0.8), sapu = clamp((isi[r] * N * 1.02 - o) / c.n), al = (r < 2 ? lerp(1, fokus, Math.max(kum, pilih)) : fokus); redup(al, () => { g.fillStyle = q ? isiB : isiS; g.fillRect(x1, y + 2.5 * sk, (x2 - x1) * sapu, tb - 5 * sk); }); });
+      const menang = c.b >= 2 ? pilih * (1 - seg(t, S(11) - 0.4, S(11))) : 0; if (menang > 0) kotak(B.X(o) + 3, Y0 + angkat + 1, B.X(o + c.n) - B.X(o) - 6, B.T - 2, { tepi: SUARA, lw: 5, r: 8, al: menang }); });
+    // banyaknya soal di tiap kelompok
+    const label = (a, n, r, q, sz, al) => redup(al, () => { const s = ribu(n), w = lebar(s, sz, 800, 1), cx = B.X(a + n / 2), cy = Y0 + (r + 0.5) * tb, k = sz / 52; tanda(q, cx - w / 2 - 6 * k, cy, k); txt(s, cx + 20 * k, cy + sz * 0.36, { sz, w: 800, mono: 1, a: 'center' }); }), hil = 1 - clamp(kum * 5), h1 = pada(4, 'enam', 0.4, 2), h2 = pada(5, 'tiga', 0.4), h3 = pada(6, 'dua', 0.4), h4 = pada(7, 'seratus', 0.4);
+    label(0, 600, 0, 1, 52, h1 * hil); label(600, 400, 0, 0, 44, h1 * hil); [[0, 360, 1], [360, 240, 0], [600, 240, 1], [840, 160, 0]].forEach(([a, n, q], k) => label(a, n, 1, q, k ? 36 : 48, (k ? 0.75 * seg(t, saat(5, 'tiga') + 0.3, saat(5, 'tiga') + 0.8) : h2) * hil));
+    KOMBO.forEach((c) => label(lerp(c.a, c.z, kum), c.n, 2, c.v[2], c.b === 3 ? 46 : c.b === 2 ? 40 : 30, (c.b === 3 ? h3 * lerp(1, 0.55, dua * (1 - pilih)) : c.b === 2 ? h4 : 0.55 * h4) * (1 - clamp(jatuh * 5))));
+    redup((1 - z), () => [0, 1, 2].forEach((r) => txt(`jawaban ${r + 1}`, 96, Y0 + (r + 0.5) * tb + 10, { sz: 28, w: 650, col: C.ink2, al: Math.max(abu[r], isi[r]) })));
+    if (jatuh > 0.98) alur(gambarTangga(T3, B), { col: '#d8ffea', lw: 5, al: pada(11, 'tangga', 0.5) });
+    bawahKotak(t, B, kum);
+  } else {
+    const L = gambarTangga(K.H, B); K.sekat.forEach(([n, al]) => { if (al > 0.01) for (let j = 1; j < n; j++) garis(B.X0, B.Y(j / n), B.X0 + B.W, B.Y(j / n), { col: '#0b0d12', lw: n > 9 ? 1.6 : 2.5, al: 0.75 * al }); });
+    // jejak tangga sebelumnya, supaya terlihat makin rata
+    redup(Math.min(pada(14, 'Makin', 0.6), 1 - seg(t, S(15) - 0.5, S(15) - 0.1)), () => [[T3, '3 jawaban', 0.5], [T15, '15 jawaban', 0.8]].forEach(([H, s, al]) => { const P = []; let a = 0; for (let i = 1; i <= N; i++) if (i === N || H[i] !== H[a]) { P.push([B.X(a), B.Y(H[a])], [B.X(i), B.Y(H[a])]); a = i; } alur(P, { col: C.ink, lw: 3, al, putus: true }); txt(s, B.X(H === T3 ? 224 : 50), B.Y(H === T3 ? 0.945 : 0.885), { sz: 25, w: 700, col: C.ink }); }));
+    alur(L, { col: '#d8ffea', lw: 5 });
+  }
+  // garis tengah, rata-rata, dan hasil akhirnya
+  redup(z, () => { [[1, '100%'], [0.5, '50%'], [0, '0%']].forEach(([v, s]) => txt(s, B.X0 - 14, B.Y(v) + (v === 1 ? 18 : v ? 9 : 2), { sz: 25, col: v === 0.5 ? SUARA : C.mut, a: 'right', w: v === 0.5 ? 750 : 600, al: v === 0.5 ? pada(12, 'garis', 0.4) : 1 })); });
+  const tengah = pada(12, 'garis', 0.6), hasil = pada(12, 'hasil', 0.6), k = K || { v: V[3], q: PB, r: 0 }, rata = Math.min(1, pada(14, 'rata', 0.5)); if (tengah > 0) garis(B.X0 - 6, B.Y(0.5), lerp(B.X0, B.X0 + B.W + 6, tengah), B.Y(0.5), { col: SUARA, lw: 6 });
+  if (rata > 0) { garis(B.X0, B.Y(k.q), lerp(B.X0, B.X0 + B.W, rata), B.Y(k.q), { col: RATA, lw: 5, putus: [16, 12] }); [[B.X0 + B.W - 152, -36, clamp((k.q - 0.5) * 25)], [B.X0 + 160, 36, clamp((0.5 - k.q) * 25)]].forEach(([x, d, u]) => pil(`rata-rata ${persen(k.q, 0)} benar`, x, B.Y(k.q) + d, { sz: 26, col: RATA, tepi: RATA, isi: '#0b0d12', al: u * rata * (1 - clamp(4 * (k.r / RHO) - 0.2)) })); }
+  redup(hasil, () => { const m = B.X(N * k.v); g.fillStyle = BENAR; g.fillRect(B.X0, B.bawah + 8, m - B.X0, 12); g.fillStyle = SALAH; g.fillRect(m, B.bawah + 8, B.X0 + B.W - m, 12); const kiri = `${ribu(N * k.v)} soal hasil akhirnya benar`, w = m - B.X0; kurung(B.X0, m, B.bawah + 38, w > 420 ? kiri : `${ribu(N * k.v)} benar`, { col: BENAR, sz: 28 }); if (N * (1 - k.v) > 60) kurung(m + 8, B.X0 + B.W, B.bawah + 38, B.X0 + B.W - m > 180 ? `${N - Math.round(N * k.v)} salah` : String(N - Math.round(N * k.v)), { col: SALAH, sz: 28 }); });
+  // ujung kanan tangga yang curam, dan soal yang makin mantap salahnya
+  const uj = pada(22, 'ujung', 0.5) * (1 - seg(t, S(23) - 0.3, S(23))); if (uj > 0) { kotak(B.X(860), Y0 - 6, B.X(N) - B.X(860) + 6, B.T + 12, { tepi: C.ink, lw: 5, r: 10, al: uj }); pil('hampir semua salah', B.X(860) - 170, Y0 + 62, { sz: 28, col: C.ink, tepi: SALAH, isi: '#2a1218', al: uj }); }
+  pil('rata-rata tetap 60%', B.X(660), B.Y(PB) - 36, { sz: 26, col: RATA, tepi: RATA, isi: '#0b0d12', al: pada(22, 'Rata-ratanya', 0.4) * (1 - seg(t, S(24) - 0.3, S(24))) }); const mantap = pada(24, 'paham', 0.5); if (mantap > 0) pil('soal yang salah paham', B.X(1000 * (VKB + 1) / 2) - 18, B.Y(0.78), { sz: 26, col: C.ink, tepi: SALAH, isi: '#2a1218', al: mantap });
+});
+/** baris bawah papan selama hitungan tiga jawaban */
+function bawahKotak(t, B, kum) {
+  const y = 742, akhir = 1 - seg(t, S(11) - 0.5, S(11) - 0.15), rumus = (i, a, q, b, k1, k2) => redup(Math.min(pada(i, k1, 0.4), 1 - seg(t, S(i + 1) - 0.4, S(i + 1) - 0.1)), () => { txt2([[ribu(a), C.ink], [' × ', C.mut], [id(q, 1), RATA]], 250, y, { sz: 56, w: 750, mono: 1 }); const w = lebar(`${ribu(a)} × ${id(q, 1)}`, 56, 750, 1); txt(`= ${ribu(b)}`, 250 + w + 34, y, { sz: 56, w: 800, mono: 1, col: BENAR, al: pada(i, k2[0], 0.4, k2[1]) }); });
+  rumus(4, 1000, 0.6, 600, 'seribu', ['enam', 2]); rumus(5, 600, 0.6, 360, 'enam', ['tiga', 1]); rumus(6, 360, 0.6, 216, 'ketiga', ['dua', 1]);
+  redup(Math.min(pada(4, 'enam', 0.4), 1 - seg(t, S(7) - 0.4, S(7) - 0.1)), () => { txt('sekali jawab: benar 6 dari 10', 1824, 694, { sz: 28, col: C.ink2, a: 'right' }); ubin(enam(6), 1824 - 10 * 42 - 9 * 8, 716, 42, { jarak: 8 }); });
+  redup(Math.min(pada(7, 'masing-masing', 0.4), 1 - clamp(kum * 5)), () => [[216, 360, 0.4], [360, 240, 0.6], [600, 240, 0.6]].forEach(([a, n, q]) => { const cx = B.X(a + 72); txt2([[ribu(n), C.ink], [' × ', C.mut], [id(q, 1), RATA]], cx, 692, { sz: 32, w: 700, mono: 1, a: 'center' }); txt('= 144', cx, 742, { sz: 40, w: 800, mono: 1, a: 'center', col: BENAR }); }));
+  const m = B.X(648), c = (B.X0 + m) / 2, s1 = pada(9, 'Dua', 0.4), s2 = pada(9, 'tiga', 0.4), s3 = pada(9, 'enam', 0.5, 2); redup(akhir, () => { redup(s1, () => kurung(B.X0 + 3, m - 3, 662, '', { col: SUARA, lw: 5 }));
+    const bagian = [['216', BENAR, s1], [' + ', C.mut, s2], ['3 × 144', BENAR, s2], [' = ', C.mut, s3], ['648', SUARA, s3]], total = lebar('216 + 3 × 144 = 648', 64, 800, 1); let x = c - total / 2; bagian.forEach(([s, col, al]) => { txt(s, x, 756, { sz: 64, w: 800, mono: 1, col, al }); x += lebar(s, 64, 800, 1); });
+    const n1 = pada(10, 'enam', 0.4), n2 = pada(10, 'enam', 0.5, 2), cx = (m + B.X0 + B.W) / 2; redup(n1, () => { txt('1 jawaban', cx - 160, 700, { sz: 28, a: 'center', col: C.mut }); txt(persen(PB, 0), cx - 160, 772, { sz: 64, w: 800, a: 'center', col: RATA }); }); panah(cx - 76, 750, cx - 10, 742, { col: C.ink2, lw: 6, u: n2 }); redup(n2, () => { txt('3 jawaban', cx + 128, 700, { sz: 28, a: 'center', col: C.mut }); txt(persen(V[3]), cx + 128, 772, { sz: 72, w: 800, a: 'center', col: SUARA }); }); });
+}
+
+/* ---------- panel kanan 11–24 ---------- */
+// 11–12: isi tangga pertama
+lapis(11, 12, (t) => redup(1 - seg(t, saat(12, 'tambah') - 0.45, saat(12, 'tambah') - 0.05), () => {
+  redup(p(11, 0, 0.2), () => { txt2([['1 kolom', C.ink], [' = 1 soal', C.ink2]], 1262, 306, { sz: 32, w: 700 }); txt2([['hijau', BENAR], [' = jawaban yang benar', C.ink2]], 1262, 352, { sz: 32, w: 700 }); });
+  [[3, 216], [2, 432], [1, 288], [0, 64]].forEach(([b], k) => { const y = 402 + k * 92, u = pada(11, 'paling', 0.4 + 0.25 * k), h = pada(12, 'hasil', 0.5); redup(u, () => { kotak(1262, y, 562, 78, { isi: C.panel, tepi: h > 0.5 ? (b >= 2 ? BENAR : SALAH) : C.line, r: 16, lw: 3 }); ubin([0, 1, 2].map((q) => (q < b ? 1 : 0)), 1280, y + 18, 42, { jarak: 7 }); txt(`${JUMLAH[k]} soal`, 1450, y + 53, { sz: 40, w: 800, mono: 1 }); txt(b >= 2 ? 'benar' : 'salah', 1800, y + 51, { sz: 32, w: 750, a: 'right', col: b >= 2 ? BENAR : SALAH, al: h }); }); });
+}));
+/** kurva sampai banyaknya jawaban n, dalam satuan log10 */
+const potong = (L, n) => { const o = []; for (let k = 0; k < L.length; k++) { if (L[k][0] <= n) o.push([Math.log10(L[k][0]), L[k][1]]); else { if (k) { const [a, b] = [L[k - 1], L[k]], u = (Math.log(n) - Math.log(a[0])) / (Math.log(b[0]) - Math.log(a[0])); o.push([Math.log10(n), lerp(a[1], b[1], u)]); } break; } } return o; };
+lapis(12, 27, (t) => {
+  const K = keadaan(t), besar = seg(t, S(25) - 0.6, S(25) + 0.5), al = seg(t, saat(12, 'tambah') - 0.2, saat(12, 'tambah') + 0.4), contoh = Math.min(seg(t, S(18) - 0.35, S(18)), 1 - seg(t, S(21) - 0.4, S(21))), x = lerp(1360, 236, besar), y = lerp(446, 268, besar), w = lerp(448, 900, besar), h = lerp(252, 440, besar);
+  redup(al * (1 - contoh), () => {
+    const xt = besar < 0.5 ? [1, 3, 15, 41, 1000] : [1, 15, 64, 1000], G = grafik({ x, y, w, h, xr: [0, 3.02], yr: [0, 1.03], xt: xt.map((n) => [Math.log10(n), ribu(n)]), yt: [[0, '0%'], [0.5, '50%'], [1, '100%']], xl: 'banyaknya jawaban per soal', yl: 'hasil akhir benar', sz: besar > 0.5 ? 27 : 23 });
+    G.datar(0.5, { col: SUARA, lw: 2.5, al: 0.7 });
+    redup((1 - besar) * pada(17, 'buruk', 0.4) * (1 - seg(t, S(18) - 0.6, S(18) - 0.3)), () => [[PB, '60%', -22], [PS, '40%', 38]].forEach(([v, s, d]) => txt(s, G.X(0) + 12, G.Y(v) + d, { sz: 25, w: 750, col: RATA }))); const lama = 1 - besar, nh = t < S(15) - 0.5 ? K.n : 41, turun = seg(t, saat(16, 'Lima') - 0.1, saat(16, 'dua') + 0.2), nu = t < S(24) - 0.1 ? Math.exp(lerp(0, Math.log(15), seg(t, saat(23, 'jatuh') - 0.2, saat(23, 'enam') + 0.3))) : K.n, kurva = (L, n, col, a) => redup(a, () => { const P = potong(L, n); if (P.length > 1) G.kurva(P, { col, lw: 6 }); const q = P[P.length - 1]; G.titik(...q, { r: 11, isi: col, tepi: '#0b0d12', lw: 4 }); });
+    kurva(KURVA.hijau, nh, BENAR, lama * (t < S(15) - 0.3 ? 1 : 0.55)); if (turun > 0) kurva(KURVA.merah, Math.exp(lerp(0, Math.log(15), turun)), SALAH, lama * (t < S(19) - 0.3 ? 1 : 0.4)); if (t > saat(23, 'jatuh') - 0.2) kurva(KURVA.ungu, nu, KOMPAK, lama);
+    redup(lama * pada(17, 'memperkuat', 0.5) * (1 - seg(t, S(19) - 0.4, S(19))), () => { txt('menjauh dari 50%', x + w - 12, G.Y(0.5) + 34, { sz: 25, a: 'right', col: SUARA, w: 700 }); [[0.62, 0.74], [0.38, 0.26]].forEach(([a, b]) => panah(G.X(0.62), G.Y(a > 0.5 ? 0.53 : 0.47), G.X(0.62), G.Y(b > 0.5 ? 0.655 : 0.345), { col: b > 0.5 ? BENAR : SALAH, lw: 5, u: pada(17, 'memperkuat', 0.7) })); });
+    redup(lama * pada(24, 'mentok', 0.5), () => txt('mentok', G.X(2.96), G.Y(VKB) - 22, { sz: 27, a: 'right', col: KOMPAK, w: 750 }));
+    // OpenAI o1
+    redup(besar, () => { const a = pada(26, 'tujuh', 0.4), b = pada(26, 'delapan', 0.5), c = p(27, 0.05, 0.45), d = pada(27, 'Berarti', 0.5), x64 = Math.log10(O1.n); [[0, a], [x64, b]].forEach(([q, u]) => redup(p(25, 0.3, 0.5) * (1 - clamp(3 * u)), () => { garis(G.X(q), G.Y(1), G.X(q), G.Y(0), { col: NYATA, lw: 3, putus: true, al: 0.7 }); bulat(G.X(q) + (q ? 0 : 44), G.Y(0.72), 34, { isi: '#1d1a10', tepi: NYATA, lw: 4 }); txt('?', G.X(q) + (q ? 0 : 44), G.Y(0.72) + 15, { sz: 44, w: 800, a: 'center', col: NYATA }); })); if (c > 0) G.kurva(potong(KURVA.teori, Math.exp(lerp(0, Math.log(O1.n), c))), { col: BENAR, lw: 6, putus: [18, 14] });
+      if (b > 0) garis(G.X(0), G.Y(O1.satu), lerp(G.X(0), G.X(x64), b), lerp(G.Y(O1.satu), G.Y(O1.banyak), b), { col: NYATA, lw: 5 }); if (a > 0) { G.titik(0, O1.satu, { r: 15 * a, isi: NYATA, tepi: '#0b0d12', lw: 5 }); txt(persen(O1.satu, 0), G.X(0) + 26, G.Y(O1.satu) + 62, { sz: 58, w: 800, col: NYATA, al: a }); }
+      if (b > 0.9) { G.titik(x64, O1.banyak, { r: 15, isi: NYATA, tepi: '#0b0d12', lw: 5 }); } txt(persen(O1.banyak, 0), G.X(x64) + 26, G.Y(O1.banyak) + 52, { sz: 58, w: 800, col: NYATA, al: b });
+      redup(pada(27, 'hampir', 0.5), () => { G.titik(x64, VO, { r: 13, isi: '#0b0d12', tepi: BENAR, lw: 5 }); txt('kalau salahnya acak:', G.X(x64) + 26, G.Y(1) + 26, { sz: 28, w: 700, col: BENAR }); txt('hampir 100%', G.X(x64) + 26, G.Y(1) + 62, { sz: 30, w: 800, col: BENAR }); }); if (d > 0) { garis(G.X(x64), G.Y(VO) + 18, G.X(x64), G.Y(O1.banyak) - 20, { col: KOMPAK, lw: 9, al: d }); pil('salah yang kompak', G.X(x64) + 26 + 156, G.Y(O1.banyak) + 102, { sz: 29, w: 750, col: KOMPAK, tepi: KOMPAK, isi: '#10141d', al: d }); } });
+  });
+  // angka besar dan ketepatan sekali jawab di atas grafik
+  redup(al * (1 - contoh) * (1 - besar), () => {
+    const n = Math.round(K.n) > 41 ? 1000 : [3, 5, 15, 41].reduce((a, b) => (Math.abs(b - K.n) < Math.abs(a - K.n) ? b : a)), tahan = t > S(15) - 0.4 && t < saat(16, 'dua') - 0.1 ? 0 : 1, col = K.r > 0.01 ? KOMPAK : K.v < 0.5 ? SALAH : BENAR;
+    txt(`${ribu(n)} jawaban`, 1290, 350, { sz: 30, w: 700, col: C.ink2 }); txt(`tadinya ${persen(V[15])}`, 1290, 388, { sz: 27, w: 650, col: BENAR, al: pada(23, 'dari', 0.4) * (1 - seg(t, S(24) - 0.3, S(24))) }); if (tahan) txt(persen(K.v), 1824, 386, { sz: 88, w: 800, a: 'right', col }); else txt('?', 1770, 386, { sz: 92, w: 800, a: 'right', col: C.mut });
+    const rho = seg(t, S(21) - 0.2, S(21) + 0.3); redup(1 - rho, () => { const u = t > S(19) - 0.4 ? 0 : pada(15, 'empat', 0.6); txt('sekali jawab', 1290, 272, { sz: 28, col: C.ink2 }); [0, 1].forEach((q) => redup(q ? u : 1 - u, () => ubin(enam(q ? 4 : 6), 1486, 246, 28, { jarak: 6 }))); });
+    redup(rho, () => { txt('korelasi', 1290, 272, { sz: 30, w: 700, col: KOMPAK }); garis(1440, 262, 1700, 262, { col: C.line, lw: 10 }); garis(1440, 262, 1440 + 260 * K.r, 262, { col: KOMPAK, lw: 10 }); bulat(1440 + 260 * K.r, 262, 15, { isi: KOMPAK, tepi: '#0b0d12', lw: 4 }); txt(id(K.r, 1), 1824, 276, { sz: 42, w: 800, mono: 1, a: 'right', col: KOMPAK }); });
+  });
+});
+// 18: jawaban salah yang sama semua lawan yang berpencar
+lapis(18, 18, (t) => {
+  const baris = (x, y, s, n, b, m, al) => redup(al, () => { txt(s, x, y + 27, { sz: 28, w: 750, mono: 1, col: b ? BENAR : SALAH }); ubin(Array(n).fill(b), x + 54, y, 36, { jarak: 6 }); if (m > 0) redup(m, () => { kotak(x - 14, y - 8, 336, 52, { tepi: SUARA, lw: 4, r: 12 }); txt('menang', x + 344, y + 28, { sz: 29, w: 750, col: SUARA }); tanda(b, x + 484, y + 18, 0.75); }); });
+  const u = p(18, 0, 0.15), v = pada(18, 'berpencar', 0.5), m1 = pada(18, 'sama', 0.5), m2 = pada(18, 'menang', 0.5);
+  redup(u, () => { txt('yang salah menjawab sama', 1290, 262, { sz: 31, w: 700 }); baris(1290, 288, '42', 4, 1, 0, 1); baris(1290, 342, '41', 6, 0, m1, 1); });
+  redup(Math.max(0.25 * u, v), () => { txt('yang salah berpencar', 1290, 468, { sz: 31, w: 700 }); baris(1290, 494, '42', 4, 1, m2, 1); [['41', 2], ['40', 2], ['39', 1], ['38', 1]].forEach(([s, n], k) => baris(1290, 552 + k * 46, s, n, 0, 0, 0.8)); });
+  txt('contoh: 10 jawaban, 4 benar', 1290, 772, { sz: 26, col: C.mut, al: u });
+});
+// 19–20: salah ketik lawan salah paham
+lapis(19, 20, (t) => {
+  [[19, 'ketik', 262, 'salah acak, seperti salah ketik', [1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 0], BENAR], [20, 'paham', 530, 'salah kompak, seperti salah paham', Array(15).fill(0), KOMPAK]].forEach(([i, kata, y, s, U, col]) => { const a = i === 19 ? saat(19, 'anggap') : saat(20, 'ditanya'), n = U.reduce((x, v) => x + v, 0); redup(Math.max(0.4 * p(19, 0, 0.15), pada(i, i === 19 ? 'Dari' : 'Padahal', 0.5)), () => { txt(s, 1262, y, { sz: 32, w: 700, col }); ubin(U, 1262, y + 24, 31, { jarak: 6.6, buka: (k) => Math.max(0.35, seg(t, a + 0.07 * k, a + 0.07 * k + 0.25)) }); redup(seg(t, a + 1.3, a + 1.7), () => { txt(`${n} dari 15 benar`, 1262, y + 108, { sz: 32, col: C.ink2 }); panah(1508, y + 97, 1560, y + 97, { lw: 5 }); txt(n > 7 ? 'hasil benar' : 'hasil salah', 1580, y + 108, { sz: 32, w: 750, col: n > 7 ? BENAR : SALAH }); }); }); });
+});
+
+/* ---------- 25–27 kanan: berapa banyak jawabannya ---------- */
+judul('Di model sungguhan: OpenAI o1', 25, 27);
+lapis(25, 27, (t) => {
+  redup(p(25, 0.1, 0.3), () => { txt('AIME 2024: 15 soal lomba matematika', 1236, 300, { sz: 31, w: 700, maks: 588 }); txt('blog OpenAI, 12 September 2024', 1236, 342, { sz: 27, col: C.mut }); });
+  const a = pada(26, 'Sekali', 0.4), b = pada(26, 'enam', 0.9); redup(Math.max(0.55 * p(25, 0.3, 0.6), a), () => { kotak(1236, 420, 40, 40, { isi: campur('#141821', NYATA, 0.5), tepi: NYATA, r: 8 }); txt('1 jawaban', 1236, 510, { sz: 32, w: 700 }); });
+  redup(Math.max(0.55 * p(25, 0.3, 0.6), Math.min(1, 3 * b)), () => { for (let k = 0; k < O1.n; k++) { const u = clamp(b * 70 - k); redup(Math.max(0.45, u), () => kotak(1476 + (k % 8) * 42, 392 + Math.floor(k / 8) * 42, 35, 35, { isi: campur('#141821', NYATA, 0.5), tepi: NYATA, lw: 2, r: 7 })); } txt('64 jawaban per soal', 1476, 770, { sz: 32, w: 700, maks: 340 }); });
+});
+
+penutup(28, [[28, 'Lebih sering benar: suara terbanyak menolong', 'benar,'], [28, 'Lebih sering salah: suara terbanyak merusak', 'salah,'], [28, 'Salah yang kompak tidak tersaring', 'kompak']], 'Coba di M25: lab Suara Terbanyak');
+lapis(29, 30, (t) => { const u = seg(t, saat(29, 'nol') - 0.2, saat(29, 'lima') + 0.4), q = lerp(0.6, 0.5, u), X = (v) => 900 + ((v - 0.05) / 0.9) * 420; redup(pada(29, 'geser', 0.5), () => { txt('Akurasi per sampel p', 860, 800, { sz: 30, a: 'right', col: C.ink2 }); garis(X(0.05), 790, X(0.95), 790, { col: C.line, lw: 10 }); garis(X(0.05), 790, X(q), 790, { col: RATA, lw: 10 }); bulat(X(q), 790, 14, { isi: RATA, tepi: '#0b0d12', lw: 4 }); txt(id(q, 2), 1356, 801, { sz: 34, w: 800, mono: 1, col: RATA }); }); });
+Kit.done();
+</script>
+</body>
+</html>

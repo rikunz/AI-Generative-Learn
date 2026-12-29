@@ -1,0 +1,1341 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M41 · Interpretability I: Lens, Probing, Patching &amp; Circuit — Generative AI Engineering</title>
+<meta name="description" content="Membedah model dari dalam: residual stream, logit lens, direct logit attribution, ablasi head, activation patching, probing dengan tugas kontrol, induction head, dan sirkuit. Hampir semua lab berjalan langsung pada model 260 ribu parameter di browser.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .m41-stream { stroke: var(--cyan); stroke-width: 7; opacity: .45; fill: none; stroke-linecap: round; }
+  .m41-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: 10px; }
+  .m41-scroll > canvas { min-width: 100%; }
+  .m41-mini { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+  .m41-pair { display: grid; gap: 8px; }
+  .m41-pair input[type=text] { width: 100%; }
+  .m41-kv { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .m41-kv td { padding: 3px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .m41-kv td:last-child { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+  .m41-greedy { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; color: var(--ink-2); word-break: break-word; }
+  .m41-greedy b { color: var(--accent); }
+  .m41-prog { height: 4px; background: var(--panel-3); border-radius: 99px; overflow: hidden; margin: 2px 0 0; }
+  .m41-prog > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+  .m41-warnline { font-size: 12.5px; color: var(--yellow); margin: 4px 2px 0; }
+  .dg .m41-neg { fill: var(--red); } .dg .m41-pos { fill: var(--cyan); } .dg .m41-acc { fill: var(--accent); }
+  .dg .ln.m41-red { stroke: var(--red); } .dg .ln.m41-yel { stroke: var(--yellow); }
+  .dg .m41-tokbox { fill: var(--yellow-soft); stroke: var(--yellow); stroke-width: 1.1; }
+  .dg .m41-grid { stroke: var(--line); stroke-width: 1; }
+  .dg .m41-band { fill: var(--panel-3); opacity: .55; }
+</style>
+</head>
+<body class="course" data-module="m41" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M41</span><span data-mod-part></span></div>
+      <h1>Interpretability I: Lens, Probing, Patching &amp; Circuit</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> kita memegang semua bobot dan bisa merekam semua aktivasi. Mengapa kita masih belum tahu bagaimana model sampai pada jawabannya, dan alat apa yang mulai menjawabnya? Modul ini membedah model 260 ribu parameter di browser seperti peneliti: membaca <span data-g="Residual stream">residual stream</span>, memaksa model "berbicara" di tiap lapis, mematikan head, menukar aktivasi antar-prompt, dan melatih probe. Setiap metode datang dengan tiga pertanyaan: apa yang dihitung, apa yang boleh disimpulkan, dan apa yang tidak.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-kenapa-interp">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-logit-lens">Langsung ke lab</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-lens" role="img" aria-label="Logit lens stories260K untuk prompt Lily was very happy because: peluang token she di posisi akhir naik dari 0 di embedding ke 0,58 sesudah blok terakhir"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>10 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan tujuan mechanistic interpretability dan bedanya dari sekadar melihat peta attention.</li>
+            <li>Memakai residual stream sebagai ruang kerja: membaca arah, norma, dan kontribusi tiap sublayer.</li>
+            <li>Menerapkan logit lens untuk melihat prediksi yang sedang terbentuk di tiap lapis.</li>
+            <li>Menganalisis head attention dengan pola dan dengan ablasi nol, rata-rata, dan resample.</li>
+            <li>Melakukan activation patching antara prompt bersih dan rusak untuk menemukan komponen pembawa informasi.</li>
+            <li>Melatih linear probe dan memakai tugas kontrol agar tidak salah menyimpulkan.</li>
+            <li>Menjelaskan induction head dan mendeteksinya dengan sekuens acak berulang.</li>
+            <li>Menjelaskan arti "sirkuit" lewat contoh identifikasi objek tak langsung di GPT-2 small.</li>
+            <li>Memakai library hook yang umum dan menulis hook PyTorch sendiri.</li>
+            <li>Menyebut batas tiap metode.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-residual seg-mixer seg-ffn seg-norm-akhir seg-unembedding seg-logit"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1. KENAPA INTERPRETABILITY
+     ===================================================================== -->
+<section class="sec" id="s-kenapa-interp" data-title="Untuk apa membuka model">
+  <h2>Untuk apa membuka model</h2>
+  <p>Model 260 ribu parameter yang dipakai sejak M01 punya 260.032 angka terlatih. Kita bisa mencetak semuanya. Kita juga bisa merekam setiap aktivasi saat model membaca "Lily was very happy because" lalu menebak <code>␣she</code> dengan peluang 0,576. Semua bit terlihat. Namun daftar angka itu tidak menjawab pertanyaan yang sebenarnya: <em>algoritma apa</em> yang membuat model memilih "she" dan bukan "he"?</p>
+  <div class="callout intuition">
+    <p>Situasinya mirip memegang berkas biner sebuah program tanpa kode sumbernya. Setiap byte bisa dibaca, tetapi logika programnya tidak tertulis di mana pun. Interpretability adalah rekayasa balik untuk jaringan neural: dari bobot dan aktivasi menuju penjelasan yang bisa diuji.</p>
+  </div>
+  <p><span data-g="Mechanistic interpretability">Mechanistic interpretability</span> adalah upaya merekayasa balik komputasi jaringan menjadi komponen dan mekanisme yang bisa dipahami manusia, lalu menguji penjelasan itu secara kausal. Kata kuncinya ada dua: <em>komponen</em> (head attention, MLP, arah di ruang aktivasi) dan <em>kausal</em> (penjelasan diuji dengan mengubah model, bukan hanya dengan mengamatinya).</p>
+  <p>Ada tiga alasan praktis untuk membuka model:</p>
+  <ol class="steps">
+    <li><b>Sains</b> menjawab pertanyaan "bagaimana model melakukan X?". Contoh di modul ini: bagaimana stories260K tahu harus menulis <code>␣she</code> sesudah "Lily". Jawabannya ternyata bisa ditunjuk sampai ke satu head di lapis terakhir.</li>
+    <li><b>Debugging</b> mencari komponen penyebab perilaku yang salah, misalnya head yang membawa informasi nama yang keliru, lalu mengujinya dengan intervensi.</li>
+    <li><b>Keselamatan</b> mengaudit perilaku yang tidak terlihat dari keluaran saja. Rinciannya milik <a href="../m43-safety-regulasi/index.html#s-peta-risiko">M43</a>; fitur dan graf atribusi dibahas di <a href="../m42-interp-fitur/index.html#s-sae">M42</a>.</li>
+  </ol>
+  <h3>Bukan sekadar melihat peta attention</h3>
+  <p>Kesalahpahaman paling umum adalah menyamakan interpretability dengan menggambar <span data-g="Attention map">peta attention</span>. Peta attention menjawab satu pertanyaan sempit: dari posisi ini, sebuah head membaca posisi mana. Peta itu tidak memberi tahu <em>apa</em> yang ditulis head ke residual stream, <em>apakah</em> tulisan itu dipakai lapis berikutnya, atau <em>apa yang terjadi</em> bila head itu diubah. Di bagian analisis head kita akan melihat head yang memberi bobot 0,721 ke token pembuka tetapi tetap mendorong jawaban, dan head GPT-2 yang menatap nama yang benar lalu justru menekannya.</p>
+  <h3>Disiplin modul ini: tiga pertanyaan per metode</h3>
+  <p>Setiap metode di modul ini diperkenalkan dengan tiga pertanyaan yang sama. Kebiasaan ini mencegah kesimpulan yang lebih besar daripada buktinya.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pertanyaan</th><th>Contoh jawaban untuk logit lens</th></tr></thead>
+      <tbody>
+        <tr><td>Apa yang dihitung?</td><td>Residual di lapis tengah dinormalkan dengan norm akhir lalu dikalikan unembedding.</td></tr>
+        <tr><td>Apa yang boleh disimpulkan?</td><td>Token apa yang "siap diucapkan" bila residual dibaca dengan basis lapis akhir.</td></tr>
+        <tr><td>Apa yang tidak boleh disimpulkan?</td><td>Apa yang "dipikirkan" model di lapis itu. Di lapis awal hasilnya hanya cermin token masukan.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Metode juga terbagi dua kelompok. Metode <b>korelasional</b> (peta attention, logit lens, direct logit attribution, probe) mengamati model tanpa mengubahnya; murah, tetapi hanya memberi hipotesis. Metode <b>kausal</b> (ablasi, activation patching, uji arah) mengubah aktivasi lalu mengukur akibatnya; lebih mahal, tetapi bisa membuktikan bahwa sebuah komponen berperan. Peta lengkap kedua kelompok ada di Gambar 41.6 pada bagian terakhir.</p>
+  <div class="callout note">
+    <p><b>Meja bedah modul ini.</b> Hampir semua lab menjalankan stories260K (karpathy/tinyllamas, MIT) langsung di browser lewat library <code>LM</code>, yang sudah dibuktikan setara dengan PyTorch sampai selisih logit ±2·10⁻⁴ (terukur reviewer: maksimum 1,6·10⁻⁵ pada prompt Lily dan 9,8·10⁻⁶ pada prompt salin nama). Dua model publik lain hanya hadir sebagai hasil inferensi CPU yang dihitung sebelumnya: GPT-2 small (aset <code>gpt2-induction</code>) dan Pythia-14m sepanjang training (aset <code>checkpoint-training</code> dari M16). Dasar residual stream dan norm ada di <a href="../m12-blok-transformer/index.html#s-residual-stream">M12</a>; dasar attention di <a href="../m10-self-attention/index.html#s-qkv">M10</a>.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     2. RESIDUAL STREAM SEBAGAI RUANG KERJA
+     ===================================================================== -->
+<section class="sec" id="s-ruang-residual" data-title="Residual stream sebagai ruang kerja">
+  <h2>Residual stream sebagai ruang kerja</h2>
+  <p>Semua metode di modul ini membaca atau menulis ke satu tempat: residual stream. Karena itu kita mulai dari sana.</p>
+  <div class="callout intuition">
+    <p>Bayangkan residual stream sebagai papan tulis bersama untuk satu posisi token. Embedding menulis isi awal. Setiap attention dan setiap MLP membaca papan (lewat norm), menghitung sesuatu, lalu <em>menambahkan</em> tulisannya ke papan. Tidak ada yang menghapus. Yang ada hanya penjumlahan.</p>
+  </div>
+  <h3>Definisi: jumlah semua kontribusi</h3>
+  <p>stories260K memakai blok pre-norm gaya Llama: <span data-g="RMSNorm">RMSNorm</span> dulu, lalu sublayer, lalu tambahkan ke residual. Untuk satu posisi, dengan \(x_l\) residual yang masuk blok \(l\):</p>
+  $$x_0 = E[\text{token}], \qquad x_l' = x_l + \mathrm{Attn}_l\big(\mathrm{norm}(x_l)\big), \qquad x_{l+1} = x_l' + \mathrm{MLP}_l\big(\mathrm{norm}(x_l')\big).$$
+  <p>Tulis \(a_l\) untuk keluaran attention lapis \(l\) dan \(m_l\) untuk keluaran MLP-nya. Karena setiap langkah hanya menambah, residual sesudah blok terakhir adalah jumlah semua kontribusi:</p>
+  $$x_L \;=\; x_0 \;+\; \sum_{l=0}^{L-1} a_l \;+\; \sum_{l=0}^{L-1} m_l .$$
+  <p>Keluaran attention pun bisa dipecah per head. Setiap head \(h\) menghasilkan vektor kecil \(z_{l,h} \in \mathbb{R}^{8}\) (bobot attention dikali value). Matriks keluaran \(W_O^{(l)}\) berukuran \(64 \times 64\) bisa dipotong menjadi delapan blok kolom \(W_O^{(l,h)} \in \mathbb{R}^{64 \times 8}\), satu per head:</p>
+  $$a_l \;=\; W_O^{(l)}\,\big[z_{l,0};\, z_{l,1};\, \dots;\, z_{l,7}\big] \;=\; \sum_{h=0}^{7} W_O^{(l,h)}\, z_{l,h}.$$
+  <dl class="eq-explain">
+    <dt>\(x_l\)</dt><dd>residual (64 angka) di satu posisi, sebelum blok \(l\); nama TransformerLens <code>blocks.l.hook_resid_pre</code></dd>
+    <dt>\(E[\text{token}]\)</dt><dd>baris embedding token; stories260K tidak punya embedding posisi karena posisi masuk lewat <span data-g="RoPE">RoPE</span> di dalam attention</dd>
+    <dt>\(z_{l,h}\)</dt><dd>keluaran head \(h\) sebelum \(W_O\): titik paling bersih untuk mengablasi atau menambal satu head</dd>
+    <dt>\(W_O^{(l,h)}\)</dt><dd>blok kolom \(W_O\) milik head \(h\); hasil kalinya adalah tulisan head itu ke residual</dd>
+  </dl>
+  <p>Gabungkan keduanya: \(x_L = x_0 + \sum_{l,h} W_O^{(l,h)} z_{l,h} + \sum_l m_l\). Untuk stories260K (5 lapis, 8 head per lapis) itu 1 + 40 + 5 = 46 suku. Setiap suku adalah "penulis" yang bisa ditagih bagiannya.</p>
+  <p><b>Cek hitung tangan (d = 2).</b> Misalkan \(x_0 = (1{,}0;\ 0)\), attention lapis 0 menulis \((0;\ 0{,}5)\), MLP lapis 0 menulis \((0{,}2;\ -0{,}1)\). Maka \(x_1 = (1{,}2;\ 0{,}4)\). Bila arah unembedding token target \(w = (0;\ 1)\), kontribusi masing-masing ke logit (tanpa norm) adalah \(w \cdot x_0 = 0\), \(w \cdot a_0 = 0{,}5\), dan \(w \cdot m_0 = -0{,}1\). Jumlahnya 0,4, sama dengan \(w \cdot x_1\). Gagasan inilah yang nanti menjadi direct logit attribution.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 480" role="img" aria-label="Residual stream sebagai jumlah kontribusi: embedding, lima blok attention dan MLP yang menulis ke stream, norma stream per titik, dan DLA sebelas komponen">
+      <defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+      <path class="m41-stream" d="M110 440V40"/>
+      <g data-tip="<b>Keluaran</b><br>RMSNorm akhir (skala s dari residual akhir), lalu unembedding W_U = W_E (tied) → 512 logit."><rect class="box acc" x="30" y="8" width="160" height="30" rx="8"/><text class="t" x="110" y="28" text-anchor="middle">norm akhir → W_U</text></g>
+      <g data-tip="<b>Embedding</b> x₀ = E[token]: isi awal papan. Norma rata-rata 1,96."><rect class="box cyan" x="30" y="442" width="160" height="30" rx="8"/><text class="t" x="110" y="462" text-anchor="middle">embedding x₀</text></g>
+      <!-- blok 0..4: attn di bawah, MLP di atas; y_b = 420 − 72·l -->
+      <g data-tip="<b>Attention lapis 0</b>: 8 head membaca papan lewat RMSNorm, lalu menulis a₀ = jumlah W_O·z dari 8 head."><rect class="box violet" x="200" y="386" width="150" height="24" rx="6"/><text class="t" x="210" y="403">Attn 0</text><g class="f-violet" opacity=".75"><rect x="262" y="393" width="8" height="10"/><rect x="272" y="393" width="8" height="10"/><rect x="282" y="393" width="8" height="10"/><rect x="292" y="393" width="8" height="10"/><rect x="302" y="393" width="8" height="10"/><rect x="312" y="393" width="8" height="10"/><rect x="322" y="393" width="8" height="10"/><rect x="332" y="393" width="8" height="10"/></g></g>
+      <g data-tip="<b>MLP lapis 0</b> (SwiGLU, 64 → 172 → 64) menulis m₀."><rect class="box green" x="200" y="354" width="150" height="24" rx="6"/><text class="t" x="210" y="371">MLP 0</text></g>
+      <g data-tip="<b>Attention lapis 1</b>: 8 head."><rect class="box violet" x="200" y="314" width="150" height="24" rx="6"/><text class="t" x="210" y="331">Attn 1</text><g class="f-violet" opacity=".75"><rect x="262" y="321" width="8" height="10"/><rect x="272" y="321" width="8" height="10"/><rect x="282" y="321" width="8" height="10"/><rect x="292" y="321" width="8" height="10"/><rect x="302" y="321" width="8" height="10"/><rect x="312" y="321" width="8" height="10"/><rect x="322" y="321" width="8" height="10"/><rect x="332" y="321" width="8" height="10"/></g></g>
+      <g data-tip="<b>MLP lapis 1</b>"><rect class="box green" x="200" y="282" width="150" height="24" rx="6"/><text class="t" x="210" y="299">MLP 1</text></g>
+      <g data-tip="<b>Attention lapis 2</b>: head 2.6 memindahkan nama ke posisi akhir pada prompt salin nama."><rect class="box violet" x="200" y="242" width="150" height="24" rx="6"/><text class="t" x="210" y="259">Attn 2</text><g class="f-violet" opacity=".75"><rect x="262" y="249" width="8" height="10"/><rect x="272" y="249" width="8" height="10"/><rect x="282" y="249" width="8" height="10"/><rect x="292" y="249" width="8" height="10"/><rect x="302" y="249" width="8" height="10"/><rect x="312" y="249" width="8" height="10"/><rect x="322" y="249" width="8" height="10"/><rect x="332" y="249" width="8" height="10" class="f-acc"/></g></g>
+      <g data-tip="<b>MLP lapis 2</b>"><rect class="box green" x="200" y="210" width="150" height="24" rx="6"/><text class="t" x="210" y="227">MLP 2</text></g>
+      <g data-tip="<b>Attention lapis 3</b>"><rect class="box violet" x="200" y="170" width="150" height="24" rx="6"/><text class="t" x="210" y="187">Attn 3</text><g class="f-violet" opacity=".75"><rect x="262" y="177" width="8" height="10"/><rect x="272" y="177" width="8" height="10"/><rect x="282" y="177" width="8" height="10"/><rect x="292" y="177" width="8" height="10"/><rect x="302" y="177" width="8" height="10"/><rect x="312" y="177" width="8" height="10"/><rect x="322" y="177" width="8" height="10"/><rect x="332" y="177" width="8" height="10"/></g></g>
+      <g data-tip="<b>MLP lapis 3</b>"><rect class="box green" x="200" y="138" width="150" height="24" rx="6"/><text class="t" x="210" y="155">MLP 3</text></g>
+      <g data-tip="<b>Attention lapis 4</b>: head 4.2 menyumbang +1,239 ke selisih logit she − he."><rect class="box violet" x="200" y="98" width="150" height="24" rx="6"/><text class="t" x="210" y="115">Attn 4</text><g class="f-violet" opacity=".75"><rect x="262" y="105" width="8" height="10"/><rect x="272" y="105" width="8" height="10"/><rect x="282" y="105" width="8" height="10" class="f-acc"/><rect x="292" y="105" width="8" height="10"/><rect x="302" y="105" width="8" height="10"/><rect x="312" y="105" width="8" height="10"/><rect x="322" y="105" width="8" height="10"/><rect x="332" y="105" width="8" height="10"/></g></g>
+      <g data-tip="<b>MLP lapis 4</b>: −1,143 ke selisih she − he pada prompt Lily."><rect class="box green" x="200" y="66" width="150" height="24" rx="6"/><text class="t" x="210" y="83">MLP 4</text></g>
+      <!-- baca (garis putus) dan tulis (⊕) untuk tiap kotak -->
+      <g class="ln dash"><path d="M116 404H196"/><path d="M116 372H196"/><path d="M116 332H196"/><path d="M116 300H196"/><path d="M116 260H196"/><path d="M116 228H196"/><path d="M116 188H196"/><path d="M116 156H196"/><path d="M116 116H196"/><path d="M116 84H196"/></g>
+      <g class="ln violet"><path d="M198 392H122" marker-end="url(#ah-g1)"/><path d="M198 320H122" marker-end="url(#ah-g1)"/><path d="M198 248H122" marker-end="url(#ah-g1)"/><path d="M198 176H122" marker-end="url(#ah-g1)"/><path d="M198 104H122" marker-end="url(#ah-g1)"/></g>
+      <g class="ln green"><path d="M198 360H122" marker-end="url(#ah-g1)"/><path d="M198 288H122" marker-end="url(#ah-g1)"/><path d="M198 216H122" marker-end="url(#ah-g1)"/><path d="M198 144H122" marker-end="url(#ah-g1)"/><path d="M198 72H122" marker-end="url(#ah-g1)"/></g>
+      <text class="s" x="356" y="396" fill="var(--violet)">← tulis (+)</text><text class="s" x="356" y="410">- - baca (norm)</text>
+      <!-- persamaan -->
+      <text class="t" x="430" y="30">x_akhir = embedding + Σ 40 head (W_O·z) + Σ 5 MLP</text>
+      <text class="s" x="430" y="48">1 + 40 + 5 = 46 suku; tiap suku bisa ditagih kontribusinya</text>
+      <!-- inset a: norma -->
+      <text class="t" x="430" y="80">Norma residual (rata-rata 10 posisi)</text>
+      <line class="m41-grid" x1="440" y1="185" x2="940" y2="185"/>
+      <g class="f-cyan" opacity=".8">
+        <rect x="470" y="170.1" width="50" height="14.9"/><rect x="550" y="152.8" width="50" height="32.2"/><rect x="630" y="139.4" width="50" height="45.6"/><rect x="710" y="126.9" width="50" height="58.1"/><rect x="790" y="104.4" width="50" height="80.6"/><rect x="870" y="85" width="50" height="100"/>
+      </g>
+      <g class="s m" text-anchor="middle"><text x="495" y="165">1,96</text><text x="575" y="148">4,22</text><text x="655" y="134">5,98</text><text x="735" y="122">7,63</text><text x="815" y="99">10,58</text><text x="895" y="80">13,12</text></g>
+      <g class="s" text-anchor="middle"><text x="495" y="200">embed</text><text x="575" y="200">blok 0</text><text x="655" y="200">blok 1</text><text x="735" y="200">blok 2</text><text x="815" y="200">blok 3</text><text x="895" y="200">blok 4</text></g>
+      <!-- inset b: DLA -->
+      <text class="t" x="430" y="240">DLA ke logit(␣she) − logit(␣he), posisi akhir</text>
+      <text class="s" x="430" y="256">jumlah 11 komponen = 1,420 = selisih logit model (skala norm dibekukan)</text>
+      <line class="m41-grid" x1="440" y1="380" x2="940" y2="380"/>
+      <g>
+        <rect class="m41-neg" x="452" y="380" width="30" height="10"/><rect class="m41-neg" x="496" y="380" width="30" height="8.8"/><rect class="m41-pos" x="540" y="368.4" width="30" height="11.6"/><rect class="m41-pos" x="584" y="373.7" width="30" height="6.3"/><rect class="m41-pos" x="628" y="351.4" width="30" height="28.6"/><rect class="m41-pos" x="672" y="371.8" width="30" height="8.2"/><rect class="m41-neg" x="716" y="380" width="30" height="26.2"/><rect class="m41-pos" x="760" y="357.9" width="30" height="22.1"/><rect class="m41-neg" x="804" y="380" width="30" height="22.1"/><rect class="m41-acc" x="848" y="261.6" width="30" height="118.4"/><rect class="m41-neg" x="892" y="380" width="30" height="57.2"/>
+      </g>
+      <g class="s m" text-anchor="middle"><text x="467" y="402">−0,20</text><text x="511" y="400">−0,18</text><text x="555" y="364">+0,23</text><text x="599" y="369">+0,13</text><text x="643" y="347">+0,57</text><text x="687" y="367">+0,16</text><text x="731" y="418">−0,52</text><text x="775" y="353">+0,44</text><text x="819" y="414">−0,44</text><text x="863" y="257">+2,37</text><text x="907" y="449">−1,14</text></g>
+      <g class="s" text-anchor="middle"><text x="467" y="470">emb</text><text x="511" y="470">a0</text><text x="555" y="470">m0</text><text x="599" y="470">a1</text><text x="643" y="470">m1</text><text x="687" y="470">a2</text><text x="731" y="470">m2</text><text x="775" y="470">a3</text><text x="819" y="470">m3</text><text x="863" y="470">a4</text><text x="907" y="470">m4</text></g>
+    </svg>
+    <figcaption><b>Gambar 41.1.</b> Residual stream sebagai jumlah kontribusi (stories260K, prompt "Lily was very happy because"). Kiri: tiap attention dan MLP membaca stream lewat norm lalu menulis kembali dengan penjumlahan. Kanan atas: norma stream tumbuh hampir 7×. Kanan bawah: kontribusi langsung tiap komponen ke selisih logit she − he; attention lapis 4 (aksen) mendominasi. Angka dari <code>code/logit_lens_cpu.py</code>. Diadaptasi dari gagasan "residual stream as a communication channel" (Elhage dkk. 2021).</figcaption>
+  </figure>
+
+  <h3>Basis yang tidak istimewa</h3>
+  <p>Elhage dkk. (2021) menyebut residual stream sebagai saluran komunikasi yang "deeply linear" dan tidak punya basis istimewa (<em>privileged basis</em>): tidak ada alasan arsitektural bagi sebuah fitur untuk sejajar dengan satu sumbu koordinat. Ini berbeda dengan neuron MLP sesudah aktivasi nonlinear, yang diproses per elemen. Akibat praktisnya: jangan menafsirkan "dimensi ke-17 residual" sebagai sebuah konsep. Yang bermakna adalah <em>arah</em>, yaitu kombinasi linear, misalnya arah unembedding sebuah token atau arah hasil probe. Penurunan bahwa rotasi ortogonal tidak mengubah dot product ada di <a href="../m02-vektor-ruang/index.html#s-svd">M02</a>.</p>
+  <h3>Angka dari model sungguhan</h3>
+  <p>Untuk prompt "Lily was very happy because" (10 token), norma residual rata-rata atas 10 posisi tumbuh dari 1,96 di embedding menjadi 4,22, 5,98, 7,63, 10,58, lalu 13,12 sesudah blok 4. Itu hampir 7×. Karena itulah setiap sublayer membaca lewat RMSNorm, dan karena itu pula geometri residual harus dibaca sesudah normalisasi: tanpa normalisasi, lapis akhir mendominasi semua jarak hanya karena vektornya panjang.</p>
+  <p>Arahnya juga bergeser. Ambil residual di posisi terakhir, normalkan, kalikan dengan bobot norm akhir \(g\), lalu ukur <span data-g="Cosine similarity">cosine similarity</span>-nya terhadap baris unembedding <code>␣she</code>. Nilainya naik 0,108 → 0,304 → 0,339 → 0,356 → 0,360 → 0,387 dari embedding sampai blok 4. Representasi bergerak sedikit demi sedikit ke arah token yang akan diprediksi; tidak ada satu lapis yang melompat sendirian.</p>
+
+  <div class="lab" id="lab-geometri-residual-3d" data-tags="3D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Lintasan token di residual stream</h3></div>
+    <p class="lab-goal">Yang harus disadari: lapis demi lapis menggeser representasi sedikit demi sedikit ke arah token yang akan diprediksi, dan norma yang tumbuh membuat geometri harus dibaca sesudah normalisasi. Tiap token menjadi satu lintasan dari embedding (titik kecil) ke sesudah blok 4 (titik besar), diproyeksikan ke tiga komponen utama (PCA).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <p class="m41-warnline" data-role="evr"></p>
+        <canvas data-role="mini" aria-label="Norma residual per titik baca dan cosine ke arah token target untuk token terpilih"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Prompt (≤ 24 token)</span><input type="text" data-c="prompt" value="Lily was very happy because" maxlength="160" aria-label="Prompt untuk lintasan residual"></label>
+        <div class="btn-row"><button class="btn sm primary" type="button" data-c="go">Hitung ulang</button></div>
+        <label class="ctrl"><span>Tampilkan sampai titik baca</span><output data-role="lvl"></output><input type="range" data-c="lvl" min="0" max="5" step="1" value="5" aria-label="Sampai titik baca"></label>
+        <label class="ctrl"><span>Token yang disorot</span><select data-c="tok" aria-label="Token yang disorot"></select></label>
+        <label class="toggle"><input type="checkbox" data-c="norm" checked> Normalisasi RMS sebelum PCA</label>
+        <label class="toggle"><input type="checkbox" data-c="target" checked> Arah token target (prediksi akhir)</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pilih token "se" (posisi terakhir). Kotak info menampilkan cosine ke arah <code>␣she</code> per titik baca: 0,108 → 0,304 → 0,339 → 0,356 → 0,360 → 0,387. Lompatan terbesar terjadi di blok 0, sisanya naik pelan.</li>
+        <li>Geser "sampai titik baca" dari 0 ke 5: titik-titik embedding mulai terpencar menurut identitas token, lalu lintasan yang berbeda saling mendekat ke wilayah prediksi.</li>
+        <li>Matikan "Normalisasi RMS": variansi tiga komponen naik dari 38,9% ke 51,5% (PC1 dari 0,168 ke 0,266), karena sumbu pertama kini didominasi panjang vektor lapis akhir. Panel kecil memperlihatkan alasannya: norma rata-rata tumbuh dari 1,96 ke 13,12.</li>
+        <li>Tiga komponen utama hanya menjelaskan 38,9% variansi (0,168 + 0,112 + 0,109). Jarak di layar adalah bayangan, bukan jarak sebenarnya di 64 dimensi.</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="karpathy/tinyllamas stories260K, MIT; dihitung di browser dengan LM; PCA paritas dengan code/logit_lens_cpu.py" data-tanggal="26 Des 2026"></p>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "tiap lapis menyerahkan hasil olahannya sepenuhnya ke lapis berikutnya."</b> Yang diteruskan adalah papan berisi <em>semua</em> tulisan sebelumnya, termasuk embedding asli. Buktinya akan muncul di bagian patching: menambal residual di posisi nama pada lapis 0 sampai 2 memulihkan 100% perilaku, karena informasi nama masih utuh di posisi itu. Lapis tidak "mengonsumsi" masukannya.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     3. LOGIT LENS, DLA, TUNED LENS, JACOBIAN LENS
+     ===================================================================== -->
+<section class="sec" id="s-logit-lens" data-title="Logit lens dan atribusi logit">
+  <h2>Logit lens, direct logit attribution, dan lensa yang lebih baru</h2>
+  <p>Model hanya "berbicara" di ujung: residual akhir dinormalkan, lalu dikalikan <span data-g="Unembedding">unembedding</span> menjadi 512 <span data-g="Logit">logit</span>. Logit lens bertanya: bagaimana kalau kita memaksa model berbicara lebih awal? Ambil residual di tengah, lalu perlakukan seolah-olah ia sudah residual akhir.</p>
+  <h3>Definisi</h3>
+  <p><span data-g="Logit lens">Logit lens</span> diperkenalkan nostalgebraist pada 31 Agustus 2020 untuk GPT-2. Untuk residual \(x_l\) di titik baca mana pun:</p>
+  $$\mathrm{LogitLens}(x_l) \;=\; W_U\,\mathrm{norm}_{\text{akhir}}(x_l), \qquad p_l = \mathrm{softmax}\big(\mathrm{LogitLens}(x_l)\big).$$
+  <p>stories260K memakai RMSNorm tanpa bias, dan unembedding-nya sama dengan embedding (<span data-g="Weight tying">weight tying</span>, \(W_U = W_E\)):</p>
+  $$\mathrm{norm}_{\text{akhir}}(x) = g \odot \frac{x}{s(x)}, \qquad s(x) = \sqrt{\tfrac{1}{d}\textstyle\sum_{i=1}^{d} x_i^2 + \varepsilon}, \quad \varepsilon = 10^{-5}.$$
+  <dl class="eq-explain">
+    <dt>\(g\)</dt><dd>vektor bobot norm akhir (64 angka, terlatih); \(\odot\) = perkalian per elemen</dd>
+    <dt>\(s(x)\)</dt><dd>skala RMS yang dihitung dari residual itu sendiri; di sini selalu dari titik yang sedang dibaca</dd>
+    <dt>\(W_U\)</dt><dd>matriks unembedding \(512 \times 64\); baris \(w_t\) adalah arah token \(t\)</dd>
+  </dl>
+  <p>Di titik baca terakhir (sesudah blok 4), lens identik dengan logit model; selisih terukurnya 0,0. Di titik lain lens memberi tebakan "seandainya model berhenti di sini". nostalgebraist sendiri berhati-hati: "The logit lens show us some of what is going on, not all of it."</p>
+  <h3>Angka dari stories260K</h3>
+  <p>Tabel berikut memakai enam titik baca: embedding (\(x_0\)) lalu residual sesudah blok 0 sampai 4. Isinya peluang token target di posisi terakhir.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Prompt (target)</th><th>embed</th><th>blok 0</th><th>blok 1</th><th>blok 2</th><th>blok 3</th><th>blok 4 = model</th></tr></thead>
+      <tbody>
+        <tr><td>"Lily was very happy because" (<code>␣she</code>)</td><td>0,0000</td><td>0,0000</td><td>0,0498</td><td>0,2048</td><td>0,2591</td><td>0,5756</td></tr>
+        <tr><td>&nbsp;&nbsp;peringkat <code>␣she</code> di antara 512 token</td><td>96</td><td>9</td><td>3</td><td>2</td><td>1</td><td>1</td></tr>
+        <tr><td>"…named Lily. One day," (<code>␣Lily</code>)</td><td>0,0000</td><td>0,0000</td><td>0,0044</td><td>0,0740</td><td>0,2614</td><td>0,6116</td></tr>
+        <tr><td>"Once upon a time" (<code>,</code>)</td><td>0,0000</td><td>0,0000</td><td>0,0001</td><td>0,6644</td><td>0,8874</td><td>0,9688</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Prediksi tidak muncul tiba-tiba di lapis terakhir. Untuk prompt pertama, token teratas lens di posisi terakhir adalah <code>se</code> (potongan terakhir "because" itu sendiri) di embedding dan blok 0, lalu <code>␣it</code> di blok 1 dan 2, lalu <code>␣she</code> di blok 3 dan 4. Peringkat <code>␣she</code> naik dari 96 ke 9, 3, 2, lalu 1. Angka "Once upon a time" cocok dengan M12 dan M13: koma muncul di blok 2 (0,664) lalu dipertajam ke 0,969.</p>
+  <h3>Jebakan lapis awal: cermin masukan</h3>
+  <p>Baris embedding tidak boleh dibaca sebagai "prediksi". Turunkan logit lens di titik embedding untuk token masukan \(t\) dengan vektor embedding \(e_t\). Karena \(W_U = W_E\), baris unembedding token \(t'\) adalah \(e_{t'}\) sendiri:</p>
+  $$\text{logit}_{t'} \;=\; e_{t'} \cdot \Big(g \odot \frac{e_t}{s(e_t)}\Big) \;=\; \frac{1}{s(e_t)} \sum_{i} g_i\, e_{t',i}\, e_{t,i}.$$
+  <p>Untuk \(t' = t\), jumlahnya menjadi \(\sum_i g_i e_{t,i}^2 / s\): kuadrat berbobot, selalu positif bila \(g_i &gt; 0\), dan besar. Untuk token lain, suku-sukunya bertanda campur dan sebagian saling meniadakan. Hasilnya, lens di titik embedding hampir selalu menebak token masukannya sendiri. Pada korpus uji kita (8 cerita, 1.289 token) hal itu terjadi pada <b>1.289 dari 1.289 token (100%)</b>. Sesudah blok 0 pun, pada prompt Lily, 9 dari 10 posisi masih menebak token masukannya. Elhage dkk. (2021) menyebut suku \(W_U W_E\) sebagai <em>direct path</em>, jalur yang hanya bisa menyumbang statistik bigram. Jadi baris awal tabel lens adalah cermin masukan, bukan pikiran model.</p>
+  <div class="callout warn">
+    <p><b>Tiga jebakan lain.</b> (1) Belrose dkk. (2023) menyebut logit lens "often brittle": pada sebagian model, lapis tengah tidak memakai basis yang sama dengan lapis akhir, sehingga lens menipu. (2) Pada model multibahasa, lens bisa menampilkan token bahasa Inggris di lapis tengah walau prompt dan jawabannya bukan bahasa Inggris; Wendler dkk. (2024) melaporkan tiga fase pada Llama-2, dengan fase tengah yang memberi "higher probability to its version in English than in the input language". Relevan bagi pembaca Indonesia, tetapi tidak bisa diuji pada stories260K yang hanya berbahasa Inggris. (3) Lens memakai skala norm dari residual yang dibaca; memakai skala lapis akhir memberi angka lain. Selalu tulis skala mana yang dipakai.</p>
+  </div>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Logit lens: enam titik baca residual diproyeksikan lewat norm akhir dan unembedding ke kartu berisi tiga token teratas dan peluang she">
+      <defs><marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+      <path class="m41-stream" d="M70 385V20"/>
+      <text class="s" x="18" y="396">posisi akhir "…because"</text>
+      <g class="f-cyan"><circle cx="70" cy="350" r="7"/><circle cx="70" cy="290" r="7"/><circle cx="70" cy="230" r="7"/><circle cx="70" cy="170" r="7"/><circle cx="70" cy="110" r="7"/><circle cx="70" cy="50" r="7"/></g>
+      <g class="s" font-weight="650"><text x="86" y="340">embed</text><text x="86" y="280">sesudah blok 0</text><text x="86" y="220">sesudah blok 1</text><text x="86" y="160">sesudah blok 2</text><text x="86" y="100">sesudah blok 3</text><text x="86" y="40">sesudah blok 4</text></g>
+      <g class="ln"><path d="M78 350H318" marker-end="url(#ah-g2)"/><path d="M78 290H318" marker-end="url(#ah-g2)"/><path d="M78 230H318" marker-end="url(#ah-g2)"/><path d="M78 170H318" marker-end="url(#ah-g2)"/><path d="M78 110H318" marker-end="url(#ah-g2)"/><path d="M78 50H318" marker-end="url(#ah-g2)"/></g>
+      <g class="s"><text x="112" y="368">norm akhir · W_U · softmax</text></g>
+      <!-- kartu -->
+      <g data-tip="Titik embedding: token teratas = token masukan itu sendiri (se, potongan akhir because). Cermin input, bukan prediksi."><rect class="box red dash" x="322" y="330" width="380" height="40" rx="7"/><text class="s m" x="334" y="347">se 1,000 · ou 0,000 · ve 0,000</text><text class="s" x="334" y="363" fill="var(--red)">cermin input (tied embedding)</text></g>
+      <g><rect class="box" x="322" y="270" width="380" height="40" rx="7"/><text class="s m" x="334" y="287">se 1,000 · ␣so 0,000 · ␣up 0,000</text><text class="s" x="334" y="303">masih cermin input</text></g>
+      <g><rect class="box" x="322" y="210" width="380" height="40" rx="7"/><text class="s m" x="334" y="234">␣it 0,523 · ␣they 0,205 · ␣she 0,050</text></g>
+      <g><rect class="box" x="322" y="150" width="380" height="40" rx="7"/><text class="s m" x="334" y="174">␣it 0,300 · ␣she 0,205 · ␣he 0,150</text></g>
+      <g><rect class="box acc" x="322" y="90" width="380" height="40" rx="7"/><text class="s m" x="334" y="114">␣she 0,259 · ␣he 0,204 · ␣it 0,196</text></g>
+      <g><rect class="box acc" x="322" y="30" width="380" height="40" rx="7"/><text class="s m" x="334" y="54">␣she 0,576 · ␣he 0,139 · ␣her 0,069</text></g>
+      <!-- batang p(she) -->
+      <g><rect x="590" y="341" width="0.5" height="10" class="f-acc"/><rect x="590" y="281" width="0.5" height="10" class="f-acc"/><rect x="590" y="225" width="5" height="10" class="f-acc"/><rect x="590" y="165" width="20.5" height="10" class="f-acc"/><rect x="590" y="105" width="25.9" height="10" class="f-acc"/><rect x="590" y="45" width="57.6" height="10" class="f-acc"/></g>
+      <g class="s m"><text x="652" y="350">0,000</text><text x="652" y="290">0,000</text><text x="652" y="234">0,050</text><text x="652" y="174">0,205</text><text x="652" y="114">0,259</text><text x="656" y="54">0,576</text></g>
+      <text class="s" x="590" y="22">p(␣she)</text>
+      <!-- tiga lensa -->
+      <rect class="box" x="728" y="30" width="222" height="340" rx="10"/>
+      <text class="t" x="744" y="56">Tiga cara membaca</text>
+      <text class="t" x="744" y="92" fill="var(--cyan)">logit lens</text><text class="s" x="744" y="110">W_U · norm(x_l): tanpa translator,</text><text class="s" x="744" y="125">J = I (nostalgebraist 2020)</text>
+      <text class="t" x="744" y="166" fill="var(--violet)">tuned lens</text><text class="s" x="744" y="184">W_U · norm(A_l x_l + b_l):</text><text class="s" x="744" y="199">translator affine dilatih per lapis</text><text class="s" x="744" y="214">(Belrose dkk. 2023)</text>
+      <text class="t" x="744" y="255" fill="var(--green)">Jacobian lens</text><text class="s" x="744" y="273">unembed(J_l x_l), J_l = rata-rata</text><text class="s" x="744" y="288">∂h_akhir/∂h_l dari gradien</text><text class="s" x="744" y="303">(Anthropic, Juli 2026)</text>
+      <text class="s" x="744" y="345">semuanya korelasional</text>
+    </svg>
+    <figcaption><b>Gambar 41.2.</b> Logit lens pada posisi terakhir "Lily was very happy because": tiap titik baca diproyeksikan lewat norm akhir dan unembedding. Dua kartu bawah hanya memantulkan token masukan; <code>␣she</code> muncul di blok 1, naik ke peringkat 1 di blok 3, dan dipertajam di blok 4. Angka dari <code>LM</code> di browser (sama dengan <code>code/logit_lens_cpu.py</code>). Diadaptasi dari nostalgebraist (2020), Belrose dkk. (2023), dan Gurnee dkk. (2026).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-logit-lens" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Logit lens</h3></div>
+    <p class="lab-goal">Yang harus disadari: prediksi tidak muncul tiba-tiba di lapis terakhir, melainkan dibentuk bertahap, dan baris embedding hanya cermin masukan. Tabel berisi token teratas hasil proyeksi residual tiap titik baca (baris) di tiap posisi (kolom); warna = peluang token berikutnya yang benar.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m41-scroll"><canvas data-role="tabel" aria-label="Tabel logit lens: baris titik baca, kolom posisi token, isi token teratas, warna peluang"></canvas></div>
+        <p class="stage-cap"><b>Klik sel</b> untuk melihat lima token teratas di titik itu. Kolom terpilih bergaris; grafik di bawah menunjukkan peluang token benar di kolom itu per titik baca.</p>
+        <canvas data-role="garis" aria-label="Peluang token benar dan peluang token teratas per titik baca untuk posisi terpilih"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Prompt contoh</span><select data-c="preset" aria-label="Prompt contoh">
+          <option value="Lily was very happy because">Lily was very happy because</option>
+          <option value="Once upon a time, there was a little kid named Lily. One day,">…named Lily. One day,</option>
+          <option value="Once upon a time">Once upon a time</option>
+        </select></label>
+        <label class="ctrl"><span>Atau ketik sendiri (bahasa Inggris)</span><input type="text" data-c="prompt" value="Lily was very happy because" maxlength="400" aria-label="Prompt sendiri"></label>
+        <div class="btn-row"><button class="btn sm primary" type="button" data-c="go">Jalankan</button></div>
+        <div class="ctrl"><span>Warna sel</span><div class="seg" data-c="warna"><button type="button" data-value="benar" class="on">p token benar</button><button type="button" data-value="top">p token teratas</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="hide"> Sembunyikan baris embedding</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Lihat kolom terakhir prompt bawaan: peluang <code>␣she</code> 0,000 → 0,000 → 0,050 → 0,205 → 0,259 → 0,576 dari embedding sampai blok 4. Token teratasnya berganti <code>se</code> → <code>␣it</code> → <code>␣she</code>.</li>
+        <li>Baca baris embedding: setiap sel berisi token masukan di kolom itu (readout "embed = masukan" 10/10). Pilih "p token teratas": baris itu hampir semuanya 1,000. Peluang tinggi ini bukan keyakinan model; ia efek weight tying.</li>
+        <li>Pilih "Once upon a time": peluang koma di kolom terakhir melompat dari 0,000 di blok 1 ke 0,664 di blok 2, lalu 0,887 dan 0,969.</li>
+        <li>Ketik prompt sendiri, misalnya "Tim was very happy because": kolom terakhir kini condong ke <code>␣he</code>. Di sel mana <code>␣he</code> pertama kali menjadi token teratas?</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="stories260K (karpathy/tinyllamas, MIT) dijalankan di browser dengan LM; vektor uji dari code/logit_lens_cpu.py" data-tanggal="26 Des 2026"></p>
+  </div>
+
+  <h3>Tuned lens</h3>
+  <p><span data-g="Tuned lens">Tuned lens</span> (Belrose dkk. 2023, arXiv 2303.08112) memperbaiki kelemahan basis. Untuk tiap blok dilatih satu translator affine \(A_l x + b_l\) pada model yang dibekukan:</p>
+  $$\mathrm{TunedLens}_l(x_l) = W_U\,\mathrm{norm}_{\text{akhir}}(A_l x_l + b_l).$$
+  <p>Translator dilatih dengan <em>distillation loss</em>: "transform the hidden state so that its image under the unembedding matches the final layer logits as closely as possible", yaitu meminimalkan <span data-g="KL divergence">KL divergence</span> terhadap distribusi lapis akhir. Abstraknya menyebut hasil yang "more predictive, reliable and unbiased than the logit lens", diuji sampai 20B parameter, dan eksperimen kausal menunjukkan "the tuned lens uses similar features to the model itself". Versi arXiv v6 (11 Nov 2025) menambahkan bahwa melatih lens dengan <span data-g="Muon">Muon</span> alih-alih SGD "dramatically accelerates training". Harganya: lens harus dilatih untuk setiap model. Paket <code>tuned-lens</code> 0.2.0 terakhir rilis 18 Juli 2023. Di modul ini tuned lens dijelaskan, tidak dilatih.</p>
+  <div class="callout tip">
+    <p><b>Lensa 2026: Jacobian lens.</b> Anthropic (Gurnee, Sofroniew, …, Lindsey; "Verbalizable Representations Form a Global Workspace in Language Models", terbit 6 Juli 2026) memperkenalkan <span data-g="Jacobian lens">Jacobian lens</span>. Residual lapis mana pun "diangkut" ke basis lapis akhir dengan rata-rata Jacobian, lalu dibaca dengan unembedding model: \(\mathrm{lens}_l(h) = \mathrm{unembed}(J_l h)\), \(J_l = \mathbb{E}[\partial h_{\text{akhir}} / \partial h_l]\). Logit lens adalah kasus \(J_l = I\); tuned lens adalah affine yang dilatih; J-lens adalah linear yang diestimasi dari gradien. Pembaruan Oktober 2026 (Ayonrinde &amp; Lindsey) memperkenalkan J++ lens (Jacobian per klaster aktivasi) yang "can be used as a drop-in replacement". Kode <code>jlens</code> berstatus "Reference implementation. Not maintained"; demonya ada di Neuronpedia. Isi fitur dan "workspace" dibahas di <a href="../m42-interp-fitur/index.html#s-membaca-fitur">M42</a>.</p>
+  </div>
+
+  <h3>Direct logit attribution: siapa menulis jawaban</h3>
+  <p>Logit lens memberi tahu <em>kapan</em> jawaban terbentuk. <span data-g="Direct logit attribution">Direct logit attribution</span> (DLA) memberi tahu <em>siapa</em> yang menulisnya. M12 sudah memakai DLA untuk melihat isi tiap sublayer (<a href="../m12-blok-transformer/index.html#s-sepanjang-kedalaman">M12</a>); di sini kita menurunkannya dengan rapi dan memecahnya sampai ke head.</p>
+  <p>Mulai dari logit token \(t\) di posisi akhir, lalu substitusikan \(x_L = \sum_i c_i\) dari bagian residual stream, dengan \(c_i\) adalah ke-46 kontribusi (embedding, 40 head, 5 MLP):</p>
+  $$\text{logit}_t \;=\; w_t \cdot \Big(g \odot \frac{x_L}{s}\Big) \;=\; w_t \cdot \Big(g \odot \frac{\sum_i c_i}{s}\Big) \;=\; \sum_i \underbrace{w_t \cdot \Big(g \odot \frac{c_i}{s}\Big)}_{\mathrm{DLA}(c_i \to t)} .$$
+  <ol class="steps">
+    <li><b>Bekukan skala</b> \(s = s(x_L)\) pada nilai dari run asli. Tanpa langkah ini, \(s\) sendiri bergantung pada semua \(c_i\) dan pemisahan tidak bisa dilakukan.</li>
+    <li><b>Keluarkan jumlah</b> dari dalam kurung. Perkalian per elemen dengan \(g\), pembagian dengan skalar \(s\), dan dot product dengan \(w_t\) semuanya linear terhadap \(c_i\).</li>
+    <li><b>Hasilnya eksak</b>, bukan aproksimasi: jumlah semua DLA sama persis dengan logit. Untuk selisih dua token cukup ganti \(w_t\) dengan \(w_a - w_b\).</li>
+  </ol>
+  <p>Pada LayerNorm (GPT-2), tiap komponen juga harus dipusatkan (\(c_i - \bar c_i\)), dan bias LayerNorm menjadi suku konstan tersendiri.</p>
+  <p><b>Cek numerik.</b> Untuk "Lily was very happy because" dengan \(a\) = <code>␣she</code>, \(b\) = <code>␣he</code>, skala beku \(s = 1{,}5425\). Sebelas komponen memberi: embedding −0,200; attn0 −0,176; mlp0 +0,232; attn1 +0,126; mlp1 +0,572; attn2 +0,164; mlp2 −0,523; attn3 +0,442; mlp3 −0,442; <b>attn4 +2,369</b>; mlp4 −1,143. Jumlahnya <b>1,42001</b>, sama dengan selisih logit asli 1,42001. Delapan head tiap lapis berjumlah sama dengan attention lapis itu sampai 10⁻⁴; head terbesar adalah 4.2 (+1,239), 4.0 (+0,676), dan 4.4 (+0,343). Untuk "Tim was very happy because" jumlahnya −2,916, dengan mlp4 −2,677 dan head 4.2 −0,870: head yang sama mendorong ke arah sebaliknya. Pada prompt salin nama ("…named Lily. One day,", <code>␣Lily</code> − <code>␣Tim</code>), attention lapis 2 menyumbang +1,884 (head 2.6 sendiri +1,269) dari total 6,374.</p>
+
+  <div class="lab" id="lab-dla" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Direct logit attribution: siapa menulis jawaban</h3></div>
+    <p class="lab-goal">Yang harus disadari: dengan skala norm dibekukan, selisih logit dua token terpecah eksak menjadi sumbangan tiap komponen, dan lebih dari separuh sumbangan attention lapis 4 datang dari satu head (4.2). Batang = DLA 11 komponen; kisi bawah = DLA 40 head.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Batang DLA embedding, lima attention, dan lima MLP"></canvas>
+        <canvas data-role="heads" aria-label="Kisi DLA per head, lima lapis kali delapan head"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Pasangan contoh</span><select data-c="preset" aria-label="Pasangan contoh">
+          <option value="0">Lily was very happy because · she − he</option>
+          <option value="1">Tim was very happy because · she − he</option>
+          <option value="2">…named Lily. One day, · Lily − Tim</option>
+          <option value="kustom">Ketik sendiri</option>
+        </select></label>
+        <div class="m41-pair" data-role="kustom">
+          <label class="ctrl"><span>Prompt</span><input type="text" data-c="prompt" value="Tom had a red ball. He gave it to" maxlength="300" aria-label="Prompt DLA"></label>
+          <label class="ctrl"><span>Token a (dengan spasi depan)</span><input type="text" data-c="ta" value=" Lily" maxlength="20" aria-label="Token a"></label>
+          <label class="ctrl"><span>Token b</span><input type="text" data-c="tb" value=" Tim" maxlength="20" aria-label="Token b"></label>
+          <div class="btn-row"><button class="btn sm primary" type="button" data-c="go">Hitung</button></div>
+        </div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pasangan bawaan: attn4 +2,369 jauh di atas komponen lain, mlp4 −1,143 justru menekan. Readout "jumlah DLA" 1,42001 sama dengan "selisih logit model" 1,42001.</li>
+        <li>Di kisi head, head 4.2 sendirian (+1,239) lebih besar daripada komponen tunggal mana pun selain attn4, termasuk mlp4 (−1,143) bila dilihat besarnya.</li>
+        <li>Pilih "Tim was very happy because": jumlah −2,916; mlp4 −2,677; head 4.2 berbalik menjadi −0,870.</li>
+        <li>Pilih pasangan salin nama: kini attn2 yang menonjol (+1,884), terutama head 2.6 (+1,269). Komponen yang "menulis jawaban" berbeda untuk tiap perilaku.</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="stories260K (karpathy/tinyllamas, MIT) dijalankan di browser dengan LM; vektor uji dari code/logit_lens_cpu.py" data-tanggal="26 Des 2026"></p>
+  </div>
+
+  <p><b>Apa yang boleh disimpulkan:</b> komponen mana yang <em>langsung</em> mendorong logit di posisi akhir. <b>Apa yang tidak boleh:</b> komponen yang bekerja tidak langsung (menulis informasi yang dibaca komponen lain) bisa ber-DLA kecil tetapi sangat penting; DLA juga mengabaikan efek komponen pada skala norm. Head 2.6 pada prompt she/he punya DLA kecil, tetapi patching memperlihatkan perannya. Untuk itu kita butuh metode kausal.</p>
+
+  <div class="code" data-lang="python" data-file="logit_lens_cpu.py (inti, diringkas)" data-verif="dijalankan">
+<script type="text/plain">
+from m41_umum import muat
+from llm_mini import hooks
+
+M, tok = muat()                                         # stories260K + tokenizer tok512
+ids = tok.encode("Lily was very happy because")
+logits, cache = hooks.run_with_cache(M, torch.tensor([ids]))
+R = torch.stack([cache["blocks.0.hook_resid_pre"][0]] +             # embedding
+                [cache[f"blocks.{l}.hook_resid_post"][0] for l in range(5)])
+P = torch.softmax(hooks.logit_lens(M, R), -1)            # (6, T, 512)
+p_akhir = P[:, -1, tok.id(" she")]                       # peluang " she" di posisi akhir
+d = hooks.direct_logit_attribution(M, cache, tok.id(" she"), tok.id(" he"))
+print(d["total"], d["attn4"], d["mlp4"], d["heads"]["4.2"], d["scale"])
+</script>
+    <ol class="ann">
+      <li data-lines="5">Satu forward menyimpan 31 titik hook. <code>hooks.py</code> memasang hook PyTorch pada kelas GPT proyek tanpa mengubah modelnya.</li>
+      <li data-lines="6-7">Enam titik baca: <code>resid_pre</code> lapis 0 (= embedding) dan <code>resid_post</code> lapis 0–4.</li>
+      <li data-lines="8">Logit lens = <code>ln_f</code> lalu <code>lm_head</code>; skala RMS dihitung dari residual yang dibaca.</li>
+      <li data-lines="10">DLA dengan skala norm akhir dibekukan dari residual akhir; <code>total</code> harus sama dengan selisih logit.</li>
+    </ol>
+  </div>
+  <pre class="code-out">LENS 'Lily was very happy because' target ' she'
+   p target di posisi akhir per titik {'embed': 0.0, 'b0': 0.0, 'b1': 0.0498, 'b2': 0.2048, 'b3': 0.2591, 'b4': 0.5756}
+   peringkat target [96, 9, 3, 2, 1, 1] | lens b4 vs logit model, selisih maks 0.0
+EMBED lens top-1 == token masukan pada korpus uji: 1289 / 1289
+DLA 'Lily was very happy because' (' she' − ' he') skala beku s = 1.5425
+    {'embed': -0.2002, 'attn0': -0.1756, 'mlp0': 0.2321, 'attn1': 0.1264, 'mlp1': 0.5717, 'attn2': 0.1635, 'mlp2': -0.5227, 'attn3': 0.4415, 'mlp3': -0.4422, 'attn4': 2.3689, 'mlp4': -1.1434}
+    jumlah 1.42001 = LD asli 1.42001 | head teratas [('4.2', 1.2388), ('4.0', 0.6756), ('4.4', 0.3428), ('3.0', 0.2955), ('3.5', -0.2737), ('3.1', 0.2709)]</pre>
+  <div class="fn-ref" data-fns="llm_mini.hooks.run_with_cache,llm_mini.hooks.direct_logit_attribution"></div>
+</section>
+
+<!-- =====================================================================
+     4. ANALISIS HEAD
+     ===================================================================== -->
+<section class="sec" id="s-analisis-head" data-title="Membaca pola attention">
+  <h2>Membaca pola attention dengan pertanyaan yang tepat</h2>
+  <p>Pola attention tetap berguna, asal ditanya dengan benar. Sebuah peta hanya menjawab "dari posisi ini, <span data-g="Attention head">head</span> ini membaca posisi mana". Tiga pertanyaan berikut membuatnya lebih tajam:</p>
+  <ol class="steps">
+    <li><b>Dari posisi mana?</b> Pola di posisi tempat prediksi dibuat (posisi akhir) lebih relevan daripada rata-rata semua posisi.</li>
+    <li><b>Generik atau bergantung isi?</b> Ada pola yang tidak peduli isi: <span data-g="Previous-token head">previous-token head</span> selalu membaca \(t-1\). Ada yang bergantung isi: <span data-g="Duplicate-token head">duplicate-token head</span> membaca kemunculan sebelumnya dari token yang sama, dan induction head membaca token <em>sesudah</em> kemunculan sebelumnya.</li>
+    <li><b>Apa yang ditulis?</b> Bobot besar ke token pembuka (BOS) biasanya berarti "tidak menulis apa-apa": pola ini disebut <span data-g="Attention sink">attention sink</span> (<a href="../m17-efisiensi-attention/index.html#s-attention-sink">M17</a>). Yang menentukan adalah nilai \(W_O^{(l,h)} z_{l,h}\) yang benar-benar ditambahkan ke residual.</li>
+  </ol>
+  <h3>Skor pola yang dipakai lab</h3>
+  <p>Skor pola dihitung pada sekuens buatan: BOS diikuti \(n\) token acak, lalu \(n\) token yang sama diulang. Panjangnya \(2n + 1\), dan posisi ulangan kedua adalah \(q = n+1, \dots, 2n\). Dengan \(A_h[q, k]\) bobot attention head \(h\) dari query \(q\) ke key \(k\):</p>
+  $$S_{\text{induksi}}(h) = \frac{1}{n}\sum_{q=n+1}^{2n} A_h[q,\, q-n+1], \qquad S_{\text{dup}}(h) = \frac{1}{n}\sum_{q=n+1}^{2n} A_h[q,\, q-n], \qquad S_{\text{prev}}(h) = \frac{1}{2n-1}\sum_{q=2}^{2n} A_h[q,\, q-1].$$
+  <dl class="eq-explain">
+    <dt>\(q - n + 1\)</dt><dd>posisi <em>sesudah</em> kemunculan pertama token di posisi \(q\): token yang akan disalin induction head</dd>
+    <dt>\(q - n\)</dt><dd>kemunculan pertama token yang sama (duplicate-token)</dd>
+    <dt>\(q - 1\)</dt><dd>token tepat sebelumnya (previous-token); dirata-rata atas semua posisi kecuali dua yang pertama</dd>
+  </dl>
+  <p>Ketiga skor juga dirata-rata atas beberapa sekuens (lab memakai 8). Skor ini hanya menyaring kandidat. Uji kepentingannya tetap butuh ablasi atau patching.</p>
+  <h3>Angka stories260K: bobot kecil bisa lebih penting dari bobot besar</h3>
+  <p>Dari posisi akhir "Lily was very happy because" (token <code>se</code>), tiga head di lapis 4 membaca dengan pola yang berbeda. Bandingkan bobotnya dengan dua ukuran lain yang akan kita pelajari: DLA (bagian sebelumnya) dan pemulihan patching z head di posisi akhir (bagian patching).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Head</th><th>Bobot ke BOS</th><th>Bobot ke <code>␣Lily</code></th><th>DLA she − he</th><th>Patching z (posisi akhir)</th></tr></thead>
+      <tbody>
+        <tr><td>4.2</td><td>0,103</td><td>0,872</td><td>+1,239</td><td>0,713</td></tr>
+        <tr><td>4.4</td><td>0,114</td><td>0,731</td><td>+0,343</td><td>0,092</td></tr>
+        <tr><td>4.0</td><td>0,721</td><td>0,200</td><td>+0,676</td><td>0,225</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Head 4.4 menatap nama hampir sekuat 4.2, tetapi efek patching-nya hanya 0,092. Head 4.0 memberi 72% bobotnya ke BOS dan hanya 0,200 ke nama, tetapi DLA-nya hampir dua kali 4.4 dan patching-nya 0,225. Bobot kecil ke posisi yang tepat, dengan value dan \(W_O\) yang tepat, bisa lebih penting daripada bobot besar. Previous-token head stories260K yang paling jelas adalah 3.6 (skor 0,739), 1.3 (0,627), dan 1.6 (0,511).</p>
+  <p>Contoh yang lebih tajam datang dari GPT-2 small pada prompt identifikasi objek tak langsung (M10): head 10.7 memberi bobot 0,825 ke nama yang benar, tetapi kontribusi langsungnya −2,25, artinya ia <em>menekan</em> nama itu. Head 9.9 dan 9.6 memberi bobot ±0,67 ke nama yang sama dengan kontribusi +2,13 dan +2,11. Pola mirip, efek berlawanan. McDougall dkk. (2023) menyebut perilaku 10.7 <em>copy suppression</em> dan menjelaskan 76,9% dampaknya dengan mekanisme itu.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "peta attention sudah menjelaskan model."</b> Tiga bantahan. (1) Pola tidak memberi tahu apa yang ditulis: 10.7 menatap nama benar lalu menekannya. (2) Jain &amp; Wallace (2019) menemukan bobot attention "frequently uncorrelated with gradient-based measures of feature importance", dan distribusi attention yang sangat berbeda bisa memberi prediksi setara; Wiegreffe &amp; Pinter (2019, "Attention is not not Explanation") menunjukkan klaim itu bergantung pada definisi penjelasan, tetapi tidak membalik pokoknya. (3) Head GPT-2 yang paling "induktif" menurut skor pola (5.5) bukan yang paling merusak bila diablasi (bagian induction head). Pola adalah <em>hipotesis</em>, bukan penjelasan. Lihat juga sikap kursus di <a href="../m10-self-attention/index.html#s-membaca-peta">M10</a>.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     5. ABLASI
+     ===================================================================== -->
+<section class="sec" id="s-ablasi" data-title="Tiga jenis ablasi">
+  <h2>Tiga jenis ablasi dan mengapa pembanding penting</h2>
+  <p>Cara paling langsung untuk tahu apakah sebuah komponen penting: matikan, lalu lihat apa yang rusak. Ini disebut <span data-g="Ablasi">ablasi</span>. Masalahnya ada di kata "matikan". Keluaran komponen yang dimatikan harus diganti dengan <em>sesuatu</em>, dan pilihan itu mengubah hasilnya.</p>
+  <h3>Definisi</h3>
+  <p>Untuk keluaran head \(z_{l,h}^{(t)}\) di posisi \(t\) (definisi yang sama berlaku untuk keluaran seluruh sublayer):</p>
+  <ul>
+    <li><b>Ablasi nol:</b> \(z \leftarrow 0\).</li>
+    <li><b>Ablasi rata-rata:</b> \(z \leftarrow \bar z = \frac{1}{N}\sum z\), rata-rata atas sebuah distribusi acuan. Lab memakai semua 1.289 posisi korpus uji, termasuk BOS.</li>
+    <li><b>Ablasi resample:</b> \(z \leftarrow z(\text{input lain})\) pada posisi yang sama. Lab memakai cerita \((i + 4) \bmod 8\) untuk cerita \(i\), posisi \(p \bmod\) panjang cerita sumber.</li>
+  </ul>
+  <p>Efeknya diukur sebagai \(\Delta = \text{metrik}(\text{ablasi}) - \text{metrik}(\text{bersih})\). Dua metrik dipakai: loss korpus uji (1,41325 nat/token atas 1.281 prediksi) dan <span data-g="Logit difference">logit difference</span> LD = logit(<code>␣she</code>) − logit(<code>␣he</code>) di posisi akhir prompt Lily.</p>
+  <h3>Mengapa pembanding penting</h3>
+  <p>Nol bisa berada jauh di luar distribusi aktivasi yang pernah dilihat lapis berikutnya, misalnya bila rata-rata \(z\) sebuah head jauh dari nol. Kerusakan yang terukur lalu sebagian berasal dari "masukan aneh", bukan dari hilangnya informasi. Ablasi rata-rata menghapus informasi yang spesifik untuk input sambil tetap berada di dalam distribusi. Ablasi resample mengganti informasi dengan informasi lain yang realistis. Miller dkk. (2024) menemukan skor faithfulness sirkuit "highly sensitive to seemingly insignificant changes in the ablation methodology".</p>
+  <h3>Angka dari stories260K</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Ringkasan 40 head (Δloss korpus, nat)</th><th>nol</th><th>rata-rata</th><th>resample</th></tr></thead>
+      <tbody>
+        <tr><td>median</td><td>0,0076</td><td>0,0067</td><td>0,0174</td></tr>
+        <tr><td>head dengan Δ &lt; 0,01</td><td>24 dari 40</td><td>29 dari 40</td><td>8 dari 40</td></tr>
+        <tr><td>maksimum (head)</td><td>0,047 (4.3)</td><td>0,046 (4.3)</td><td>0,065 (4.3)</td></tr>
+        <tr><td>tiga teratas</td><td>4.3, 4.2, 2.6</td><td>4.3, 4.2, 2.6</td><td>4.3, 4.2, 0.1</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Terhadap loss korpus, semua head kecil: yang terbesar (4.3) hanya menambah 0,047 nat, ±3,4% dari 1,413. Mematikan satu lapis penuh jauh lebih terasa: attention satu lapis menambah 0,11 sampai 0,30 nat, MLP satu lapis 0,41 sampai 0,74 nat. Peringkat head juga berubah menurut pembanding. Head 0.1 memberi 0,008 dengan ablasi nol (peringkat menengah), 0,020 dengan rata-rata, dan 0,034 dengan resample (peringkat 3). Median resample (0,0174) lebih dari dua kali median nol (0,0076).</p>
+  <h3>Metrik spesifik mengubah cerita</h3>
+  <p>Sekarang ganti metrik ke perilaku she/he. Model utuh memberi LD 1,420, dengan p(<code>␣she</code>) 0,576 dan p(<code>␣he</code>) 0,139. Nol-kan head 4.2: LD turun ke 0,242 dan p(<code>␣she</code>) ke 0,340. Nol-kan 4.2 dan 4.0: LD −0,606, dan token teratas <b>berbalik</b> menjadi <code>␣he</code> (0,396 lawan 0,216). Tambah 4.4: LD −1,287. Ada juga head yang menekan <code>␣she</code>: menol-kan 3.1 menaikkan LD sebesar 0,938.</p>
+  <p>Bandingkan dengan loss korpus: head 4.2 sendirian hanya menambah 0,035 nat (2,5%), dan pasangan 4.2 + 4.0 hanya 0,048 nat. Sebaliknya, head 4.3, juara loss korpus, tidak menyumbang apa pun untuk she/he: menol-kannya malah sedikit menaikkan LD (+0,09). "Penting" selalu berarti "penting untuk metrik apa". Satu catatan lagi: teks greedy 20 token sesudah ablasi 4.2 tetap sama (<i>"she loved to play with her toys…"</i>), karena <code>␣she</code> masih token teratas. Jadi lab harus menampilkan distribusi, bukan hanya teks.</p>
+  <div class="callout note">
+    <p><b><span data-g="Self-repair">Self-repair</span>.</b> McGrath dkk. (2023), <i>The Hydra Effect</i>: "ablations of one attention layer of a language model cause another layer to compensate", bahkan pada model yang dilatih tanpa dropout. Akibatnya ablasi bisa <em>meremehkan</em> kepentingan sebuah komponen: efek kecil tidak membuktikan komponen itu tidak berperan.</p>
+  </div>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 340" role="img" aria-label="Tiga jenis ablasi pada keluaran satu head: nol, rata-rata, resample, dengan efek head 0.1 dan histogram efek 40 head">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+      <g>
+        <rect class="box" x="20" y="8" width="290" height="176" rx="10"/><rect class="box" x="335" y="8" width="290" height="176" rx="10"/><rect class="box" x="650" y="8" width="290" height="176" rx="10"/>
+        <text class="t" x="34" y="30">(a) ablasi nol</text><text class="t" x="349" y="30">(b) ablasi rata-rata</text><text class="t" x="664" y="30">(c) ablasi resample</text>
+        <g class="s"><text x="34" y="50">z head 0.1, prompt ini</text><text x="349" y="50">z head 0.1, prompt ini</text><text x="664" y="50">z head 0.1, prompt ini</text></g>
+        <!-- vektor asli (skema) -->
+        <g class="f-violet"><rect x="34" y="56" width="28" height="22" opacity=".9"/><rect x="66" y="56" width="28" height="22" opacity=".35"/><rect x="98" y="56" width="28" height="22" opacity=".7"/><rect x="130" y="56" width="28" height="22" opacity=".2"/><rect x="162" y="56" width="28" height="22" opacity=".55"/><rect x="194" y="56" width="28" height="22" opacity=".8"/><rect x="226" y="56" width="28" height="22" opacity=".3"/><rect x="258" y="56" width="28" height="22" opacity=".6"/></g>
+        <g class="f-violet"><rect x="349" y="56" width="28" height="22" opacity=".9"/><rect x="381" y="56" width="28" height="22" opacity=".35"/><rect x="413" y="56" width="28" height="22" opacity=".7"/><rect x="445" y="56" width="28" height="22" opacity=".2"/><rect x="477" y="56" width="28" height="22" opacity=".55"/><rect x="509" y="56" width="28" height="22" opacity=".8"/><rect x="541" y="56" width="28" height="22" opacity=".3"/><rect x="573" y="56" width="28" height="22" opacity=".6"/></g>
+        <g class="f-violet"><rect x="664" y="56" width="28" height="22" opacity=".9"/><rect x="696" y="56" width="28" height="22" opacity=".35"/><rect x="728" y="56" width="28" height="22" opacity=".7"/><rect x="760" y="56" width="28" height="22" opacity=".2"/><rect x="792" y="56" width="28" height="22" opacity=".55"/><rect x="824" y="56" width="28" height="22" opacity=".8"/><rect x="856" y="56" width="28" height="22" opacity=".3"/><rect x="888" y="56" width="28" height="22" opacity=".6"/></g>
+        <g class="ln"><path d="M165 82V100" marker-end="url(#ah-g3)"/><path d="M480 82V100" marker-end="url(#ah-g3)"/><path d="M795 82V100" marker-end="url(#ah-g3)"/></g>
+        <!-- pengganti -->
+        <g data-tip="Ablasi nol: semua 8 angka keluaran head diganti 0. Bisa jauh dari nilai yang pernah dilihat lapis berikutnya.">
+          <g fill="var(--panel-3)" stroke="var(--line-2)"><rect x="34" y="104" width="28" height="22"/><rect x="66" y="104" width="28" height="22"/><rect x="98" y="104" width="28" height="22"/><rect x="130" y="104" width="28" height="22"/><rect x="162" y="104" width="28" height="22"/><rect x="194" y="104" width="28" height="22"/><rect x="226" y="104" width="28" height="22"/><rect x="258" y="104" width="28" height="22"/></g>
+          <g class="s m" text-anchor="middle"><text x="48" y="119">0</text><text x="80" y="119">0</text><text x="112" y="119">0</text><text x="144" y="119">0</text><text x="176" y="119">0</text><text x="208" y="119">0</text><text x="240" y="119">0</text><text x="272" y="119">0</text></g>
+        </g>
+        <g data-tip="Ablasi rata-rata: keluaran diganti rata-rata z head itu atas 1.289 posisi korpus uji. Informasi spesifik input hilang, tetapi nilainya tetap wajar.">
+          <g class="f-violet" opacity=".45"><rect x="349" y="104" width="28" height="22"/><rect x="381" y="104" width="28" height="22"/><rect x="413" y="104" width="28" height="22"/><rect x="445" y="104" width="28" height="22"/><rect x="477" y="104" width="28" height="22"/><rect x="509" y="104" width="28" height="22"/><rect x="541" y="104" width="28" height="22"/><rect x="573" y="104" width="28" height="22"/></g>
+          <text class="s m" x="475" y="119" text-anchor="middle">z̄ = Σ z / N (korpus)</text>
+        </g>
+        <g data-tip="Ablasi resample: keluaran diganti z head yang sama dari cerita lain di posisi yang sama. Informasi lain yang realistis ikut masuk.">
+          <g class="f-green"><rect x="664" y="104" width="28" height="22" opacity=".3"/><rect x="696" y="104" width="28" height="22" opacity=".8"/><rect x="728" y="104" width="28" height="22" opacity=".45"/><rect x="760" y="104" width="28" height="22" opacity=".65"/><rect x="792" y="104" width="28" height="22" opacity=".2"/><rect x="824" y="104" width="28" height="22" opacity=".5"/><rect x="856" y="104" width="28" height="22" opacity=".9"/><rect x="888" y="104" width="28" height="22" opacity=".4"/></g>
+          <text class="s" x="664" y="140">z dari cerita (i + 4) mod 8</text>
+        </g>
+        <g class="t m"><text x="34" y="158">Δloss = 0,008</text><text x="349" y="158">Δloss = 0,020</text><text x="664" y="158">Δloss = 0,034</text></g>
+        <g class="s"><text x="34" y="176">nol bisa di luar distribusi</text><text x="349" y="176">hapus informasi spesifik input</text><text x="664" y="176">ganti dengan informasi lain</text></g>
+      </g>
+      <!-- histogram -->
+      <text class="t" x="20" y="206">Efek ablasi nol 40 head pada loss korpus: sebagian besar dekat 0, ekor kecil</text>
+      <line class="m41-grid" x1="80" y1="310" x2="880" y2="310"/>
+      <g class="f-violet" opacity=".8"><rect x="84" y="305.3" width="72" height="4.7"/><rect x="164" y="295.9" width="72" height="14.1"/><rect x="244" y="230" width="72" height="80"/><rect x="324" y="253.5" width="72" height="56.5"/><rect x="404" y="300.6" width="72" height="9.4"/><rect x="484" y="300.6" width="72" height="9.4"/><rect x="564" y="305.3" width="72" height="4.7"/><rect x="644" y="305.3" width="72" height="4.7"/><rect x="804" y="305.3" width="72" height="4.7" class="f-acc"/></g>
+      <g class="s m" text-anchor="middle"><text x="120" y="301">1</text><text x="200" y="291">3</text><text x="280" y="226">17</text><text x="360" y="249">12</text><text x="440" y="296">2</text><text x="520" y="296">2 (3.0, 4.4)</text><text x="600" y="301">2.6</text><text x="680" y="301">4.2</text><text x="840" y="301">4.3</text></g>
+      <g class="s m" text-anchor="middle"><text x="80" y="326">−0,010</text><text x="240" y="326">0,002</text><text x="400" y="326">0,014</text><text x="560" y="326">0,026</text><text x="720" y="326">0,038</text><text x="880" y="326">0,050</text></g>
+    </svg>
+    <figcaption><b>Gambar 41.3.</b> Tiga jenis ablasi pada keluaran satu head (vektor 8 angka; warna sel adalah skema). Head 0.1 stories260K memberi Δloss korpus 0,008 / 0,020 / 0,034: peringkat berubah karena pembanding berubah. Bawah: histogram efek ablasi nol 40 head (median 0,0076); ekornya hanya 4.3, 4.2, dan 2.6. Angka dari <code>code/ablasi_cpu.py</code>.</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-ablasi-head" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Mematikan head satu per satu</h3></div>
+    <p class="lab-goal">Yang harus disadari: sebagian besar head bisa dimatikan tanpa banyak akibat pada loss korpus; segelintir sangat menentukan <em>untuk perilaku tertentu</em>; dan seberapa penting sebuah head bergantung pada metrik serta pembandingnya. Klik sel kisi untuk mengablasi head (boleh lebih dari satu); loss korpus dan distribusi token dihitung ulang langsung di browser.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="kisi" aria-label="Kisi lima lapis kali delapan head; warna latar efek ablasi satu head; sel terpilih bergaris tebal"></canvas>
+        <p class="stage-cap"><b>Latar kisi</b> = efek ablasi satu head saja (Δloss korpus diambil dari hitungan Python praterhitung; Δ LD dihitung di browser). <b>Sel bergaris</b> = head yang sedang kamu ablasi; angka di readout dihitung ulang untuk seluruh pilihan.</p>
+        <canvas data-role="dist" aria-label="Peluang token berikutnya sesudah prompt Lily was very happy because, model utuh dibanding sesudah ablasi"></canvas>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Pembanding ablasi</span><div class="seg" data-c="mode"><button type="button" data-value="zero" class="on">nol</button><button type="button" data-value="mean">rata-rata</button><button type="button" data-value="resample">resample</button></div></div>
+        <div class="ctrl"><span>Warna latar kisi</span><div class="seg" data-c="latar"><button type="button" data-value="loss" class="on">Δloss korpus</button><button type="button" data-value="ld">Δ LD she − he</button></div></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="p42">4.2 + 4.0</button><button class="btn sm" type="button" data-c="p4">8 head lapis 4</button><button class="btn sm" type="button" data-c="reset">Kosongkan</button></div>
+        <div class="m41-prog" data-role="prog" aria-hidden="true"><i></i></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Klik 4.3 (pembanding nol): loss korpus 1,4132 → 1,4606 (+0,0474, +3,4%), tetapi LD she − he malah naik ke 1,512. Head paling penting untuk loss korpus tidak berperan dalam perilaku ini.</li>
+        <li>Kosongkan, lalu tekan "4.2 + 4.0": loss korpus hanya naik 0,048 nat, tetapi token teratas berbalik menjadi <code>␣he</code> (0,396 lawan 0,216; LD −0,606). Teks greedy di panel kanan ikut berubah karena argmax berubah.</li>
+        <li>Kosongkan, klik 0.1, lalu ganti pembanding nol → rata-rata → resample: Δ di readout +0,0079 → +0,0201 → +0,0337.</li>
+        <li>Ganti warna latar ke "Δ LD she − he": sel paling merah kini 4.2 (−1,18), lalu 0.3 (−0,83), 1.5 (−0,68), dan 4.0 (−0,66); sel 3.1 justru positif (+0,94). Peta "head penting" berbeda total dari peta Δloss.</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="dihitung di browser (LM, stories260K, korpus uji 8 cerita R41); latar Δloss satu head dari code/ablasi_cpu.py" data-tanggal="26 Des 2026"></p>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "mengablasi dengan nol adalah pembanding yang netral."</b> Nol adalah intervensi tersendiri dengan asumsinya sendiri. Head 0.1 di atas berpindah dari peringkat menengah (nol) ke peringkat 3 (resample), dan Miller dkk. (2024) menunjukkan peringkat komponen dalam sirkuit berubah menurut pembanding. Tulis selalu pembanding mana yang dipakai.</p>
+  </div>
+
+  <div class="code" data-lang="python" data-file="ablasi_cpu.py (inti, diringkas)" data-verif="dijalankan">
+<script type="text/plain">
+IDS = [torch.tensor([tok.encode(c)]) for c in KORPUS]               # 8 cerita, 1.289 token
+caches = [hooks.run_with_cache(M, x, names=[f"blocks.{l}.attn.hook_z" for l in range(5)])[1] for x in IDS]
+zmean = {l: torch.cat([c[f"blocks.{l}.attn.hook_z"][0] for c in caches], 0).mean(0) for l in range(5)}
+
+def loss_korpus(buat_fwd):
+    tot = n = 0.0
+    for si, x in enumerate(IDS):
+        v = nll(hooks.run_with_hooks(M, x, buat_fwd(si)), x[0].tolist())
+        tot += float(v.sum()); n += len(v)
+    return tot / n
+
+nm = "blocks.0.attn.hook_z"                                          # head 0.1
+nol = loss_korpus(lambda si: {nm: hooks.ablate_head(1, "zero")})
+rata = loss_korpus(lambda si: {nm: hooks.ablate_head(1, "mean", mean=zmean[0][1])})
+resample = loss_korpus(lambda si: {nm: hooks.ablate_head(1, "resample", source=caches[(si + 4) % 8][nm])})
+</script>
+    <ol class="ann">
+      <li data-lines="2-3">Rata-rata acuan dihitung sekali dari run bersih: z per head atas semua posisi semua cerita, termasuk BOS. Distribusi lain memberi angka lain.</li>
+      <li data-lines="15">Resample memakai z head yang sama dari cerita \((i+4) \bmod 8\); posisi \(p\) diambil dari \(p \bmod\) panjang sumber.</li>
+    </ol>
+  </div>
+  <pre class="code-out">loss korpus bersih 1.41325 nat/token (1289 token, 1281 prediksi)
+ABLASI     zero: median 0.0076 | Δ &lt; 0,01: 24/40 | maks 0.0474 | tiga teratas [('4.3', 0.0474), ('4.2', 0.035), ('2.6', 0.0313)]
+ABLASI     mean: median 0.0067 | Δ &lt; 0,01: 29/40 | maks 0.0464 | tiga teratas [('4.3', 0.0464), ('4.2', 0.0336), ('2.6', 0.0203)]
+ABLASI resample: median 0.0174 | Δ &lt; 0,01: 8/40 | maks 0.0648 | tiga teratas [('4.3', 0.0648), ('4.2', 0.0508), ('0.1', 0.0337)]
+head 0.1 (nol, rata-rata, resample): [0.00789, 0.02015, 0.03374]
+SHE/HE nol 4.2              LD +0.2418 | p(she) 0.3399 | p(he) 0.2669 | top-3 [(' she', 0.3399), (' he', 0.2669), (' it', 0.0775)]
+SHE/HE nol 4.2+4.0          LD -0.6058 | p(she) 0.2162 | p(he) 0.3962 | top-3 [(' he', 0.3962), (' she', 0.2162), (' it', 0.0818)]</pre>
+  <div class="fn-ref" data-fns="llm_mini.hooks.ablate_head,llm_mini.hooks.run_with_hooks"></div>
+</section>
+
+<!-- =====================================================================
+     6. ACTIVATION PATCHING
+     ===================================================================== -->
+<section class="sec" id="s-patching" data-title="Activation patching">
+  <h2>Activation patching: komponen mana membawa perbedaan</h2>
+  <p>Ablasi bertanya "apa yang rusak bila komponen dihapus". <span data-g="Activation patching">Activation patching</span> bertanya lebih tajam: komponen mana yang membawa <em>perbedaan</em> antara dua input? Kita membuat dua prompt yang hanya berbeda pada satu hal, misalnya nama Lily lawan Tim, lalu memindahkan aktivasi dari satu run ke run lain. Patching adalah ablasi dengan pembanding yang dipilih cermat: pengganti aktivasi datang dari prompt pasangan, bukan dari nol atau rata-rata.</p>
+  <h3>Definisi</h3>
+  <ul>
+    <li><b>Run bersih</b> (<em>clean</em>): input \(X_c\) = "Lily was very happy because", jawaban benar \(a\) = <code>␣she</code>.</li>
+    <li><b>Run rusak</b> (<em>corrupt</em>): input \(X_r\) = "Tim was very happy because", jawaban \(b\) = <code>␣he</code>. Prompt rusak sebaiknya tetap wajar bagi model; Zhang &amp; Nanda (2023) menyebut cara ini <span data-g="Symmetric token replacement">symmetric token replacement</span> (STR).</li>
+    <li><b>Run tambal</b> (<em>patched</em>): jalankan satu input, tetapi pada satu titik (komponen, posisi) aktivasinya diganti aktivasi dari run lain.</li>
+  </ul>
+  <p>Ada dua arah. <span data-g="Denoising">Denoising</span> menjalankan run rusak dan menambalnya dari run bersih: pemulihan tinggi berarti aktivasi itu <em>cukup</em> membawa informasi yang menentukan jawaban. <span data-g="Noising">Noising</span> menjalankan run bersih dan menambalnya dari run rusak: kerusakan besar berarti aktivasi itu <em>perlu</em>. Heimersheim &amp; Nanda (2024) menekankan bahwa keduanya menjawab pertanyaan berbeda dan tidak simetris bila model punya jalur cadangan. Pada sirkuit "OR" (dua jalur yang masing-masing cukup), noising satu jalur tampak tidak berefek walau jalur itu berfungsi; pada sirkuit "AND", denoising satu jalur saja tidak cukup memulihkan apa pun.</p>
+  <h3>Metrik ternormalisasi</h3>
+  <p>Mulai dari logit difference di posisi akhir: \(\mathrm{LD}(X) = \text{logit}_a(X) - \text{logit}_b(X)\). Angka mentah sulit dibandingkan antar-pasangan, jadi kita normalkan sehingga 0 = perilaku run rusak dan 1 = perilaku run bersih:</p>
+  $$\text{pemulihan} \;=\; \frac{\mathrm{LD}_{\text{tambal}} - \mathrm{LD}_{\text{rusak}}}{\mathrm{LD}_{\text{bersih}} - \mathrm{LD}_{\text{rusak}}}.$$
+  <p>Cek batasnya. Tambalan tanpa efek memberi \(\mathrm{LD}_{\text{tambal}} = \mathrm{LD}_{\text{rusak}}\), jadi pemulihan 0. Menambal seluruh residual akhir di posisi akhir membuat logit identik dengan run bersih, jadi pemulihan 1. Nilai di luar [0, 1] tetap bermakna: Zhang &amp; Nanda merekomendasikan logit difference karena metrik ini "capable of detecting negative modules", komponen yang justru melawan jawaban. Rumus yang sama dipakai untuk noising; di sana nilai rendah berarti kerusakan besar.</p>
+  <p><b>Cek numerik.</b> stories260K memberi \(\mathrm{LD}_{\text{bersih}} = 1{,}42001\) dan \(\mathrm{LD}_{\text{rusak}} = -2{,}91582\); penyebutnya 4,33583. Menambal residual sebelum blok 3 di posisi <code>␣Lily</code> dari run bersih memberi \(\mathrm{LD}_{\text{tambal}} = 1{,}2344\). Pemulihan = (1,2344 + 2,9158) / 4,3358 = 0,957.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Activation patching: run bersih, run tambal, dan run rusak; satu sel residual dari run bersih disalin ke run rusak">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--cyan)"/></marker><marker id="ah-g4b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--red)"/></marker></defs>
+      <g class="t"><text x="20" y="64" fill="var(--cyan)">bersih</text><text x="20" y="164">tambal</text><text x="20" y="264" fill="var(--red)">rusak</text></g>
+      <g class="s"><text x="140" y="34">residual sebelum blok 3, per posisi</text></g>
+      <!-- baris bersih -->
+      <g><g class="box cyan"><rect x="140" y="44" width="48" height="32" rx="5"/><rect x="194" y="44" width="48" height="32" rx="5"/><rect x="248" y="44" width="48" height="32" rx="5"/><rect x="302" y="44" width="48" height="32" rx="5"/><rect x="356" y="44" width="48" height="32" rx="5"/><rect x="410" y="44" width="48" height="32" rx="5"/><rect x="464" y="44" width="48" height="32" rx="5"/><rect x="518" y="44" width="48" height="32" rx="5"/><rect x="572" y="44" width="48" height="32" rx="5"/><rect x="626" y="44" width="48" height="32" rx="5"/></g>
+      <g class="s m" text-anchor="middle"><text x="164" y="64">&lt;s&gt;</text><text x="218" y="64" font-weight="700">Lily</text><text x="272" y="64">was</text><text x="326" y="64">very</text><text x="380" y="64">happy</text><text x="434" y="64">be</text><text x="488" y="64">c</text><text x="542" y="64">a</text><text x="596" y="64">u</text><text x="650" y="64">se</text></g></g>
+      <!-- baris tambal -->
+      <g><g class="box red"><rect x="140" y="144" width="48" height="32" rx="5"/><rect x="248" y="144" width="48" height="32" rx="5"/><rect x="302" y="144" width="48" height="32" rx="5"/><rect x="356" y="144" width="48" height="32" rx="5"/><rect x="410" y="144" width="48" height="32" rx="5"/><rect x="464" y="144" width="48" height="32" rx="5"/><rect x="518" y="144" width="48" height="32" rx="5"/><rect x="572" y="144" width="48" height="32" rx="5"/><rect x="626" y="144" width="48" height="32" rx="5"/></g><rect class="box cyan" x="194" y="144" width="48" height="32" rx="5" stroke-width="2.4"/>
+      <g class="s m" text-anchor="middle"><text x="164" y="164">&lt;s&gt;</text><text x="218" y="164" font-weight="700">Lily*</text><text x="272" y="164">was</text><text x="326" y="164">very</text><text x="380" y="164">happy</text><text x="434" y="164">be</text><text x="488" y="164">c</text><text x="542" y="164">a</text><text x="596" y="164">u</text><text x="650" y="164">se</text></g></g>
+      <!-- baris rusak -->
+      <g><g class="box red"><rect x="140" y="244" width="48" height="32" rx="5"/><rect x="194" y="244" width="48" height="32" rx="5"/><rect x="248" y="244" width="48" height="32" rx="5"/><rect x="302" y="244" width="48" height="32" rx="5"/><rect x="356" y="244" width="48" height="32" rx="5"/><rect x="410" y="244" width="48" height="32" rx="5"/><rect x="464" y="244" width="48" height="32" rx="5"/><rect x="518" y="244" width="48" height="32" rx="5"/><rect x="572" y="244" width="48" height="32" rx="5"/><rect x="626" y="244" width="48" height="32" rx="5"/></g>
+      <g class="s m" text-anchor="middle"><text x="164" y="264">&lt;s&gt;</text><text x="218" y="264" font-weight="700">Tim</text><text x="272" y="264">was</text><text x="326" y="264">very</text><text x="380" y="264">happy</text><text x="434" y="264">be</text><text x="488" y="264">c</text><text x="542" y="264">a</text><text x="596" y="264">u</text><text x="650" y="264">se</text></g></g>
+      <path d="M218 78V140" stroke="var(--cyan)" stroke-width="2" fill="none" marker-end="url(#ah-g4)"/>
+      <text class="s" x="228" y="112" fill="var(--cyan)">salin satu sel dari run bersih</text>
+      <path d="M110 242V180" stroke="var(--red)" stroke-width="1.6" fill="none" marker-end="url(#ah-g4b)"/>
+      <text class="s" x="58" y="214">jalankan</text><text class="s" x="58" y="227">input rusak</text>
+      <!-- kartu -->
+      <g><rect class="box cyan" x="700" y="40" width="250" height="44" rx="8"/><text class="s m" x="712" y="58">p(␣she) 0,576 · p(␣he) 0,139</text><text class="t m" x="712" y="76">LD +1,420</text></g>
+      <g><rect class="box acc" x="700" y="140" width="250" height="44" rx="8"/><text class="s m" x="712" y="158">p(␣she) 0,570 · p(␣he) 0,166</text><text class="t m" x="712" y="176">LD +1,234 → pemulihan 0,957</text></g>
+      <g><rect class="box red" x="700" y="240" width="250" height="44" rx="8"/><text class="s m" x="712" y="258">p(␣she) 0,039 · p(␣he) 0,726</text><text class="t m" x="712" y="276">LD −2,916</text></g>
+      <text class="t m" x="20" y="320">pemulihan = (LD_tambal − LD_rusak) / (LD_bersih − LD_rusak) = (1,234 + 2,916) / (1,420 + 2,916) = 0,957</text>
+      <text class="s" x="20" y="344">denoising: run rusak + aktivasi bersih → apakah titik ini cukup?    noising: run bersih + aktivasi rusak → apakah titik ini perlu?</text>
+    </svg>
+    <figcaption><b>Gambar 41.4.</b> Activation patching (denoising) pada stories260K. Run rusak dijalankan, tetapi residual sebelum blok 3 di posisi nama diganti dengan residual run bersih (sel bergaris cyan). Perilaku pulih 95,7% walau semua token yang dilihat model masih "Tim". Angka dari <code>LM</code> di browser dan <code>code/patching_cpu.py</code>. Diadaptasi dari skema Heimersheim &amp; Nanda (2024) dan Zhang &amp; Nanda (2023).</figcaption>
+  </figure>
+
+  <h3>Di mana informasi gender berada</h3>
+  <figure class="fig" id="video-patching">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-patching.jpg" src="../../videos/v-patching.mp4" aria-label="Video: Tukar satu catatan, temukan di mana jawabannya"></video>
+    <figcaption><b>Video 187 detik, bernarasi.</b> Satu catatan (residual) di run Tim ditukar dengan catatan dari run Lily, titik demi titik, sampai peta pemulihannya terisi. Angkanya sama dengan tabel di bawah ini; di akhir, kalimatnya diganti dan letaknya ikut berubah. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Ulangi tambalan untuk setiap titik residual dan setiap posisi. Tabel berikut adalah hasil denoising untuk pasangan Lily/Tim; hanya dua kolom yang tidak nol.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Titik yang ditambal</th><th>posisi 1 <code>␣Lily</code></th><th>posisi 9 <code>se</code> (akhir)</th><th>posisi lain</th></tr></thead>
+      <tbody>
+        <tr><td>residual sebelum blok 0 (embedding)</td><td>1,0000</td><td>0,0000</td><td>0</td></tr>
+        <tr><td>residual sebelum blok 1</td><td>1,0005</td><td>−0,0016</td><td>|·| ≤ 0,011</td></tr>
+        <tr><td>residual sebelum blok 2</td><td>1,0007</td><td>0,0004</td><td>|·| ≤ 0,011</td></tr>
+        <tr><td>residual sebelum blok 3</td><td>0,9572</td><td>0,0660</td><td>|·| ≤ 0,005</td></tr>
+        <tr><td>residual sebelum blok 4</td><td>0,9607</td><td>0,0616</td><td>|·| ≤ 0,004</td></tr>
+        <tr><td>residual sesudah blok 4</td><td>0,0000</td><td>1,0000</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Sampai residual sebelum blok 4, informasi yang menentukan jawaban hampir seluruhnya ada di posisi nama. Sesudah blok 4, seluruhnya ada di posisi akhir. Jadi perpindahannya terjadi <b>di dalam blok 4</b>. Menambal per komponen mempersempitnya: keluaran attention lapis 4 di posisi akhir memulihkan 0,958, MLP lapis 4 di posisi akhir 0,355. Menambal z satu head di posisi akhir: head 4.2 sendirian 0,713, head 4.0 0,225, head 4.4 0,092. Noising memberi gambaran cermin: menambal z head 4.2 di posisi akhir dari run rusak menjatuhkan metrik ke 0,345, jadi head itu juga perlu.</p>
+  <p>Pasangan kedua menunjukkan bahwa "lapis tempat informasi berpindah" bergantung pada perilakunya. Untuk "Once upon a time, there was a little kid named Lily. One day," lawan versi Tim (\(a\) = <code>␣Lily</code>, \(b\) = <code>␣Tim</code>; LD 6,374 lawan −2,714), pada residual sebelum blok 3 pemulihan sudah terbagi: posisi nama 0,322, titik sesudah nama 0,124, posisi akhir 0,640. Head 2.6 memulihkan 0,762 bila z-nya ditambal di semua posisi (0,595 di posisi akhir saja). Informasi nama berpindah di lapis 2, sebagian lewat token titik sesudah nama.</p>
+  <p>Urutan kerja yang disarankan, sejalan dengan Heimersheim &amp; Nanda (2024): residual × posisi dulu (di mana dan kapan informasi berada), lalu keluaran attention dan MLP × posisi (siapa yang memindahkan), lalu z per head (head mana).</p>
+
+  <div class="lab" id="lab-patching" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Activation patching</h3></div>
+    <p class="lab-goal">Yang harus disadari: informasi yang menentukan jawaban berpindah dari posisi kata kunci ke posisi akhir pada lapis tertentu (stories260K: lapis 4 untuk gender, lapis 2 untuk salin nama). Peta panas dihitung langsung: setiap sel adalah satu forward run tambal.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m41-scroll"><canvas data-role="peta" aria-label="Peta panas pemulihan metrik: baris titik yang ditambal, kolom posisi token"></canvas></div>
+        <p class="stage-cap"><b>Biru</b> = pemulihan mendekati 1 (perilaku run bersih), <b>putih/latar</b> = 0, <b>merah</b> = negatif. <b>Panah kuning</b> = baris pertama tempat kolom posisi akhir menyeberang 0,5: di situlah informasi tiba. Token yang berbeda antar-prompt digarisbawahi. <b>Klik sel</b> untuk melihat distribusi run tambal; di mode head, klik head untuk melihat pola attention-nya dari posisi akhir.</p>
+        <canvas data-role="detail" aria-label="Detail sel terpilih: peluang token run bersih, rusak, dan tambal, atau pola attention head"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Pasangan prompt</span><select data-c="pair" aria-label="Pasangan prompt">
+          <option value="A">A · Lily/Tim was very happy because · she vs he</option>
+          <option value="B">B · …named Lily/Tim. One day, · Lily vs Tim</option>
+          <option value="kustom">Ketik sendiri</option>
+        </select></label>
+        <div class="m41-pair" data-role="kustom">
+          <label class="ctrl"><span>Bersih</span><input type="text" data-c="clean" value="One day, Lily saw a big dog. Then" maxlength="200" aria-label="Prompt bersih"></label>
+          <label class="ctrl"><span>Rusak (panjang token sama)</span><input type="text" data-c="corrupt" value="One day, Tim saw a big dog. Then" maxlength="200" aria-label="Prompt rusak"></label>
+          <label class="ctrl"><span>Jawaban a / b</span><input type="text" data-c="ab" value=" she | he" maxlength="40" aria-label="Token jawaban a dan b dipisah garis tegak"></label>
+          <div class="btn-row"><button class="btn sm primary" type="button" data-c="go">Hitung</button></div>
+        </div>
+        <div class="ctrl"><span>Arah</span><div class="seg" data-c="dir"><button type="button" data-value="denoise" class="on">denoising</button><button type="button" data-value="noise">noising</button></div></div>
+        <div class="ctrl"><span>Granularitas</span><div class="seg" data-c="gran"><button type="button" data-value="resid" class="on">residual</button><button type="button" data-value="komp">komponen</button><button type="button" data-value="head">head</button></div></div>
+        <div class="ctrl"><span>Metrik</span><div class="seg" data-c="metrik"><button type="button" data-value="norm" class="on">ternormalisasi</button><button type="button" data-value="ld">LD mentah</button></div></div>
+        <div class="m41-prog" data-role="prog" aria-hidden="true"><i></i></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pasangan A, residual, denoising: kolom <code>␣Lily</code> biru dari embedding sampai sebelum blok 4 (1,00 · 1,00 · 1,00 · 0,96 · 0,96), lalu seluruh biru pindah ke kolom akhir di baris "sesudah blok 4". Panah anotasi menunjuk tempat informasi tiba. Klik sel untuk angka empat desimal di readout (mis. 0,9572).</li>
+        <li>Ganti granularitas ke "komponen": di kolom akhir hanya attn 4 (0,96) dan mlp 4 (0,36) yang menyala. Ganti ke "head": di kisi "posisi akhir", 4.2 = 0,71 (readout 0,7128); klik 4.2 untuk melihat pola attention-nya: 0,87 ke <code>␣Lily</code>.</li>
+        <li>Ganti arah ke "noising": gambarnya terbalik. Hampir semua sel biru (≈ 1, run bersih tidak terganggu), dan sel yang penting memudar ke 0. Di mode head, 4.2 turun ke 0,34: head itu juga perlu.</li>
+        <li>Pilih pasangan B: kolom akhir sudah menyala 0,64 pada residual sebelum blok 3. Informasi nama tiba di lapis 2; di mode head, 2.6 memulihkan 0,76 di kisi "semua posisi".</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="dihitung di browser (LM, stories260K); vektor uji code/patching_cpu.py" data-tanggal="26 Des 2026"></p>
+  </div>
+
+  <h3>Causal tracing dan varian lanjut</h3>
+  <p><span data-g="Causal tracing">Causal tracing</span> (Meng dkk. 2022, makalah ROME) adalah varian patching yang populer untuk fakta. Run rusak dibuat dengan menambah noise Gaussian ke embedding token subjek, dengan \(\nu = 3\sigma_t\), "three times larger than the observed standard deviation of token embeddings". Efek total \(\mathrm{TE} = \mathbb{P}[o] - \mathbb{P}_*[o]\), dan efek tidak langsung satu keadaan tersembunyi adalah selisih peluang ketika keadaan itu dipulihkan dari run bersih, dirata-rata atas 1.000 pernyataan fakta (AIE). Temuan mereka: "middle-layer feed-forward modules" di token subjek. Dua catatan: Zhang &amp; Nanda (2023) menunjukkan noise Gaussian bisa membawa model ke luar distribusi dan menyarankan STR bila memungkinkan; Hase dkk. (2023) menemukan lokasi hasil causal tracing tidak memprediksi lapis mana yang paling baik untuk diedit.</p>
+  <p><span data-g="Path patching">Path patching</span> (Wang dkk. 2022) hanya menambal jalur tertentu antarkomponen, misalnya pengaruh satu head pada key head lain. <span data-g="Attribution patching">Attribution patching</span> mengaproksimasi semua patching sekaligus dengan satu backward pass:</p>
+  $$\Delta m \;\approx\; (a_{\text{bersih}} - a_{\text{rusak}}) \cdot \nabla_a m \,\Big|_{a_{\text{rusak}}} .$$
+  <p>Syed dkk. (2023) melaporkan metode ini mengungguli ACDC (algoritma penemuan sirkuit otomatis, Conmy dkk. 2023) dalam menemukan sirkuit, dan Kramár dkk. (2024) memperbaikinya menjadi AtP*. Benchmark MIB (Mueller dkk. 2025) menemukan "attribution and mask optimization methods perform best on circuit localization".</p>
+  <div class="callout industry">
+    <p><b>Praktik yang terdokumentasi pada model besar.</b> Patching satu titik per forward tidak terjangkau untuk model miliaran parameter dengan ribuan komponen. Alur yang dipublikasikan: saring kandidat dengan attribution patching atau AtP* (satu backward untuk semua komponen), lalu konfirmasi kandidat teratas dengan patching penuh. Untuk model yang tidak muat di mesin sendiri, nnsight bisa menjalankan intervensi yang sama di klaster NDIF (<code>remote=True</code>, butuh API key). Praktik internal lab frontier di luar yang dipublikasikan tidak diketahui.</p>
+  </div>
+  <p><b>Apa yang boleh disimpulkan:</b> komponen dan posisi yang membawa perbedaan antara <em>pasangan prompt ini</em> untuk <em>metrik ini</em>. <b>Apa yang tidak boleh:</b> bahwa komponen itu satu-satunya jalur (ada redundansi), bahwa temuannya berlaku untuk tugas lain, atau bahwa subruang hasil patching adalah "fitur" yang dipakai model. Makelov dkk. (2023) menunjukkan efek patching subruang bisa dicapai lewat "dormant parallel pathway". Satu pasangan prompt, seperti di lab, adalah demonstrasi; bukti butuh rata-rata atas banyak pasangan.</p>
+
+  <div class="code" data-lang="python" data-file="patching_cpu.py (inti, diringkas)" data-verif="dijalankan">
+<script type="text/plain">
+xc = torch.tensor([tok.encode("Lily was very happy because")])
+xr = torch.tensor([tok.encode("Tim was very happy because")])
+lc, cc = hooks.run_with_cache(M, xc)                   # cache run bersih
+lr, cr = hooks.run_with_cache(M, xr)                   # cache run rusak
+ldc, ldr = LD(lc, she, he), LD(lr, she, he)
+norm = lambda lg: (LD(lg, she, he) - ldr) / (ldc - ldr)
+# denoising: jalankan RUSAK, tambal satu titik dari cache BERSIH
+for l in range(5):
+    nm = f"blocks.{l}.hook_resid_pre"
+    baris = [norm(hooks.run_with_hooks(M, xr, {nm: hooks.patch_from(cc, pos=p)})) for p in range(10)]
+z42 = norm(hooks.run_with_hooks(M, xr, {"blocks.4.attn.hook_z": hooks.patch_from(cc, pos=9, head=2)}))
+</script>
+    <ol class="ann">
+      <li data-lines="6">Metrik ternormalisasi: 0 = perilaku run rusak, 1 = perilaku run bersih.</li>
+      <li data-lines="10">Satu forward per sel: 6 titik × 10 posisi × 2 arah = 120 forward untuk peta residual pasangan A.</li>
+      <li data-lines="11">Untuk satu head, ganti hanya irisan head itu di <code>hook_z</code> (B, T, H, hd); head lain tetap dari run rusak.</li>
+    </ol>
+  </div>
+  <pre class="code-out">PASANGAN A (denoise): 'Lily was very happy because' / 'Tim was very happy because', a=' she', b=' he'
+   LD bersih 1.42001 | LD rusak -2.91582 | beda posisi [1] | p bersih {' she': 0.5756, ' he': 0.1391} | p rusak {' she': 0.0393, ' he': 0.7256}
+   residual × posisi (baris = titik, kolom = posisi):
+     blocks.3.hook_resid_pre    [0.0, 0.9572, -0.0042, -0.0004, -0.0016, 0.0015, -0.001, -0.0002, 0.0005, 0.066]
+     blocks.4.hook_resid_post   [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+   komponen di posisi akhir: {…, 'blocks.4.hook_attn_out': 0.9584, 'blocks.4.hook_mlp_out': 0.3554}
+   z per head, posisi akhir (6 terbesar): [('4.2', 0.7128), ('4.0', 0.2245), ('4.4', 0.0922), ('2.6', 0.0762), ('4.1', -0.03), ('4.3', 0.0077)]</pre>
+  <div class="fn-ref" data-fns="llm_mini.hooks.patch_from"></div>
+</section>
+
+<!-- =====================================================================
+     7. PROBING
+     ===================================================================== -->
+<section class="sec" id="s-probing" data-title="Probe linear dan tugas kontrol">
+  <h2>Probe linear, korelasi lawan pemakaian, dan tugas kontrol</h2>
+  <p><span data-g="Probing">Probing</span> memakai model kecil, disebut probe, untuk membaca suatu sifat \(y\) dari aktivasi \(x\) yang dibekukan. Bila probe berhasil, informasi \(y\) <em>bisa didekode</em> dari aktivasi itu. Itu belum berarti model <em>memakainya</em>. Seluruh bagian ini berputar di sekitar perbedaan dua kata itu.</p>
+  <h3>Definisi dan cara melatih</h3>
+  <p><span data-g="Linear probe">Linear probe</span> (Alain &amp; Bengio 2016, "linear classifier probes") adalah regresi logistik pada aktivasi beku. Untuk \(n\) contoh dengan fitur \(x_i \in \mathbb{R}^{64}\) dan label \(y_i \in \{0, 1\}\):</p>
+  $$\hat p_i = \sigma(w^\top x_i + b), \qquad \mathcal{L}(w, b) = -\frac{1}{n}\sum_{i=1}^{n}\Big[y_i \log \hat p_i + (1 - y_i)\log(1 - \hat p_i)\Big] + \frac{\lambda}{2}\lVert w \rVert^2 .$$
+  <p>Turunan <span data-g="Cross-entropy">cross-entropy</span> terhadap logit adalah \(\hat p_i - y_i\), sehingga gradiennya sederhana:</p>
+  $$\nabla_w \mathcal{L} = \frac{1}{n} X^\top(\hat p - y) + \lambda w, \qquad \frac{\partial \mathcal{L}}{\partial b} = \frac{1}{n}\sum_i (\hat p_i - y_i).$$
+  <dl class="eq-explain">
+    <dt>\(\sigma\)</dt><dd>sigmoid \(1/(1 + e^{-u})\); prediksi kelas 1 bila \(\hat p &gt; 0{,}5\)</dd>
+    <dt>\(\lambda\)</dt><dd>koefisien L2 (\(10^{-3}\) di sini); probe linear dengan L2 kecil adalah pilihan bawaan yang paling sulit "menghafal"</dd>
+    <dt>\(X\)</dt><dd>matriks fitur \(n \times 64\): residual satu titik baca, dibagi RMS-nya sendiri</dd>
+  </dl>
+  <p>Lab dan skrip memakai gradient descent penuh dari \(w = 0\), \(b = 0\), laju belajar 1,0, 500 epoch: deterministik, jadi angka browser dan Python bisa dicocokkan.</p>
+  <h3>Tugas kontrol dan selektivitas</h3>
+  <p>Hewitt &amp; Liang (2019) menambah satu pembanding: <span data-g="Tugas kontrol">tugas kontrol</span>. Tiap tipe token diberi label acak yang tetap, sehingga tugas itu "can only be learned by the probe itself" dengan menghafal identitas token. Lalu:</p>
+  $$\text{selektivitas} \;=\; \text{akurasi}_{\text{tugas asli}} \;-\; \text{akurasi}_{\text{tugas kontrol}} .$$
+  <p>Probe yang baik "should be selective, achieving high linguistic task accuracy and low control task accuracy". Mereka juga menemukan dropout tidak efektif untuk menaikkan <span data-g="Selektivitas probe">selektivitas</span> probe MLP, sedangkan bentuk regularisasi lain efektif, dan bahwa lapis dengan akurasi sedikit lebih rendah bisa jauh lebih selektif.</p>
+  <h3>Rancangan di stories260K</h3>
+  <p>Sifat yang diprobe: "token ini berada di dalam kutipan dialog", yaitu jumlah karakter <code>"</code> sebelum token itu ganjil. Data: residual stories260K di enam titik baca untuk 1.281 token korpus uji (BOS dibuang). Data dipisah per dokumen: latih = cerita 0–5 (959 token, 25,2% positif), uji = cerita 6–7 (322 token, 17,1% positif). Baseline mayoritas di data uji = 267/322 = <b>0,829</b>: probe yang selalu menjawab "di luar kutipan" sudah mendapat angka ini. Label kontrol: untuk ID token 0…511 berurutan, label 1 bila <code>Rng(41).uniform()</code> &lt; 0,2523 (fraksi positif data latih); 96,3% tipe token di data uji juga muncul di data latih, jadi tugas kontrol bisa dipelajari dengan menghafal.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Titik baca</th><th>asli (uji)</th><th>kontrol (uji)</th><th>selektivitas</th><th>MLP-256 asli</th><th>MLP-256 kontrol</th><th>selektivitas MLP</th></tr></thead>
+      <tbody>
+        <tr><td>embedding</td><td>0,835</td><td>0,898</td><td>−0,062</td><td>0,842</td><td>0,997</td><td>−0,155</td></tr>
+        <tr><td>sesudah blok 0</td><td>0,798</td><td>0,910</td><td>−0,112</td><td>0,814</td><td>0,988</td><td>−0,174</td></tr>
+        <tr><td>sesudah blok 1</td><td>0,876</td><td>0,832</td><td>+0,043</td><td>0,832</td><td>0,929</td><td>−0,096</td></tr>
+        <tr><td>sesudah blok 2</td><td>0,860</td><td>0,832</td><td>+0,028</td><td>0,891</td><td>0,894</td><td>−0,003</td></tr>
+        <tr><td>sesudah blok 3</td><td>0,922</td><td>0,814</td><td>+0,109</td><td>0,913</td><td>0,898</td><td>+0,016</td></tr>
+        <tr><td>sesudah blok 4</td><td>0,925</td><td>0,829</td><td>+0,096</td><td>0,966</td><td>0,879</td><td>+0,087</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Embedding menyandikan <em>identitas token</em> dengan baik: probe linear menghafal tugas kontrol sampai 0,898, dan probe MLP 256 unit sampai 0,997. Tetapi embedding tidak menyandikan konteks "di dalam kutipan": akurasi asli 0,835 hampir sama dengan baseline 0,829. Di lapis akhir sebaliknya: sifat kontekstual naik ke 0,922–0,925, sementara kemampuan menghafal tipe turun ke sekitar baseline. Dalam hitungan token uji, selektivitas +0,109 di blok 3 berarti 35 token lebih banyak benar pada tugas asli daripada tugas kontrol. Probe yang lebih kuat (MLP) menaikkan akurasi kontrol di semua lapis awal sehingga selektivitasnya lebih buruk: akurasi tinggi bisa milik probe, bukan milik representasi.</p>
+  <div class="callout intuition">
+    <p>Probe seperti murid yang diuji dengan kunci jawaban tersembunyi di soal. Bila murid itu cukup pintar menghafal pola kunci (probe berkapasitas besar), nilai tinggi tidak lagi membuktikan bahwa bacaannya (representasi) mengandung jawaban. Tugas kontrol adalah ujian yang jawabannya sengaja acak: kalau murid tetap mendapat nilai tinggi, kemampuannya menghafal, bukan memahami.</p>
+  </div>
+  <h3>Dari korelasi ke pemakaian: uji arah</h3>
+  <p>Probe yang selektif pun baru menunjukkan bahwa informasi <em>ada</em>. Untuk menunjukkan bahwa model <em>memakainya</em>, kita butuh intervensi. Ambil arah \(u\) = beda rata-rata fitur (di dalam − di luar kutipan) pada residual sesudah blok 2, dinormalkan. Proyeksikan arah itu keluar dari residual di semua posisi, \(x \leftarrow x - (x \cdot u)\,u\), lalu ukur loss. Loss pada token penutup kutipan (25 token) naik dari 0,872 menjadi <b>1,572</b> nat; loss semua token naik dari 1,413 ke 1,519. Pembanding: menghapus arah acak memberi 0,844 dan 1,443. Arah itu dipakai model untuk memprediksi tanda kutip penutup. Ini versi sederhana gagasan <em>amnesic probing</em> (Elazar dkk. 2021): hapus informasinya, lalu lihat apakah perilaku berubah.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "kalau probe bisa membaca X, model memakai X."</b> Probe mengukur keberadaan informasi yang bisa didekode, bukan pemakaian. Ravichander dkk. (2021) menunjukkan probe bisa menemukan sifat yang tidak relevan dengan tugas model, dan Belinkov (2022) merangkum keterbatasan ini. Bukti pemakaian butuh intervensi seperti uji arah di atas, patching, atau ablasi. Probe yang terlalu kuat juga menemukan apa saja: lihat kolom MLP pada tabel.</p>
+  </div>
+
+  <div class="lab" id="lab-probing" data-tags="2D, training live, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Linear probe dan tugas kontrol</h3></div>
+    <p class="lab-goal">Yang harus disadari: akurasi probe yang tinggi belum membuktikan model memakai informasi itu; tugas kontrol memisahkan "informasi ada di representasi" dari "probe menghafal". Aktivasi nyata stories260K dihitung saat lab dimuat; probe linear dilatih di browser (gradient descent penuh, 500 epoch).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="batang" aria-label="Akurasi uji probe asli dan kontrol per titik baca, garis baseline mayoritas, dan selektivitas"></canvas>
+        <div class="stage-grid">
+          <canvas data-role="kurva" aria-label="Kurva loss training probe per epoch"></canvas>
+          <canvas data-role="pita" aria-label="Token cerita uji: label sebenarnya dan prediksi probe"></canvas>
+        </div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Titik baca</span><select data-c="titik" aria-label="Titik baca">
+          <option value="0">embedding</option><option value="1">sesudah blok 0</option><option value="2">sesudah blok 1</option><option value="3">sesudah blok 2</option><option value="4">sesudah blok 3</option><option value="5" selected>sesudah blok 4</option>
+        </select></label>
+        <div class="btn-row"><button class="btn sm primary" type="button" data-c="asli">Latih asli</button><button class="btn sm" type="button" data-c="kontrol">Latih kontrol</button></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="semua">Latih semua titik</button><button class="btn sm" type="button" data-c="jeda">Jeda</button><button class="btn sm" type="button" data-c="ulang">Ulangi</button></div>
+        <div class="ctrl"><span>Probe</span><div class="seg" data-c="probe"><button type="button" data-value="lin" class="on">linear (live)</button><button type="button" data-value="mlp">MLP-256 (rekaman)</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="base" checked> Garis baseline mayoritas</label>
+        <div class="m41-prog" data-role="prog" aria-hidden="true"><i></i></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Tekan "Latih semua titik" (±5–10 detik). Batang asli naik dari 0,835 (embedding) ke 0,925 (blok 4); batang kontrol turun dari 0,898 ke 0,829. Selektivitas berbalik tanda: −0,062 di embedding, +0,096 di blok 4.</li>
+        <li>Pilih titik embedding: akurasi kontrol (0,898) lebih tinggi daripada akurasi asli (0,835). Probe "membaca" label acak lebih baik daripada sifat yang kita cari, karena embedding menyimpan identitas token.</li>
+        <li>Matikan garis baseline lalu nyalakan lagi: akurasi asli 0,835 di embedding hanya 0,006 di atas jawaban "selalu di luar kutipan" (0,829).</li>
+        <li>Ganti probe ke "MLP-256 (rekaman)": kontrol di embedding melonjak ke 0,997 dan selektivitas jatuh ke −0,155. Panel info memuat uji kausal: menghapus arah probe di blok 2 menaikkan loss penutup kutipan 0,872 → 1,572.</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="probe linear dilatih di browser atas aktivasi LM stories260K; MLP-256 dan uji arah: rekaman Python code/probe_kontrol.py (scikit-learn 1.10.0)" data-tanggal="26 Des 2026"></p>
+  </div>
+
+  <div class="code" data-lang="python" data-file="probe_kontrol.py (inti, diringkas)" data-verif="dijalankan">
+<script type="text/plain">
+def gd_probe(X, y, lr=1.0, epochs=500, lam=1e-3):     # regresi logistik, GD penuh, deterministik
+    n, d = X.shape
+    w, b = np.zeros(d), 0.0
+    for _ in range(epochs):
+        g = sig(X @ w + b) - y                         # turunan cross-entropy terhadap logit
+        w -= lr * (X.T @ g / n + lam * w)
+        b -= lr * g.mean()
+    return w, b
+
+p_pos = float(y[tr].mean())                            # 242/959, bukan 0,2523 yang dibulatkan
+rc = Rng(41)                                           # mulberry32, sama dengan LM.rng di browser
+ctrl = np.array([1 if rc.uniform() < p_pos else 0 for _ in range(512)])
+yc = ctrl[tipe]                                        # label kontrol: tetap per ID token
+for p in TITIK:
+    w, b = gd_probe(X[p][tr], y[tr]); wc, bc = gd_probe(X[p][tr], yc[tr])
+    print(p, akurasi(X[p][te], y[te], w, b), akurasi(X[p][te], yc[te], wc, bc))
+</script>
+    <ol class="ann">
+      <li data-lines="5-7">Satu epoch = satu langkah gradien atas seluruh 959 token latih.</li>
+      <li data-lines="12-14">Label kontrol hanya bergantung pada ID token, jadi bisa dihafal tetapi tidak bisa diprediksi dari konteks.</li>
+    </ol>
+  </div>
+  <pre class="code-out">DATA n 1281 | latih 959 (positif 0.2523) | uji 322 (positif 0.1708, baseline mayoritas 0.8292) | kontrol: positif latih 0.2106, mayoritas uji 0.8354 | label kontrol ID 0–19 [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]
+ titik | asli latih  uji | kontrol latih  uji | selektivitas | ‖w‖ asli, b
+ embed | 0.8040 0.8354 | 0.9416 0.8975 | -0.0621 | 2.2522, -0.6277
+    b3 | 0.9197 0.9224 | 0.8613 0.8137 | +0.1087 | 4.2803, -1.4249
+    b4 | 0.9353 0.9255 | 0.8498 0.8292 | +0.0963 | 3.6405, -2.7487
+UJI ARAH (loss semua token, loss token penutup kutipan, jumlah penutup): {'dasar': (1.4132, 0.8717, 25), 'hapus_arah_probe': (1.5189, 1.5723, 25), 'hapus_arah_acak': (1.443, 0.8438, 25)}</pre>
+</section>
+
+<!-- =====================================================================
+     8. INDUCTION HEAD
+     ===================================================================== -->
+<section class="sec" id="s-induction-head" data-title="Induction head">
+  <h2>Induction head: mekanisme menyalin pola</h2>
+  <p>Bila sebuah teks memuat "… Harry Potter … Harry", tebakan bagus berikutnya adalah "Potter". <span data-g="Induction head">Induction head</span> adalah head attention yang mengerjakan aturan \([A][B] \dots [A] \rightarrow [B]\): dari kemunculan kedua \([A]\), ia mencari kemunculan \([A]\) sebelumnya, melihat token sesudahnya (\([B]\)), lalu menyalinnya ke prediksi. Kemampuan ini adalah salah satu dasar <span data-g="In-context learning">in-context learning</span> (<a href="../m14-pretraining-keluarga/index.html#s-icl">M14</a>).</p>
+  <h3>Definisi dan mekanisme dua head</h3>
+  <p>Olsson dkk. (2022) mendefinisikannya lewat dua sifat. <em>Prefix matching</em>: "the head attends back to previous tokens that were followed by the current and/or recent tokens". <em>Copying</em>: "the head's output increases the logit corresponding to the attended-to token". Secara empiris, induction head menaikkan peluang \([B]\) pada "a repeated sequence of completely random tokens", karena token acak tidak bisa ditebak dari statistik bahasa, hanya dari salinan.</p>
+  <p>Satu head tidak cukup. Mekanismenya dua head berantai (Elhage dkk. 2021). <b>Previous-token head</b> di lapis awal menulis "token sebelumku adalah \([A]\)" ke residual di posisi \([B]\). <b>Induction head</b> di lapis lebih akhir memakai informasi itu sebagai <span data-g="Key">key</span>: query "\([A]\)" dari posisi saat ini cocok dengan key "sebelumku \([A]\)" di posisi \([B]\). Komposisi lewat key ini disebut <em>K-composition</em>. Lalu <span data-g="OV circuit">rangkaian OV</span> head itu menyalin identitas \([B]\) ke logit.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 370" role="img" aria-label="Mekanisme induction head: previous-token head menulis token sebelumnya, induction head mencocokkan key dan menyalin token berikutnya; inset skor head 5.5 GPT-2 dan kurva head 3.3 Pythia-14m">
+      <defs><marker id="ah-g5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--violet)"/></marker><marker id="ah-g5b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker></defs>
+      <rect class="m41-band" x="20" y="182" width="740" height="62" rx="8"/><rect class="m41-band" x="20" y="44" width="740" height="94" rx="8"/>
+      <text class="s" x="30" y="200" font-weight="650">lapis awal: previous-token head</text>
+      <text class="s" x="30" y="62" font-weight="650">lapis akhir: induction head</text>
+      <!-- token -->
+      <g><rect class="m41-tokbox" x="70" y="290" width="76" height="34" rx="6"/><rect class="m41-tokbox" x="180" y="290" width="86" height="34" rx="6"/><rect class="m41-tokbox" x="300" y="290" width="86" height="34" rx="6"/><rect class="m41-tokbox" x="420" y="290" width="76" height="34" rx="6"/><rect class="m41-tokbox" x="530" y="290" width="86" height="34" rx="6"/><rect class="box acc" x="650" y="290" width="86" height="34" rx="6"/></g>
+      <g class="t m" text-anchor="middle"><text x="108" y="312">…</text><text x="223" y="312">Harry</text><text x="343" y="312">Potter</text><text x="458" y="312">…</text><text x="573" y="312">Harry</text><text x="693" y="312">?</text></g>
+      <g class="s" text-anchor="middle"><text x="223" y="342">[A]</text><text x="343" y="342">[B]</text><text x="573" y="342">[A] lagi</text><text x="693" y="342">tebakan</text></g>
+      <!-- prev-token head: dari Potter ke Harry -->
+      <path d="M343 288C330 236 250 236 230 288" stroke="var(--violet)" stroke-width="2" fill="none" marker-end="url(#ah-g5)"/>
+      <rect class="box violet" x="300" y="206" width="210" height="30" rx="6"/><text class="s" x="310" y="226" fill="var(--ink)">di posisi Potter tertulis: "sebelumku = Harry"</text>
+      <!-- induction head -->
+      <path d="M573 288C560 150 380 150 352 206" stroke="var(--violet)" stroke-width="2.4" fill="none" marker-end="url(#ah-g5)"/>
+      <rect class="box violet" x="420" y="74" width="330" height="54" rx="7"/>
+      <text class="s" x="430" y="94" fill="var(--ink)">query "Harry" cocok dengan key "sebelumku = Harry"</text>
+      <text class="s" x="430" y="110" fill="var(--ink)">(K-composition) → attention ke posisi Potter;</text>
+      <text class="s" x="430" y="124" fill="var(--ink)">OV menyalin identitas "Potter" ke logit</text>
+      <path d="M690 130V286" stroke="var(--accent)" stroke-width="2" fill="none" marker-end="url(#ah-g5b)"/>
+      <text class="s" x="604" y="160" fill="var(--accent)">logit "Potter" ↑</text>
+      <!-- inset a -->
+      <rect class="box" x="785" y="20" width="160" height="150" rx="8"/>
+      <text class="t" x="797" y="40">GPT-2 head 5.5</text>
+      <rect x="810" y="52" width="80" height="80" fill="var(--panel-3)"/>
+      <path d="M810 52L890 132" stroke="var(--line-2)" stroke-width="1" fill="none"/>
+      <path d="M810 92L850 132" stroke="var(--accent)" stroke-width="3" fill="none"/>
+      <text class="s" x="797" y="148">diagonal offset −49:</text><text class="s m" x="797" y="162">skor 0,941</text>
+      <!-- inset b: Pythia -->
+      <rect class="box" x="785" y="186" width="160" height="170" rx="8"/>
+      <text class="t" x="797" y="206">Pythia-14m 3.3</text>
+      <line class="m41-grid" x1="800" y1="320" x2="935" y2="320"/><line class="m41-grid" x1="800" y1="222" x2="800" y2="320"/>
+      <polyline points="800.0,318.7 820.6,318.5 830.9,318.6 841.1,318.8 851.4,318.7 861.4,318.8 871.6,245.0 881.9,230.5 895.5,233.9 913.2,236.1 935.0,227.3" fill="none" stroke="var(--accent)" stroke-width="2"/>
+      <g class="s m"><text x="804" y="338">16</text><text x="853" y="338">10³</text><text x="905" y="338">1,4·10⁵</text></g>
+      <text class="s" x="797" y="352">langkah (log); 0,013 → 0,765</text>
+    </svg>
+    <figcaption><b>Gambar 41.5.</b> Mekanisme induction head: previous-token head (lapis awal) menulis "token sebelumku = Harry" ke posisi Potter; induction head (lapis akhir) di Harry kedua mencocokkan query dengan key itu, memperhatikan posisi Potter, lalu menyalin "Potter" ke logit. Inset atas: skema pola head 5.5 GPT-2 small pada sekuens acak berulang (skor 0,941, aset <code>gpt2-induction</code>). Inset bawah: skor head 3.3 Pythia-14m per checkpoint (aset <code>checkpoint-training</code>), melompat antara langkah 1.000 dan 2.000. Diadaptasi dari Elhage dkk. (2021) dan Olsson dkk. (2022).</figcaption>
+  </figure>
+
+  <h3>Skor induction dan protokolnya</h3>
+  <p><span data-g="Skor induction">Skor induction</span> adalah \(S_{\text{induksi}}\) dari bagian analisis head: rata-rata attention dari tiap posisi ulangan kedua ke posisi sesudah kemunculan sebelumnya. Protokol lab: BOS + 50 token acak (mulberry32, seed 1948), diulang dua kali, 8 sekuens. Protokol Olsson dkk. berbeda (25 token acak tanpa token paling umum dan paling jarang, diulang 4 kali, diawali token awal, rata-rata 10 contoh), jadi angkanya tidak dibandingkan langsung. Versi tutorial TransformerLens mengambil seluruh diagonal offset \(-(n-1)\), yang ikut memasukkan 2 entri dari ulangan pertama; pada GPT-2 head 5.5 versi itu memberi 0,920 alih-alih 0,941.</p>
+  <h3>GPT-2 small: induction head yang jelas</h3>
+  <p>Pada GPT-2 small (BOS 50256 + 50 token acak ID 1.000–19.999), lima head punya skor induction di atas 0,85: 5.5 (0,941), 6.9 (0,931), 7.10 (0,921), 5.1 (0,917), dan 7.2 (0,851); 11 dari 144 head di atas 0,4. Previous-token head terkuat adalah 4.11 (0,989), duplicate-token head terkuat 3.0 (0,677). Perilakunya tegas: loss rata-rata ulangan pertama 12,32 nat (token acak tidak terduga), ulangan kedua <b>0,42 nat</b>. Model menyalin hampir sempurna begitu pola terulang.</p>
+  <p>Sekarang uji kausalnya. Ablasi rata-rata per head (efek pada loss ulangan kedua) paling merusak di head 0.3 (+0,732) dan 5.1 (+0,683), lalu 4.11 (+0,218), 1.10 (+0,133), dan 1.4 (+0,131). Head 5.5, pemilik skor pola tertinggi, tidak masuk delapan besar. Induction head saling mencadangkan: bila satu dimatikan, yang lain masih menyalin. Riset R41 juga mencatat bahwa ablasi nol head 5.1 lewat TransformerLens menaikkan loss ulangan kedua dari 0,4235 ke 1,0038. Lagi-lagi: skor pola menyaring kandidat, ablasi yang menguji.</p>
+  <h3>Kapan induction head muncul selama training</h3>
+  <p>Olsson dkk.: "induction heads develop at precisely the same point as a sudden sharp increase in in-context learning ability, visible as a bump in the training loss", pada jendela "2.5e9 to 5e9 token" untuk model mereka. <em>In-context learning score</em> mereka = loss token ke-500 dikurangi loss token ke-50. Data Pythia-14m dari M16, dengan definisi skor yang sama, memperlihatkan pola itu: head 3.3 berskor 0,013 di langkah 1.000 (2,10 miliar token), lalu 0,765 di langkah 2.000 (4,19 miliar token), 0,913 di langkah 4.000, dan 0,946 di langkah 143.000. Head 3.1 ikut naik (0,675 di langkah 2.000). Loss ulangan kedua turun 12,65 → 7,74 → 3,98 → 1,84 nat. Kurvanya dibahas dari sisi dinamika training di <a href="../m16-training-skala/index.html#s-dinamika-training">M16</a>.</p>
+  <h3>stories260K tidak punya induction head</h3>
+  <p>Dengan protokol yang sama (token ID 259–511), skor induction maksimum stories260K hanya 0,016 (head 4.0). Loss ulangan pertama 12,07 nat, ulangan kedua 11,85 nat: hampir tidak turun, dan keduanya jauh di atas ln 512 = 6,24, jadi token acak bahkan lebih buruk daripada tebakan seragam. Mengulang teks alami (cerita pertama diulang) malah menaikkan loss dari 0,683 ke 0,948. Tiga uji ketahanan riset memberi hasil sama: rentang ID 3–511 (maksimum 0,014), panjang 20 (0,060), dan kata berspasi (0,021). Model ini punya previous-token head (3.6: 0,739) dan head penyalin nama yang bergantung isi (2.6, bagian patching), tetapi tidak punya mekanisme salin-sekuens umum.</p>
+  <p>Penyebabnya <b>tidak diketahui</b>. Dugaan yang belum diuji (<span class="claim" data-claim="spekulasi"></span>): kapasitas sangat kecil (d = 64, head 8 dimensi) dan data cerita anak pendek yang jarang mengulang sekuens panjang. Aoyama dkk. (2025, ICML 2026) melaporkan bahwa frekuensi dan keandalan pengulangan bigram di data, serta ukuran batch dan konteks, memprediksi kapan induction head terbentuk; itu bacaan yang relevan, bukan bukti untuk stories260K. Karena itu lab berikut memakai GPT-2 small dan Pythia-14m, dengan panel stories260K sebagai kontras.</p>
+  <p>Satu nuansa 2025: Yin &amp; Steinhardt (ICML 2025, 12 model) menemukan bahwa "few-shot ICL performance depends primarily on FV heads" (function-vector head), dan banyak FV head "start as induction heads during training". Induction head penting untuk menyalin dari konteks, tetapi bukan penjelasan tunggal semua in-context learning.</p>
+
+  <div class="lab" id="lab-induction" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Mencari induction head</h3></div>
+    <p class="lab-goal">Yang harus disadari: kemampuan menyalin pola dari konteks dikerjakan oleh head tertentu yang muncul pada titik tertentu selama training; stories260K tidak punya head itu. Tab 260K dihitung langsung di browser; GPT-2 small dan Pythia-14m memakai hasil inferensi CPU praterhitung (GPT-2 tidak berjalan di browser).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid">
+          <canvas data-role="kisi" aria-label="Kisi skor per head, lapis kali head"></canvas>
+          <canvas data-role="pola" aria-label="Pola attention head terpilih dengan diagonal induction disorot"></canvas>
+        </div>
+        <canvas data-role="loss" aria-label="Loss per posisi pada sekuens acak berulang, atau skor head dan loss per checkpoint training"></canvas>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Model</span><div class="seg" data-c="model"><button type="button" data-value="gpt2" class="on">GPT-2 small</button><button type="button" data-value="pythia">Pythia-14m</button><button type="button" data-value="260k">260K live</button></div></div>
+        <div class="ctrl"><span>Jenis skor</span><div class="seg" data-c="skor"><button type="button" data-value="induction" class="on">induction</button><button type="button" data-value="prev">previous-token</button><button type="button" data-value="duplicate">duplicate</button></div></div>
+        <label class="ctrl" data-role="ckpt"><span>Checkpoint Pythia (langkah)</span><output data-role="ckptOut"></output><input type="range" data-c="ckpt" min="0" max="11" step="1" value="7" aria-label="Checkpoint Pythia"></label>
+        <label class="ctrl" data-role="nwrap"><span>Panjang ulangan n (260K)</span><output></output><input type="range" data-c="n" min="10" max="100" step="10" value="50" aria-label="Panjang ulangan"></label>
+        <label class="ctrl" data-role="seedwrap"><span>Seed (260K)</span><output></output><input type="range" data-c="seed" min="1940" max="1956" step="1" value="1948" aria-label="Seed"></label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>GPT-2, skor induction: lima sel terang di lapis 5–7 (5.5 = 0,941, 6.9, 7.10, 5.1, 7.2). Klik 5.5: pola attention membentuk diagonal tepat di offset −49. Kurva loss jatuh dari ±12 ke ±0,4 nat begitu ulangan kedua dimulai (readout: 12,32 → 0,42; per posisi, lihat keluaran <code>induction_cpu.py</code> di bawah: indeks 50 → 51 = 9,96 → 2,16).</li>
+        <li>Ganti jenis skor ke previous-token: 4.11 (0,989) menyala sendirian di lapis 4, tepat sebelum lapis induction head. Panel info juga memuat efek ablasi: 5.1 (+0,683) jauh lebih merusak daripada 5.5.</li>
+        <li>Tab Pythia-14m: geser checkpoint dari langkah 1.000 ke 2.000. Head 3.3 melompat 0,013 → 0,765, dan loss ulangan kedua 12,65 → 7,74.</li>
+        <li>Tab 260K live: skor induction maksimum 0,016 dan dua pita loss hampir sama (12,07 dan 11,85). Ganti ke previous-token: 3.6 = 0,739. Model ini punya separuh sirkuit, tanpa induction head.</li>
+      </ul>
+    </details>
+    <p class="src-date" data-sumber="GPT-2 small (openai-community/gpt2, MIT): aset gpt2-induction, inferensi CPU code/induction_cpu.py; Pythia-14m (EleutherAI, Apache-2.0): aset checkpoint-training (M16); 260K: LM di browser" data-tanggal="26 Des 2026"></p>
+  </div>
+
+  <div class="code" data-lang="python" data-file="induction_cpu.py (inti, diringkas)" data-verif="dijalankan">
+<script type="text/plain">
+r = Rng(1948)                                           # mulberry32 = LM.rng = IMG.rng
+seqs = [[tokz.bos_token_id] + (s := [r.int(1000, 19999) for _ in range(50)]) + s for _ in range(8)]
+X = torch.tensor(seqs)                                  # (8, 101): BOS + 50 acak + 50 ulangan
+o = m(X, output_attentions=True)                        # model dimuat attn_implementation="eager"
+A = torch.stack(o.attentions).numpy()                   # (12 lapis, 8, 12 head, 101, 101)
+q = np.arange(51, 101)
+ind = A[:, :, :, q, q - 49].mean(axis=(1, 3))           # (12, 12): skor induction per head
+prev = A[:, :, :, np.arange(2, 101), np.arange(1, 100)].mean(axis=(1, 3))
+</script>
+    <ol class="ann">
+      <li data-lines="2">BOS ditulis eksplisit: tokenizer HF GPT-2 tidak menambahkannya, sedangkan TransformerLens menambahkannya secara default. Posisi yang bergeser satu mengubah skor.</li>
+      <li data-lines="4">Tanpa <code>attn_implementation="eager"</code>, transformers 5.27.1 mengembalikan daftar attention kosong tanpa peringatan.</li>
+      <li data-lines="7">Query \(q\) = 51…100 (ulangan kedua) membaca key \(q - 49\) = token sesudah kemunculan pertama.</li>
+    </ol>
+  </div>
+  <pre class="code-out">GPT-2 induction teratas: [('5.5', 0.9408), ('6.9', 0.9313), ('7.10', 0.9213), ('5.1', 0.9166), ('7.2', 0.8512), ('10.1', 0.5137), ('9.6', 0.5062), ('9.9', 0.5035)]
+GPT-2 previous-token teratas: [('4.11', 0.9886), ('3.7', 0.5334), ('6.8', 0.4941), ('2.2', 0.4847)]
+GPT-2 loss ulangan 1 12.3191 → ulangan 2 0.4239 nat | loss per posisi indeks 50/51/52: [9.958, 2.162, 1.611]
+260K induction teratas: [('4.0', 0.0161), ('2.6', 0.0129), ('0.5', 0.0125), ('0.1', 0.0111), ('0.6', 0.011), ('4.1', 0.0096)]
+260K loss ulangan 1 12.0664 → ulangan 2 11.8467 nat (ln 512 = 6.2383)</pre>
+  <div class="fn-ref" data-fns="llm_mini.hooks.induction_scores"></div>
+</section>
+
+<!-- =====================================================================
+     9. SIRKUIT
+     ===================================================================== -->
+<section class="sec" id="s-sirkuit" data-title="Sirkuit">
+  <h2>Sirkuit: beberapa komponen, satu perilaku</h2>
+  <p><span data-g="Sirkuit">Sirkuit</span> adalah subgraf komponen (head, MLP, dan jalur di antaranya) yang bersama-sama mengerjakan satu perilaku pada satu distribusi input, dengan penjelasan yang bisa diuji secara kausal. Pasangan previous-token head → induction head di bagian sebelumnya adalah sirkuit dua komponen. Contoh terdokumentasi yang paling banyak dipelajari jauh lebih besar.</p>
+  <h3>Studi kasus: identifikasi objek tak langsung di GPT-2 small</h3>
+  <p>Tugasnya disebut IOI (<em>indirect object identification</em>): "When Mary and John went to the store, John gave a drink to" → <code>␣Mary</code>. Wang dkk. (2022) menjelaskan perilaku ini dengan sirkuit yang "encompasses 26 attention heads grouped into 7 main classes", ditemukan dengan intervensi kausal (path patching dan knockout) dan dievaluasi dengan tiga kriteria: <em>faithfulness</em> (sirkuit saja mereproduksi perilaku), <em>completeness</em> (tidak ada komponen penting yang tertinggal), dan <em>minimality</em> (tidak ada komponen yang berlebihan).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kelas head</th><th>Head (lapis.head)</th><th>Peran dalam algoritma</th></tr></thead>
+      <tbody>
+        <tr><td>duplicate token</td><td>0.1, 3.0</td><td>mendeteksi bahwa "John" muncul dua kali</td></tr>
+        <tr><td>previous token</td><td>2.2, 4.11</td><td>menyiapkan informasi untuk induction head</td></tr>
+        <tr><td>induction</td><td>5.5, 6.9</td><td>ikut mendeteksi nama yang berulang</td></tr>
+        <tr><td>S-inhibition</td><td>7.3, 7.9, 8.6, 8.10</td><td>menekan perhatian ke nama yang berulang (subjek)</td></tr>
+        <tr><td>name mover</td><td>9.6, 9.9, 10.0</td><td>menyalin nama yang tersisa ke posisi akhir</td></tr>
+        <tr><td>negative name mover</td><td>10.7, 11.10</td><td>menekan nama (copy suppression)</td></tr>
+        <tr><td>backup name mover</td><td>beberapa head lain</td><td>mengambil alih bila name mover diablasi</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Algoritmanya tiga langkah: deteksi nama yang berulang (duplicate token dan induction head), tekan nama berulang itu (S-inhibition), lalu salin nama yang tersisa ke posisi akhir (name mover). Perhatikan bahwa head yang sama muncul di skor induction kita: 5.5 dan 6.9 sebagai induction head, 4.11 sebagai previous-token head, 3.0 sebagai duplicate-token head. Komponen bisa dipakai ulang oleh beberapa sirkuit.</p>
+  <p><b>Replikasi kecil.</b> Dengan hook PyTorch pada GPT-2 small, LD(<code>␣Mary</code> − <code>␣John</code>) bersih 2,006 dan rusak (subjek kedua diganti Mary) −1,789. Menambal keluaran blok \(l\) di posisi akhir dari run bersih memberi pemulihan 0,001 (lapis 0), 0,003 (lapis 3), 0,039 (lapis 6), <b>0,389 (lapis 7)</b>, <b>0,995 (lapis 8)</b>, lalu ±1 untuk lapis 9–11. Informasi "siapa objek tak langsungnya" tiba di posisi akhir di lapis 7–8, sejalan dengan letak S-inhibition (lapis 7–8) dan name mover (9–10).</p>
+  <div class="code" data-lang="python" data-file="patching_cpu.py --gpt2-ioi (inti, diringkas)" data-verif="dijalankan">
+<script type="text/plain">
+simpan = {}
+hs = [m.transformer.h[l].register_forward_hook(lambda mod, inp, out, l=l: simpan.__setitem__(l, out.detach().clone()))
+      for l in range(12)]
+lb = m(xb).logits                                       # run bersih: rekam keluaran tiap blok
+for h in hs: h.remove()
+def tambal(mod, inp, out, l=8):
+    out = out.clone(); out[0, -1] = simpan[l][0, -1]    # ganti posisi akhir dengan versi bersih
+    return out                                          # nilai kembali = keluaran baru blok
+h = m.transformer.h[8].register_forward_hook(tambal)
+lp = m(xr).logits; h.remove()                           # run rusak yang ditambal di lapis 8
+</script>
+    <ol class="ann">
+      <li data-lines="2-3">Forward hook PyTorch murni pada GPT-2 Hugging Face: tidak butuh TransformerLens maupun nnsight.</li>
+      <li data-lines="6-8">Hook yang <em>mengembalikan</em> tensor mengganti keluaran modul; selalu ubah salinan (<code>clone</code>), bukan tensor aslinya.</li>
+    </ol>
+  </div>
+  <pre class="code-out">GPT-2 IOI LD bersih 2.0064 rusak -1.7889
+   pemulihan bila keluaran blok l di posisi akhir ditambal: {0: 0.0009, 3: 0.0034, 6: 0.0393, 7: 0.3887, 8: 0.9946, 9: 1.0177, 10: 0.9994, 11: 1.0}</pre>
+  <div class="fn-ref" data-fns="torch.nn.Module.register_forward_hook"></div>
+  <h3>Bukti dan kritik</h3>
+  <ul>
+    <li>Wang dkk. sendiri menulis bahwa kriteria mereka "point to remaining gaps".</li>
+    <li>Miller dkk. (2024): skor faithfulness sirkuit sangat bergantung pada metodologi ablasi; "the task a circuit is required to perform depends on the ablation used to test it".</li>
+    <li>Bayat Makou dkk. (2026, TMLR): sirkuit untuk tugas yang sama tampak berbeda struktur bila frekuensi token diubah, padahal komputasinya sama (<em>phantom specialization</em>). Algoritma penemuan sirkuit "sample from an equivalence class of valid subgraphs rather than recovering a unique mechanism". Dari 75 sirkuit pada 5 model Pythia (70M–1,4B), inti bersamanya memulihkan ≥ 99% performa di model di atas 70M.</li>
+    <li>Lieberum dkk. (2023, Chinchilla 70B): logit attribution, pola attention, dan patching "naturally scale", tetapi penjelasan semantik head hanya "partial explanation" pada distribusi yang lebih umum <span class="claim" data-claim="resmi"></span>.</li>
+    <li>Tigges dkk. (2024, Pythia 70M–2,8B, 300 miliar token): kemampuan dan komponen fungsional muncul pada jumlah token yang mirip lintas skala, dan algoritmanya tetap walau head pelaksananya berganti selama training.</li>
+  </ul>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "sirkuit yang ditemukan pada model kecil pasti berlaku pada model besar."</b> Buktinya campuran. Tigges dkk. (2024) menemukan konsistensi lintas skala <em>dalam satu keluarga</em> (Pythia) untuk tugas sederhana; Lieberum dkk. (2023) hanya menemukan penjelasan parsial di Chinchilla 70B <span class="claim" data-claim="resmi"></span>. Contoh modul ini sendiri: GPT-2 small punya induction head, stories260K tidak. Klaim sirkuit berlaku untuk model, tugas, distribusi, dan metode ablasi tertentu.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     10. LIBRARY DAN HOOK SENDIRI
+     ===================================================================== -->
+<section class="sec" id="s-tool-interp" data-title="Library dan hook sendiri">
+  <h2>Library interpretability dan menulis hook sendiri</h2>
+  <p>Semua metode di modul ini butuh satu kemampuan: membaca, mengganti, atau menyalin aktivasi di tengah forward pass tanpa mengubah kode model. Titik tempat itu terjadi disebut <span data-g="Hook point">hook point</span>. Sebelum memakai library, pahami dulu cara membuatnya sendiri, karena library hanya membungkus mekanisme yang sama.</p>
+  <h3>Hook PyTorch: dua fungsi cukup</h3>
+  <p>PyTorch menyediakan <code>module.register_forward_hook(fn)</code>: <code>fn(module, input, output)</code> dipanggil sesudah modul selesai, dan bila ia mengembalikan nilai, nilai itu menggantikan keluaran. Pasangannya, <code>register_forward_pre_hook(fn)</code>: <code>fn(module, args)</code> dipanggil sebelum modul berjalan dan boleh mengembalikan argumen pengganti. Dengan dua fungsi ini kita bisa menyimpan aktivasi (cache), menggantinya (ablasi), atau menyalinnya dari run lain (patching).</p>
+  <p><code>project/llm_mini/hooks.py</code> (berkas proyek milik modul ini) memasang hook semacam itu pada kelas GPT dari M13 dengan nama titik gaya TransformerLens. Pada stories260K ada 31 titik: enam per blok ditambah norm akhir. Semua hook dipasang di dalam context manager sehingga selalu dilepas, juga bila forward gagal; hook yang lupa dilepas adalah bug paling umum dalam pekerjaan ini. Uji pertamanya sederhana dan wajib: hook yang hanya membaca tidak boleh mengubah logit sedikit pun (<code>torch.equal</code> bernilai True).</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/hooks.py (inti)" data-verif="dijalankan" data-verif-note="diuji code/test_hooks.py, 7 uji lolos">
+<script type="text/plain">
+@contextmanager
+def hooks(model, fwd=None, cache=None, names=None):
+    fwd = fwd or {}
+    tg = _targets(model)                    # nama → (modul, "in" | "out")
+    want = set(fwd) | (set(names) if names is not None else (set(tg) if cache is not None else set()))
+    H, hd = model.config.n_head, model.config.n_embd // model.config.n_head
+    handles = []
+    def process(name, t):
+        is_z = name.endswith("attn.hook_z")
+        x = t.view(*t.shape[:-1], H, hd) if is_z else t     # z per head: (B, T, H, hd)
+        if name in fwd:
+            r = fwd[name](x, name)
+            if r is not None:
+                x = r
+        if cache is not None and (names is None or name in names):
+            cache[name] = x.detach().clone()
+        return x.reshape(t.shape) if is_z else x
+    try:
+        for name in want:
+            mod, kind = tg[name]
+            if kind == "out":
+                handles.append(mod.register_forward_hook(lambda m, a, o, name=name: process(name, o)))
+            else:
+                handles.append(mod.register_forward_pre_hook(lambda m, a, name=name: (process(name, a[0]),) + tuple(a[1:])))
+        yield cache
+    finally:
+        for h in handles:
+            h.remove()                      # selalu dilepas
+</script>
+    <ol class="ann">
+      <li data-lines="4">Peta titik: residual masuk blok = pre-hook blok; z = pre-hook <code>attn.c_proj</code> (masukan \(W_O\)); keluaran attention, MLP, dan blok = forward hook. Hanya fungsi ini yang perlu diubah bila nama modul M13 berganti.</li>
+      <li data-lines="10">z diberikan ke fungsi hook per head, sehingga ablasi satu head cukup <code>z[:, :, h] = 0</code>. Pada model GQA, jangan mengubah K atau V: satu KV head dipakai dua query head.</li>
+      <li data-lines="16">Salinan untuk cache dibuat dengan <code>detach().clone()</code> agar tidak ikut berubah oleh hook lain atau operasi in-place.</li>
+      <li data-lines="26-28">Blok <code>finally</code> menjamin hook dilepas, sehingga run berikutnya tidak diam-diam ikut termodifikasi.</li>
+    </ol>
+  </div>
+  <pre class="code-out">LOLOS test_tanpa_hook_identik
+LOLOS test_ablasi_nol_head_4_2
+LOLOS test_patch_residual_dan_head
+LOLOS test_pola_attention_dihitung_ulang
+LOLOS test_dla_eksak_dan_lens
+LOLOS test_capture_stub
+LOLOS test_induction_260k_tidak_ada
+7 uji lolos dalam 0.1 detik (torch 2.16.0+cpu, 4 thread)</pre>
+  <h3>Peta titik hook stories260K</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Titik (nama gaya TransformerLens)</th><th>Operasi</th><th>Shape (T token)</th><th>Parameter yang terlibat</th></tr></thead>
+      <tbody>
+        <tr><td><code>blocks.0.hook_resid_pre</code></td><td>baris embedding token (posisi lewat RoPE)</td><td>(T, 64)</td><td>512 × 64 = 32.768</td></tr>
+        <tr><td><code>blocks.l.attn.hook_q / k / v</code></td><td>RMSNorm, lalu Q (64→64), K dan V (64→32), RoPE pada Q dan K</td><td>(T, 8, 8) / (T, 4, 8) / (T, 4, 8)</td><td>4.096 + 2.048 + 2.048 + norm 64</td></tr>
+        <tr><td><code>blocks.l.attn.hook_pattern</code></td><td>softmax(QKᵀ/√8 + mask kausal); head h memakai KV head ⌊h/2⌋</td><td>(8, T, T)</td><td>—</td></tr>
+        <tr><td><code>blocks.l.attn.hook_z</code></td><td>pola × V per head (titik ablasi dan patching per head)</td><td>(T, 8, 8)</td><td>—</td></tr>
+        <tr><td><code>blocks.l.hook_attn_out</code></td><td>\(W_O\) atas gabungan z</td><td>(T, 64)</td><td>4.096</td></tr>
+        <tr><td><code>blocks.l.mlp.hook_pre / hook_post</code></td><td>RMSNorm, gerbang \(W_1\) (64→172), SiLU(gerbang) ⊙ \(W_3 x\)</td><td>(T, 172)</td><td>11.008 + 11.008 + norm 64</td></tr>
+        <tr><td><code>blocks.l.hook_mlp_out</code></td><td>\(W_2\) (172→64)</td><td>(T, 64)</td><td>11.008</td></tr>
+        <tr><td><code>blocks.l.hook_resid_post</code></td><td>x + mlp_out (= resid_pre lapis l+1)</td><td>(T, 64)</td><td>—</td></tr>
+        <tr><td><code>ln_final.hook_scale / hook_normalized</code></td><td>skala RMS \(s\) dan \(g \odot x / s\)</td><td>(T, 1) / (T, 64)</td><td>64</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cek jumlah: per blok, attention 12.288 + MLP 33.024 + dua norm 128 = 45.440; lima blok 227.200; ditambah embedding 32.768 dan norm akhir 64 = <b>260.032</b>, sama dengan jumlah parameter model. Unembedding tidak menambah apa pun karena berbagi bobot dengan embedding.</p>
+  <h3>Satu titik, empat nama</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Makna</th><th><code>LM</code> kursus (browser)</th><th>TransformerLens</th><th>nnsight (GPT-2 HF)</th><th><code>llm_mini.hooks</code></th></tr></thead>
+      <tbody>
+        <tr><td>residual masuk blok l</td><td><code>resid_pre[l]</code></td><td><code>blocks.l.hook_resid_pre</code></td><td><code>transformer.h[l].input</code></td><td>pre-hook blok l</td></tr>
+        <tr><td>keluaran per head</td><td><code>z[l]</code></td><td><code>blocks.l.attn.hook_z</code></td><td><code>…h[l].attn.c_proj.input</code> (gabungan)</td><td>pre-hook <code>attn.c_proj</code> → (B, T, H, hd)</td></tr>
+        <tr><td>pola attention</td><td><code>attn_pattern[l]</code></td><td><code>blocks.l.attn.hook_pattern</code></td><td>butuh <code>attn_implementation="eager"</code></td><td>dihitung ulang dari <code>hook_qkv</code> (model memakai SDPA)</td></tr>
+        <tr><td>keluaran attention</td><td><code>attn_out[l]</code></td><td><code>blocks.l.hook_attn_out</code></td><td><code>…h[l].attn.output[0]</code> (tuple)</td><td>forward hook <code>attn</code></td></tr>
+        <tr><td>residual keluar blok l</td><td><code>resid_post[l]</code></td><td><code>blocks.l.hook_resid_post</code></td><td><code>transformer.h[l].output</code></td><td>forward hook blok l</td></tr>
+        <tr><td>norm akhir</td><td><code>final_norm</code></td><td><code>ln_final.hook_normalized</code></td><td><code>transformer.ln_f.output</code></td><td>forward hook <code>ln_f</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="fn-ref" data-fns="torch.nn.Module.register_forward_pre_hook,llm_mini.hooks.hooks,llm_mini.hooks.capture"></div>
+
+  <h3>Library dan platform</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Alat</th><th>Versi · rilis</th><th>Lisensi</th><th>Untuk apa</th></tr></thead>
+      <tbody>
+        <tr><td>TransformerLens</td><td>4.5.0 · 6 Des 2026</td><td>MIT</td><td>titik hook gaya <code>blocks.L.hook_*</code> di atas model Hugging Face lewat <code>TransformerBridge</code>; README menyebut "15,000+ open source language models across 140+ architecture families"</td></tr>
+        <tr><td>TransformerLens (cabang lama)</td><td>3.9.0 · 12 Sep 2026</td><td>MIT</td><td>masih punya <code>HookedTransformer</code> dengan DeprecationWarning</td></tr>
+        <tr><td>nnsight</td><td>0.8.4 · 23 Nov 2026</td><td>MIT</td><td>intervensi ditulis di dalam <code>with model.trace(...)</code>; bisa dijalankan di klaster NDIF (<code>remote=True</code>)</td></tr>
+        <tr><td>CircuitsVis</td><td>1.43.3 · 18 Des 2024</td><td>MIT</td><td>komponen visual pola attention dan token; alat lama yang stabil, bukan alat utama</td></tr>
+        <tr><td>Neuronpedia</td><td>situs dan repo terbuka</td><td>Apache-2.0</td><td>dasbor fitur, steering, circuit tracer, demo Jacobian lens (materi fitur di M42)</td></tr>
+        <tr><td>pyvene</td><td>0.1.8 · 26 Mei 2025</td><td>Apache-2.0</td><td>intervensi yang dideklarasikan sebagai konfigurasi</td></tr>
+        <tr><td>nnterp</td><td>2.0.0 · 18 Nov 2026</td><td>MIT</td><td>antarmuka seragam di atas nnsight</td></tr>
+        <tr><td>tuned-lens</td><td>0.2.0 · 18 Jul 2023</td><td>MIT</td><td>melatih dan memakai tuned lens</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="PyPI JSON API, README dan LICENSE di GitHub (dicek riset R41); nnterp dan tuned-lens: lisensi MIT dari API GitHub ndif-team/nnterp dan AlignmentResearch/tuned-lens, dicek 26 Des 2026" data-tanggal="24 Des 2026"></p>
+  <div class="callout warn">
+    <p><b>Mengapa tutorial TransformerLens lama gagal.</b> Hampir semua tutorial 2022–2025 dimulai dengan <code>from transformer_lens import HookedTransformer</code>. Di TransformerLens 4.x baris itu melempar <i>ImportError: 'HookedTransformer' was removed in TransformerLens 4.0. Use TransformerBridge.boot_transformers(name), then enable_compatibility_mode() for HookedTransformer-equivalent numerics.</i> TransformerLens 4.0.0 (21 Sep 2026) menghapus seluruh tumpukan <code>Hooked*</code>; <code>transformer_lens.utils</code> juga pindah menjadi <code>transformer_lens.utilities</code>. Ada satu hambatan lagi: 4.5.0 meminta <code>transformers&gt;=5.9.0,&lt;5.24</code>, sedangkan venv kursus memakai 5.27.1, jadi TransformerLens tidak dipasang di venv bersama dan modul ini memakainya di venv terpisah. Riset R41 menjalankan keduanya pada GPT-2: TransformerLens 3.9.0 (<code>HookedTransformer</code>) dan 4.5.0 (bridge + mode kompatibilitas) memberi angka identik untuk sekuens pertama (skor induction head 5.5 = 0,9394; loss ulangan 12,3645 → 0,4235; ablasi nol 5.1 → 1,0038).</p>
+  </div>
+  <div class="code" data-lang="python" data-file="tl4_dan_nnsight.py" data-verif="introspeksi" data-verif-note="signature dicek di venv terpisah (transformer-lens 4.5.0, nnsight 0.8.4); model tidak dimuat di build ini">
+<script type="text/plain">
+# TransformerLens 4.x (satu-satunya jalur sejak 4.0.0)
+from transformer_lens.model_bridge import TransformerBridge
+bridge = TransformerBridge.boot_transformers("gpt2", device="cpu")
+bridge.enable_compatibility_mode(disable_warnings=True)    # = pemrosesan bobot HookedTransformer lama
+logits, cache = bridge.run_with_cache(toks)               # toks: (1, 101)
+pola5 = cache["blocks.5.attn.hook_pattern"]               # (1, 12, 101, 101)
+def nol_head(z, hook, h=1):                               # z: (batch, pos, head, d_head)
+    z[:, :, h, :] = 0.0
+    return z
+logits2 = bridge.run_with_hooks(toks, fwd_hooks=[("blocks.5.attn.hook_z", nol_head)])
+
+# nnsight 0.8.x (LanguageModel deprecated sejak 0.8.0)
+import nnsight
+from nnsight import TransformersModel
+model = TransformersModel("openai-community/gpt2", task="text-generation", dispatch=True)
+with model.trace(prompt):
+    h = nnsight.save([model.transformer.h[l].output for l in range(12)])   # wadah harus di-save
+</script>
+    <ol class="ann">
+      <li data-lines="4">Tanpa mode kompatibilitas, bobot HF mentah dipakai: angka per komponen berbeda dari tutorial lama walau selisih logit sama.</li>
+      <li data-lines="7-9">Fungsi hook TransformerLens menerima <code>(aktivasi, hook)</code> dengan dimensi batch di depan.</li>
+      <li data-lines="16">Daftar <code>[x.save() for …]</code> biasa memicu NameError sesudah blok; akses modul juga harus mengikuti urutan eksekusi (<code>OutOfOrderError</code>).</li>
+    </ol>
+  </div>
+  <pre class="code-out">versi: {'transformer-lens': '4.5.0', 'nnsight': '0.8.4', 'transformers': '5.23.0', 'torch': '2.16.0'}
+TransformerBridge.boot_transformers(model_name: 'str', hf_config_overrides: 'dict | None' = None, device: 'str | torch.device | None' = None, dtype: 'torch.dtype | None' = None, …) -> 'TransformerBridge'
+from transformer_lens import HookedTransformer → ImportError: 'HookedTransformer' was removed in TransformerLens 4.0. Use TransformerBridge.boot_transformers(name), then enable_compatibility_mode() for HookedTransformer-equivalent numerics. See docs/source/content/migrating_to_v4.md.
+utilities.get_act_name('z', 3) → blocks.3.attn.hook_z
+TransformersModel.__init__ (self, repo_id: 'Any', *args: 'Any', task: 'Optional[str]' = None, tokenizer: 'Optional[Any]' = None, …) -> 'None'
+MRO LanguageModel: LanguageModel → TransformersModel → HuggingFaceModel → Remotable → Meta → Loadable → Envoy</pre>
+  <div class="callout industry">
+    <p><b>Platform bersama.</b> Praktik yang terdokumentasi pada 2026: lensa dan SAE dirilis bersama paper, lalu dipasang di platform terbuka seperti Neuronpedia (dasbor fitur, steering, circuit tracer, demo Jacobian lens untuk Qwen3.6-27B per Desember 2026), sehingga peneliti bisa memeriksa model puluhan miliar parameter tanpa GPU sendiri. Untuk intervensi kustom pada model besar, nnsight bisa mengirim trace yang sama ke klaster NDIF. Cara kerja tim interpretability internal lab frontier di luar yang mereka publikasikan tidak diketahui.</p>
+  </div>
+  <div class="fn-ref" data-fns="transformer_lens.model_bridge.TransformerBridge.boot_transformers,transformer_lens.model_bridge.TransformerBridge.run_with_cache,transformer_lens.model_bridge.TransformerBridge.run_with_hooks,nnsight.TransformersModel"></div>
+</section>
+
+<!-- =====================================================================
+     11. BATAS METODE
+     ===================================================================== -->
+<section class="sec" id="s-batas-metode" data-title="Batas tiap metode">
+  <h2>Yang ditunjukkan dan tidak ditunjukkan tiap metode</h2>
+  <p>Sekarang tabel "tiga pertanyaan" dari bagian pertama bisa diisi lengkap. Gambar 41.6 memetakan semua metode menurut biaya dan kekuatan klaim; tabel di bawahnya menulis apa yang boleh dan tidak boleh disimpulkan.</p>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 440" role="img" aria-label="Peta metode interpretability: sumbu x biaya komputasi, sumbu y kekuatan klaim dari korelasional ke kausal">
+      <defs><marker id="ah-g6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker><marker id="ah-g6b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker></defs>
+      <path class="ln" d="M70 400H930" marker-end="url(#ah-g6)"/><path class="ln" d="M70 400V22" marker-end="url(#ah-g6)"/>
+      <text class="s" x="76" y="420">murah</text><text class="s" x="880" y="420">mahal</text><text class="t" x="420" y="432">biaya komputasi →</text>
+      <text class="t" x="18" y="40" transform="rotate(-90 18 40)" text-anchor="end">kekuatan klaim →</text>
+      <path class="ln dash" d="M72 235H930"/>
+      <text class="s" x="760" y="228">↑ kausal: mengubah model</text><text class="s" x="760" y="252">↓ korelasional: mengamati</text>
+      <!-- korelasional -->
+      <g data-tip="<b>Peta attention</b>: boleh = ke mana head membaca; tidak boleh = apa yang ditulis dan apakah dipakai."><circle class="f-violet" cx="110" cy="372" r="7"/><text class="t" x="124" y="376">peta attention</text><text class="s" x="124" y="390">tidak: apa yang ditulis</text></g>
+      <g data-tip="<b>Logit lens</b>: boleh = token yang siap diucapkan dalam basis lapis akhir; tidak boleh = isi pikiran model; lapis awal = cermin input."><circle class="f-cyan" cx="200" cy="320" r="7"/><text class="t" x="214" y="324">logit lens</text><text class="s" x="214" y="338">lapis awal = cermin input</text></g>
+      <g data-tip="<b>DLA</b>: eksak secara aljabar bila skala norm dibekukan; boleh = siapa mendorong logit secara langsung; tidak boleh = peran tidak langsung."><circle class="f-cyan" cx="290" cy="276" r="7"/><text class="t" x="304" y="280">DLA</text><text class="s" x="304" y="294">tidak: peran tidak langsung</text></g>
+      <g data-tip="<b>Probe linear</b>: boleh = informasi bisa didekode linear; tidak boleh = model memakainya. Laporkan baseline dan tugas kontrol."><circle class="f-green" cx="410" cy="356" r="7"/><text class="t" x="424" y="360">probe linear</text><text class="s" x="424" y="374">tidak: model memakainya</text></g>
+      <g data-tip="<b>Tuned lens / Jacobian lens</b>: prediksi laten lebih andal; tetap korelasional tanpa uji tambahan."><circle class="f-cyan" cx="560" cy="300" r="7"/><text class="t" x="574" y="304">tuned / Jacobian lens</text><text class="s" x="574" y="318">lebih andal, tetap korelasional</text></g>
+      <!-- kausal -->
+      <g data-tip="<b>Attribution patching</b>: aproksimasi orde satu semua patching dengan satu backward; murah, bisa meleset bila efek tidak linear."><circle class="m41-acc" cx="330" cy="196" r="7"/><text class="t" x="344" y="200">attribution patching</text><text class="s" x="344" y="214">aproksimasi orde satu</text></g>
+      <g data-tip="<b>Uji arah (amnesic)</b>: hapus arah hasil probe lalu ukur perilaku; cara naik dari korelasi ke pemakaian."><circle class="m41-acc" cx="520" cy="200" r="7"/><text class="t" x="534" y="204">uji arah (amnesic)</text></g>
+      <g data-tip="<b>Ablasi</b>: boleh = komponen perlu di bawah pembanding itu; tidak boleh = komponen tak penting bila Δ kecil (self-repair, metrik salah)."><circle class="m41-acc" cx="580" cy="150" r="7"/><text class="t" x="594" y="154">ablasi</text><text class="s" x="594" y="168">tidak: tak penting bila Δ kecil</text></g>
+      <g data-tip="<b>Activation patching</b>: boleh = komponen membawa perbedaan pasangan prompt ini; tidak boleh = mekanisme unik atau berlaku umum."><circle class="m41-acc" cx="660" cy="104" r="7"/><text class="t" x="674" y="108">activation patching</text><text class="s" x="674" y="122">tidak: satu-satunya jalur</text></g>
+      <g data-tip="<b>Causal tracing</b>: patching dengan noise Gaussian 3σ pada subjek; noise bisa membawa model ke luar distribusi."><circle class="m41-acc" cx="740" cy="180" r="7"/><text class="t" x="754" y="184">causal tracing</text><text class="s" x="754" y="198">noise bisa keluar distribusi</text></g>
+      <g data-tip="<b>Sirkuit</b>: penjelasan teruji (faithfulness, completeness, minimality) untuk tugas dan distribusi itu; tidak boleh = satu-satunya mekanisme atau berlaku di model lain."><circle class="m41-acc" cx="810" cy="66" r="9"/><text class="t" x="826" y="70">sirkuit</text><text class="s" x="826" y="84">tidak: berlaku umum</text></g>
+      <path d="M414 346L512 210" stroke="var(--accent)" stroke-width="1.6" stroke-dasharray="5 4" fill="none" marker-end="url(#ah-g6b)"/>
+      <text class="s" x="462" y="282" fill="var(--accent)">naik ke kausal</text>
+      <rect class="box acc dash" x="560" y="18" width="210" height="30" rx="7"/><text class="s" x="572" y="37" fill="var(--ink)">→ M42: fitur, SAE, attribution graph</text>
+    </svg>
+    <figcaption><b>Gambar 41.6.</b> Peta metode: korelasional (bawah) lawan kausal (atas), murah (kiri) lawan mahal (kanan). Posisi kualitatif, bukan hasil ukur. Garis putus menunjukkan cara menaikkan temuan probe menjadi klaim kausal dengan uji arah. Arahkan kursor ke titik untuk ringkasan "boleh / tidak boleh".</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Metode</th><th>Jenis</th><th>Yang dihitung</th><th>Boleh disimpulkan</th><th>Tidak boleh disimpulkan</th><th>Literatur batas</th></tr></thead>
+      <tbody>
+        <tr><td>peta attention</td><td>korelasional</td><td>bobot softmax per head</td><td>ke mana head membaca</td><td>apa yang ditulis; apakah dipakai</td><td>Jain &amp; Wallace 2019</td></tr>
+        <tr><td>logit lens</td><td>korelasional</td><td>\(W_U\,\mathrm{norm}(x_l)\)</td><td>apa yang "siap diucapkan" dalam basis lapis akhir</td><td>apa yang dipikirkan model; lapis awal = cermin input</td><td>Belrose dkk. 2023</td></tr>
+        <tr><td>tuned / Jacobian lens</td><td>korelasional</td><td>translator per lapis (dilatih / dari Jacobian)</td><td>prediksi laten yang lebih andal</td><td>kausalitas tanpa uji tambahan</td><td>Belrose 2023; Gurnee dkk. 2026</td></tr>
+        <tr><td>DLA</td><td>korelasional, eksak secara aljabar</td><td>kontribusi langsung tiap komponen ke logit</td><td>siapa mendorong logit secara langsung</td><td>peran tidak langsung; efek pada skala norm</td><td>Elhage dkk. 2021</td></tr>
+        <tr><td>probe linear</td><td>korelasional</td><td>akurasi classifier pada aktivasi</td><td>informasi bisa didekode linear</td><td>model memakai informasi itu</td><td>Hewitt &amp; Liang 2019; Belinkov 2022</td></tr>
+        <tr><td>ablasi</td><td>kausal</td><td>Δmetrik saat komponen diganti</td><td>komponen perlu (di bawah pembanding itu)</td><td>tidak penting bila Δ kecil (self-repair, metrik salah)</td><td>McGrath dkk. 2023; Miller dkk. 2024</td></tr>
+        <tr><td>activation patching</td><td>kausal</td><td>pemulihan metrik antar-pasangan prompt</td><td>komponen membawa perbedaan pasangan itu</td><td>mekanisme unik; berlaku umum; subruang = fitur</td><td>Zhang &amp; Nanda 2023; Makelov dkk. 2023</td></tr>
+        <tr><td>sirkuit</td><td>kausal + interpretasi</td><td>subgraf + kriteria</td><td>penjelasan teruji untuk tugas dan distribusi itu</td><td>satu-satunya mekanisme; berlaku di model lain</td><td>Miller dkk. 2024; Bayat Makou dkk. 2026</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>Empat kebiasaan yang mencegah klaim berlebihan</h3>
+  <ol class="steps">
+    <li><b>Tulis empat hal</b> pada setiap angka: pembanding (nol, rata-rata, resample), metrik (logit difference, loss, peluang), distribusi (prompt apa), dan arah patching (denoising atau noising). Tanpa empat hal ini angka tidak bisa dibandingkan.</li>
+    <li><b>Buat pasangan prompt</b> yang sama panjang token dan berbeda sesedikit mungkin. Di tokenizer stories260K, <code>␣Lily</code> (ID 317) dan <code>␣Tim</code> (326) satu token, tetapi <code>␣Tom</code> = <code>␣T</code> + <code>om</code> dan <code>␣Ben</code> = <code>␣B</code> + <code>en</code>; cek dengan tokenizer sebelum membuat pasangan.</li>
+    <li><b>Rata-ratakan</b> atas banyak pasangan sebelum menyimpulkan. Satu pasangan, seperti di lab, adalah demonstrasi, bukan bukti.</li>
+    <li><b>Untuk probe</b>, tampilkan baseline mayoritas, tugas kontrol, dan selektivitas; pakai probe linear sebagai bawaan; pisahkan data latih dan uji per dokumen. Skor pola (induction, previous-token) hanya menyaring kandidat; konfirmasi dengan ablasi atau patching.</li>
+  </ol>
+  <h3>Keterbatasan yang tersisa</h3>
+  <p>Semua metode di modul ini memperlakukan komponen arsitektur (head, MLP, lapis) sebagai satuan analisis. Masalahnya, komponen sering bukan satuan makna yang tepat: satu neuron bisa aktif untuk banyak konsep yang tidak berhubungan, dan satu konsep bisa tersebar di banyak neuron. Sharkey dkk. (2025, <i>Open Problems in Mechanistic Interpretability</i>) memetakan masalah terbuka ini. <span data-g="Superposition">Superposition</span>, <span data-g="Sparse autoencoder">sparse autoencoder</span>, <span data-g="Attribution graph">attribution graph</span>, dan steering, alat yang mencoba memecah aktivasi menjadi fitur yang lebih bermakna, dibahas di <a href="../m42-interp-fitur/index.html#s-superposition">M42</a>. Mekanisme halusinasi dari sisi dalam model ada di <a href="../m30-halusinasi/index.html#s-mekanisme-internal">M30</a> dan M42.</p>
+</section>
+
+<!-- =====================================================================
+     LATIHAN, RINGKASAN, PENUTUP
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 41.1 — Pasangan prompt sendiri</h3>
+    <div class="meta">±30 menit · Lab 41.5 (mode kustom) atau <code>code/patching_cpu.py --pair kustom</code></div>
+    <p>Buat pasangan bersih/rusak baru pada stories260K dengan nama satu token (<code>␣Lily</code>, <code>␣Tim</code>) dan jawaban satu token, misalnya "One day, Lily saw a big dog. Then" lawan "One day, Tim saw a big dog. Then" dengan jawaban <code>␣she</code> / <code>␣he</code>. Temukan lapis tempat informasi tiba di posisi akhir dan bandingkan dengan pasangan A. Riset mengukur p(<code>␣she</code>) 0,072 lawan p(<code>␣he</code>) 0,076 untuk pasangan ini: efeknya jauh lebih lemah.</p>
+    <div class="accept"><b>Kriteria selesai:</b> peta 6 × T, satu kalimat "informasi tiba di lapis …", dan penjelasan mengapa metrik ternormalisasi menjadi bising bila LD bersih dan LD rusak berdekatan (penyebutnya kecil).</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 41.2 — Seberapa berbeda peringkat ablasi?</h3>
+    <div class="meta">±20 menit · Python, <code>code/out/ablasi.json</code> (dari <code>code/ablasi_cpu.py</code>)</div>
+    <p>Hitung korelasi peringkat Spearman antara Δloss nol, rata-rata, dan resample untuk 40 head. Sebutkan tiga head yang paling berpindah peringkat (petunjuk: 0.1, 2.6, 3.0) dan jelaskan dengan bahasamu mengapa pembanding yang berbeda menggeser peringkat.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tiga koefisien Spearman, tabel tiga head dengan peringkat di tiap mode, dan satu paragraf tafsir.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 41.3 — Kapasitas probe lawan selektivitas</h3>
+    <div class="meta">±40 menit · Python, <code>code/probe_kontrol.py --mlp 16</code>, <code>--mlp 64</code>, <code>--mlp 256</code></div>
+    <p>Ulangi tabel probe dengan probe MLP 16, 64, dan 256 unit, lalu dengan L2 yang lebih besar (<code>--l2 1e-2</code> untuk probe linear). Plot selektivitas per titik baca. Hipotesis yang diuji: kapasitas naik → akurasi kontrol naik → selektivitas turun.</p>
+    <div class="accept"><b>Kriteria selesai:</b> satu grafik selektivitas (titik baca × kapasitas) dan kesimpulan apakah hipotesis didukung, dengan menyebut ukuran sampel uji (322 token; selisih 0,01 ≈ 3 token).</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Residual stream adalah jumlah semua kontribusi: \(x_L = x_0 + \sum_{l,h} W_O^{(l,h)} z_{l,h} + \sum_l m_l\) (46 suku untuk stories260K). Yang bermakna adalah arah, bukan sumbu.</li>
+      <li>Logit lens memperlihatkan prediksi terbentuk bertahap (p(<code>␣she</code>) 0 → 0,050 → 0,205 → 0,259 → 0,576), tetapi baris embedding model tied hanya cermin masukan (1.289/1.289 token).</li>
+      <li>DLA memecah selisih logit secara eksak bila skala norm dibekukan; attention lapis 4 menyumbang +2,369 dari 1,420, head 4.2 sendiri +1,239.</li>
+      <li>Ablasi bergantung pada pembanding dan metrik: head terbesar menambah loss korpus hanya 0,047 nat, tetapi dua head (4.2 + 4.0) membalik she menjadi he.</li>
+      <li>Activation patching menemukan di mana dan kapan informasi berpindah: gender pindah ke posisi akhir di blok 4 (attn4 0,958; head 4.2 0,713), nama di lapis 2 (head 2.6 0,762).</li>
+      <li>Probe hanya membuktikan informasi bisa didekode. Tugas kontrol dan selektivitas (−0,062 di embedding, +0,109 di blok 3) memisahkan representasi dari hafalan probe; uji arah (0,872 → 1,572 nat) membuktikan pemakaian.</li>
+      <li>Induction head menyalin \([A][B]\dots[A] \to [B]\) dengan dua head berantai. GPT-2 small punya (5.5: 0,941; loss 12,32 → 0,42), Pythia-14m memperolehnya antara 2,1 dan 4,2 miliar token, stories260K tidak punya (0,016).</li>
+      <li>Sirkuit (IOI: 26 head, 7 kelas) adalah penjelasan teruji untuk satu tugas dan distribusi, bukan mekanisme universal. Tulis selalu pembanding, metrik, distribusi, dan arah.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Enam soal pertama adalah soal hitungan.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Semua video dicek dengan <code>tools/yt-verify.mjs</code> (judul, kanal, durasi, dapat disematkan). Semuanya berbahasa Inggris; belum ditemukan video teknis interpretability berbahasa Indonesia.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Paper terpenting diberi catatan "cara membaca". Metadata arXiv dicek riset R41 pada 24 Des 2026.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/js/lib/vec.js"></script>
+<script src="../../assets/js/lib/lm.js"></script>
+<script src="../../assets/models/stories260k.js"></script>
+<script src="../../assets/models/gpt2-induction.js"></script>
+<script src="../../assets/models/checkpoint-training.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

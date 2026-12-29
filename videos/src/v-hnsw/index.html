@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<!-- v-hnsw (M28): satu pencarian menuruni graf HNSW, tanpa suara. Storyboard: research/R28-embedding-vector-search.md §8 (60 detik,
+     diperpanjang ke 68 detik agar teks terbaca). Data dan graf dibangun di halaman persis seperti Lab 28.4: M28.data3d (VEC.rng 2028,
+     6 pusat 3·N(0,1), titik = pusat + 0,8·N(0,1)) dan VEC.hnsw.build(X, {M: 4, efConstruction: 32, seed: 7}), query 0, ef 16, k 5.
+     Bidang lapis memakai PCA 2D titik data (proyeksi tampilan saja; jarak tetap dihitung di 3D). CEK di bawah melempar error bila
+     hasil menyimpang dari selftest M28: histogram lapis {0: 217, 1: 59, 2: 18, 3: 6}, entry 101, jejak lapis 3 [101, 109, 103],
+     top-5 [24, 168, 54, 42, 132], 57 jarak, rata-rata 55,8 jarak atas 20 query. Angka skala N 1.000 dan 3.000 dihitung di halaman
+     dengan setelan lab (M 4, ef 16, k 5, 20 query); "±81 jarak" di storyboard memakai setelan lain (M 8, k 10, 50 query). -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Satu pencarian menuruni graf HNSW</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-hnsw" data-width="1920" data-height="1080" data-duration="68">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="68"></canvas>
+  <div class="kick clip" data-start="0" data-duration="68"><b>M28</b><span>Embedding &amp; vector search</span></div>
+  <div class="foot clip" data-start="0" data-duration="68">graf Lab 28.4 · M 4 · ef 16</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/vec.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, T, box, arrow, dot, line, fade, alpha, fx, seg } = K;
+
+/* ---------- data dan graf: persis Lab 28.4 ---------- */
+const data3d = (N, nq = 20, seed = 2028) => {
+  const rr = VEC.rng(seed), cen = Array.from({ length: 6 }, () => [3 * rr.normal(), 3 * rr.normal(), 3 * rr.normal()]), X = [], Q = [];
+  for (let i = 0; i < N; i++) { const cc = cen[i % 6]; X.push([cc[0] + 0.8 * rr.normal(), cc[1] + 0.8 * rr.normal(), cc[2] + 0.8 * rr.normal()]); }
+  for (let j = 0; j < nq; j++) { const cc = cen[j % 6]; Q.push([cc[0] + rr.normal(), cc[1] + rr.normal(), cc[2] + rr.normal()]); }
+  return { X, Q };
+};
+const sweep = (N) => { const { X, Q } = data3d(N, 20), ix = VEC.hnsw.build(X, { M: 4, efConstruction: 32, seed: 7 }); let rec = 0, vis = 0;
+  for (const q of Q) { const s = ix.search(q, { k: 5, ef: 16 }), bf = VEC.hnsw.brute(X, q, 5); rec += s.ids.filter((x) => bf.includes(x)).length / 5; vis += s.visited; }
+  return { N, recall: rec / Q.length, visited: vis / Q.length }; };
+const { X, Q } = data3d(300, 20), IX = VEC.hnsw.build(X, { M: 4, efConstruction: 32, seed: 7 }), q0 = Q[0];
+const RES = IX.search(q0, { k: 5, ef: 16 }), BF = VEC.hnsw.brute(X, q0, 5);
+const HIST = {}; IX.level.forEach((l) => { HIST[l] = (HIST[l] || 0) + 1; });
+const SC = [sweep(300), sweep(1000), sweep(3000)];
+const TR = Object.fromEntries(RES.trace.map(([l, p]) => [l, p]));
+const near = (a, b, e) => Math.abs(a - b) < e;
+const CEK = near(X[0][0], 4.758367, 1e-6) && JSON.stringify(HIST) === '{"0":217,"1":59,"2":18,"3":6}' && IX.ep === 101 && IX.L === 3
+  && TR[3].join(',') === '101,109,103' && TR[2].join(',') === '109,73,19,199' && TR[1].join(',') === '19,115,36,246,228,27' && TR[0][0] === 228
+  && RES.ids.join(',') === '24,168,54,42,132' && RES.visited === 57 && RES.ids.every((i) => BF.includes(i))
+  && near(SC[0].visited, 55.8, 0.05) && near(SC[0].recall, 1, 1e-9) && near(SC[1].visited, 66.8, 0.05) && near(SC[2].visited, 71.7, 0.05) && near(SC[2].recall, 0.99, 1e-9);
+if (!CEK) throw new Error('angka tidak cocok dengan selftest Lab 28.4');
+const N_GE = [300, 83, 24, 6];                                     // simpul di lapis ≥ k
+const pct = (v, n) => fx(100 * v / n, 1) + '%';
+
+/* ---------- teks layar ---------- */
+Kit.title('300 vektor, cari 5 yang terdekat', 0.2, 8.6);
+Kit.sub('Setiap titik adalah satu vektor 3D. Cara paling jujur: hitung jarak query ✕ ke semua 300 titik, lalu urutkan. Itu 300 jarak per pertanyaan.', 0.9, 8.6);
+Kit.title('Setiap titik mendapat lapis acak', 9.1, 19.6);
+Kit.sub(`Peluang mencapai lapis ≥ k adalah 4⁻ᵏ (M = 4). Lapis teratas tiap titik: ${HIST[0]} di lapis 0, ${HIST[1]} di 1, ${HIST[2]} di 2, ${HIST[3]} di 3.`, 9.6, 19.6);
+Kit.title('Lapis atas: lompatan jauh, rakus', 20.1, 30.6);
+Kit.sub('Pencarian mulai dari titik masuk 101 di lapis teratas. Ia pindah ke tetangga yang lebih dekat ke ✕ (109), dan berhenti bila tidak ada yang lebih dekat.', 20.6, 30.6);
+Kit.title('Turun satu lapis, lanjut dari titik terbaik', 31.1, 42.6);
+Kit.sub('Lapis 2: 109 → 73 → 19. Lapis 1: 19 → 115 → 36 → 246 → 228. Titik abu-abu diperiksa lalu ditolak karena tidak lebih dekat.', 31.6, 42.6);
+Kit.title('Lapis bawah: teliti', 43.1, 55.6);
+Kit.sub(`Di lapis 0 pencarian menyimpan ${16} kandidat terbaik sekaligus (ef = 16) dan mengambil ${TR[0].length} simpul dari antrean. Hasil 5 teratas: ${RES.ids.join(', ')}.`, 43.6, 55.6);
+Kit.title('57 jarak, bukan 300', 56.1, 68);
+Kit.sub(`Hasilnya sama dengan brute force. Rata-rata 20 query: ${fx(SC[0].visited, 1)} jarak untuk 300 titik, ${fx(SC[2].visited, 1)} untuk 3.000 titik. Biayanya tumbuh pelan, bukan sebanding N.`, 56.6, 68);
+
+/* ---------- proyeksi bidang lapis ---------- */
+const P = VEC.pca(X, 2), S2 = P.scores.data, QP = P.project(q0);
+let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+for (let i = 0; i < 300; i++) { a0 = Math.min(a0, S2[2 * i]); a1 = Math.max(a1, S2[2 * i]); b0 = Math.min(b0, S2[2 * i + 1]); b1 = Math.max(b1, S2[2 * i + 1]); }
+const PL = { x: 330, w: 860, h: 120, skew: 210 };                   // bidang: lebar, tinggi, kemiringan
+const LY = [845, 675, 505, 335];                                    // tepi depan bidang tiap lapis (lapis 0 paling bawah)
+const COL = [C.cyan, C.gre, C.vio, C.yel, C.ora, C.ink2];
+const uvRaw = (a, b) => [(a - a0) / (a1 - a0), (b - b0) / (b1 - b0)];
+const uv = (i) => uvRaw(S2[2 * i], S2[2 * i + 1]);
+const quv = uvRaw(QP[0], QP[1]);
+const at = (u, v, yb) => [PL.x + u * PL.w + v * PL.skew, yb - v * PL.h];
+const planeY = (l, t) => lerp(560, LY[l], seg(t, 9.6, 12.6));    // adegan 1: satu bidang di tengah
+
+function plane(yb, a, label, n) {
+  alpha(a, () => {
+    g.save(); g.beginPath(); const p0 = at(0, 0, yb), p1 = at(1, 0, yb), p2 = at(1, 1, yb), p3 = at(0, 1, yb);
+    g.moveTo(...p0); g.lineTo(...p1); g.lineTo(...p2); g.lineTo(...p3); g.closePath(); g.fillStyle = 'rgba(30,36,50,.55)'; g.fill(); g.strokeStyle = 'rgba(139,149,169,.35)'; g.lineWidth = 1.5; g.stroke(); g.restore();
+    if (label) T(`${label} · ${n} simpul`, p1[0] + 18, p1[1] - 12, { size: 19, w: 750, color: C.ink2 });
+  });
+}
+function cross(x, y, s, col, lw = 4) { line(x - s, y - s, x + s, y + s, col, lw); line(x - s, y + s, x + s, y - s, col, lw); }
+
+const nodesAt = (l) => { const r = []; for (let i = 0; i < 300; i++) if (IX.level[i] >= l) r.push(i); return r; };
+const NODES = [0, 1, 2, 3].map(nodesAt);
+const EDGES = [0, 1, 2, 3].map((l) => { const e = []; NODES[l].forEach((i) => (IX.nb[i][l] || []).forEach((j) => { if (i < j) e.push([i, j]); })); return e; });
+
+function layers(t) {
+  const A = fade(t, 0.4, 99, 0.5, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    const split = seg(t, 9.6, 12.6);
+    for (let l = 0; l < 4; l++) {
+      const yb = planeY(l, t), show = l === 0 ? 1 : split, nodes = NODES[l];
+      if (show <= 0) continue;
+      plane(yb, show, t > 12.0 ? `lapis ${l}` : '', N_GE[l]);
+      const ea = (l === 0 ? 0.18 : 0.35) * seg(t, 13.0, 14.5);
+      if (ea > 0) alpha(ea, () => EDGES[l].forEach(([i, j]) => { const [x1, y1] = at(...uv(i), yb), [x2, y2] = at(...uv(j), yb); line(x1, y1, x2, y2, 'rgba(195,202,215,.9)', 1); }));
+      alpha(show, () => nodes.forEach((i) => { const [x, y] = at(...uv(i), yb); dot(x, y, l === 0 ? 3.2 : 4.5, COL[i % 6], null); }));
+      if (t > 1.5) { const [qx, qy] = at(...quv, yb); alpha(l === 0 ? seg(t, 1.5, 2.3) : split, () => cross(qx, qy, l === 0 ? 10 : 7, C.ink, l === 0 ? 4 : 3)); }
+    }
+  });
+}
+
+/* ---------- jejak pencarian ---------- */
+const pos = (i, l, t) => at(...uv(i), planeY(l, t));
+// path: simpul berurutan; elemen terakhir = diperiksa lalu ditolak. Label hanya tampil selama lapis ini aktif (sampai tOff).
+function hop(path, l, t0, dt, t, col, tOff) {
+  const n = path.length, acc = path.slice(0, n - 1), rej = path[n - 1], la = 1 - seg(t, tOff, tOff + 0.6);
+  for (let k = 0; k < acc.length; k++) {
+    const a = seg(t, t0 + k * dt, t0 + k * dt + 0.5); if (a <= 0) break;
+    const [x, y] = pos(acc[k], l, t);
+    alpha(a, () => { dot(x, y, 8, col, '#0b0d12', 2.5); if (la > 0) alpha(la, () => T(String(acc[k]), x, k % 2 ? y + 24 : y - 20, { mono: true, size: 17, w: 800, color: col, align: 'center' })); });
+    if (k > 0) { const [px, py] = pos(acc[k - 1], l, t); alpha(a, () => arrow(px, py, lerp(px, x, a * 0.93), lerp(py, y, a * 0.93), col, 3, 11)); }
+  }
+  const ar = seg(t, t0 + acc.length * dt, t0 + acc.length * dt + 0.5);
+  if (ar > 0) { const [x, y] = pos(rej, l, t), [px, py] = pos(acc[acc.length - 1], l, t); alpha(ar, () => { line(px, py, x, y, 'rgba(139,149,169,.8)', 2.5, [6, 5]); dot(x, y, 6.5, '#5d6678', null); const below = (acc.length - 1) % 2 === 0; if (la > 0) alpha(la, () => T(`${rej} ✗`, x + 4, below ? y + 22 : y - 18, { mono: true, size: 15, w: 800, color: C.mut, align: 'left' })); }); }
+}
+function drop(i, lFrom, t0, t) {
+  const a = seg(t, t0, t0 + 0.8); if (a <= 0) return;
+  const [x1, y1] = pos(i, lFrom, t), [, y2] = pos(i, lFrom - 1, t);
+  alpha(Math.min(1, a * 1.5), () => line(x1, y1, x1, lerp(y1, y2, a), C.acc, 2.5, [5, 5]));
+}
+function search(t) {
+  if (t < 20.6) return;
+  alpha(fade(t, 20.6, 99, 0.4, 0.4), () => {
+    const [ex, ey] = pos(101, 3, t), la = 1 - seg(t, 31.4, 32.0);
+    alpha(seg(t, 21.0, 21.6), () => { dot(ex, ey, 13, null, C.acc, 3); if (la > 0) alpha(la, () => T('masuk', ex, ey + 30, { size: 17, w: 800, color: C.acc, align: 'center' })); });
+    hop(TR[3], 3, 22.4, 1.6, t, C.acc, 31.4);
+    drop(109, 3, 31.4, t);
+    hop(TR[2], 2, 32.4, 1.3, t, C.acc, 36.6);
+    drop(19, 2, 36.6, t);
+    hop(TR[1], 1, 37.4, 0.9, t, C.acc, 43.4);
+    drop(228, 1, 43.4, t);
+    TR[0].forEach((i, k) => { const a = seg(t, 44.4 + k * 0.35, 44.7 + k * 0.35); if (a <= 0) return; const [x, y] = pos(i, 0, t); alpha(a, () => dot(x, y, 6, null, C.yel, 2)); });
+    const ar = seg(t, 51.4, 52.4);
+    if (ar > 0) RES.ids.forEach((i) => { const [x, y] = pos(i, 0, t); alpha(ar, () => dot(x, y, 9, null, C.gre, 3)); });
+  });
+}
+
+/* ---------- inset: lapis 0 di sekitar query, diperbesar ---------- */
+const BOX = { x: 1530, y: 440, w: 320, h: 380 };
+const ZOOM = (() => { const ids = TR[0].concat(RES.ids); let u0 = quv[0], u1 = quv[0], v0 = quv[1], v1 = quv[1];
+  ids.forEach((i) => { const [u, v] = uv(i); u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); });
+  const mu = (u1 - u0) * 0.24 + 0.004, mv = (v1 - v0) * 0.16 + 0.004; return { u0: u0 - mu, u1: u1 + mu, v0: v0 - mv, v1: v1 + mv }; })();
+const zin = (u, v) => [BOX.x + 20 + (u - ZOOM.u0) / (ZOOM.u1 - ZOOM.u0) * (BOX.w - 40), BOX.y + BOX.h - 24 - (v - ZOOM.v0) / (ZOOM.v1 - ZOOM.v0) * (BOX.h - 84)];
+const inZoom = (i) => { const [u, v] = uv(i); return u >= ZOOM.u0 && u <= ZOOM.u1 && v >= ZOOM.v0 && v <= ZOOM.v1; };
+const ZN = NODES[0].filter(inZoom), ZE = EDGES[0].filter(([i, j]) => inZoom(i) && inZoom(j));
+function inset(t) {
+  const A = fade(t, 44.0, 56.0, 0.6, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    box(BOX.x, BOX.y, BOX.w, BOX.h, 14, 'rgba(14,17,24,.97)', C.line2, 1.5);
+    T('lapis 0 di sekitar ✕ (diperbesar)', BOX.x + 16, BOX.y + 28, { size: 16, w: 750, color: C.mut });
+    g.save(); g.beginPath(); g.rect(BOX.x + 4, BOX.y + 44, BOX.w - 8, BOX.h - 50); g.clip();
+    ZE.forEach(([i, j]) => { const [x1, y1] = zin(...uv(i)), [x2, y2] = zin(...uv(j)); line(x1, y1, x2, y2, 'rgba(195,202,215,.22)', 1); });
+    ZN.forEach((i) => { const [x, y] = zin(...uv(i)); dot(x, y, 4, COL[i % 6], null); });
+    TR[0].forEach((i, k) => { const a = seg(t, 44.4 + k * 0.35, 44.7 + k * 0.35); if (a <= 0) return; const [x, y] = zin(...uv(i)); alpha(a, () => dot(x, y, 8, null, C.yel, 2)); });
+    const [qx, qy] = zin(...quv); cross(qx, qy, 9, C.ink, 3.5);
+    const ar = seg(t, 51.4, 52.4);
+    if (ar > 0) RES.ids.forEach((i, k) => { const [x, y] = zin(...uv(i)); alpha(ar, () => { dot(x, y, 11, null, C.gre, 3); const kiri = x < qx; if (k === 0) T('1', x, y + 27, { mono: true, size: 16, w: 800, color: C.gre, align: 'center' }); else T(String(k + 1), kiri ? x - 15 : x + 15, y - 12, { mono: true, size: 16, w: 800, color: C.gre, align: kiri ? 'right' : 'left' }); }); });
+    g.restore();
+    alpha(seg(t, 46.0, 46.6), () => T(`kuning: ${TR[0].length} simpul diambil dari antrean`, BOX.x + 16, BOX.y + BOX.h + 26, { size: 15, w: 700, color: C.yel }));
+    alpha(ar, () => T(`hijau: hasil 1–5 = ${RES.ids.join(', ')}`, BOX.x + 16, BOX.y + BOX.h + 50, { size: 15, w: 700, color: C.gre }));
+  });
+}
+
+/* ---------- panel kanan ---------- */
+const PX = 1540, PW = 300;
+function panel(t) {
+  alpha(fade(t, 2.5, 9.2, 0.6, 0.5), () => { box(PX - 10, 300, PW + 20, 110, 14, 'rgba(20,24,33,.95)', C.line2, 1.5); T('brute force', PX + 6, 334, { size: 18, w: 700, color: C.mut }); T('300 jarak', PX + 6, 378, { mono: true, size: 32, w: 800, color: C.ink }); });
+  alpha(fade(t, 13.5, 20.2, 0.6, 0.5), () => {
+    box(PX - 10, 300, PW + 20, 230, 14, 'rgba(20,24,33,.95)', C.line2, 1.5);
+    T('lapis teratas tiap titik', PX + 6, 334, { size: 18, w: 700, color: C.mut });
+    [3, 2, 1, 0].forEach((l, k) => T(`lapis ${l}: ${HIST[l]}`, PX + 6, 372 + k * 32, { mono: true, size: 20, w: 800, color: C.ink2 }));
+    T(`harapan ≥ 1/2/3: ${fx(300 / 4, 0)} / ${fx(300 / 16, 1)} / ${fx(300 / 64, 1)}`, PX + 6, 506, { mono: true, size: 15, w: 700, color: C.mut });
+  });
+  const aC = fade(t, 21.0, 56.0, 0.6, 0.5);
+  if (aC > 0) alpha(aC, () => {
+    const L = t < 31.4 ? 3 : t < 37.0 ? 2 : t < 43.4 ? 1 : 0;
+    box(PX - 10, 300, PW + 20, 120, 14, 'rgba(20,24,33,.95)', C.line2, 1.5);
+    T('sedang di', PX + 6, 334, { size: 18, w: 700, color: C.mut }); T(`lapis ${L}`, PX + 6, 378, { mono: true, size: 32, w: 800, color: C.acc });
+    T(L === 0 ? 'ef = 16' : 'ef = 1, rakus', PX + PW, 378, { mono: true, size: 16, w: 700, color: C.ink2, align: 'right' });
+  });
+  const aR = seg(t, 56.4, 57.4);
+  if (aR > 0) alpha(aR, () => {
+    box(PX - 10, 270, PW + 20, 150, 14, 'rgba(63,208,147,.08)', C.gre, 2);
+    T('query 0', PX + 6, 302, { size: 18, w: 700, color: C.mut });
+    T(`${RES.visited} jarak`, PX + 6, 348, { mono: true, size: 34, w: 800, color: C.gre });
+    T(`vs 300 (${pct(RES.visited, 300)}), hasil = brute force`, PX + 6, 392, { mono: true, size: 14, w: 700, color: C.ink2 });
+  });
+  const aS = seg(t, 59.0, 60.0);
+  if (aS > 0) alpha(aS, () => {
+    box(PX - 10, 450, PW + 20, 200, 14, 'rgba(20,24,33,.95)', C.line2, 1.5);
+    T('rata-rata 20 query', PX + 6, 482, { size: 18, w: 700, color: C.mut });
+    T('N        jarak    recall@5', PX + 6, 516, { mono: true, size: 15, w: 700, color: C.mut });
+    SC.forEach((s, k) => T(`${s.N.toLocaleString('id-ID').padEnd(7)}  ${fx(s.visited, 1).padStart(5)} (${pct(s.visited, s.N)})  ${fx(s.recall, 2)}`, PX + 6, 550 + k * 32, { mono: true, size: 16, w: 800, color: k === 2 ? C.gre : C.ink2 }));
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); layers(t); search(t); inset(t); panel(t); });
+Kit.done();
+</script>
+</body>
+</html>

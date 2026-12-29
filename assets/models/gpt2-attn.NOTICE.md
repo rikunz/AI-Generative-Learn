@@ -1,0 +1,19 @@
+# NOTICE — aset `gpt2-attn`
+
+- **Isi:** peta attention GPT-2 small untuk 16 kalimat terkurasi (resep R10 §7.2), semua 12 layer × 12 head, hanya segitiga bawah (model kausal), dikuantisasi uint8 = `round(255·a)` dan disimpan base64 per kalimat. Ditambah dua tabel kecil: (1) skor lima pola per head (bobot rata-rata ke token sebelumnya, ke token pertama, ke diri sendiri, skor induksi, skor duplikat) pada 8 barisan token acak yang diulang; (2) kontribusi langsung tiap head ke `logit(" Mary") − logit(" John")` pada prompt IOI. Disimpan di `VAI.assets['gpt2-attn']`. Dipakai `lab-attention-arcs-3d`, hero, dan Gambar 10.4 (M10); direncanakan dipakai ulang M17.
+- **Model sumber:** [`openai-community/gpt2`](https://huggingface.co/openai-community/gpt2), revisi `607a30d783dfa663caf39e06633721c8d4cfcd7e` (dari cache kursus `.work/cache/hf`, diunduh riset M10 24 Des 2026). 124.439.808 parameter (dihitung `sum(p.numel())`).
+- **Lisensi:** MIT (field lisensi repositori `openai-community/gpt2` di Hugging Face, dicek riset M06 dan M10 lewat API, 24 Des 2026). Aset ini hasil inferensi model, bukan salinan bobot.
+- **Tanggal dibuat:** 25 Desember 2026.
+- **Pustaka:** Python 3.12.10, torch 2.16.0+cpu, transformers 5.27.1, numpy, CPU 4 thread. Model dimuat 4,7 s; 16 kalimat 0,8 s; skor head 0,8 s (satu mesin, beban paralel).
+- **Perintah pembuat** (dari `modules/m10-self-attention/`): `set HF_HUB_OFFLINE=1` lalu `..\..\.work\venv\Scripts\python.exe code\ekstrak_attention_gpt2.py`. Opsi `--check` hanya mencetak verifikasi tanpa menulis berkas.
+- **Resep:**
+  1. `AutoModelForCausalLM.from_pretrained(..., attn_implementation="eager")`. Dengan default `sdpa`, `output_attentions=True` mengembalikan tuple kosong (skrip mencetak buktinya: `len(out.attentions) = 0`).
+  2. Masukan `[50256] + tokenizer(teks)["input_ids"]`: `<|endoftext|>` di depan sebagai token awal (kebiasaan analisis interpretability; ditampilkan sebagai "⟨awal⟩" di lab).
+  3. `torch.stack(out.attentions)[:, 0]` → (12, 12, T, T); ambil j ≤ i untuk tiap (layer, head, baris); urutan l → h → i → j; indeks `(l·12 + h)·T(T+1)/2 + i(i+1)/2 + j`.
+  4. Kuantisasi `round(255·a)` ke uint8. Galat dekuantisasi maksimum 0,00196 (= 1/510). Baris hasil dekuantisasi tidak lagi tepat berjumlah 1.
+  5. Skor head: 8 barisan `[BOS] + r + r`, r = 25 token acak `numpy.random.default_rng(1948).integers(1000, 40000)`; rata-rata bobot ke t−1, ke posisi 0, dan ke diri sendiri untuk t ≥ 2; induksi = bobot ke t−N+1 dan duplikat = bobot ke t−N di salinan kedua. Dibulatkan 3 desimal.
+  6. Kontribusi langsung (direct logit attribution) pada posisi terakhir prompt IOI: keluaran head h dikalikan blok baris `c_proj` miliknya, dipusatkan, dibagi skala LayerNorm akhir yang dibekukan, dikali γ `ln_f`, lalu diproyeksikan ke `W_U[" Mary"] − W_U[" John"]`. Dibulatkan 3 desimal.
+- **Verifikasi (keluaran skrip, 25 Des 2026):** total 278.208 byte uint8; 9/9 vektor uji sidecar R10 `gpt2_vektor_uji` identik; skor teratas sama dengan R10 §5.4 (token sebelumnya 4.11 = 0,983; induksi 5.5 = 0,917 dan 6.9 = 0,887; duplikat 3.0 = 0,637; token pertama 5.7 = 0,934; diri sendiri 0.3 = 0,974); IOI selisih logit 3,362, P(Mary) 0,677; DLA 9.9 = +2,125, 9.6 = +2,105, 10.0 = +0,838, 10.7 = −2,248, 11.10 = −0,803 (identik dengan R10 §2.8); baris " it" head 4.3 identik antara kalimat "tired" dan "wide" (0,9221; selisih 0).
+- **Ukuran berkas:** 381.086 byte (anggaran aset 1,5 MB). SHA-256 isi JSON: `dc89e622b0b779647bb93a2553d14ac00ae12a72d564ad2d08f525d80545d79a`.
+- **Perubahan:** tidak ada penyuntingan tangan; isi persis keluaran skrip. Bobot model tidak ikut dikemas.
+- **Catatan pemakaian:** bobot attention menunjukkan ke mana sebuah head melihat, bukan apa yang ia tulis ke residual stream, dan bukan penjelasan kausal (lihat M10 `s-membaca-peta`). Peran head yang terdokumentasi berasal dari Wang dkk. (2022, arXiv 2211.00593) dan McDougall dkk. (2023, arXiv 2310.04625); pola lain di aset ini adalah pengamatan.

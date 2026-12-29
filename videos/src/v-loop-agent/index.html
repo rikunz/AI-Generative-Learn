@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<!-- v-loop-agent (M32): satu tugas dalam lima putaran loop agent, tanpa suara. Storyboard: research/R32-agent.md §8 (90 detik).
+     Storyboard menawarkan dua pilihan untuk putaran error: menambah putaran buatan ke jejak B1, atau memakai jejak B2 yang memang
+     memuat error timeout. Video ini memakai B2 apa adanya (sidecar research/data/R32-agent.json → jejak_agent), jadi tidak ada
+     putaran yang dikarang. Jejak itu sendiri ilustratif (dirancang riset R32, tool tiruan) dan diberi label demikian di layar.
+     Konteks per putaran mengikuti rumus R32 §2.2: konteks_i = S + u + Σ_{j<i}(a_j + o_j). CEK di bawah melempar error bila salinan
+     jejak tidak konsisten dengan rumus itu atau dengan vektor uji Lab 32.1 (labs.js VEKTOR: B2 [2450, 2535, 2775, 2880, 2960], 3015). -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Satu tugas dalam lima putaran loop agent</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-loop-agent" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M32</b><span>Agent</span></div>
+  <div class="foot clip" data-start="0" data-duration="90">jejak ilustratif B2 · tool tiruan · Lab 32.1</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, T, box, arrow, dot, line, fade, alpha, fx, ribu, seg } = K;
+
+/* ---------- jejak B2 (salinan sidecar R32 jejak_agent; ilustratif, tool tiruan) ---------- */
+const B2 = {
+  tugas: 'Cari kereta paling pagi Bandung–Gambir tanggal 25 Desember (API jadwal tiruan).',
+  token_tugas: 50, token_sistem_dan_tool: 2400, konteks_akhir: 3015,
+  putaran: [
+    { konteks: 2450, a: 70, o: 15, pikir: 'Ambil jadwal.', call: 'cek_jadwal(asal="BD", tujuan="GMR", tanggal="2026-12-25")', hasil: '{"error": "timeout"}', err: true },
+    { konteks: 2535, a: 60, o: 180, pikir: 'Timeout biasanya sementara; ulang sekali.', call: 'cek_jadwal(asal="BD", tujuan="GMR", tanggal="2026-12-25")', hasil: '3 jadwal: 07.10, 05.00, 09.30 (data tiruan)' },
+    { konteks: 2775, a: 80, o: 25, pikir: 'Urutkan menurut jam berangkat.', call: 'jalankan_python(kode="sorted(jam)")', hasil: "['05.00', '07.10', '09.30']" },
+    { konteks: 2880, a: 60, o: 20, pikir: 'Pastikan kursi masih ada untuk 05.00.', call: 'cek_kursi(jadwal="05.00")', hasil: '{"tersedia": 12}' },
+    { konteks: 2960, a: 55, o: 0, pikir: 'Jawab dengan menyebut sumbernya tiruan.', call: 'selesai(jawaban="Paling pagi 05.00, kursi tersedia (data tiruan).")', hasil: '(berhenti)' },
+  ],
+};
+const P = B2.putaran, BASE0 = B2.token_sistem_dan_tool + B2.token_tugas;
+const LAB_VEKTOR = { konteks: [2450, 2535, 2775, 2880, 2960], akhir: 3015 };        // labs.js M32, VEKTOR.jejak B2
+let acc = BASE0, ok = true;
+P.forEach((p) => { ok = ok && p.konteks === acc; acc += p.a + p.o; });
+const TOTAL_IN = P.reduce((s, p) => s + p.konteks, 0), TOTAL_OUT = P.reduce((s, p) => s + p.a, 0);
+const CEK = ok && acc === B2.konteks_akhir && P.map((p) => p.konteks).join(',') === LAB_VEKTOR.konteks.join(',') && acc === LAB_VEKTOR.akhir
+  && TOTAL_IN === 13600 && TOTAL_OUT === 325 && P[0].err === true && P.length === 5;
+if (!CEK) throw new Error('jejak B2 tidak konsisten dengan rumus konteks R32 §2.2 atau vektor uji Lab 32.1');
+
+/* ---------- teks layar ---------- */
+Kit.title('Agent: model + tool + loop + kondisi berhenti', 0.2, 9.6);
+Kit.sub('Agent = model dalam loop: minta tool, baca hasil, putuskan langkah berikutnya. Jejak ini ilustratif dengan tool tiruan (sidecar R32).', 0.9, 9.6);
+Kit.title('Putaran 1: error bukan akhir', 10.1, 23.6);
+Kit.sub('Panggilan tool gagal karena timeout. Hasil error tidak mengakhiri loop; ia dikirim kembali ke model sebagai observasi.', 10.6, 23.6);
+Kit.title('Putaran 2: baca error, ulang sekali', 24.1, 37.6);
+Kit.sub('Model membaca error sebagai error dan mengulang sekali, bukan mengabaikannya. Kali ini tiga jadwal kembali.', 24.6, 37.6);
+Kit.title('Putaran 3: setiap putaran = panggilan model baru', 38.1, 49.6);
+Kit.sub(`Tiap putaran mengirim ulang seluruh riwayat. Konteks ${ribu(P[0].konteks)} → ${ribu(P[1].konteks)} → ${ribu(P[2].konteks)}: bertambah a + o putaran sebelumnya.`, 38.6, 49.6);
+Kit.title('Putaran 4: periksa sebelum menjawab', 50.1, 61.6);
+Kit.sub('Kursi untuk 05.00 masih ada. Jawaban yang akan diberikan kini punya dasar.', 50.6, 61.6);
+Kit.title('Putaran 5: selesai karena terbukti', 62.1, 73.6);
+Kit.sub('Model memanggil "selesai" dengan jawaban yang menyebut bahwa datanya tiruan. Selesai karena terbukti, bukan karena merasa selesai.', 62.6, 73.6);
+Kit.title('Lima putaran, empat cara berhenti', 74.1, 90);
+Kit.sub(`Lima putaran = lima panggilan model, ${ribu(TOTAL_IN)} token masukan. agent.py berhenti karena jawaban, batas putaran, pengulangan, atau anggaran token.`, 74.6, 90);
+
+/* ---------- tata letak ---------- */
+const RT = [10.4, 24.4, 38.4, 50.4, 62.4];                       // awal tiap putaran
+const L0 = 150, LW = 1060;
+const roundAt = (t) => { let k = -1; RT.forEach((s, i) => { if (t >= s) k = i; }); return t > 74.0 ? 5 : k; };
+
+function header(t) {
+  const A = fade(t, 0.4, 74.2, 0.5, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    const n = Math.round(B2.tugas.length * seg(t, 0.9, 3.6));
+    box(L0, 230, LW, 74, 14, C.panel2, C.line2, 2);
+    T('tugas pengguna', L0 + 22, 252, { size: 15, w: 700, color: C.mut });
+    T(B2.tugas.slice(0, n), L0 + 22, 282, { size: 22, w: 750, color: C.ink });
+    alpha(seg(t, 4.2, 5.0), () => {
+      T('tool tiruan:', L0, 336, { size: 16, w: 700, color: C.mut });
+      let x = L0 + 108;
+      ['cek_jadwal', 'cek_kursi', 'jalankan_python', 'selesai'].forEach((nm) => { g.save(); g.font = `800 16px ${K.MONO}`; const w = g.measureText(nm).width; g.restore(); box(x, 320, w + 24, 32, 8, 'rgba(62,199,233,.10)', C.cyan, 1.5); T(nm, x + 12 + w / 2, 337, { mono: true, size: 16, w: 800, color: C.cyan, align: 'center' }); x += w + 36; });
+    });
+  });
+}
+
+
+/* adegan 1: diagram loop */
+function loopDiagram(t) {
+  const A = fade(t, 4.8, 10.2, 0.6, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    const bx = (x, y, w, h, judul, isi, col) => { box(x, y, w, h, 14, C.panel2, col, 2.5); T(judul, x + w / 2, y + 36, { size: 22, w: 800, color: col, align: 'center' }); T(isi, x + w / 2, y + 70, { size: 16, w: 700, color: C.ink2, align: 'center' }); };
+    bx(190, 470, 300, 100, 'model', 'baca riwayat, tulis tool call', C.acc);
+    bx(580, 470, 300, 100, 'aplikasi', 'jalankan tool (tiruan)', C.cyan);
+    bx(970, 470, 300, 100, 'riwayat', 'tool call + hasil ditempel', C.vio);
+    alpha(seg(t, 5.6, 6.2), () => { arrow(495, 520, 572, 520, C.ink2, 3, 12); T('tool call', 533, 500, { size: 14, w: 700, color: C.mut, align: 'center' }); });
+    alpha(seg(t, 6.2, 6.8), () => { arrow(885, 520, 962, 520, C.ink2, 3, 12); T('hasil', 923, 500, { size: 14, w: 700, color: C.mut, align: 'center' }); });
+    alpha(seg(t, 6.8, 7.6), () => { line(1120, 575, 1120, 650, C.ink2, 3); line(1120, 650, 340, 650, C.ink2, 3); arrow(340, 650, 340, 580, C.ink2, 3, 12); T('dikirim ulang ke model di putaran berikutnya', 730, 676, { size: 16, w: 700, color: C.ink2, align: 'center' }); });
+    alpha(seg(t, 7.8, 8.6), () => { line(340, 465, 340, 420, C.gre, 3); arrow(340, 420, 1322, 420, C.gre, 3, 12); box(1330, 380, 440, 120, 14, 'rgba(63,208,147,.08)', C.gre, 2.5); T('berhenti', 1550, 412, { size: 22, w: 800, color: C.gre, align: 'center' }); T('jawaban akhir, batas putaran,', 1550, 446, { size: 16, w: 700, color: C.ink2, align: 'center' }); T('pengulangan, atau anggaran token', 1550, 472, { size: 16, w: 700, color: C.ink2, align: 'center' }); });
+  });
+}
+
+/* kartu putaran aktif */
+function card(t) {
+  const k = roundAt(t); if (k < 0 || k > 4) return;
+  const p = P[k], t0 = RT[k], A = seg(t, t0, t0 + 0.5) * (1 - seg(t, (RT[k + 1] || 74.0) - 0.4, RT[k + 1] || 74.0));
+  if (A <= 0) return;
+  alpha(A, () => {
+    const y = 380;
+    box(L0, y, LW, 268, 16, 'rgba(20,24,33,.96)', p.err ? C.ora : C.line2, 2);
+    T(`putaran ${k + 1}`, L0 + 24, y + 34, { size: 22, w: 800, color: C.acc });
+    T(`konteks masuk ${ribu(p.konteks)} token`, L0 + LW - 24, y + 34, { mono: true, size: 18, w: 800, color: C.ink2, align: 'right' });
+    alpha(seg(t, t0 + 0.8, t0 + 1.4), () => { T('pikir', L0 + 24, y + 82, { size: 15, w: 700, color: C.mut }); T(`"${p.pikir}"`, L0 + 110, y + 82, { size: 21, w: 650, color: C.ink2 }); });
+    alpha(seg(t, t0 + 2.4, t0 + 3.0), () => { T('tool call', L0 + 24, y + 134, { size: 15, w: 700, color: C.mut }); box(L0 + 106, y + 114, LW - 130, 40, 8, 'rgba(62,199,233,.10)', null); T(p.call, L0 + 120, y + 134, { mono: true, size: 18, w: 800, color: C.cyan }); });
+    alpha(seg(t, t0 + 4.6, t0 + 5.2), () => { T('hasil', L0 + 24, y + 194, { size: 15, w: 700, color: C.mut }); box(L0 + 106, y + 174, LW - 130, 40, 8, p.err ? 'rgba(255,138,76,.16)' : 'rgba(139,149,169,.12)', p.err ? C.ora : null, 1.5); T(p.hasil, L0 + 120, y + 194, { mono: true, size: 18, w: 800, color: p.err ? C.ora : C.ink }); });
+    if (p.err) alpha(seg(t, t0 + 6.5, t0 + 7.2), () => T('↳ kembali ke model sebagai observasi, loop berlanjut', L0 + 106, y + 236, { size: 17, w: 750, color: C.ora }));
+  });
+}
+
+/* riwayat putaran yang sudah lewat */
+function history(t) {
+  const k = roundAt(t); if (k < 1) return;
+  const A = fade(t, RT[1], 74.2, 0.5, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    T('riwayat yang ikut dikirim di putaran berikutnya', L0, 668, { size: 16, w: 700, color: C.mut });
+    for (let i = 0; i < Math.min(k, 5); i++) {
+      const p = P[i], y = 700 + i * 34, a = seg(t, (RT[i + 1] || 74.0) - 0.2, (RT[i + 1] || 74.0) + 0.4);
+      alpha(a, () => { T(`${i + 1}`, L0 + 10, y, { mono: true, size: 16, w: 800, color: C.acc }); T(p.call.split('(')[0], L0 + 40, y, { mono: true, size: 16, w: 800, color: C.cyan }); T(`→ ${p.hasil.length > 44 ? p.hasil.slice(0, 43) + '…' : p.hasil}`, L0 + 230, y, { mono: true, size: 16, w: 700, color: p.err ? C.ora : C.ink2 }); T(`+${p.a + p.o}`, L0 + LW, y, { mono: true, size: 15, w: 800, color: C.mut, align: 'right' }); });
+    }
+  });
+}
+
+/* batang konteks bertumpuk: S + u (abu) + Σ (a + o) putaran sebelumnya (warna per putaran) */
+const COLS = [C.ora, C.cyan, C.vio, C.yel, C.gre];
+function bars(t) {
+  const A = fade(t, 10.6, 74.2, 0.6, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    const x0 = 1330, bw = 70, dx = 96, base = 780, sc = 0.12;
+    T('konteks masuk per putaran (token)', x0 - 20, 236, { size: 18, w: 750, color: C.mut });
+    line(x0 - 20, base, x0 + 5 * dx - 10, base, C.line2, 2);
+    for (let i = 0; i < 5; i++) {
+      const a = seg(t, RT[i] + 0.3, RT[i] + 1.3); if (a <= 0) continue;
+      const x = x0 + i * dx, hb = BASE0 * sc * a;
+      box(x, base - hb, bw, hb, 6, '#5d6678', null);
+      let y = base - hb;
+      for (let j = 0; j < i; j++) { const h = (P[j].a + P[j].o) * sc * a; box(x, y - h, bw, h, 0, COLS[j], null); y -= h; }
+      if (a > 0.9) T(ribu(P[i].konteks), x + bw / 2, y - 16, { mono: true, size: 17, w: 800, color: C.ink, align: 'center' });
+      T(`${i + 1}`, x + bw / 2, base + 22, { mono: true, size: 17, w: 800, color: C.mut, align: 'center' });
+    }
+    alpha(seg(t, 12.0, 12.8), () => T(`dasar S + u = ${ribu(BASE0)} (sistem + tool + tugas)`, x0 - 20, base + 54, { size: 15, w: 700, color: C.mut }));
+    alpha(seg(t, 40.0, 40.8), () => T('tambahan warna = a + o putaran sebelumnya', x0 - 20, base + 78, { size: 15, w: 700, color: C.ink2 }));
+  });
+}
+
+/* ringkasan */
+function summary(t) {
+  const A = seg(t, 74.4, 75.2); if (A <= 0) return;
+  alpha(A, () => {
+    box(L0, 250, 1620, 210, 18, 'rgba(20,24,33,.96)', C.line2, 1.5);
+    const cols = [['putaran', `${P.length}`, C.acc], ['panggilan model', `${P.length}`, C.ink], ['token masukan', ribu(TOTAL_IN), C.cyan], ['token keluaran', ribu(TOTAL_OUT), C.ink2], ['konteks akhir', ribu(B2.konteks_akhir), C.ink2]];
+    cols.forEach(([lab, v, col], i) => { const x = L0 + 40 + i * 316; T(v, x, 330, { mono: true, size: 44, w: 800, color: col }); T(lab, x, 390, { size: 18, w: 700, color: C.mut }); });
+    alpha(seg(t, 77.0, 77.8), () => {
+      T('kondisi berhenti di project/llm_mini/agent.py', L0, 530, { size: 20, w: 750, color: C.mut });
+      [['selesai', 'jawaban akhir', C.gre], ['batas_putaran', 'putaran ke-10 tanpa jawaban', C.yel], ['pengulangan', 'tool call identik 3× berturut-turut', C.ora], ['anggaran_token', 'konteks > 50.000 token', C.red]].forEach(([s, d, col], i) => {
+        const a = seg(t, 77.6 + i * 0.6, 78.2 + i * 0.6), x = L0 + i * 410;
+        alpha(a, () => { box(x, 560, 390, 110, 14, C.panel2, col, 2.5); T(s, x + 22, 600, { mono: true, size: 22, w: 800, color: col }); T(d, x + 22, 640, { size: 18, w: 700, color: C.ink2 }); });
+      });
+    });
+    alpha(seg(t, 81.5, 82.3), () => T('jejak ini berhenti di status "selesai" pada putaran 5', L0, 720, { size: 20, w: 750, color: C.gre }));
+    alpha(seg(t, 83.5, 84.3), () => T('putaran 1 dan 2 memanggil tool yang sama persis: baru 2×, di bawah batas_ulang = 3, jadi mengulang sekali tetap diizinkan', L0, 760, { size: 18, w: 700, color: C.ink2 }));
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); header(t); loopDiagram(t); card(t); history(t); bars(t); summary(t); });
+Kit.done();
+</script>
+</body>
+</html>

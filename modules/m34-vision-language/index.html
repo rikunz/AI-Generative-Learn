@@ -1,0 +1,1486 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M34 · Vision–Language Models — Generative AI Engineering</title>
+<meta name="description" content="Bagaimana LLM melihat: gambar menjadi patch dan token, encoder visi dan training kontrastif (CLIP, SigLIP), projector ke ruang embedding LLM, resolusi dinamis dan kompresi token, M-RoPE, model multimodal native dan tanpa encoder, dokumen dan video, serta halusinasi visual. Angka nyata dari SmolVLM-256M dan CLIP yang dijalankan di CPU.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .m34-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .m34-chips label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px 2px 4px; margin: 0 4px 4px 0; border: 1px solid var(--line-2); border-radius: 12px; background: var(--panel); color: var(--ink-2); cursor: pointer; line-height: 1.5; }
+  .m34-chips label.on { border-color: var(--yellow); background: var(--yellow-soft); color: var(--ink); }
+  .m34-chips input { margin: 0; accent-color: var(--yellow); }
+  .m34-grp { font-size: 11.5px; color: var(--muted); margin: 4px 0 2px; }
+  .m34-pilih summary { cursor: pointer; font-size: 14px; color: var(--ink-2); font-weight: 550; }
+  .m34-pilih[open] summary { margin-bottom: 6px; }
+  .m34-nb { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .m34-nb td { padding: 3px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .m34-nb td.n { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+  .m34-tok { font-family: var(--font-mono); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; white-space: pre; }
+  .m34-tabel td.n, .m34-tabel th.n { text-align: right; white-space: nowrap; font-family: var(--font-mono); font-size: 13px; }
+  .m34-tabel td, .m34-tabel th { font-size: 13.5px; }
+  .m34-tabel tr.sel td { background: var(--accent-soft); }
+  .m34-tabel.kecil td, .m34-tabel.kecil th { font-size: 12.5px; padding: 6px 8px; }
+  .m34-tabel.kecil td:first-child { white-space: nowrap; }
+  .m34-batas { margin: 0; font-size: 13px; }
+  .m34-lens { font-family: var(--font-mono); font-size: 12px; }
+  .m34-cfg code { font-size: 12px; }
+  .m34-hero-cap { position: absolute; left: 0; right: 0; bottom: 0; }
+  .m34-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--ink-2); margin: 4px 0 0; }
+  .m34-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  .dg .m34-hatch { fill: url(#m34-hatch); }
+  .dg .m34-img { stroke: var(--line-2); stroke-width: 1; }
+</style>
+</head>
+<body class="course" data-module="m34" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M34</span><span data-mod-part></span></div>
+      <h1>Vision–Language Models</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> LLM hanya mengerti deretan vektor. Bagaimana sebuah foto diubah menjadi sesuatu yang bisa "dibacanya"? Jawabannya sederhana dan mahal sekaligus. Gambar dipotong menjadi patch, tiap patch menjadi vektor, vektor itu dipetakan ke dimensi embedding LLM, lalu disisipkan di tempat token <code>&lt;image&gt;</code>. Modul ini membedah setiap langkahnya dengan angka dari dua model publik kecil yang dijalankan di CPU: 1.024 patch yang diringkas menjadi 64 token, satu gambar Full HD yang memakan 1.120–2.691 token di API frontier, dan model yang benar menjawab "a house and the sun" tetapi menghitung tujuh titik sebagai enam.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-gambar-jadi-token">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-patch-token">Langsung ke lab</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m34"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan patchify: gambar dipotong menjadi patch, tiap patch diproyeksikan menjadi vektor, lalu diproses Vision Transformer.</li>
+            <li>Menjelaskan training kontrastif gambar–teks (CLIP, SigLIP) dan klasifikasi zero-shot.</li>
+            <li>Menjelaskan pola dasar VLM (encoder visi → projector → LLM) dan tiga jenis penghubung: linear/MLP, resampler dengan query terlatih, cross-attention.</li>
+            <li>Menghitung jumlah token per gambar untuk berbagai resolusi dan skema kompresi, beserta biayanya.</li>
+            <li>Menjelaskan posisi untuk gambar dan video: RoPE 2D dan M-RoPE dengan sumbu waktu, tinggi, dan lebar.</li>
+            <li>Menjelaskan pergeseran ke model multimodal native dan arsitektur tanpa encoder terpisah.</li>
+            <li>Menjelaskan mengapa pemahaman dokumen dan video mahal, dan cara menekannya.</li>
+            <li>Mengenali halusinasi visual dan cara mengukurnya.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-embedding seg-mixer"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     S1 — Gambar menjadi token
+     ===================================================================== -->
+<section class="sec" id="s-gambar-jadi-token" data-title="Gambar menjadi token">
+  <h2>Dari piksel ke token: gambar dipotong menjadi patch</h2>
+  <p>LLM hanya menerima deretan vektor berdimensi \(d\). Untuk teks, jalurnya sudah kamu kenal: tokenizer memecah kalimat menjadi <span data-g="Token">token</span>, setiap token punya ID, dan ID memilih satu baris tabel <span data-g="Embedding">embedding</span> (<a href="../m06-tokenisasi/index.html#s-lookup">M06</a>). Gambar tidak punya "kata". Jadi kita membuatnya sendiri: potong gambar menjadi kotak-kotak kecil, lalu ubah setiap kotak menjadi satu vektor. Kotak itu disebut <span data-g="Patch gambar">patch</span>.</p>
+  <p>Di peta anatomi di atas, bagian yang disorot adalah <b>embedding</b>: di sinilah token gambar masuk ke model, menggantikan baris tabel embedding pada posisi placeholder. <b>Mixer urutan</b> ikut disorot karena di dalam attention-lah token teks membaca token gambar. Selebihnya LLM tidak berubah.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan membaca mozaik ubin satu per satu, dari kiri atas ke kanan bawah, sambil mencatat setiap ubin sebagai deretan angka. Kamu tidak melihat gambar utuh sekaligus; kamu menerima daftar ubin yang panjang, dan harus belajar sendiri ubin mana bertetangga dengan ubin mana. Begitulah posisi sebuah LLM terhadap gambar.</p>
+  </div>
+
+  <h3>Definisi: patchify dan proyeksi linear</h3>
+  <p>Ambil gambar \(X \in \mathbb{R}^{H \times W \times C}\) dengan \(C = 3\) kanal warna. Potong menjadi patch \(p \times p\) yang tidak saling menumpuk. Setiap patch diratakan menjadi satu vektor panjang \(p^2 C\), lalu diproyeksikan secara linear ke dimensi model \(D\):</p>
+  $$N = \frac{H}{p}\cdot\frac{W}{p}, \qquad x_i \in \mathbb{R}^{p^2 C}, \qquad z_i = E\,x_i + b + e^{\text{pos}}_i, \qquad E \in \mathbb{R}^{D \times p^2 C}$$
+  <dl class="eq-explain">
+    <dt>\(H, W, C\)</dt><dd>tinggi, lebar (piksel), dan jumlah kanal warna gambar</dd>
+    <dt>\(p\)</dt><dd>sisi patch dalam piksel; 14, 16, atau 32 pada model yang dibahas</dd>
+    <dt>\(N\)</dt><dd>jumlah patch: \(H/p\) baris kali \(W/p\) kolom</dd>
+    <dt>\(x_i\)</dt><dd>patch ke-\(i\) yang diratakan; untuk \(p = 16\), \(16 \cdot 16 \cdot 3 = 768\) angka</dd>
+    <dt>\(E, b\)</dt><dd>matriks proyeksi dan bias yang dilatih; satu matriks dipakai bersama oleh semua patch</dd>
+    <dt>\(e^{\text{pos}}_i\)</dt><dd>embedding posisi patch ke-\(i\), supaya model tahu letak patch di kisi</dd>
+  </dl>
+  <p>Di kode, proyeksi ini hampir selalu ditulis sebagai <code>Conv2d(C, D, kernel_size=p, stride=p)</code>. Konvolusi dengan stride sama dengan kernel tidak pernah menumpuk jendelanya, jadi setiap keluaran adalah perkalian titik antara bobot kernel dan piksel satu patch. Itu persis satu baris \(E\) dikalikan \(x_i\): sebuah <code>nn.Linear</code> yang dipakai pada setiap patch secara terpisah. Pada encoder SmolVLM-256M (\(p = 16\), \(D = 768\)) parameternya \(3 \cdot 16 \cdot 16 \cdot 768 + 768 = 590.592\), ditambah tabel posisi terlatih \(1.024 \times 768 = 786.432\).</p>
+  <p><b>Cek angka kecil.</b> Gambar abu-abu 4 × 4 (\(C = 1\)) dengan \(p = 2\) menghasilkan \(N = 2 \cdot 2 = 4\) patch, masing-masing 4 angka. Ambil patch kiri atas \(x_1 = (1, 0, 0, 1)\) dan \(E\) berukuran 2 × 4 dengan baris \((0{,}5;\ 0;\ 0;\ 0{,}5)\) dan \((0;\ 1;\ -1;\ 0)\), bias nol. Maka \(z_1 = (0{,}5 + 0{,}5;\ 0 - 0) = (1;\ 0)\). Patch lain memakai \(E\) yang sama. Empat patch, empat vektor 2 dimensi: gambar sudah menjadi deretan "token".</p>
+
+  <h3>Berapa patch, berapa token?</h3>
+  <figure class="fig" id="video-patch-gambar">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-patch-gambar.jpg" src="../../videos/v-patch-gambar.mp4" aria-label="Video: Satu tangkapan layar, 2.040 token: cara model membaca gambar"></video>
+    <figcaption><b>Video 184 detik, bernarasi.</b> Gambar 512 × 512 dipotong menjadi patch, diubah menjadi vektor, lalu digabung sampai ketemu 256 token. Sesudah itu layar Full HD, dengan hitungan yang sama seperti tabel di bawah ini. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Kisi patch punya \(H/p\) baris dan \(W/p\) kolom, jadi \(N = HW/p^2\): jumlah patch naik kuadratik terhadap sisi gambar. Banyak model lalu menggabungkan blok \(m \times m\) patch tetangga menjadi satu token sebelum masuk LLM (alasannya di <a href="#s-resolusi-kompresi">bagian resolusi dan kompresi</a>). Penggabungan membagi jumlahnya dengan \(m^2\):</p>
+  $$N_{\text{token}} = \frac{H}{p\,m}\cdot\frac{W}{p\,m}$$
+  <p>Contoh wajib dengan \(p = 16\) dan gabung 2 × 2 (\(m = 2\)), skema Qwen3.5 dan Qwen4. Tiga ukuran dicek dengan processor resmi; ukuran yang bukan kelipatan \(p\,m = 32\) dibulatkan dulu ke kelipatan 32.</p>
+  <div class="table-wrap">
+    <table class="m34-tabel">
+      <thead><tr><th>Resolusi</th><th class="n">Patch \((H/p)(W/p)\)</th><th class="n">Token sesudah 2 × 2</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>512 × 512</td><td class="n">32 × 32 = 1.024</td><td class="n">256</td><td>tidak di-resize</td></tr>
+        <tr><td>1024 × 768</td><td class="n">64 × 48 = 3.072</td><td class="n">768</td><td>tidak di-resize</td></tr>
+        <tr><td>1920 × 1080</td><td class="n">120 × 68 = 8.160</td><td class="n">2.040</td><td>tinggi dibulatkan ke 1.088</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Sebagai pembanding, CLIP ViT-B/32 selalu me-resize gambar ke 224 × 224 dengan \(p = 32\): \(7 \times 7 = 49\) patch ditambah satu token <code>[CLS]</code> = 50 token encoder, apa pun ukuran aslinya.</p>
+  <p><b>Satu gambar setara berapa kata?</b> Teks Indonesia di tokenizer Qwen3.5 rata-rata 1,460 token per kata (diukur pada korpus NTREX, <a href="../m06-tokenisasi/index.html#s-dampak">M06</a>). Jadi 2.040 token gambar Full HD ≈ 2.040 / 1,46 ≈ 1.400 kata Indonesia, kira-kira tiga halaman ketikan. Satu tangkapan layar menghabiskan anggaran konteks setara artikel panjang.</p>
+
+  <h3>Vision Transformer secara ringkas</h3>
+  <p>Deretan vektor patch lalu diproses <span data-g="Vision Transformer">Vision Transformer</span> (ViT, Dosovitskiy dkk., 2020): Transformer encoder biasa dengan blok yang sama seperti di <a href="../m12-blok-transformer/index.html#s-masuk-keluar">M12</a>, tetapi attention-nya dua arah tanpa causal mask, karena semua patch tersedia sekaligus. Abstrak paper itu menyebut "a pure transformer applied directly to sequences of image patches can perform very well on image classification tasks". Untuk klasifikasi, ViT memakai vektor token <code>[CLS]</code>. Untuk VLM, yang dipakai adalah <b>semua</b> vektor patch, sering dari layer terakhir atau beberapa layer sekaligus (Qwen3-VL menyebutnya DeepStack: "leverages multi-level ViT features").</p>
+  <p>Jaringan seperti ini, yang mengubah gambar menjadi deretan vektor patch sebelum diteruskan ke LLM, disebut <span data-g="Vision encoder">vision encoder</span>. Gambar 34.1 menelusuri seluruh jalurnya pada SmolVLM-256M, model 256.484.928 parameter yang kita jalankan di CPU sepanjang modul ini.</p>
+  <p><b>Biaya di dalam encoder.</b> Self-attention membandingkan setiap patch dengan setiap patch lain: \(N^2\) skor per head per layer. Encoder SmolVLM melihat 1.024 patch, jadi 1.048.576 skor per head, dikali 12 head dan 12 layer. Bila gambar dipotong 17 ubin, encoder memproses 17 gambar: matriks attention satu layer saja butuh \(17 \times 12 \times 1.024^2 \times 4\) byte = 855.638.016 byte, angka yang benar-benar membuat skrip kita kehabisan memori saat mencoba merekam attention dengan ubin. Pada Qwen3.5, gambar 4K masuk encoder sebagai 32.640 patch sebelum digabung, atau \(32.640^2 \approx 1{,}07 \cdot 10^9\) pasangan per head. Itulah sebabnya Qwen2.5-VL memakai <i>window attention</i> di ViT-nya, dan riset seperti LLaVA-UHD memindahkan kompresi ke dalam encoder. Penggabungan patch sesudah encoder memangkas token untuk LLM, bukan biaya encoder.</p>
+  <p><b>Posisi di encoder.</b> Attention tidak tahu urutan, jadi ViT menambahkan embedding posisi. SmolVLM memakai tabel terlatih 1.024 baris, satu per sel kisi 32 × 32. Tabel seperti ini terikat pada resolusi latihnya: gambar dengan kisi lain harus diinterpolasi. Encoder model 2026 yang menerima resolusi dinamis memakai posisi 2D yang tidak terikat ukuran kisi, misalnya RoPE aksial (dibahas di <a href="#s-posisi-visual">bagian posisi</a>).</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Diagram: gambar 512 kali 512 dipotong menjadi 1.024 patch 16 kali 16, tiap patch diratakan menjadi 768 angka dan diproyeksikan Conv2d, diproses ViT 12 layer, diringkas pixel shuffle menjadi 64 token, diproyeksikan Linear ke 576 dimensi, lalu disisipkan ke deretan teks">
+      <defs>
+        <marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <pattern id="m34-p16" width="4.6875" height="4.6875" patternUnits="userSpaceOnUse" x="20" y="44"><path d="M4.6875 0V4.6875H0" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="0.5"/></pattern>
+        <pattern id="m34-p64" width="18.75" height="18.75" patternUnits="userSpaceOnUse" x="20" y="44"><path d="M18.75 0V18.75H0" fill="none" stroke="#111" stroke-opacity="0.75" stroke-width="1.3"/></pattern>
+        <pattern id="m34-pz" width="6" height="6" patternUnits="userSpaceOnUse" x="214" y="62"><path d="M6 0V6H0" fill="none" stroke="#ffffff" stroke-opacity="0.6" stroke-width="0.6"/></pattern>
+      </defs>
+      <text class="t" x="20" y="22">① gambar 512 × 512</text>
+      <g data-tip="<b>rumah_matahari</b><br>Gambar sintetis 512 × 512 buatan sendiri. Garis putih: 32 × 32 = 1.024 patch 16 px. Garis hitam: 8 × 8 blok yang nanti menjadi 64 token (pixel shuffle 4 × 4).">
+        <rect x="20" y="44" width="150" height="150" fill="rgb(150,200,255)"/>
+        <rect x="20" y="161.2" width="150" height="32.8" fill="rgb(60,170,60)"/>
+        <rect x="63.9" y="117.2" width="52.7" height="43.9" fill="rgb(160,100,50)"/>
+        <polygon points="58.1,117.2 90.3,87.9 122.5,117.2" fill="rgb(200,40,40)"/>
+        <rect x="83" y="137.8" width="14.6" height="23.4" fill="rgb(90,50,20)"/>
+        <circle cx="146" cy="70.4" r="14.6" fill="rgb(250,210,0)"/>
+        <rect x="20" y="44" width="150" height="150" fill="url(#m34-p16)"/>
+        <rect x="20" y="44" width="150" height="150" fill="url(#m34-p64)" class="m34-img"/>
+      </g>
+      <text class="s" x="20" y="212">1.024 patch (32 × 32), p = 16</text>
+      <path class="ln" d="M176 118H204" marker-end="url(#ah-g1)"/>
+      <text class="t" x="214" y="22">② satu patch</text>
+      <g data-tip="<b>Satu patch</b><br>16 × 16 piksel × 3 kanal = 768 angka, diratakan menjadi satu vektor.">
+        <rect x="214" y="62" width="96" height="96" fill="rgb(150,200,255)"/>
+        <path d="M262 62A48 48 0 0 1 310 110V158H262Z" fill="rgb(250,210,0)"/>
+        <rect x="214" y="62" width="96" height="96" fill="url(#m34-pz)" class="m34-img"/>
+      </g>
+      <text class="s m" x="214" y="176">16 × 16 × 3</text>
+      <text class="s m" x="214" y="192">= 768 angka</text>
+      <path class="ln" d="M316 110H344" marker-end="url(#ah-g1)"/>
+      <text class="t" x="352" y="22">③ proyeksi linear</text>
+      <g data-tip="<b>Patch embedding</b><br>Conv2d(3, 768, kernel 16, stride 16) = Linear 768 → 768 yang dipakai pada setiap patch. 3·16·16·768 + 768 = 590.592 parameter.">
+        <rect class="box green" x="352" y="56" width="196" height="72" rx="10"/>
+        <text class="t" x="450" y="80" text-anchor="middle">Conv2d, kernel = stride = 16</text>
+        <text class="s m" x="450" y="98" text-anchor="middle">= Linear 768 → 768 per patch</text>
+        <text class="s m" x="450" y="115" text-anchor="middle">590.592 parameter</text>
+      </g>
+      <g data-tip="<b>Embedding posisi</b><br>Tabel terlatih 1.024 × 768 = 786.432 parameter, satu baris per posisi patch.">
+        <rect class="box dash" x="352" y="140" width="196" height="40" rx="9"/>
+        <text class="s m" x="450" y="164" text-anchor="middle">+ posisi 1.024 × 768</text>
+      </g>
+      <path class="ln" d="M554 110H582" marker-end="url(#ah-g1)"/>
+      <text class="t" x="590" y="22">④ 1.024 vektor</text>
+      <g data-tip="<b>Token patch encoder</b><br>1.024 vektor berdimensi 768, urutan baris-mayor (raster).">
+        <g class="f-cyan" fill-opacity="0.75">
+          <rect x="590" y="60" width="9" height="9"/><rect x="601" y="60" width="9" height="9"/><rect x="612" y="60" width="9" height="9"/><rect x="623" y="60" width="9" height="9"/><rect x="634" y="60" width="9" height="9"/><rect x="645" y="60" width="9" height="9"/><rect x="656" y="60" width="9" height="9"/><rect x="667" y="60" width="9" height="9"/><rect x="678" y="60" width="9" height="9"/><rect x="689" y="60" width="9" height="9"/><rect x="700" y="60" width="9" height="9"/><rect x="711" y="60" width="9" height="9"/>
+          <rect x="590" y="72" width="9" height="9"/><rect x="601" y="72" width="9" height="9"/><rect x="612" y="72" width="9" height="9"/><rect x="623" y="72" width="9" height="9"/><rect x="634" y="72" width="9" height="9"/><rect x="645" y="72" width="9" height="9"/><rect x="656" y="72" width="9" height="9"/><rect x="667" y="72" width="9" height="9"/><rect x="678" y="72" width="9" height="9"/><rect x="689" y="72" width="9" height="9"/><rect x="700" y="72" width="9" height="9"/><rect x="711" y="72" width="9" height="9"/>
+          <rect x="590" y="84" width="9" height="9"/><rect x="601" y="84" width="9" height="9"/><rect x="612" y="84" width="9" height="9"/><rect x="623" y="84" width="9" height="9"/><rect x="634" y="84" width="9" height="9"/><rect x="645" y="84" width="9" height="9"/>
+        </g>
+        <text class="s m" x="660" y="93">…</text>
+      </g>
+      <text class="s m" x="590" y="118">(1.024, 768)</text>
+      <path class="ln" d="M728 110H756" marker-end="url(#ah-g1)"/>
+      <text class="t" x="764" y="22">⑤ Vision Transformer</text>
+      <g data-tip="<b>Encoder ViT</b><br>12 layer pre-LN, 12 head, MLP 768 → 3.072 → 768; attention dua arah. 86.433.024 parameter, 33,7% model.">
+        <rect class="box" x="764" y="56" width="180" height="92" rx="10"/>
+        <text class="t" x="854" y="82" text-anchor="middle">12 × blok encoder</text>
+        <text class="s" x="854" y="102" text-anchor="middle">attention dua arah</text>
+        <text class="s m" x="854" y="120" text-anchor="middle">86.433.024 parameter</text>
+        <text class="s m" x="854" y="137" text-anchor="middle">→ (1.024, 768)</text>
+      </g>
+      <path class="ln" d="M854 150V240H200" marker-end="url(#ah-g1)"/>
+      <text class="t" x="20" y="262">⑥ ringkas dan proyeksikan ke LLM</text>
+      <g data-tip="<b>Pixel shuffle 4 × 4</b><br>Tiap blok 4 × 4 patch ditumpuk menjadi satu vektor 16 × 768 = 12.288. Tidak ada parameter. Token ke-k mewakili blok baris ⌊k/8⌋, kolom k mod 8.">
+        <rect class="box" x="20" y="282" width="168" height="72" rx="10"/>
+        <text class="t" x="104" y="306" text-anchor="middle">pixel shuffle 4 × 4</text>
+        <text class="s m" x="104" y="324" text-anchor="middle">→ (64, 12.288)</text>
+        <text class="s m" x="104" y="341" text-anchor="middle">0 parameter</text>
+      </g>
+      <path class="ln" d="M192 318H218" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Connector (projector)</b><br>Satu Linear 12.288 → 576 tanpa bias: 7.077.888 parameter, 2,76% model.">
+        <rect class="box green" x="224" y="282" width="176" height="72" rx="10"/>
+        <text class="t" x="312" y="306" text-anchor="middle">Linear 12.288 → 576</text>
+        <text class="s m" x="312" y="324" text-anchor="middle">7.077.888 parameter</text>
+        <text class="s" x="312" y="341" text-anchor="middle">projector</text>
+      </g>
+      <path class="ln" d="M404 318H430" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>64 soft token gambar</b><br>Vektor kontinu 576-d, berdimensi sama dengan embedding kata, tetapi tidak ada di tabel vocabulary.">
+        <g class="f-cyan" fill-opacity="0.8">
+          <rect x="436" y="286" width="7" height="7"/><rect x="445" y="286" width="7" height="7"/><rect x="454" y="286" width="7" height="7"/><rect x="463" y="286" width="7" height="7"/><rect x="472" y="286" width="7" height="7"/><rect x="481" y="286" width="7" height="7"/><rect x="490" y="286" width="7" height="7"/><rect x="499" y="286" width="7" height="7"/>
+          <rect x="436" y="295" width="7" height="7"/><rect x="445" y="295" width="7" height="7"/><rect x="454" y="295" width="7" height="7"/><rect x="463" y="295" width="7" height="7"/><rect x="472" y="295" width="7" height="7"/><rect x="481" y="295" width="7" height="7"/><rect x="490" y="295" width="7" height="7"/><rect x="499" y="295" width="7" height="7"/>
+          <rect x="436" y="304" width="7" height="7"/><rect x="445" y="304" width="7" height="7"/><rect x="454" y="304" width="7" height="7"/><rect x="463" y="304" width="7" height="7"/><rect x="472" y="304" width="7" height="7"/><rect x="481" y="304" width="7" height="7"/><rect x="490" y="304" width="7" height="7"/><rect x="499" y="304" width="7" height="7"/>
+          <rect x="436" y="313" width="7" height="7"/><rect x="445" y="313" width="7" height="7"/><rect x="454" y="313" width="7" height="7"/><rect x="463" y="313" width="7" height="7"/><rect x="472" y="313" width="7" height="7"/><rect x="481" y="313" width="7" height="7"/><rect x="490" y="313" width="7" height="7"/><rect x="499" y="313" width="7" height="7"/>
+          <rect x="436" y="322" width="7" height="7"/><rect x="445" y="322" width="7" height="7"/><rect x="454" y="322" width="7" height="7"/><rect x="463" y="322" width="7" height="7"/><rect x="472" y="322" width="7" height="7"/><rect x="481" y="322" width="7" height="7"/><rect x="490" y="322" width="7" height="7"/><rect x="499" y="322" width="7" height="7"/>
+          <rect x="436" y="331" width="7" height="7"/><rect x="445" y="331" width="7" height="7"/><rect x="454" y="331" width="7" height="7"/><rect x="463" y="331" width="7" height="7"/><rect x="472" y="331" width="7" height="7"/><rect x="481" y="331" width="7" height="7"/><rect x="490" y="331" width="7" height="7"/><rect x="499" y="331" width="7" height="7"/>
+          <rect x="436" y="340" width="7" height="7"/><rect x="445" y="340" width="7" height="7"/><rect x="454" y="340" width="7" height="7"/><rect x="463" y="340" width="7" height="7"/><rect x="472" y="340" width="7" height="7"/><rect x="481" y="340" width="7" height="7"/><rect x="490" y="340" width="7" height="7"/><rect x="499" y="340" width="7" height="7"/>
+          <rect x="436" y="349" width="7" height="7"/><rect x="445" y="349" width="7" height="7"/><rect x="454" y="349" width="7" height="7"/><rect x="463" y="349" width="7" height="7"/><rect x="472" y="349" width="7" height="7"/><rect x="481" y="349" width="7" height="7"/><rect x="490" y="349" width="7" height="7"/><rect x="499" y="349" width="7" height="7"/>
+        </g>
+      </g>
+      <text class="s m" x="436" y="374">(64, 576)</text>
+      <path class="ln" d="M512 318H536" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Disisipkan ke deretan teks</b><br>Processor menulis 64 token &lt;image&gt; (ID 49.190) di prompt; vektor connector menggantikan embedding di 64 posisi itu. Prompt + jawaban = 94 token.">
+        <rect class="box yellow" x="542" y="300" width="46" height="34" rx="6"/><text class="s m" x="565" y="321" text-anchor="middle">User:</text>
+        <rect class="box cyan" x="592" y="300" width="116" height="34" rx="6"/><text class="s m" x="650" y="321" text-anchor="middle">&lt;image&gt; × 64</text>
+        <rect class="box yellow" x="712" y="300" width="160" height="34" rx="6"/><text class="s m" x="792" y="321" text-anchor="middle">Describe this image …</text>
+        <rect class="box yellow" x="876" y="300" width="70" height="34" rx="6"/><text class="s m" x="911" y="321" text-anchor="middle">Assistant:</text>
+      </g>
+      <text class="s" x="542" y="356">deret teks + gambar → LLM 30 layer, d = 576</text>
+      <text class="s" x="542" y="374">jawaban greedy: "In this image we can see a house and the sun."</text>
+    </svg>
+    <figcaption><b>Gambar 34.1.</b> Dari piksel ke token pada SmolVLM-256M (tanpa ubin): 1.024 patch → encoder → 64 <span data-g="Soft token gambar">soft token</span> berdimensi 576 yang disisipkan di tempat <code>&lt;image&gt;</code>. Angka parameter dan shape dari config + inferensi nyata (revisi <code>d039ab0d</code>). Tata letak diadaptasi dari Gambar 1 Dosovitskiy dkk. (2020), digambar ulang.</figcaption>
+  </figure>
+
+  <p>Pixel shuffle pada langkah ⑥ menata ulang blok 4 × 4 patch tetangga menjadi satu vektor dengan kanal 16 kali lebih banyak. Kita bisa membuktikan peta blok itu tanpa menebak: masukkan indeks patch 0, 1, …, 1.023 ke fungsi <code>pixel_shuffle</code> resmi, lalu lihat indeks mana yang mendarat di token 0. Hasilnya patch 0–3, 32–35, 64–67, dan 96–99: empat baris teratas, empat kolom terkiri. Token ke-\(k\) mewakili blok di baris \(\lfloor k/8 \rfloor\), kolom \(k \bmod 8\).</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "VLM melihat gambar seperti manusia."</b> Yang diterima LLM adalah deretan vektor, di SmolVLM-256M 64 vektor berdimensi 576 dalam <span data-g="Urutan raster">urutan raster</span>. Tidak ada "fokus mata" yang bisa mendekat ke detail: resolusi per patch tetap, dan detail yang lebih kecil dari satu patch hanya bisa dibaca bila gambar diperbesar sebelum dipotong. Letak dua dimensi pun tidak otomatis diketahui; ia harus disuntikkan lewat posisi (lihat <a href="#s-posisi-visual">posisi 2D dan 3D</a>).</p>
+  </div>
+
+  <p>Lab berikut menghitung jumlah patch dan token untuk gambar dan skema apa pun. Preset diambil dari aturan processor resmi; nilai patch dan penggabungan dibaca dari <code>config.json</code> yang dibundel kursus.</p>
+
+  <div class="lab" id="lab-patch-token" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Gambar → Patch → Token</h3></div>
+    <p class="lab-goal">Yang harus disadari: satu gambar setara ratusan sampai ribuan token teks. Resolusi dan skema kompresi menentukan biayanya, dan sebagian skema justru memperbesar gambar kecil.</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <canvas data-role="img" aria-label="Gambar sesudah resize dengan kisi patch tipis dan kisi token tebal; pada skema ubin, ubin dan gambar global digambar terpisah"></canvas>
+        <canvas data-role="pita" aria-label="Pita token: satu kotak per token gambar, diwarnai rata-rata warna wilayahnya"></canvas>
+        <p class="stage-cap"><b>Atas:</b> gambar sesudah resize sesuai skema; garis tipis = patch, garis tebal = token sesudah penggabungan. <b>Bawah:</b> pita token yang dibaca LLM, satu kotak per token, berurutan raster.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Gambar</span><select data-c="img"><option value="rumah_matahari">rumah dan matahari</option><option value="teks_halo">teks HALO 2026</option><option value="tujuh_titik">tujuh titik</option><option value="grafik_batang">grafik batang</option><option value="lingkaran_merah">lingkaran merah</option><option value="kotak_biru">kotak biru</option><option value="segitiga_hijau">segitiga hijau</option><option value="unggah">unggah gambarmu…</option></select></label>
+        <label class="ctrl" data-role="upbox"><span>Berkas gambar (diproses di browser, tidak dikirim ke mana pun)</span><input type="file" accept="image/*" data-c="file"></label>
+        <label class="ctrl"><span>Skema</span><select data-c="preset"><option value="qwen">Qwen3.5 / Qwen4 (dinamis, p16, gabung 2 × 2)</option><option value="smol1">SmolVLM-256M, ubin (default)</option><option value="smol0">SmolVLM-256M, tanpa ubin</option><option value="gemma">Gemma 4 (pooling 3 × 3, anggaran)</option><option value="pixtral">Pixtral / Mistral (p14, gabung 2 × 2)</option><option value="clip32">CLIP ViT-B/32 (tetap 224 px)</option><option value="manual">Manual (pilih p dan m)</option></select></label>
+        <label class="ctrl" data-role="budgetbox"><span>Anggaran soft token Gemma 4</span><select data-c="budget"><option value="70">70</option><option value="140">140</option><option value="280" selected>280 (default)</option><option value="560">560</option><option value="1120">1.120</option></select></label>
+        <label class="ctrl" data-role="sizebox"><span>Ukuran gambar asli (W × H)</span><select data-c="size"><option value="512x512">512 × 512</option><option value="300x200">300 × 200 (thumbnail)</option><option value="1024x768">1024 × 768</option><option value="1920x1080" selected>1920 × 1080 (Full HD)</option><option value="2048x2048">2048 × 2048</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1075x1520">1075 × 1520 (A4, 130 DPI)</option><option value="kustom">kustom…</option></select></label>
+        <label class="ctrl" data-role="wbox"><span>Lebar W (px)</span><output></output><input type="range" data-c="w" min="16" max="4096" step="4" value="1920" aria-label="Lebar gambar"></label>
+        <label class="ctrl" data-role="hbox"><span>Tinggi H (px)</span><output></output><input type="range" data-c="h" min="16" max="4096" step="4" value="1080" aria-label="Tinggi gambar"></label>
+        <label class="ctrl" data-role="pbox"><span>Ukuran patch p (px)</span><output></output><input type="range" data-c="p" min="8" max="64" step="2" value="16" aria-label="Ukuran patch"></label>
+        <div class="ctrl" data-role="mbox"><span>Gabung m × m</span><div class="seg" data-c="m"><button type="button" data-value="1">1</button><button type="button" data-value="2" class="on">2</button><button type="button" data-value="3">3</button><button type="button" data-value="4">4</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="order"> Tampilkan urutan token</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="aturan processor resmi transformers 5.27.1 (Qwen2VLImageProcessorPil, Gemma4ImageProcessorPil, Idefics3ImageProcessorPil, logika PixtralProcessor); p dan m dari config.json aset konfig-model; 1,46 token per kata Indonesia (Qwen3.5, NTREX)" data-tanggal="24–26 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (Qwen3.5, 1920 × 1080): 8.160 patch, <b>2.040 token</b>, setara ±1.397 kata Indonesia. Pilih 3840 × 2160: 8.160 token. Jumlah token naik kuadratik terhadap sisi gambar.</li>
+        <li>Pilih "SmolVLM-256M, ubin" lalu ukuran 300 × 200. Thumbnail kecil itu diperbesar ke 2.048 × 1.366, dibulatkan ke 2.048 × 1.536, dipotong 12 ubin + 1 gambar global, dan menjadi <b>832 token</b>: 13 kali lebih banyak daripada 64 token tanpa ubin.</li>
+        <li>Pilih Gemma 4 dan ganti anggaran: untuk 1920 × 1080, 70 → 66 token, 280 → 264, 1.120 → 1.100. Ukuran asli hampir tidak berpengaruh; anggaranlah yang menentukan.</li>
+        <li>Pilih "Manual", ukuran 512 × 512, p = 16: m = 1 memberi 1.024 token, m = 2 memberi 256, m = 4 memberi 64 (skema SmolVLM tanpa ubin).</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Kode Python berikut adalah sumber angka lab di atas. Kalkulator tiap skema menyalin aturan dari processor resmi; tidak ada torch, jadi bisa dijalankan di laptop mana pun.</p>
+  <div class="code" data-lang="python" data-file="code/patchify.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+import math
+def n_patch(H, W, p): return (H // p) * (W // p)
+def n_token(H, W, p, m): return (H // (p * m)) * (W // (p * m))
+
+def smart_resize(h, w, factor=32, min_pixels=65536, max_pixels=16777216):   # Qwen3.5 / Qwen4
+    hb, wb = round(h / factor) * factor, round(w / factor) * factor          # round() = setengah ke genap
+    if hb * wb > max_pixels:
+        beta = math.sqrt(h * w / max_pixels)
+        hb = max(factor, math.floor(h / beta / factor) * factor); wb = max(factor, math.floor(w / beta / factor) * factor)
+    elif hb * wb < min_pixels:
+        beta = math.sqrt(min_pixels / (h * w))
+        hb = math.ceil(h * beta / factor) * factor; wb = math.ceil(w * beta / factor) * factor
+    return hb, wb
+
+def qwen_tokens(w, h):
+    hb, wb = smart_resize(h, w)
+    return (wb, hb), (hb // 32) * (wb // 32)
+
+print(n_patch(512, 512, 16), n_token(512, 512, 16, 2), qwen_tokens(1920, 1080), qwen_tokens(300, 200))
+</script>
+    <ol class="ann">
+      <li data-lines="2,3">Rumus dasar: patch yang muat utuh, lalu blok \(m \times m\) patch menjadi satu token.</li>
+      <li data-lines="5,6">Faktor pembulatan = \(p \cdot m = 32\). <code>round</code> Python membulatkan setengah ke bilangan genap; port JavaScript di lab menirunya.</li>
+      <li data-lines="7,8,9">Gambar terlalu besar dikecilkan dengan faktor \(\beta = \sqrt{HW/\text{max}}\) lalu dibulatkan ke bawah.</li>
+      <li data-lines="10,11,12">Gambar terlalu kecil diperbesar sampai minimal 65.536 piksel (= 64 token).</li>
+    </ol>
+  </div>
+  <pre class="code-out">1024 256 ((1920, 1088), 2040) ((320, 224), 70)</pre>
+  <p>Skrip lengkapnya (<code>python code/patchify.py</code>) juga memuat skema SmolVLM, Gemma 4, Pixtral, Claude, OpenAI, Gemini, dan video, lalu memeriksa 53 vektor uji: semuanya cocok dengan processor resmi dan contoh di dokumen vendor.</p>
+</section>
+
+<!-- =====================================================================
+     S2 — Encoder visi dan training kontrastif
+     ===================================================================== -->
+<section class="sec" id="s-encoder-visi" data-title="Encoder visi dan kontrastif">
+  <h2>Encoder visi dan training kontrastif</h2>
+  <p>Dari mana encoder visi belajar? Kebanyakan VLM tidak melatih encoder dari nol. Mereka memakai encoder yang sudah dilatih dengan cara khusus: <span data-g="Contrastive learning">training kontrastif</span> gambar–teks.</p>
+  <p><b>Intuisi.</b> Web berisi ratusan juta pasangan (gambar, caption). Daripada melatih model menebak kategori tetap seperti "kucing" atau "mobil", latih dua encoder sekaligus: satu untuk gambar, satu untuk teks. Targetnya, vektor gambar dan vektor caption pasangannya berdekatan, sedangkan pasangan yang salah berjauhan. Setelah itu, mengklasifikasi gambar cukup dengan membandingkan vektornya dengan vektor teks setiap label.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan permainan mencocokkan kartu: satu tumpukan foto, satu tumpukan caption, dan kamu harus memasangkan semuanya sekaligus. Setiap pasangan benar memberi poin, dan setiap caption yang "tertarik" ke foto lain mengurangi poin. Encoder yang bermain jutaan ronde seperti ini terpaksa belajar apa yang membedakan "lingkaran merah" dari "kotak biru", tanpa pernah diberi daftar kategori.</p>
+  </div>
+
+  <h3>Matriks pasangan</h3>
+  <p>Ambil batch berisi \(n\) pasangan. Encoder gambar \(f\) dan encoder teks \(g\) menghasilkan vektor yang dinormalisasi panjangnya menjadi 1, lalu semua pasangan dibandingkan:</p>
+  $$x_i = \frac{f(I_i)}{\lVert f(I_i)\rVert}, \qquad y_j = \frac{g(T_j)}{\lVert g(T_j)\rVert}, \qquad S_{ij} = x_i \cdot y_j$$
+  <dl class="eq-explain">
+    <dt>\(I_i, T_j\)</dt><dd>gambar ke-\(i\) dan teks ke-\(j\) di batch</dd>
+    <dt>\(S_{ij}\)</dt><dd><span data-g="Cosine similarity">cosine</span> antara gambar \(i\) dan teks \(j\), karena kedua vektor bernorma 1</dd>
+    <dt>diagonal \(S_{ii}\)</dt><dd>pasangan benar (positif); sel lain adalah negatif yang datang gratis dari batch yang sama</dd>
+  </dl>
+  <p>Konsep umum "positif melawan negatif dalam batch" sudah dibahas di <a href="../m28-embedding-vector-search/index.html#s-kontrastif">M28</a> dengan nama <span data-g="InfoNCE">InfoNCE</span>. Di sini kita fokus pada dua versinya yang melahirkan encoder visi modern.</p>
+
+  <h3>Loss softmax: CLIP</h3>
+  <p><span data-g="CLIP">CLIP</span> (Radford dkk., 2021) menulis loss-nya sebagai pseudo-code numpy sepuluh baris (Gambar 3 paper):</p>
+  <pre class="code-out">logits = np.dot(I_e, T_e.T) * np.exp(t)
+labels = np.arange(n)
+loss_i = cross_entropy_loss(logits, labels, axis=0)
+loss_t = cross_entropy_loss(logits, labels, axis=1)
+loss   = (loss_i + loss_t)/2</pre>
+  <p>Dalam rumus, dengan \(s = e^{t}\):</p>
+  $$\mathcal{L}_{\text{CLIP}} = \frac{1}{2n}\sum_{i=1}^{n}\left[-\log\frac{e^{s S_{ii}}}{\sum_{j} e^{s S_{ij}}} \;-\; \log\frac{e^{s S_{ii}}}{\sum_{j} e^{s S_{ji}}}\right]$$
+  <dl class="eq-explain">
+    <dt>suku pertama</dt><dd>softmax per <b>baris</b>: untuk gambar \(i\), caption mana yang benar dari \(n\) pilihan</dd>
+    <dt>suku kedua</dt><dd>softmax per <b>kolom</b>: untuk caption \(i\), gambar mana yang benar</dd>
+    <dt>\(s = e^{t}\)</dt><dd><span data-g="Logit scale">logit scale</span>, kebalikan <span data-g="Temperature">temperature</span>; \(t\) dilatih bersama encoder</dd>
+  </dl>
+  <p>Paper CLIP menginisialisasi temperatur setara 0,07, membatasi skala logit agar tidak lebih dari 100, memakai batch 32.768, dan melatih pada 400 juta pasangan. Checkpoint LAION yang dipakai lab di bawah punya <code>logit_scale.exp()</code> = 100,0: skalanya berhenti tepat di batas atas.</p>
+
+  <h3>Loss sigmoid: SigLIP</h3>
+  <p><span data-g="SigLIP">SigLIP</span> (Zhai dkk., 2023) mengganti softmax dengan sigmoid per sel. Algoritma 1 paper:</p>
+  <pre class="code-out">t = exp(t_prime)
+logits = dot(zimg, ztxt.T) * t + b
+labels = 2 * eye(n) - ones(n) # -1 with diagonal 1
+l = -sum(log_sigmoid(labels * logits)) / n</pre>
+  $$\mathcal{L}_{\text{SigLIP}} = -\frac{1}{n}\sum_{i=1}^{n}\sum_{j=1}^{n}\log\sigma\big(z_{ij}\,(t\,S_{ij} + b)\big), \qquad z_{ij} = \begin{cases}+1 & i = j\\ -1 & i \neq j\end{cases}$$
+  <dl class="eq-explain">
+    <dt>\(\sigma\)</dt><dd>fungsi sigmoid \(1/(1 + e^{-x})\): peluang "pasangan ini cocok"</dd>
+    <dt>\(t, b\)</dt><dd>skala dan bias terlatih; inisialisasi \(t' = \log 10\) (jadi \(t = 10\)) dan \(b = -10\)</dd>
+    <dt>\(z_{ij}\)</dt><dd>label: +1 untuk pasangan benar, −1 untuk semua sel lain</dd>
+  </dl>
+  <p>Setiap sel menjadi soal ya/tidak yang berdiri sendiri; tidak ada normalisasi atas seluruh baris. Abstrak paper menulis bahwa loss sigmoid "operates solely on image-text pairs and does not require a global view of the pairwise similarities for normalization", sekaligus "performing better at smaller batch sizes". Bias awal \(b = -10\) membuat model mulai dengan menebak "tidak cocok" untuk hampir semua sel, sesuai kenyataan: dari \(n^2\) sel, hanya \(n\) yang positif. Implementasi <code>SiglipModel</code> di transformers 5.27.1 sama dengan Algoritma 1.</p>
+
+  <h3>Hitungan wajib: batch tiga pasangan</h3>
+  <p>Pakai matriks kemiripan mainan yang juga dipakai di M28:</p>
+  $$S = \begin{pmatrix}0{,}9 & 0{,}2 & 0{,}1\\ 0{,}3 & 0{,}8 & 0{,}4\\ 0{,}0 & 0{,}5 & 0{,}7\end{pmatrix}$$
+  <p><b>Softmax, skala \(s = 1\).</b> Baris 1: \(e^{0{,}9} = 2{,}4596\), \(e^{0{,}2} = 1{,}2214\), \(e^{0{,}1} = 1{,}1052\). Jumlahnya 4,7862, jadi \(p_{11} = 2{,}4596/4{,}7862 = 0{,}5139\) dan \(-\ln p_{11} = 0{,}6657\). Rata-rata tiga baris = 0,776024. Kolom 1: \(e^{0{,}9}\), \(e^{0{,}3} = 1{,}3499\), \(e^{0} = 1\); jumlah 4,8095; \(p_{11} = 0{,}5114\); \(-\ln = 0{,}6706\). Rata-rata tiga kolom = 0,775789. <b>Loss CLIP = (0,776024 + 0,775789)/2 = 0,775906.</b></p>
+  <p><b>Softmax, \(s = 10\):</b> baris 0,051241, kolom 0,034830, rata-rata <b>0,043035</b>. Pada \(s = 100\) loss turun di bawah 10⁻⁶: diagonal sudah jauh di atas sel lain di barisnya, jadi menaikkan skala langsung "mengunci" jawaban benar.</p>
+  <p><b>Sigmoid, \(t = 10\), \(b = -10\).</b> Logit \(10S - 10\) = [[−1, −8, −9], [−7, −2, −6], [−10, −5, −3]]. Peluang "cocok" di diagonal: \(\sigma(-1) = 0{,}26894\), \(\sigma(-2) = 0{,}11920\), \(\sigma(-3) = 0{,}04743\), jadi loss sel diagonal \(-\ln\) masing-masing 1,31326; 2,12693; 3,04859. Sel negatif hampir nol (0,00034 sampai 0,00672). Jumlah semua sel ÷ 3 = <b>2,166461</b>. Dengan \(b = -5\) loss turun ke 0,466818; dengan \(t = 1\), \(b = 0\) menjadi 2,030857.</p>
+  <p>Pelajaran angkanya: di awal training loss sigmoid didominasi pasangan positif yang belum "cocok", dan menggeser \(b\) ke atas cepat menurunkannya. Loss softmax tidak peduli nilai absolut; ia hanya peduli apakah diagonal lebih tinggi daripada sel lain di baris dan kolomnya.</p>
+  <p><b>Mengapa sigmoid hemat memori.</b> Penyebut softmax baris \(i\) butuh skor gambar \(i\) terhadap <b>semua</b> teks di batch. Pada training terdistribusi dengan batch puluhan ribu, setiap perangkat harus mengumpulkan embedding teks dari semua perangkat lain sebelum bisa menghitung satu baris. Loss sigmoid berupa jumlah per sel, sehingga bisa dihitung per potongan: setiap perangkat cukup menghitung sel blok miliknya, lalu bertukar potongan embedding secara bergiliran. Paper SigLIP menjelaskannya di bagian implementasi efisien; itulah alasan praktis sigmoid bisa memperbesar batch, di samping alasan mutunya pada batch kecil.</p>
+  <p><b>Gradien softmax dalam satu kalimat.</b> Untuk satu baris, turunan loss terhadap logit \(z_{ij} = sS_{ij}\) adalah \(p_{ij} - \mathbb{1}[i = j]\): diagonal didorong naik sebesar \(1 - p_{ii}\), setiap negatif didorong turun sebesar peluangnya. Negatif yang paling "membingungkan" (peluangnya besar) mendapat dorongan terbesar. Pada sigmoid, setiap sel didorong sendiri-sendiri sebesar \(\sigma(\cdot) - \tfrac{1}{2}(z_{ij} + 1)\), tanpa bersaing dengan sel lain di barisnya.</p>
+
+  <div class="code" data-lang="python" data-file="code/kontrastif_cpu.py (fungsi loss)" data-verif="dijalankan">
+<script type="text/plain">
+import torch, torch.nn.functional as F
+def clip_loss(S, scale):
+    L, y = S * scale, torch.arange(S.shape[0])
+    return ((F.cross_entropy(L, y) + F.cross_entropy(L.T, y)) / 2).item()
+
+def siglip_loss(S, t, b):
+    z = 2 * torch.eye(S.shape[0], dtype=S.dtype) - 1          # +1 diagonal, -1 sel lain
+    return (-F.logsigmoid(z * (S * t + b)).sum() / S.shape[0]).item()
+
+S = torch.tensor([[0.9, 0.2, 0.1], [0.3, 0.8, 0.4], [0.0, 0.5, 0.7]], dtype=torch.float64)
+print(round(clip_loss(S, 1), 6), round(clip_loss(S, 10), 6), round(siglip_loss(S, 10, -10), 6), round(siglip_loss(S, 10, -5), 6))
+</script>
+    <ol class="ann">
+      <li data-lines="4"><code>F.cross_entropy</code> pada <code>L</code> = softmax per baris; pada <code>L.T</code> = per kolom.</li>
+      <li data-lines="7,8">Label ±1 dikalikan ke logit; <code>logsigmoid</code> stabil walau logit sangat negatif.</li>
+    </ol>
+  </div>
+  <pre class="code-out">0.775906 0.043035 2.166461 0.466818</pre>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Diagram matriks pasangan 3 kali 3: tiga gambar sintetis dan tiga caption, cosine nyata dari CLIP, diagonal sebagai pasangan positif; kanan atas loss softmax CLIP per baris dan kolom, kanan bawah loss sigmoid SigLIP dengan label plus satu dan minus satu">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="20" y="22">Batch 3 pasangan, cosine nyata CLIP ViT-B/32 (LAION)</text>
+      <g data-tip="<b>Gambar</b><br>Tiga gambar sintetis buatan sendiri (bentuk dasar), dikodekan encoder gambar CLIP.">
+        <rect x="24" y="96" width="44" height="44" fill="#ffffff" class="m34-img"/><circle cx="46" cy="118" r="13" fill="rgb(220,30,30)"/>
+        <rect x="24" y="154" width="44" height="44" fill="#ffffff" class="m34-img"/><rect x="34" y="164" width="24" height="24" fill="rgb(30,60,220)"/>
+        <rect x="24" y="212" width="44" height="44" fill="#ffffff" class="m34-img"/><polygon points="46,219 31,250 61,250" fill="rgb(30,160,60)"/>
+      </g>
+      <g data-tip="<b>Caption</b><br>Tiga teks pasangan, dikodekan encoder teks CLIP.">
+        <text class="s m" x="128" y="64" text-anchor="middle">a red</text><text class="s m" x="128" y="80" text-anchor="middle">circle</text>
+        <text class="s m" x="210" y="64" text-anchor="middle">a blue</text><text class="s m" x="210" y="80" text-anchor="middle">square</text>
+        <text class="s m" x="292" y="64" text-anchor="middle">a green</text><text class="s m" x="292" y="80" text-anchor="middle">triangle</text>
+      </g>
+      <g data-tip="<b>Diagonal = positif</b><br>Cosine pasangan benar hanya 0,36–0,39, tetapi selalu terbesar di baris dan kolomnya.">
+        <rect class="box green" x="88" y="90" width="80" height="56"/><text class="t m" x="128" y="123" text-anchor="middle">0,3604</text>
+        <rect class="box green" x="170" y="148" width="80" height="56"/><text class="t m" x="210" y="181" text-anchor="middle">0,3619</text>
+        <rect class="box green" x="252" y="206" width="80" height="56"/><text class="t m" x="292" y="239" text-anchor="middle">0,3869</text>
+      </g>
+      <g data-tip="<b>Negatif dalam batch</b><br>Pasangan salah datang gratis dari batch yang sama: n² − n = 6 sel.">
+        <rect class="box" x="170" y="90" width="80" height="56"/><text class="s m" x="210" y="123" text-anchor="middle">0,1674</text>
+        <rect class="box" x="252" y="90" width="80" height="56"/><text class="s m" x="292" y="123" text-anchor="middle">0,1508</text>
+        <rect class="box" x="88" y="148" width="80" height="56"/><text class="s m" x="128" y="181" text-anchor="middle">0,1744</text>
+        <rect class="box" x="252" y="148" width="80" height="56"/><text class="s m" x="292" y="181" text-anchor="middle">0,1747</text>
+        <rect class="box" x="88" y="206" width="80" height="56"/><text class="s m" x="128" y="239" text-anchor="middle">0,1572</text>
+        <rect class="box" x="170" y="206" width="80" height="56"/><text class="s m" x="210" y="239" text-anchor="middle">0,1793</text>
+      </g>
+      <text class="s m" x="163" y="104" text-anchor="end">+1</text><text class="s m" x="245" y="104" text-anchor="end">−1</text><text class="s m" x="327" y="104" text-anchor="end">−1</text>
+      <text class="s m" x="163" y="162" text-anchor="end">−1</text><text class="s m" x="245" y="162" text-anchor="end">+1</text><text class="s m" x="327" y="162" text-anchor="end">−1</text>
+      <text class="s m" x="163" y="220" text-anchor="end">−1</text><text class="s m" x="245" y="220" text-anchor="end">−1</text><text class="s m" x="327" y="220" text-anchor="end">+1</text>
+      <path class="ln acc" d="M88 278H332" marker-end="url(#ah-g3)"/>
+      <path class="ln acc" d="M350 90V262" marker-end="url(#ah-g3)"/>
+      <text class="s" x="88" y="298">→ softmax per baris: gambar → caption</text>
+      <text class="s" x="88" y="316">↓ softmax per kolom: caption → gambar</text>
+      <g data-tip="<b>CLIP</b><br>Rata-rata dua cross-entropy atas logit s·S: per baris dan per kolom. Dihitung dari angka 4 desimal di kiri.">
+        <rect class="box acc" x="430" y="40" width="510" height="122" rx="10"/>
+        <text class="t" x="446" y="64">Softmax (CLIP)</text>
+        <text class="s m" x="446" y="86">L = ½ · [CE(s·S, diagonal) per baris + per kolom]</text>
+        <text class="s m" x="446" y="108">s = 10: baris 0,236377 · kolom 0,237201</text>
+        <text class="s m" x="446" y="128">rata-rata = 0,236789</text>
+        <text class="s" x="446" y="150">yang dihukum: diagonal yang tidak menang di barisnya</text>
+      </g>
+      <g data-tip="<b>SigLIP</b><br>Setiap sel soal ya/tidak sendiri dengan label ±1; t dan b dilatih.">
+        <rect class="box violet" x="430" y="176" width="510" height="132" rx="10"/>
+        <text class="t" x="446" y="200">Sigmoid (SigLIP)</text>
+        <text class="s m" x="446" y="222">L = −(1/n) Σ log σ(z · (t·S + b)),  z = ±1</text>
+        <text class="s m" x="446" y="244">matriks mainan M28, t = 10, b = −10 → 2,166461</text>
+        <text class="s m" x="446" y="264">cosine CLIP di kiri, t = 10, b = −10 → 6,304996</text>
+        <text class="s" x="446" y="290">skala t dan bias b milik tiap model; CLIP tidak dilatih untuk ini</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 34.2.</b> Training kontrastif sebagai matriks pasangan. Cosine nyata dari <code>laion/CLIP-ViT-B-32-laion2B-s34B-b79K</code> pada tiga gambar sintetis, dibulatkan 4 desimal; loss di kanan dihitung dari angka 4 desimal itu (<code>code/kontrastif_cpu.py</code>). Diadaptasi dari Gambar 1 Radford dkk. (2021) dan Algoritma 1 Zhai dkk. (2023), digambar ulang.</figcaption>
+  </figure>
+
+  <h3>Zero-shot: klasifikasi tanpa contoh berlabel</h3>
+  <p>Setelah dilatih, encoder kontrastif bisa mengklasifikasi kategori yang tidak pernah diberikan sebagai label. Tulis \(K\) label sebagai teks ("a red circle", "a blue square", …), hitung vektor teksnya \(y_k\), lalu:</p>
+  $$p(k \mid I) = \frac{e^{s\, x \cdot y_k}}{\sum_{k'} e^{s\, x \cdot y_{k'}}}$$
+  <p><b>Cek angka kecil: dua label.</b> Cosine gambar ke label benar 0,36 dan ke label salah 0,25, skala \(s = 100\). Logitnya 36 dan 25; dengan dua pilihan, softmax sama dengan sigmoid selisihnya: \(p = \sigma(36 - 25) = \sigma(11) = 1/(1 + e^{-11}) \approx 0{,}99998\). Dengan \(s = 1\) peluang yang sama hanya \(\sigma(0{,}11) = 0{,}527\). Skala, bukan besar cosine, yang membuat model "yakin".</p>
+  <p>Model tidak pernah dilatih dengan daftar label itu; ia hanya membandingkan vektor. Inilah <span data-g="Zero-shot">zero-shot</span> versi visi. Abstrak CLIP: "we match the accuracy of the original ResNet-50 on ImageNet zero-shot without needing to use any of the 1.28 million training examples it was trained on". Lab berikut memakai vektor nyata CLIP LAION untuk tujuh gambar sintetis kita, dengan label Inggris dan Indonesia.</p>
+
+  <div class="lab" id="lab-kemiripan-gambar-teks" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Matriks Kemiripan Gambar–Teks</h3></div>
+    <p class="lab-goal">Yang harus disadari: model bisa mengklasifikasi kategori yang tidak pernah diberi label, hanya dengan membandingkan vektor. Bahasa label juga penting: CLIP ini dilatih dominan pada teks Inggris.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="mat" aria-label="Heatmap cosine antara tujuh gambar dan label aktif; sel terbesar per baris diberi bingkai"></canvas>
+        <canvas data-role="bar" aria-label="Batang peluang zero-shot untuk gambar terpilih"></canvas>
+        <p class="stage-cap"><b>Atas:</b> cosine \(S_{ij}\) (mode softmax) atau \(\sigma(tS + b)\) (mode sigmoid); bingkai = argmax tiap baris. Klik sel untuk rincian. <b>Bawah:</b> peluang zero-shot gambar terpilih.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Preset label</span><div class="seg" data-c="preset"><button type="button" data-value="inggris" class="on">Inggris</button><button type="button" data-value="indonesia">Indonesia</button><button type="button" data-value="campur">Campur + pengecoh</button><button type="button" data-value="warna">Warna</button><button type="button" data-value="bentuk">Bentuk</button></div></div>
+        <details class="m34-pilih"><summary>Pilih label sendiri (29 label)</summary><div class="m34-chips" data-role="chips" aria-label="Daftar label aktif"></div></details>
+        <div class="ctrl"><span>Mode</span><div class="seg" data-c="mode"><button type="button" data-value="softmax" class="on">softmax per baris</button><button type="button" data-value="sigmoid">sigmoid per sel</button></div></div>
+        <label class="ctrl" data-role="sbox"><span>Skala logit s</span><output></output><input type="range" data-c="s" min="1" max="100" step="1" value="100" aria-label="Skala logit"></label>
+        <label class="ctrl" data-role="tbox"><span>t (sigmoid)</span><output></output><input type="range" data-c="t" min="1" max="100" step="1" value="10" aria-label="Skala sigmoid t"></label>
+        <label class="ctrl" data-role="bbox"><span>b (sigmoid)</span><output></output><input type="range" data-c="b" min="-15" max="5" step="0.5" value="-10" aria-label="Bias sigmoid b"></label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="inferensi CPU laion/CLIP-ViT-B-32-laion2B-s34B-b79K (MIT, sha 1a25a446) pada 7 gambar sintetis; aset vlm-artefak, code/kontrastif_cpu.py" data-tanggal="dijalankan 26 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Preset Inggris: <b>7/7 benar</b>, padahal cosine diagonal hanya 0,335–0,417. Turunkan skala s ke 1: peluang mendekati rata (0,13–0,19 untuk tujuh label). Naikkan ke 100: peluang benar ≥ 0,999. Cosine kecil tidak berarti ragu; peringkat dan skala yang menentukan.</li>
+        <li>Preset Indonesia: <b>5/7</b>. "rumah dan matahari" kalah dari "lingkaran merah" (p benar 0,138), dan tujuh titik dibaca "kotak biru" (0,036). Data training menentukan bahasa yang dipahami.</li>
+        <li>Preset Warna: label "red", "blue", "green", "orange" tidak pernah dilatih sebagai kelas, tetapi lingkaran → red, kotak → blue, segitiga → green, grafik batang → orange. Gambar teks HALO tetap dipaksa memilih ("blue", 0,658): zero-shot tidak punya pilihan "tidak ada yang cocok".</li>
+        <li>Mode sigmoid dengan t = 10, b = −10: semua sel di bawah 0,01. Geser b ke 5: semua sel di atas 0,5. Peluang sigmoid tidak berjumlah 1 per baris; ini ilustrasi, karena model ini dilatih dengan softmax.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Mengapa VLM memakai encoder kontrastif</h3>
+  <p>Vektor patch dari encoder seperti ini sudah "selaras bahasa": ia dilatih supaya bermakna bagi teks. Penghubung ke LLM cukup memetakan ulang, bukan mengajari visi dari nol. SmolVLM memakai encoder bergaya SigLIP base (config <code>use_base_siglip: true</code>: 12 layer, 768 dimensi, patch 16, gambar 512 px). Qwen3.5, Qwen4, dan Gemma 4 31B memakai encoder 27 layer berdimensi 1.152, dimensi yang khas SigLIP so400m (tafsiran dari config; kartu Gemma 4 menyebut encoder ±550M parameter). SigLIP 2 (2025) menambah "captioning-based pretraining, self-supervised losses … and online data curation" dan "much better multilingual understanding".</p>
+  <p><b>Modality gap.</b> Liang dkk. (2022) menunjukkan bahwa vektor dua modalitas pada model kontrastif menempati wilayah terpisah, akibat inisialisasi dan optimisasi kontrastif, dan jaraknya dipengaruhi temperatur. Itu sebabnya cosine diagonal CLIP di lab hanya 0,33–0,42, bukan mendekati 1, walau peringkatnya benar. Gejala <span data-g="Modality gap">modality gap</span> yang sama, tetapi jauh lebih ekstrem, akan kita temui lagi di dalam LLM pada bagian berikut.</p>
+
+  <div class="callout warn">
+    <p><b>Tiga salah baca angka.</b> (1) "Cosine 0,36 berarti model ragu." Dengan skala 100, selisih 0,36 melawan 0,25 sudah memberi selisih logit 11 dan peluang ≈ 0,99998. (2) "SigLIP memberi peluang yang bisa dibandingkan antar-gambar." Lebih tepat: sigmoid memberi skor per pasangan tanpa normalisasi baris, jadi peluang tidak harus berjumlah 1. (3) "Label bahasa apa pun sama baiknya." CLIP LAION: label Inggris 7/7, label Indonesia 5/7 pada gambar yang sama.</p>
+  </div>
+
+  <div class="code" data-lang="python" data-file="code/kontrastif_cpu.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+MID, SHA = "laion/CLIP-ViT-B-32-laion2B-s34B-b79K", "1a25a446712ba5ee05982a381eed697ef9b435cf"   # MIT
+proc = AutoProcessor.from_pretrained(MID, revision=SHA)
+clip = CLIPModel.from_pretrained(MID, revision=SHA, dtype=torch.float32).eval()
+with torch.no_grad():
+    fi = clip.get_image_features(**proc(images=ims, return_tensors="pt"))
+    ft = clip.get_text_features(**proc(text=LABEL, return_tensors="pt", padding=True))
+fi = fi if torch.is_tensor(fi) else fi.pooler_output              # 5.27.1 bisa mengembalikan objek output
+ft = ft if torch.is_tensor(ft) else ft.pooler_output
+fi, ft = fi / fi.norm(dim=-1, keepdim=True), ft / ft.norm(dim=-1, keepdim=True)
+S = (fi @ ft.T).numpy()                                             # (7 gambar, 29 label)
+p = softmax(100 * S[:, :7])                                          # zero-shot label Inggris, logit_scale = 100
+</script>
+    <ol class="ann">
+      <li data-lines="5,6">Satu forward per modalitas; processor me-resize semua gambar ke 224 × 224: <code>pixel_values</code> (7, 3, 224, 224).</li>
+      <li data-lines="9">Normalisasi sendiri; setelah itu perkalian titik = cosine.</li>
+    </ol>
+  </div>
+  <pre class="code-out">processor CLIPProcessor / CLIPImageProcessorPil | pixel_values (7, 3, 224, 224) | fitur (7, 512) (29, 512)
+logit_scale.exp() = 100.0000 | patch 32, image_size 224
+diagonal cosine label Inggris: 0.360 0.362 0.387 0.335 0.394 0.417 0.341
+zero-shot Inggris: 7/7 benar
+zero-shot Indonesia: 5/7 benar | argmax: ['lingkaran merah', 'kotak biru', 'segitiga hijau', 'lingkaran merah', 'kotak biru', 'tulisan HALO 2026', 'diagram batang']
+   p(benar): [0.998, 0.886, 0.99, 0.138, 0.036, 1.0, 1.0]</pre>
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="transformers.CLIPModel,torch.nn.functional.cross_entropy,torch.nn.functional.logsigmoid"></div>
+</section>
+
+<!-- =====================================================================
+     S3 — Projector
+     ===================================================================== -->
+<section class="sec" id="s-projector" data-title="Projector: jembatan ke LLM">
+  <h2>Projector: jembatan dari encoder ke LLM</h2>
+  <p>Encoder menghasilkan vektor berdimensi \(d_v\) (768 di SmolVLM), sedangkan LLM mengharapkan dimensi embedding \(d_t\) (576 di SmolVLM, 5.376 di Gemma 4 31B). Dibutuhkan "adaptor colokan" yang mengubah bentuk dan makna vektor visi menjadi sesuatu yang bisa dibaca LLM. Adaptor itu disebut <span data-g="Projector">projector</span> (di kode juga <i>connector</i> atau <i>merger</i>), dan model lengkap encoder + penghubung + LLM disebut <span data-g="Vision–language model">vision–language model</span> (VLM).</p>
+
+  <h3>Tiga pola penghubung</h3>
+  <ol class="steps">
+    <li><b>Linear atau MLP, token gambar disisipkan ke deretan input.</b> LLaVA (Liu dkk., 2023) memakai "a simple linear layer to connect image features into the word embedding space": sebuah matriks proyeksi \(W\) yang dilatih. LLaVA-1.5 menggantinya dengan MLP dua layer dan menyebut penghubung sederhana ini "surprisingly powerful and data-efficient". Hasil proyeksi adalah <span data-g="Soft token gambar">soft token gambar</span>, yang menempati posisi placeholder di deretan. Semua checkpoint 2026 yang dibuka di riset modul ini memakai pola ini, sering didahului penggabungan patch.</li>
+    <li><b>Resampler atau Q-Former: query terlatih membaca gambar.</b> Sejumlah tetap vektor <i>query</i> yang dilatih membaca seluruh fitur gambar lewat attention dan mengeluarkan token dalam jumlah tetap. <span data-g="Q-Former">Q-Former</span> BLIP-2 memakai 32 query berdimensi 768, jauh lebih kecil daripada fitur ViT-L/14 sebesar 257 × 1.024, dan berfungsi sebagai <i>bottleneck</i> antara encoder beku dan LLM beku. Flamingo memakai Perceiver Resampler yang "can produce a small fixed number of visual tokens per image/video". Keunggulan <span data-g="Resampler">resampler</span>: jumlah token tetap apa pun resolusinya. Kelemahannya: detail halus seperti teks kecil mudah hilang di bottleneck.</li>
+    <li><b>Cross-attention di dalam LLM.</b> Flamingo (Alayrac dkk., 2022) membiarkan deretan berisi teks saja dan menyisipkan layer <span data-g="Cross-attention">cross-attention</span> baru di antara layer LM yang dibekukan. Keluaran layer baru itu dikalikan gerbang \(\tanh(\alpha)\) dengan \(\alpha\) berinisialisasi 0, sehingga di awal training model berperilaku persis seperti LM aslinya; ablasi paper mencatat skor turun 4,2% tanpa gerbang ini dan training menjadi tidak stabil. Panjang konteks tidak bertambah oleh token gambar, tetapi arsitektur LLM berubah. Mekanisme cross-attention sendiri dibahas di <a href="../m10-self-attention/index.html#s-cross">M10</a>.</li>
+  </ol>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 430" role="img" aria-label="Tiga pola menghubungkan visi ke LLM: projector dengan token gambar disisipkan, resampler dengan query terlatih, dan cross-attention bergerbang di antara layer LLM beku; arsir berarti beku, isi penuh berarti dilatih">
+      <defs>
+        <marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <pattern id="m34-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V7" stroke="var(--muted)" stroke-width="1.4" stroke-opacity="0.55"/></pattern>
+      </defs>
+      <text class="t big" x="20" y="24">(a) Projector + sisip</text>
+      <text class="t big" x="340" y="24">(b) Resampler / Q-Former</text>
+      <text class="t big" x="660" y="24">(c) Cross-attention</text>
+      <!-- (a) -->
+      <g data-tip="<b>Decoder LLM</b><br>Membaca token gambar seperti token lain. Beku di tahap 1 resep LLaVA, dilatih di tahap 2.">
+        <rect class="box violet" x="30" y="48" width="270" height="56" rx="10"/><rect class="m34-hatch" x="30" y="48" width="270" height="56" rx="10"/>
+        <text class="t" x="165" y="81" text-anchor="middle">decoder LLM</text>
+      </g>
+      <path class="ln" d="M165 136V108" marker-end="url(#ah-g2)"/>
+      <g data-tip="<b>Deretan input</b><br>Token teks (kuning) dan N soft token gambar (cyan). Konteks bertambah N token.">
+        <rect class="box yellow" x="30" y="140" width="34" height="26" rx="5"/><rect class="box yellow" x="68" y="140" width="34" height="26" rx="5"/>
+        <rect class="box cyan" x="106" y="140" width="22" height="26" rx="4"/><rect class="box cyan" x="131" y="140" width="22" height="26" rx="4"/><rect class="box cyan" x="156" y="140" width="22" height="26" rx="4"/><rect class="box cyan" x="181" y="140" width="22" height="26" rx="4"/>
+        <rect class="box yellow" x="207" y="140" width="34" height="26" rx="5"/><rect class="box yellow" x="245" y="140" width="34" height="26" rx="5"/>
+      </g>
+      <path class="ln" d="M155 196V170" marker-end="url(#ah-g2)"/>
+      <g data-tip="<b>Projector</b><br>Linear atau MLP dua layer (sering + gabung 2 × 2). 1–36 juta parameter pada model yang diperiksa. Selalu dilatih.">
+        <rect class="box green" x="90" y="200" width="130" height="44" rx="10"/><text class="t" x="155" y="227" text-anchor="middle">MLP / Linear</text>
+      </g>
+      <path class="ln" d="M155 278V248" marker-end="url(#ah-g2)"/>
+      <g data-tip="<b>Encoder visi</b><br>Biasanya ViT kontrastif praterlatih. Beku di kedua tahap resep LLaVA.">
+        <rect class="box cyan" x="60" y="282" width="190" height="44" rx="10"/><rect class="m34-hatch" x="60" y="282" width="190" height="44" rx="10"/>
+        <text class="t" x="155" y="309" text-anchor="middle">encoder visi</text>
+      </g>
+      <text class="s" x="30" y="350">konteks bertambah N token gambar</text>
+      <text class="s" x="30" y="368">LLaVA-1.5, Qwen3.5, SmolVLM, Gemma 4</text>
+      <text class="s" x="30" y="392">tahap 1: hanya projector dilatih</text>
+      <text class="s" x="30" y="410">tahap 2: projector + LLM dilatih</text>
+      <!-- (b) -->
+      <g data-tip="<b>LLM beku</b><br>BLIP-2 membekukan LLM; hanya Q-Former (dan proyeksi kecil) dilatih.">
+        <rect class="box violet" x="350" y="48" width="270" height="56" rx="10"/><rect class="m34-hatch" x="350" y="48" width="270" height="56" rx="10"/>
+        <text class="t" x="485" y="81" text-anchor="middle">LLM</text>
+      </g>
+      <path class="ln" d="M485 136V108" marker-end="url(#ah-g2)"/>
+      <g data-tip="<b>K token tetap</b><br>BLIP-2: 32 query × 768, apa pun resolusi gambar.">
+        <rect class="box yellow" x="370" y="140" width="34" height="26" rx="5"/>
+        <rect class="box cyan" x="410" y="140" width="22" height="26" rx="4"/><rect class="box cyan" x="435" y="140" width="22" height="26" rx="4"/><rect class="box cyan" x="460" y="140" width="22" height="26" rx="4"/><rect class="box cyan" x="485" y="140" width="22" height="26" rx="4"/>
+        <rect class="box yellow" x="512" y="140" width="34" height="26" rx="5"/><rect class="box yellow" x="550" y="140" width="34" height="26" rx="5"/>
+      </g>
+      <path class="ln" d="M470 196V170" marker-end="url(#ah-g2)"/>
+      <g data-tip="<b>Query terlatih</b><br>K vektor query membaca semua fitur gambar lewat cross-attention. Bottleneck informasi.">
+        <rect class="box green" x="385" y="200" width="200" height="44" rx="10"/>
+        <circle cx="408" cy="222" r="6" class="f-violet"/><circle cx="426" cy="222" r="6" class="f-violet"/><circle cx="444" cy="222" r="6" class="f-violet"/><circle cx="462" cy="222" r="6" class="f-violet"/>
+        <text class="s" x="478" y="226">K query + attention</text>
+      </g>
+      <path class="ln" d="M485 278V248" marker-end="url(#ah-g2)"/>
+      <g data-tip="<b>Encoder beku</b><br>BLIP-2: ViT praterlatih, beku.">
+        <rect class="box cyan" x="390" y="282" width="190" height="44" rx="10"/><rect class="m34-hatch" x="390" y="282" width="190" height="44" rx="10"/>
+        <text class="t" x="485" y="309" text-anchor="middle">encoder visi</text>
+      </g>
+      <text class="s" x="350" y="350">jumlah token tetap apa pun resolusinya</text>
+      <text class="s" x="350" y="368">BLIP-2 (32 query), Flamingo (Perceiver)</text>
+      <text class="s" x="350" y="392">detail halus (teks kecil) bisa hilang</text>
+      <text class="s" x="350" y="410">di bottleneck</text>
+      <!-- (c) -->
+      <g data-tip="<b>Layer LM beku</b><br>Flamingo membekukan LM praterlatih.">
+        <rect class="box violet" x="670" y="48" width="180" height="34" rx="8"/><rect class="m34-hatch" x="670" y="48" width="180" height="34" rx="8"/><text class="s" x="760" y="70" text-anchor="middle">layer LM</text>
+        <rect class="box violet" x="670" y="128" width="180" height="34" rx="8"/><rect class="m34-hatch" x="670" y="128" width="180" height="34" rx="8"/><text class="s" x="760" y="150" text-anchor="middle">layer LM</text>
+      </g>
+      <g data-tip="<b>Cross-attention bergerbang</b><br>Layer baru (dilatih): teks membaca fitur gambar; keluaran × tanh(α), α awal 0.">
+        <rect class="box green" x="670" y="88" width="180" height="34" rx="8"/><text class="s m" x="760" y="110" text-anchor="middle">xattn · tanh(α), α₀ = 0</text>
+        <rect class="box green" x="670" y="168" width="180" height="34" rx="8"/><text class="s m" x="760" y="190" text-anchor="middle">xattn · tanh(α), α₀ = 0</text>
+      </g>
+      <path class="ln" d="M760 232V206" marker-end="url(#ah-g2)"/>
+      <g data-tip="<b>Deretan teks saja</b><br>Token gambar tidak masuk deretan; konteks tidak bertambah.">
+        <rect class="box yellow" x="690" y="236" width="34" height="26" rx="5"/><rect class="box yellow" x="728" y="236" width="34" height="26" rx="5"/><rect class="box yellow" x="766" y="236" width="34" height="26" rx="5"/><rect class="box yellow" x="804" y="236" width="34" height="26" rx="5"/>
+      </g>
+      <g data-tip="<b>Fitur gambar</b><br>Encoder beku → Perceiver Resampler → token visual tetap, dibaca semua blok xattn.">
+        <rect class="box cyan" x="868" y="88" width="76" height="114" rx="10"/><rect class="m34-hatch" x="868" y="88" width="76" height="114" rx="10"/>
+        <text class="s" x="906" y="140" text-anchor="middle">fitur</text><text class="s" x="906" y="156" text-anchor="middle">gambar</text>
+      </g>
+      <path class="ln cyan" d="M866 105H852" marker-end="url(#ah-g2)"/><path class="ln cyan" d="M866 185H852" marker-end="url(#ah-g2)"/>
+      <text class="s" x="670" y="292">konteks tidak bertambah</text>
+      <text class="s" x="670" y="310">arsitektur LLM berubah</text>
+      <text class="s" x="670" y="334">Flamingo: LM beku, hanya layer</text>
+      <text class="s" x="670" y="352">baru dan resampler dilatih</text>
+      <rect class="box" x="670" y="372" width="18" height="14" rx="3"/><rect class="m34-hatch" x="670" y="372" width="18" height="14" rx="3"/><text class="s" x="694" y="384">arsir = beku</text>
+      <rect class="box green" x="790" y="372" width="18" height="14" rx="3"/><text class="s" x="814" y="384">penuh = dilatih</text>
+    </svg>
+    <figcaption><b>Gambar 34.3.</b> Tiga pola menghubungkan visi ke LLM. (a) Projector + sisip (LLaVA dan hampir semua model 2026); (b) resampler dengan query terlatih (BLIP-2, Flamingo); (c) cross-attention bergerbang di antara layer LM beku (Flamingo). Status beku/dilatih: tahap 1 resep LLaVA untuk (a), paper masing-masing untuk (b) dan (c). Diadaptasi dari diagram LLaVA, BLIP-2, dan Flamingo, digambar ulang.</figcaption>
+  </figure>
+
+  <p><b>Mengapa pola (a) menang.</b> Projector + sisip tidak membuang informasi di bottleneck: setiap wilayah gambar tetap punya tokennya sendiri, sehingga teks kecil dan objek kecil masih bisa dibaca bila resolusinya cukup. Ia juga tidak mengubah arsitektur LLM, sehingga LLM praterlatih mana pun bisa dipakai, dan jumlah token otomatis mengikuti resolusi. Harganya jelas: setiap token gambar memakan slot konteks dan compute attention seperti token teks. Seluruh bagian berikutnya tentang resolusi dan kompresi adalah upaya membayar harga itu dengan lebih murah.</p>
+
+  <h3>Hitungan wajib: parameter projector MLP dua layer</h3>
+  <p>MLP \(d_{in} \to d_h \to d_t\) dengan bias punya:</p>
+  $$P = \underbrace{d_{in}\, d_h + d_h}_{\text{layer 1}} + \underbrace{d_h\, d_t + d_t}_{\text{layer 2}}$$
+  <p><b>Contoh nyata: Qwen3.5-0.8B.</b> Config <code>vision_config</code>: hidden 768, <code>spatial_merge_size</code> 2, <code>out_hidden_size</code> 1.024. Gabung 2 × 2 menumpuk empat vektor 768-d menjadi \(d_{in} = 3.072\); \(d_h = 3.072\); \(d_t = 1.024\).</p>
+  <ul>
+    <li>layer 1: \(3.072 \times 3.072 + 3.072 = 9.440.256\)</li>
+    <li>layer 2: \(3.072 \times 1.024 + 1.024 = 3.146.752\)</li>
+    <li>LayerNorm(768) sebelum penggabungan: \(2 \times 768 = 1.536\)</li>
+    <li><b>total 12.588.544</b>, persis jumlah parameter <code>model.visual.merger</code> resmi yang diinstansiasi di <code>meta</code>.</li>
+  </ul>
+  <p><b>LLaVA-1.5 7B</b> (dimensi dari paper: CLIP ViT-L/14-336 1.024-d → Vicuna 4.096-d, tanpa penggabungan): \(1.024 \cdot 4.096 + 4.096 + 4.096 \cdot 4.096 + 4.096 = 4.198.400 + 16.781.312 = 20.979.712\) parameter (dihitung dari rumus; checkpoint-nya tidak dibuka).</p>
+  <div class="table-wrap">
+    <table class="m34-tabel">
+      <thead><tr><th>Model</th><th>Penghubung</th><th class="n">Parameter projector</th><th class="n">Porsi model</th></tr></thead>
+      <tbody>
+        <tr><td>SmolVLM-256M</td><td>Linear 12.288 → 576 tanpa bias (sesudah pixel shuffle 4 × 4)</td><td class="n">7.077.888</td><td class="n">2,76%</td></tr>
+        <tr><td>Qwen3.5-0.8B</td><td>LN + MLP 3.072 → 3.072 → 1.024 (gabung 2 × 2)</td><td class="n">12.588.544</td><td class="n">1,48%</td></tr>
+        <tr><td>Gemma 4 E2B</td><td>Linear 768 → 1.536 (sesudah pooling 3 × 3)</td><td class="n">1.179.648</td><td class="n">0,023%</td></tr>
+        <tr><td>Gemma 4 31B</td><td>Linear 1.152 → 5.376</td><td class="n">6.193.152</td><td class="n">0,020%</td></tr>
+        <tr><td>Qwen4-35B-A3B</td><td>LN + MLP 4.608 → 4.608 → 2.048</td><td class="n">30.679.808</td><td class="n">0,055%</td></tr>
+        <tr><td>Mistral Small 3.2</td><td>RMSNorm + patch merger 4.096 → 1.024 + MLP 1.024 → 5.120 → 5.120</td><td class="n">35.652.608</td><td class="n">0,15%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="instansiasi AutoModelForImageTextToText.from_config di torch.device('meta'), config resmi, transformers 5.27.1 (riset R34); porsi = projector / total parameter hasil instansiasi" data-tanggal="24 Des 2026"></p>
+
+  <h3>Apa yang dilatih di tiap tahap</h3>
+  <p>Resep LLaVA terdiri dari dua tahap (bagian 4 paper). <b>Tahap 1, alignment:</b> 595 ribu pasangan gambar–caption hasil saringan CC3M; encoder visi dan LLM dibekukan, hanya matriks proyeksi \(W\) yang dilatih. Paper menyebut tahap ini "training a compatible visual tokenizer for the frozen LLM". <b>Tahap 2, visual instruction tuning:</b> encoder tetap beku, sedangkan proyeksi dan LLM dilatih pada data instruksi multimodal yang dibangkitkan GPT-4 teks-saja dari caption dan kotak objek. LLaVA-1.5 memakai 1,2 juta data publik dan selesai "~1 day on a single 8-A100 node" untuk versi 13B. Model 2025–2026 cenderung ikut melatih encoder (Qwen2.5-VL: "training a native dynamic-resolution Vision Transformer (ViT) from scratch") dan memasukkan data multimodal sejak pretraining (<a href="#s-native-encoder-free">bagian multimodal native</a>).</p>
+  <p>Sesuai kebijakan kursus, resep skala nyata ditulis sebagai kode dan tidak dijalankan. Versi mainannya, dengan encoder MLP kecil, projector, dan decoder satu layer, diuji singkat untuk membuktikan logika "beku vs dilatih" benar.</p>
+  <div class="code" data-lang="python" data-file="resep dua tahap (projector_dari_nol.py)" data-verif="tidak-dijalankan" data-verif-note="butuh GPU, encoder CLIP dan LLM 7B nyata">
+<script type="text/plain">
+# [tidak dijalankan: kebijakan kursus; resep LLaVA butuh GPU, encoder CLIP dan LLM 7B nyata]
+# Tahap 1 - alignment: encoder dan LLM beku, hanya projector dilatih (LLaVA: 595K pasangan CC3M)
+for p in encoder.parameters(): p.requires_grad = False
+for p in llm.parameters(): p.requires_grad = False
+opt = torch.optim.AdamW(projector.parameters(), lr=1e-3)
+for gambar, ids, label in loader_caption:
+    with torch.no_grad():
+        fitur = encoder(gambar)                       # (B, N_patch, d_v)
+    tok_img = projector(fitur)                        # (B, N_img, d_t): soft token gambar
+    emb = torch.cat([tok_img, llm.embed(ids)], 1)     # sisipkan di posisi <image>
+    loss = F.cross_entropy(llm(inputs_embeds=emb).logits[:, N_img:-1].flatten(0, 1), label[:, 1:].flatten(), ignore_index=-100)
+    loss.backward(); opt.step(); opt.zero_grad()
+# Tahap 2 - visual instruction tuning: encoder tetap beku, projector + LLM dilatih
+for p in llm.parameters(): p.requires_grad = True
+opt = torch.optim.AdamW(list(projector.parameters()) + list(llm.parameters()), lr=2e-5)
+</script>
+    <ol class="ann">
+      <li data-lines="3,4,5">Tahap 1: optimizer hanya menerima parameter projector; gradien tetap mengalir <i>melalui</i> LLM beku menuju projector.</li>
+      <li data-lines="9,10">Soft token gambar disambung di depan embedding teks; label prompt diberi −100 sehingga loss hanya pada caption (loss mask, <a href="../m22-instruction-tuning/index.html#s-loss-mask">M22</a>).</li>
+      <li data-lines="14,15">Tahap 2: LLM ikut dilatih dengan learning rate jauh lebih kecil.</li>
+    </ol>
+  </div>
+  <div class="code" data-lang="bash" data-file="code/uji_tahap_latih.py" data-verif="smoke">
+<script type="text/plain">
+python code/uji_tahap_latih.py   # VLM mainan: encoder MLP beku, projector, decoder 1 layer (d = 32, V = 10)
+</script>
+  </div>
+  <pre class="code-out">pra-latih LLM (teks saja): 2.596 -> 0.732 (batas tanpa gambar = (2 ln 3)/3 = 0.732)
+tahap 1 (projector saja): loss 0.747 -> 0.360
+tahap 2 (projector + LLM): loss 0.360 -> 0.000
+parameter: encoder 2,624 | projector 10,336 | LLM 13,866
+OK    loss awal LLM acak 2.596 ~ ln V = 2.303
+OK    shape soft token (1, 4, 32) = (1, 4, 32)
+OK    tahap 1: encoder identik
+OK    tahap 1: LLM identik
+OK    tahap 1: projector berubah
+OK    tahap 1: loss turun 0.747 -> 0.360
+OK    tahap 2: encoder identik
+OK    tahap 2: LLM berubah
+OK    tahap 2: loss turun 0.360 -> 0.000
+9/9 cek lolos | waktu 2.6 s</pre>
+  <p>Angka mainannya bercerita. LLM yang hanya dilatih teks berhenti di 0,732: ia tahu urutan "bentuk lalu warna" tetapi tidak bisa menebak bentuk dan warna mana (\(2\ln 3/3\)). Di tahap 1, dengan LLM beku, projector saja menurunkan loss ke 0,360: soft token gambar belajar "berbicara" dengan LLM yang tidak berubah. Tahap 2 menuntaskannya. Bobot encoder dan LLM dicek identik bit per bit di tahap 1.</p>
+
+  <h3>Di dalam LLM: apa yang terjadi pada token gambar</h3>
+  <p>Klaim yang sering terdengar: sesudah projector, "patch gambar menempati ruang yang sama dengan kata". Kita ukur langsung di SmolVLM-256M (gambar <code>rumah_matahari</code>, tanpa ubin, 64 token gambar) dengan <code>code/vlm_cpu.py</code>:</p>
+  <ul>
+    <li><b>Layer 0 = keluaran connector, persis.</b> Hidden state di 64 posisi <code>&lt;image&gt;</code> identik dengan keluaran connector (selisih maksimum 0,0). Token gambar adalah soft token: vektor kontinu yang tidak ada di tabel vocabulary.</li>
+    <li><b>Dimensi sama, wilayah berbeda.</b> <span data-g="Norma">Norma</span> token gambar rata-rata 146,636 (min 84,296; maks 289,217), sedangkan embedding vocabulary rata-rata 3,103: sekitar 47 kali lebih kecil.</li>
+    <li><b>Tidak mirip kata mana pun.</b> Cosine token gambar ke 49.280 embedding vocabulary paling tinggi hanya 0,1876 (rata-rata maksimum per token 0,158); tetangga terdekat kebanyakan sel adalah potongan acak seperti "ureth" dan "pinephrine". Hanya dua sel matahari yang punya "sun" di lima tetangga terdekatnya, dengan cosine 0,116 dan 0,104. Pembanding: dua token teks acak rata-rata ber-cosine 0,442, jauh lebih tinggi.</li>
+    <li><b>Makin dalam, makin searah.</b> Rata-rata cosine posisi gambar vs posisi teks sesudahnya: layer 0 −0,009 → layer 5 0,377 → layer 10 0,420 → layer 25 0,401 → layer 30 (sesudah norm akhir) 0,142. Di layer tengah kedua modalitas jauh lebih searah daripada di input.</li>
+    <li><b>Makna terlokalisasi di sel yang benar.</b> Terapkan norm akhir + unembedding ke hidden state tiap posisi gambar (logit lens, alatnya dibahas di <a href="../m41-interp-dasar/index.html#s-logit-lens">M41</a>). Token teratas kebanyakan token fungsi ("\n", " of"). Namun di layer 28, sel (0,5), (1,7), dan (2,5) di sekitar matahari terbaca " Sun", dan sel langit (0,1) terbaca " Sky". Peluang kata isi lebih jelas lagi: di layer 28, peluang " door" memuncak tepat di sel pintu (5,3) dengan 0,1565, dan peluang " sun" memuncak di sel (1,6), yang 97% isinya matahari, dengan 0,2076.</li>
+  </ul>
+  <p>Temuan ini sejalan dengan Neo dkk. (2024) pada LLaVA: informasi objek terlokalisasi di token gambar yang bersesuaian, dan menghapus token itu menurunkan akurasi identifikasi objek "by over 70%".</p>
+  <details class="deep">
+    <summary>Pendalaman: jebakan logit lens di transformers <span class="badge">debugging</span></summary>
+    <p>Pada SmolVLM di transformers 5.27.1, elemen terakhir <code>hidden_states</code> (indeks 30) <b>sudah</b> melewati norm akhir: <code>model.lm_head(hidden_states[30])</code> sama persis dengan <code>logits</code> model. Elemen 0–29 belum. Jadi logit lens yang benar adalah <code>lm_head(norm(h))</code> untuk layer 0–29 dan <code>lm_head(h)</code> untuk layer 30. Bila norm diterapkan sekali lagi pada layer 30, keluarannya berubah: pada gambar kita muncul " house" di sel (4,2) dan (5,2) serta " door" di (5,3) dan (5,5) sebagai token teratas, padahal tidak satu pun muncul di logit yang sebenarnya (di layer 30 hanya sel (2,5) yang terbaca " Sun"). Cek dulu dengan <code>torch.allclose(out.logits, lm_head(hidden_states[-1]))</code> sebelum menafsirkan logit lens.</p>
+  </details>
+
+  <div class="lab" id="lab-projector-3d" data-tags="3D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Dua Modalitas, Satu Ruang</h3></div>
+    <p class="lab-goal">Yang harus disadari: setelah projector, patch gambar hidup di ruang <b>berdimensi sama</b> dengan kata dan diproses LLM seperti token lain, tetapi menempati <b>wilayah sendiri</b> (norma ±47 kali lebih besar, cosine ke kata ≤ 0,19). LLM tidak butuh token gambar yang mirip kata; ia belajar membacanya, dan di layer dalam sel matahari terbaca "sun".</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <div class="m34-legend" data-role="legend"></div>
+        <canvas data-role="kurva" aria-label="Kurva rata-rata cosine antar-modalitas per layer, penanda layer terpilih"></canvas>
+        <p class="stage-cap"><b>Titik cyan:</b> 64 token gambar (sel 8 × 8). <b>Titik kuning:</b> 30 embedding kata kamus di layer 0, atau 24 token teks prompt di layer 1–30. Koordinat 3D = PCA praterhitung di Python. Klik titik gambar atau sel thumbnail. <b>Kurva:</b> rata-rata cosine per layer.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Layer LLM</span><output></output><input type="range" data-c="layer" min="0" max="30" step="1" value="0" aria-label="Layer"></label>
+        <div class="ctrl" data-role="modebox"><span>Vektor (layer 0)</span><div class="seg" data-c="mode"><button type="button" data-value="dinormalisasi" class="on">dinormalisasi</button><button type="button" data-value="mentah">mentah</button></div></div>
+        <label class="ctrl"><span>Warnai thumbnail dengan</span><select data-c="peta"><option value="norma">norma token gambar (layer 0)</option><option value="sun">peluang logit lens " sun"</option><option value="Sun">peluang logit lens " Sun"</option><option value="door">peluang logit lens " door"</option><option value="Sky">peluang logit lens " Sky"</option><option value="roof">peluang logit lens " roof"</option><option value="grass">peluang logit lens " grass"</option><option value="house">peluang logit lens " house"</option></select></label>
+        <canvas data-role="thumb" aria-label="Thumbnail gambar rumah_matahari dengan kisi 8 kali 8 sel token; sel terpilih dibingkai"></canvas>
+        <label class="toggle"><input type="checkbox" data-c="label" checked> Tampilkan label kata</label>
+        <div class="btn-row" data-role="zoombox"><button class="btn sm" type="button" data-c="zoom">Zoom ke kata</button><button class="btn sm" type="button" data-c="fit">Lihat semua</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="inferensi CPU HuggingFaceTB/SmolVLM-256M-Instruct (Apache-2.0, rev d039ab0d), prompt + jawaban tetap, gambar rumah_matahari tanpa ubin; PCA numpy; aset vlm-artefak, code/vlm_cpu.py" data-tanggal="praterhitung 26 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Layer 0, mode mentah: titik kata menumpuk di satu titik, jauh dari awan gambar (jarak pusat 114,337; sebaran gambar 51,829 vs kata 0,119). Klik "Zoom ke kata": 30 kata itu ternyata tersebar, hanya saja skalanya 47 kali lebih kecil.</li>
+        <li>Mode dinormalisasi (panjang disamakan): tetap dua klaster, jarak pusat 0,909. Klik sel mana pun: cosine terbesar ke vocabulary di bawah 0,19. Sel matahari (1,6) memang bertetangga "sun", tetapi hanya dengan cosine 0,116.</li>
+        <li>Geser layer ke 10: cosine rata-rata gambar–teks naik dari −0,009 ke 0,420 (kurva di bawah 3D). Di layer 30, sesudah norm akhir, turun lagi ke 0,142.</li>
+        <li>Pilih peluang logit lens " door" dan geser layer ke 28: sel pintu (5,3) menyala, maks 0,1565. Ganti ke " sun": puncak di sel (1,6) yang 97% matahari, 0,2076. Ganti ke " Sun" (huruf besar): puncaknya 0,5000 di sel langit (2,5) tepat di samping matahari. Di layer 0 semua peta ini hampir nol.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Dua miskonsepsi tentang projector.</b> "Projector menerjemahkan gambar menjadi kata": tidak; hasilnya soft token di wilayah lain ruang embedding, dan LLM belajar membacanya. "Projector besar dan mahal dilatih": tidak; 1–36 juta parameter pada enam model di tabel, kurang dari 3% model. Yang mahal adalah encoder dan, terutama, token yang dihasilkannya.</p>
+  </div>
+
+  <h3>Kode: mengambil token gambar dari model nyata</h3>
+  <div class="code" data-lang="python" data-file="code/vlm_cpu.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+torch.set_num_threads(4)
+MID, REV = "HuggingFaceTB/SmolVLM-256M-Instruct", "d039ab0d4b9311b617e8ffec1d06c8464364aeb3"
+proc = AutoProcessor.from_pretrained(MID, revision=REV)
+model = AutoModelForImageTextToText.from_pretrained(MID, revision=REV, dtype=torch.float32,
+                                                    attn_implementation="eager").eval()
+with Image.open("rumah_matahari.png") as im:
+    img = im.convert("RGB")
+msgs = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": "Describe this image in one sentence."}]}]
+prompt = proc.apply_chat_template(msgs, add_generation_prompt=True)
+x = proc(text=prompt + " In this image we can see a house and the sun.", images=[img],
+         return_tensors="pt", do_image_splitting=False)
+cap = {}
+hook = model.model.connector.register_forward_hook(lambda m, i, o: cap.update(c=o))
+with torch.no_grad():
+    out = model(**x, output_attentions=True, output_hidden_states=True)
+hook.remove()
+img_vec = cap["c"][0].numpy()                                        # (64, 576)
+ids = x["input_ids"][0]
+pos = (ids == proc.tokenizer.convert_tokens_to_ids("<image>")).nonzero().flatten()
+print(img_vec.shape, len(pos), float(np.abs(out.hidden_states[0][0, pos].numpy() - img_vec).max()))
+</script>
+    <ol class="ann">
+      <li data-lines="4,5"><code>dtype=torch.float32</code> (bobot tersimpan BF16) dan <code>attn_implementation="eager"</code>: tanpa eager, <code>attentions</code> kosong tanpa peringatan.</li>
+      <li data-lines="6,7">Buka gambar dengan <code>with</code> dan ubah ke RGB.</li>
+      <li data-lines="10,11"><code>do_image_splitting=False</code>: 64 token. Dengan ubin, attention eager encoder butuh 855.638.016 byte per matriks dan kehabisan memori.</li>
+      <li data-lines="13,16">Hook pada connector merekam keluaran projector; <code>get_image_features</code> di 5.27.1 tidak mengembalikan tensor polos.</li>
+      <li data-lines="20">Bukti token gambar = keluaran connector di layer 0.</li>
+    </ol>
+  </div>
+  <pre class="code-out">connector (1, 64, 576) | hidden_states 31 x (1, 94, 576) | attentions 30 x (1, 9, 94, 94) | forward 1.8 s
+maks |h0[&lt;image&gt;] - keluaran connector| = 0.0
+norma token gambar: rata2 146.636 min 84.296 maks 289.217 | norma embedding vocabulary: rata2 3.103 median 3.058
+cosine token gambar -> vocabulary: rata2 maksimum per token 0.1580, maksimum global 0.1876 | teks-teks acak 0.4421 | gambar-gambar 0.6505
+hidden_states[30] sudah melewati norm akhir (logits = lm_head(h30))? True
+logit lens L28 top-1 (kata isi): [(1, 0, 1, ' Sky'), (5, 0, 5, ' Sun'), (15, 1, 7, ' Sun'), (21, 2, 5, ' Sun')]</pre>
+  <p>Waktu di mesin pembuat (CPU, beban paralel empat agent): muat model 1,5–4,6 detik, satu forward dengan attention eager 1,8–8 detik, RAM ±1 GB.</p>
+  <div class="code" data-lang="python" data-file="code/projector_dari_nol.py" data-verif="introspeksi">
+<script type="text/plain">
+class ProjectorMLP(nn.Module):
+    """Gabung m x m patch tetangga (LayerNorm dulu), lalu MLP dua layer: d_v*m*m -> d_h -> d_t."""
+    def __init__(self, d_v=768, m=2, d_h=3072, d_t=1024, norm=True):
+        super().__init__(); self.m = m
+        self.norm = nn.LayerNorm(d_v) if norm else nn.Identity()
+        self.fc1 = nn.Linear(d_v * m * m, d_h); self.act = nn.GELU(); self.fc2 = nn.Linear(d_h, d_t)
+    def forward(self, x, gh, gw):                     # x: (gh*gw, d_v), urutan baris-mayor
+        m = self.m
+        x = self.norm(x).view(gh // m, m, gw // m, m, -1)
+        x = x.permute(0, 2, 1, 3, 4).reshape((gh // m) * (gw // m), -1)   # tumpuk blok m x m
+        return self.fc2(self.act(self.fc1(x)))       # ((gh/m)*(gw/m), d_t)
+
+with torch.device("meta"):                           # tanpa bobot nyata, tanpa komputasi
+    pm = ProjectorMLP()
+    y = pm(torch.empty(48 * 64, 768), 48, 64)        # gambar 1024 x 768, patch 16 -> kisi 48 x 64
+print(sum(p.numel() for p in pm.parameters()), tuple(y.shape))
+</script>
+    <ol class="ann">
+      <li data-lines="9,10"><code>view</code> + <code>permute</code> mengumpulkan empat patch tetangga 2 × 2 menjadi satu vektor 3.072-d.</li>
+      <li data-lines="13,14">Device <code>meta</code>: shape dan jumlah parameter dicek tanpa memori dan tanpa menjalankan model.</li>
+    </ol>
+  </div>
+  <pre class="code-out">ProjectorMLP (Qwen3.5-0.8B)  :   12,588,544 parameter | grid 48 x 64 = 3.072 patch -> (768, 1024)
+ProjectorMLP (LLaVA-1.5 7B)  :   20,979,712 parameter
+Linear SmolVLM connector     :    7,077,888 parameter
+MiniResampler K = 64         :   13,447,168 parameter | 3.072 patch -> (64, 1024); 256 patch -> (64, 1024)
+CrossAttnBlock               :    4,987,905 parameter | teks (1, 20, 1024) + gambar 3.072 patch -> (1, 20, 1024)
+Qwen3.5-0.8B resmi: Qwen3_5ForConditionalGeneration | model.visual.merger 12,588,544 parameter</pre>
+  <p>Perhatikan baris resampler: 3.072 patch maupun 256 patch sama-sama menjadi 64 token. Itulah janji pola (b), dan sekaligus risikonya.</p>
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="transformers.AutoProcessor,transformers.AutoModelForImageTextToText,PIL.Image.open,transformers.ProcessorMixin.apply_chat_template,torch.nn.Module.register_forward_hook,torch.no_grad,torch.set_num_threads,torch.nn.Linear,torch.nn.LayerNorm,numpy.linalg.svd"></div>
+</section>
+
+<!-- =====================================================================
+     S4 — Resolusi dan kompresi
+     ===================================================================== -->
+<section class="sec" id="s-resolusi-kompresi" data-title="Resolusi dan kompresi token">
+  <h2>Resolusi dan kompresi token</h2>
+  <p>Bagian pertama sudah memperlihatkan masalahnya: jumlah patch naik kuadratik terhadap sisi gambar. Bagian ini membahas tiga cara memilih resolusi dan tiga cara memadatkan token, lalu menghitung jumlah token dan biayanya untuk model-model 2026.</p>
+
+  <h3>Tiga cara memilih resolusi</h3>
+  <p><b>Resolusi tetap.</b> CLIP dan LLaVA-1.5 me-resize setiap gambar ke persegi tetap, 224 atau 336 piksel. Murah dan sederhana, tetapi dokumen A4 atau tangkapan layar lebar kehilangan detail dan rasio aspeknya.</p>
+  <p><b>Ubin.</b> Gambar besar dipotong menjadi beberapa ubin beresolusi encoder, ditambah satu gambar kecil global. InternVL 1.5 memakai "tiles ranging from 1 to 40 of 448×448 pixels according to the aspect ratio and resolution". SmolVLM mengikuti aturan yang bisa dibaca langsung di processor-nya: sisi panjang diskalakan ke 2.048 piksel (naik maupun turun), sisi pendek dibulatkan ke bilangan genap lalu ke atas ke kelipatan 512, setiap ubin 512 px menjadi 64 token, dan gambar global 512 px menambah 64 token lagi. Gambar 512 × 512 menjadi 4 × 4 + 1 = 17 ubin = 1.088 token. 1920 × 1080 menjadi 4 × 3 + 1 = 13 ubin = 832 token. <span data-g="Ubin gambar">Ubin gambar</span> punya efek samping yang mengejutkan: thumbnail 300 × 200 juga diperbesar ke 2.048 × 1.366 dan menjadi 832 token.</p>
+  <p><b>Turunkan sendiri: thumbnail 300 × 200 di SmolVLM.</b> Sisi panjang 300 → 2.048 (faktor 6,83). Sisi pendek \(2.048 / (300/200) = 1.365{,}33\), dipotong ke bilangan bulat 1.365, lalu digenapkan menjadi 1.366. Dibulatkan ke atas ke kelipatan 512: \(\lceil 1.366/512 \rceil = 3\) baris ubin; lebar 2.048 = 4 kolom ubin. Total \(4 \times 3 + 1 = 13\) ubin × 64 = 832 token. Gambar 60.000 piksel dibaca seperti gambar 3,1 juta piksel.</p>
+  <p><b>Resolusi dinamis.</b> Qwen2-VL memperkenalkan "Naive Dynamic Resolution … process images of varying resolutions into different numbers of visual tokens". Gambar diproses mendekati ukuran aslinya: tinggi dan lebar dibulatkan ke kelipatan \(f = p \cdot m = 32\); bila luasnya melewati batas maksimum, gambar dikecilkan dengan faktor \(\beta = \sqrt{HW/\text{maks}}\) lalu dibulatkan ke bawah; bila di bawah batas minimum, diperbesar dan dibulatkan ke atas. Config Qwen3.5 menetapkan 65.536 sampai 16.777.216 piksel, jadi satu gambar bernilai 64 sampai 16.384 token. Inilah <span data-g="Resolusi dinamis">resolusi dinamis</span>. Rumusnya cocok persis dengan processor resmi pada sebelas ukuran uji riset.</p>
+  <p><b>Turunkan sendiri: foto 8000 × 6000 (48 juta piksel) di Qwen3.5.</b> Pembulatan awal ke kelipatan 32 masih 48 juta piksel, melewati batas 16.777.216. Faktor pengecil \(\beta = \sqrt{48.000.000 / 16.777.216} = 1{,}6915\). Tinggi \(6.000 / 1{,}6915 / 32 = 110{,}8\) → dibulatkan ke bawah → 110 × 32 = 3.520; lebar \(8.000 / 1{,}6915 / 32 = 147{,}8\) → 147 × 32 = 4.704. Token = \(110 \times 147 = 16.170\), tepat di bawah plafon 16.384. Pembulatan ke bawah menjamin batas tidak pernah terlampaui.</p>
+
+  <h3>Tiga cara memadatkan token</h3>
+  <p><span data-g="Kompresi token visual">Kompresi token visual</span> mengurangi token sebelum masuk LLM. Tiga bentuk terlihat di config 2026:</p>
+  <ul>
+    <li><b>Gabung 2 × 2 lewat MLP</b> (<code>spatial_merge_size</code> 2): Qwen3.5, Qwen4, GLM-5.4, MiniMax-M3, Mistral Small 3.2 dan Large 4. Empat vektor tetangga ditumpuk lalu dipetakan MLP: token tinggal seperempat.</li>
+    <li><b>Pooling 3 × 3</b>: Gemma 4 (<code>pooling_kernel_size</code> 3, patch 16), dengan anggaran <code>max_soft_tokens</code> ∈ {70, 140, 280, 560, 1.120} dan default 280. Satu soft token mewakili 48 × 48 piksel. Di API Gemini, anggaran semacam ini dipilih pemakai lewat parameter <span data-g="Media resolution">media resolution</span>.</li>
+    <li><b><span data-g="Pixel shuffle">Pixel shuffle</span></b> atau space-to-depth: SmolVLM 4 × 4 (1.024 patch → 64 token); Llama 4 Scout <code>pixel_shuffle_ratio</code> 0,5 → 144 token per ubin 336 px (dihitung dari config).</li>
+  </ul>
+  <p>Riset 2025–2026 memindahkan kompresi ke <b>dalam</b> ViT supaya attention encoder juga lebih murah: LLaVA-UHD v3 "Progressive Visual Compression" dan v4 "intra-ViT early compression".</p>
+  <p><b>Contoh Gemma 4, anggaran 280, gambar 512 × 512.</b> Target piksel = \(280 \times 9 \times 16^2 = 645.120\). Faktor skala = \(\sqrt{645.120/262.144} = 1{,}5687\), jadi sisi ideal \(512 \times 1{,}5687 = 803\). Dibulatkan ke bawah ke kelipatan 48: 768. Kisi patch 48 × 48 = 2.304, dibagi 9 oleh pooling 3 × 3 = <b>256 soft token</b>. Gambar diperbesar dari 512 ke 768 piksel. Dengan anggaran yang sama, 1920 × 1080 menjadi 264 token dan 1024 × 768 menjadi 266: ukuran asli hampir tidak berpengaruh.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 450" role="img" aria-label="Tiga cara memproses resolusi: resolusi tetap membuat dokumen A4 menjadi 224 piksel dan 50 token; ubin SmolVLM membuat gambar Full HD menjadi 12 ubin ditambah satu gambar global, 832 token; resolusi dinamis Qwen3.5 membuat Full HD menjadi 120 kali 68 patch lalu 2.040 token; inset pooling Gemma 4 264 token">
+      <defs>
+        <marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <pattern id="m34-q8" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M4 0V4H0" fill="none" stroke="var(--cyan)" stroke-opacity="0.45" stroke-width="0.5"/></pattern>
+              </defs>
+      <text class="t big" x="20" y="24">① Resolusi tetap (CLIP, LLaVA-1.5)</text>
+      <g data-tip="<b>Dokumen A4</b><br>Teks rapat; huruf 10 pt pada 130 DPI hanya ±18 px.">
+        <rect class="box" x="30" y="40" width="64" height="90" rx="3"/>
+        <path class="ln" d="M38 54H86M38 62H86M38 70H80M38 78H86M38 86H84M38 94H86M38 102H78M38 110H86M38 118H70"/>
+      </g>
+      <path class="ln" d="M104 85H192" marker-end="url(#ah-g4)"/><text class="s m" x="108" y="77">resize 224²</text>
+      <g data-tip="<b>224 × 224, patch 32</b><br>7 × 7 = 49 patch + CLS. Baris teks menyatu.">
+        <rect class="box" x="200" y="55" width="60" height="60" rx="2"/>
+        <rect x="200" y="55" width="60" height="60" fill="url(#m34-q8)"/>
+        <path d="M206 70H254M206 82H254M206 94H248M206 106H254" stroke="var(--muted)" stroke-width="5" stroke-opacity="0.35"/>
+      </g>
+      <text class="t" x="280" y="80">50 token</text><text class="s" x="280" y="98">teks halus tak terbaca</text>
+      <text class="t big" x="20" y="166">② Ubin (SmolVLM-256M)</text>
+      <g data-tip="<b>1920 × 1080</b><br>Sisi panjang → 2.048, sisi pendek 1.152 → dibulatkan ke atas ke kelipatan 512 = 1.536.">
+        <rect class="box" x="30" y="190" width="128" height="72" rx="3"/><text class="s m" x="94" y="231" text-anchor="middle">1920 × 1080</text>
+      </g>
+      <path class="ln" d="M166 226H262" marker-end="url(#ah-g4)"/><text class="s m" x="170" y="218">2048 × 1536</text>
+      <g data-tip="<b>12 ubin 512 px</b><br>4 kolom × 3 baris; tiap ubin 64 token.">
+        <rect x="270" y="180" width="128" height="96" class="box cyan"/>
+        <path d="M302 180V276M334 180V276M366 180V276M270 212H398M270 244H398" stroke="var(--cyan)" stroke-width="1.6"/>
+      </g>
+      <text class="t" x="412" y="214">+</text>
+      <g data-tip="<b>Gambar global</b><br>Seluruh gambar di-resize ke 512 × 512: 64 token.">
+        <rect x="430" y="196" width="40" height="40" class="box cyan"/><text class="s" x="450" y="252" text-anchor="middle">global</text>
+      </g>
+      <text class="t" x="490" y="214">13 × 64 = 832 token</text><text class="s" x="490" y="232">thumbnail 300 × 200 juga 832 token</text>
+      <text class="t big" x="20" y="310">③ Resolusi dinamis (Qwen3.5 / Qwen4)</text>
+      <g data-tip="<b>1920 × 1080</b><br>smart_resize: dibulatkan ke kelipatan 32 → 1920 × 1088.">
+        <rect class="box" x="30" y="334" width="128" height="72" rx="3"/><text class="s m" x="94" y="375" text-anchor="middle">1920 × 1080</text>
+      </g>
+      <path class="ln" d="M166 370H262" marker-end="url(#ah-g4)"/><text class="s m" x="170" y="362">1920 × 1088</text>
+      <g data-tip="<b>120 × 68 patch 16 px</b><br>8.160 patch. Satu kotak tebal = blok 2 × 2 patch yang menjadi satu token.">
+        <rect x="270" y="330" width="160" height="91" class="box"/>
+        <rect x="270" y="330" width="160" height="91" fill="url(#m34-q8)"/>
+        <rect x="318" y="354" width="8" height="8" fill="none" stroke="var(--accent)" stroke-width="2"/>
+      </g>
+      <text class="t" x="450" y="360">120 × 68 = 8.160 patch</text>
+      <text class="t" x="450" y="382">gabung 2 × 2 → 60 × 34 = 2.040 token</text>
+      <text class="s" x="450" y="402">kotak merah muda = 2 × 2 patch → 1 token</text>
+      <g data-tip="<b>Gemma 4: pooling 3 × 3</b><br>Anggaran 280: 1920 × 1080 → 1.056 × 576 px (kelipatan 48) → 66 × 36 patch → 22 × 12 = 264 soft token.">
+        <rect class="box violet" x="700" y="170" width="240" height="118" rx="10"/>
+        <text class="t" x="716" y="194">Inset: Gemma 4</text>
+        <text class="s" x="716" y="214">pooling 3 × 3, patch 16 → 48 px per token</text>
+        <text class="s" x="716" y="234">anggaran 280: 1920 × 1080 → 264 token</text>
+        <text class="s" x="716" y="254">512 × 512 → 256 token (diperbesar)</text>
+        <text class="s" x="716" y="274">anggaran 70 → 66 · 1.120 → 1.100</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 34.4.</b> Tiga cara memproses resolusi untuk gambar yang sama. Angka token dari processor resmi transformers 5.27.1 (riset R34 dan <code>code/patchify.py</code>).</figcaption>
+  </figure>
+
+  <h3>Berapa piksel asli yang diwakili satu token?</h3>
+  <p>Jumlah token saja belum cukup untuk menilai sebuah skema. Pertanyaan yang lebih berguna: berapa piksel gambar asli yang dirangkum satu token? Untuk tangkapan layar Full HD 1920 × 1080, dihitung dari ukuran sesudah proses tiap skema:</p>
+  <div class="table-wrap">
+    <table class="m34-tabel">
+      <thead><tr><th>Skema</th><th>Ukuran sesudah proses</th><th class="n">Token</th><th class="n">Piksel asli per token</th></tr></thead>
+      <tbody>
+        <tr><td>Claude, tier resolusi tinggi</td><td>1920 × 1080 (tanpa resize)</td><td class="n">2.691</td><td class="n">28 × 28</td></tr>
+        <tr><td>Qwen3.5 / Qwen4</td><td>1920 × 1088</td><td class="n">2.040</td><td class="n">32 × 32</td></tr>
+        <tr><td>GPT-6.3 Astra, <code>detail: high</code></td><td>1920 × 1080 (patch 32)</td><td class="n">2.448</td><td class="n">32 × 32</td></tr>
+        <tr><td>Claude, tier standar</td><td>1456 × 819</td><td class="n">1.560</td><td class="n">37 × 37</td></tr>
+        <tr><td>Gemma 4, anggaran 1.120</td><td>2112 × 1200</td><td class="n">1.100</td><td class="n">44 × 43</td></tr>
+        <tr><td>SmolVLM-256M, ubin</td><td>2048 × 1536 (12 ubin + global)</td><td class="n">832</td><td class="n">60 × 45</td></tr>
+        <tr><td>Gemma 4, anggaran 280</td><td>1056 × 576</td><td class="n">264</td><td class="n">87 × 90</td></tr>
+        <tr><td>SmolVLM-256M, tanpa ubin</td><td>512 × 512 (diregangkan)</td><td class="n">64</td><td class="n">240 × 135</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Teks antarmuka di layar Full HD tingginya belasan piksel. Dengan 28–37 piksel per token, satu token menutupi satu sampai dua baris teks; dengan 87 × 90 piksel, satu token merangkum sekitar lima baris sekaligus; dengan 240 × 135 piksel, satu token memuat satu tombol beserta labelnya. Itulah sebabnya anggaran rendah cukup untuk "foto apa ini?" tetapi gagal untuk "angka berapa di sel B7?". Gemini tidak menyatakan cara 1.120 tokennya dibagi ke wilayah gambar, jadi baris itu sengaja tidak ada di tabel.</p>
+  <p><b>Turunkan sendiri: aturan resize Claude.</b> Tier standar membatasi gambar ke 1.568 piksel per sisi dan 1.568 token. Untuk 1920 × 1080, token mentahnya \(\lceil 1920/28 \rceil \times \lceil 1080/28 \rceil = 69 \times 39 = 2.691\): terlalu banyak. Kode referensi dokumen mencari lebar terbesar yang masih muat dengan pencarian biner, menjaga rasio aspek: lebar 1.456 memberi tinggi 819 dan \(52 \times 30 = 1.560\) token (muat), sedangkan lebar 1.457 memberi tinggi 820 dan \(53 \times 30 = 1.590\) token (tidak muat). Di tier resolusi tinggi, 2.691 token masih di bawah plafon 4.784 dan sisi 1.920 di bawah 2.576, jadi gambar dikirim apa adanya. Pembulatan tinggi memakai <code>round()</code> Python, yang membulatkan setengah ke bilangan genap; port JavaScript di lab menirunya.</p>
+
+  <h3>Token per gambar dari konfigurasi resmi</h3>
+  <div class="table-wrap">
+    <table class="m34-tabel">
+      <thead><tr><th>Model</th><th>Skema</th><th class="n">512²</th><th class="n">1024 × 768</th><th class="n">1920 × 1080</th><th class="n">3840 × 2160</th></tr></thead>
+      <tbody>
+        <tr><td>CLIP ViT-B/32 (encoder saja)</td><td>tetap 224 px, p 32</td><td class="n">50</td><td class="n">50</td><td class="n">50</td><td class="n">50</td></tr>
+        <tr><td>SmolVLM-256M</td><td>ubin 512 + global, pixel shuffle 4 × 4</td><td class="n">1.088 (64 tanpa ubin)</td><td class="n">832</td><td class="n">832</td><td class="n">832</td></tr>
+        <tr><td>Qwen3.5 / Qwen4</td><td>dinamis, p 16, gabung 2 × 2, 64–16.384</td><td class="n">256</td><td class="n">768</td><td class="n">2.040</td><td class="n">8.160</td></tr>
+        <tr><td>Gemma 4 (E2B/E4B/26B/31B)</td><td>anggaran 280, p 16, pooling 3 × 3</td><td class="n">256</td><td class="n">266</td><td class="n">264</td><td class="n">264</td></tr>
+        <tr><td>Mistral Small 3.2 (Pixtral)</td><td>dinamis ≤ 1.540 px, p 14, gabung 2 × 2, + 1 token per baris</td><td class="n">380</td><td class="n">1.064</td><td class="n">1.736</td><td class="n">1.736</td></tr>
+        <tr><td>Claude, tier standar</td><td>⌈w/28⌉·⌈h/28⌉, maks 1.568 px / 1.568 token</td><td class="n">361</td><td class="n">1.036</td><td class="n">1.560</td><td class="n">1.560</td></tr>
+        <tr><td>Claude, tier resolusi tinggi (Claude 4.7 ke atas)</td><td>maks 2.576 px / 4.784 token</td><td class="n">361</td><td class="n">1.036</td><td class="n">2.691</td><td class="n">4.784</td></tr>
+        <tr><td>OpenAI <code>gpt-6-astra</code>, <code>detail: high</code></td><td>patch 32, anggaran 2.500 patch, × 1,2</td><td class="n">308</td><td class="n">922</td><td class="n">2.448</td><td class="n">2.931</td></tr>
+        <tr><td>Gemini 4 dan 3</td><td>tetap per <code>media_resolution</code> (default high)</td><td class="n">1.120</td><td class="n">1.120</td><td class="n">1.120</td><td class="n">1.120</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="model terbuka: processor resmi transformers 5.27.1 (Pixtral: logika PixtralProcessor, patch 14 × gabung 2 = 28 px; implementasi resmi Mistral memakai mistral-common, tidak dijalankan). Model tertutup: dokumen vendor Anthropic Vision, OpenAI Images and vision, Gemini Media resolution" data-tanggal="dibaca 24 Des 2026; dihitung ulang 26 Des 2026"></p>
+  <p>Untuk model tertutup, satu-satunya yang dinyatakan vendor <span class="claim" data-claim="resmi"></span> adalah aturan menghitung token dan batas resolusinya. Arsitektur visi Claude, GPT-6.x, dan Gemini 4 tidak diungkap; menebak encoder atau projector-nya adalah <span class="claim" data-claim="spekulasi"></span>.</p>
+
+  <h3>Biaya</h3>
+  <p>Token gambar dibayar sebagai token input. Snapshot harga 24 Des 2026 untuk 1.000 gambar 1920 × 1080: Claude Opus 5.6 (tier resolusi tinggi, 2.691 token, $4 per 1 juta token input) = $10,76; GPT-6.3 Astra (<code>detail: high</code>, 2.448 token, $8 per 1 juta) = $19,58; Gemini Carbon (default 1.120 token, $4 per 1 juta) = $4,48. Harga dan aturan token keduanya dari dokumen vendor <span class="claim" data-claim="resmi"></span>. Ini hanya biaya input; mutu dan protokol tiap vendor tidak setara, jadi angka ini bukan peringkat.</p>
+  <p class="src-date" data-sumber="harga input per 1 juta token: halaman Vision Anthropic, FACTS-RISET (R00/R27); aturan token: dokumen vendor" data-tanggal="24 Des 2026"></p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Gambar hampir gratis dalam konteks."</b> Satu gambar Full HD = 1.120 sampai 2.691 token di API frontier, setara ±770 sampai ±1.840 kata Indonesia (÷ 1,46 token per kata). 600 gambar Full HD di Claude tier standar = 936.000 token, 93,6% dari jendela konteks 1 juta. Dan "resolusi lebih tinggi selalu lebih baik" juga keliru: dokumentasi Gemini menyarankan PDF di <code>medium</code> karena mutu OCR "typically saturates at <code>medium</code>".</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Kecilkan dan crop sendiri sebelum upload.</b> Biaya dan koordinat menjadi bisa diprediksi (Anthropic menyarankan pre-resize untuk tugas koordinat). Untuk OCR dan detail kecil, crop wilayahnya atau pakai tier/<code>detail</code> tinggi; untuk deskripsi kasar, resolusi rendah cukup. Kunci revisi model dan processor: jumlah token berubah bila processor berubah.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     S5 — Posisi visual
+     ===================================================================== -->
+<section class="sec" id="s-posisi-visual" data-title="Posisi 2D dan 3D">
+  <h2>Posisi 2D dan 3D: M-RoPE</h2>
+  <p><b>Masalahnya.</b> Bila 2.040 token gambar Full HD diberi posisi 1D 0, 1, 2, … seperti teks, maka token tepat di bawah token ke-5 berjarak 60 posisi (satu baris penuh di kisi 34 × 60), padahal tetangga kanannya hanya berjarak 1. <span data-g="RoPE">RoPE</span> 1D (<a href="../m11-posisi/index.html#s-rope">M11</a>) memperlakukan tetangga bawah itu sama "jauh"-nya dengan token yang terpisah 60 langkah dalam teks, padahal secara visual keduanya bersebelahan. Video menambah sumbu ketiga: waktu.</p>
+  <div class="callout intuition">
+    <p>Posisi 1D seperti nomor urut antrean; posisi 2D seperti alamat "baris 3, kolom 5". Dua orang di antrean nomor 5 dan 65 tampak berjauhan, padahal di denah ruangan mereka duduk bersebelahan, satu tepat di belakang yang lain. M-RoPE memberi setiap token gambar alamat denah, dan setiap token teks alamat yang ketiga angkanya sama, sehingga teks tetap berperilaku seperti antrean biasa.</p>
+  </div>
+  <p><b>RoPE 2D di encoder.</b> Separuh pasangan frekuensi rotary diputar menurut baris, separuh menurut kolom. Config encoder Pixtral di Mistral Large 4 menuliskannya terang-terangan: <code>"rope_type": "axial"</code>.</p>
+
+  <h3>M-RoPE di LLM</h3>
+  <p>Qwen2-VL memperkenalkan "Multimodal Rotary Position Embedding (M-RoPE), facilitating the effective fusion of positional information across text, images, and videos". Setiap token punya tiga ID posisi \((t, h, w)\). Pasangan frekuensi rotary dibagi menjadi tiga kelompok; kelompok t diputar dengan ID t, kelompok h dengan ID h, kelompok w dengan ID w:</p>
+  $$\text{RoPE}_{\text{M}}\big(q, (t, h, w)\big) = \Big[\,R(\theta_{\mathcal{T}}\, t)\;\big\|\;R(\theta_{\mathcal{H}}\, h)\;\big\|\;R(\theta_{\mathcal{W}}\, w)\,\Big]\, q$$
+  <dl class="eq-explain">
+    <dt>\(q\)</dt><dd>vektor query (dan dengan cara yang sama key) satu head</dd>
+    <dt>\(R(\theta\, n)\)</dt><dd>rotasi 2D per pasangan dimensi dengan sudut frekuensi \(\theta\) dikali ID posisi \(n\), seperti RoPE biasa</dd>
+    <dt>\(\mathcal{T}, \mathcal{H}, \mathcal{W}\)</dt><dd>himpunan pasangan frekuensi milik sumbu waktu, tinggi, lebar (<code>mrope_section</code>)</dd>
+  </dl>
+  <ul>
+    <li><b>Token teks:</b> \(t = h = w\) = indeks biasa. Ketiga kelompok berputar dengan ID yang sama, jadi hasilnya identik dengan RoPE 1D, dan kemampuan teks tidak berubah.</li>
+    <li><b>Token gambar:</b> \(t\) tetap; \(h\) = awal + baris; \(w\) = awal + kolom.</li>
+    <li><b>Token video:</b> \(t\) naik per kelompok frame.</li>
+    <li><b>Teks sesudah gambar:</b> mulai dari (ID terbesar sebelumnya + 1), bukan dari jumlah token.</li>
+  </ul>
+  <p><span data-g="M-RoPE">M-RoPE</span> paling mudah dipahami lewat angka. Deret ini: 3 token teks, <code>&lt;vision_start&gt;</code>, 6 token gambar (kisi patch 4 × 6, sesudah gabung 2 × 2 menjadi 2 × 3), <code>&lt;vision_end&gt;</code>, 2 token teks. Fungsi resmi <code>get_rope_index</code> Qwen3.5 dan implementasi dari nol kita memberi hasil yang sama:</p>
+  <div class="code" data-lang="python" data-file="code/mrope_ids.py" data-verif="dijalankan">
+<script type="text/plain">
+def mrope_ids(segmen):
+    t, h, w, nxt = [], [], [], 0
+    for s in segmen:
+        if s[0] == "teks":
+            for _ in range(s[1]):
+                t.append(nxt); h.append(nxt); w.append(nxt); nxt += 1
+        else:
+            _, gh, gw = s
+            for r in range(gh):
+                for c in range(gw):
+                    t.append(nxt); h.append(nxt + r); w.append(nxt + c)
+            nxt += max(gh, gw)                       # = ID terbesar di blok gambar + 1
+    return t, h, w
+
+t, h, w = mrope_ids([("teks", 4), ("gambar", 2, 3), ("teks", 3)])   # 3 teks + <vision_start>, 6 gambar, <vision_end> + 2 teks
+print("t:", t); print("h:", h); print("w:", w)
+</script>
+    <ol class="ann">
+      <li data-lines="6">Teks: tiga ID sama, setara RoPE 1D.</li>
+      <li data-lines="11">Gambar: t beku di ID awal; h dan w mengikuti baris dan kolom.</li>
+      <li data-lines="12">Teks berikutnya melompat ke ID terbesar + 1.</li>
+    </ol>
+  </div>
+  <pre class="code-out">t: [0, 1, 2, 3, 4, 4, 4, 4, 4, 4, 7, 8, 9]
+h: [0, 1, 2, 3, 4, 4, 4, 5, 5, 5, 7, 8, 9]
+w: [0, 1, 2, 3, 4, 5, 6, 4, 5, 6, 7, 8, 9]
+sama dengan get_rope_index resmi (R34): True | rope_deltas = -3
+gambar 34 x 60 = 2040 token: ID posisi dipakai gambar = 60, teks sesudahnya mulai dari ID 61</pre>
+  <p>13 token hanya memakai ID 0–9: enam token gambar menghabiskan tiga ID (4, 5, 6), jadi posisi "hemat" tiga (<code>rope_deltas</code> = −3). Gambar Full HD 2.040 token pada kisi 34 × 60 hanya memakan 60 ID posisi, bukan 2.040. Teks sesudah gambar tetap "dekat" dengan teks sebelum gambar.</p>
+  <p>Mengapa penghematan ini penting? Dengan posisi 1D biasa, pertanyaan yang ditulis sesudah gambar Full HD berjarak 2.040 posisi dari instruksi sebelum gambar, dan sepuluh gambar mendorongnya lebih dari 20.000 posisi. Jarak relatif antar-token teks menjadi bergantung pada ukuran gambar yang kebetulan disisipkan, dan model cepat masuk ke rentang posisi yang jarang ia lihat saat training (masalah ekstrapolasi, <a href="../m11-posisi/index.html#s-ekstrapolasi">M11</a>). Dengan M-RoPE, satu gambar hanya menambah ID sebanyak sisi terpanjang kisinya.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 370" role="img" aria-label="Diagram M-RoPE: 13 token dengan tiga baris ID posisi t, h, dan w; kisi 2 kali 3 token gambar dengan label tinggi dan lebar; pembagian 32 pasangan frekuensi Qwen3.5 secara berselang-seling dibanding blok berurutan">
+      <text class="t" x="20" y="22">13 token: 3 teks · ⟨vision_start⟩ · 6 gambar (kisi 2 × 3) · ⟨vision_end⟩ · 2 teks</text>
+      <g data-tip="<b>Token teks dan penanda</b><br>t = h = w: setara RoPE 1D.">
+        <rect class="box yellow" x="52" y="40" width="38" height="30" rx="5"/><rect class="box yellow" x="94" y="40" width="38" height="30" rx="5"/><rect class="box yellow" x="136" y="40" width="38" height="30" rx="5"/><rect class="box yellow" x="178" y="40" width="38" height="30" rx="5"/>
+        <rect class="box yellow" x="472" y="40" width="38" height="30" rx="5"/><rect class="box yellow" x="514" y="40" width="38" height="30" rx="5"/><rect class="box yellow" x="556" y="40" width="38" height="30" rx="5"/>
+        <text class="s m" x="197" y="59" text-anchor="middle">vs</text><text class="s m" x="491" y="59" text-anchor="middle">ve</text>
+      </g>
+      <g data-tip="<b>Token gambar</b><br>t tetap 4; h = 4 + baris; w = 4 + kolom.">
+        <rect class="box cyan" x="220" y="40" width="38" height="30" rx="5"/><rect class="box cyan" x="262" y="40" width="38" height="30" rx="5"/><rect class="box cyan" x="304" y="40" width="38" height="30" rx="5"/><rect class="box cyan" x="346" y="40" width="38" height="30" rx="5"/><rect class="box cyan" x="388" y="40" width="38" height="30" rx="5"/><rect class="box cyan" x="430" y="40" width="38" height="30" rx="5"/>
+      </g>
+      <text class="t m" x="20" y="100">t</text><text class="t m" x="20" y="126">h</text><text class="t m" x="20" y="152">w</text>
+      <g class="m" font-size="13">
+        <text class="s m" x="71" y="100" text-anchor="middle">0</text><text class="s m" x="113" y="100" text-anchor="middle">1</text><text class="s m" x="155" y="100" text-anchor="middle">2</text><text class="s m" x="197" y="100" text-anchor="middle">3</text><text class="t m" x="239" y="100" text-anchor="middle">4</text><text class="t m" x="281" y="100" text-anchor="middle">4</text><text class="t m" x="323" y="100" text-anchor="middle">4</text><text class="t m" x="365" y="100" text-anchor="middle">4</text><text class="t m" x="407" y="100" text-anchor="middle">4</text><text class="t m" x="449" y="100" text-anchor="middle">4</text><text class="s m" x="491" y="100" text-anchor="middle">7</text><text class="s m" x="533" y="100" text-anchor="middle">8</text><text class="s m" x="575" y="100" text-anchor="middle">9</text>
+        <text class="s m" x="71" y="126" text-anchor="middle">0</text><text class="s m" x="113" y="126" text-anchor="middle">1</text><text class="s m" x="155" y="126" text-anchor="middle">2</text><text class="s m" x="197" y="126" text-anchor="middle">3</text><text class="t m" x="239" y="126" text-anchor="middle">4</text><text class="t m" x="281" y="126" text-anchor="middle">4</text><text class="t m" x="323" y="126" text-anchor="middle">4</text><text class="t m" x="365" y="126" text-anchor="middle">5</text><text class="t m" x="407" y="126" text-anchor="middle">5</text><text class="t m" x="449" y="126" text-anchor="middle">5</text><text class="s m" x="491" y="126" text-anchor="middle">7</text><text class="s m" x="533" y="126" text-anchor="middle">8</text><text class="s m" x="575" y="126" text-anchor="middle">9</text>
+        <text class="s m" x="71" y="152" text-anchor="middle">0</text><text class="s m" x="113" y="152" text-anchor="middle">1</text><text class="s m" x="155" y="152" text-anchor="middle">2</text><text class="s m" x="197" y="152" text-anchor="middle">3</text><text class="t m" x="239" y="152" text-anchor="middle">4</text><text class="t m" x="281" y="152" text-anchor="middle">5</text><text class="t m" x="323" y="152" text-anchor="middle">6</text><text class="t m" x="365" y="152" text-anchor="middle">4</text><text class="t m" x="407" y="152" text-anchor="middle">5</text><text class="t m" x="449" y="152" text-anchor="middle">6</text><text class="s m" x="491" y="152" text-anchor="middle">7</text><text class="s m" x="533" y="152" text-anchor="middle">8</text><text class="s m" x="575" y="152" text-anchor="middle">9</text>
+      </g>
+      <text class="t" x="660" y="22">Kisi gambar: label (h, w)</text>
+      <g data-tip="<b>Kisi 2 × 3 token gambar</b><br>Tetangga atas–bawah berbeda 1 di h; kiri–kanan berbeda 1 di w.">
+        <rect class="box cyan" x="660" y="40" width="80" height="44" rx="6"/><text class="s m" x="700" y="67" text-anchor="middle">(4, 4)</text>
+        <rect class="box cyan" x="744" y="40" width="80" height="44" rx="6"/><text class="s m" x="784" y="67" text-anchor="middle">(4, 5)</text>
+        <rect class="box cyan" x="828" y="40" width="80" height="44" rx="6"/><text class="s m" x="868" y="67" text-anchor="middle">(4, 6)</text>
+        <rect class="box cyan" x="660" y="88" width="80" height="44" rx="6"/><text class="s m" x="700" y="115" text-anchor="middle">(5, 4)</text>
+        <rect class="box cyan" x="744" y="88" width="80" height="44" rx="6"/><text class="s m" x="784" y="115" text-anchor="middle">(5, 5)</text>
+        <rect class="box cyan" x="828" y="88" width="80" height="44" rx="6"/><text class="s m" x="868" y="115" text-anchor="middle">(5, 6)</text>
+      </g>
+      <text class="s" x="660" y="154">teks sesudahnya mulai dari 7 = 6 + 1</text>
+      <text class="t" x="20" y="196">32 pasangan frekuensi berputar per head Qwen3.5 (64 dari 256 dimensi, partial 0,25): mrope_section [11, 11, 10]</text>
+      <text class="s" x="20" y="222">interleaved (Qwen3-VL, Qwen3.5, Qwen4)</text>
+      <g data-tip="<b>Interleaved</b><br>Indeks frekuensi j: h bila j mod 3 = 1 (j &lt; 33), w bila j mod 3 = 2 (j &lt; 30), sisanya t. Pola t h w berulang: t 11, h 11, w 10.">
+        <rect x="20" y="230" width="18" height="22" class="f-yellow"/><rect x="40" y="230" width="18" height="22" class="f-cyan"/><rect x="60" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="80" y="230" width="18" height="22" class="f-yellow"/><rect x="100" y="230" width="18" height="22" class="f-cyan"/><rect x="120" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="140" y="230" width="18" height="22" class="f-yellow"/><rect x="160" y="230" width="18" height="22" class="f-cyan"/><rect x="180" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="200" y="230" width="18" height="22" class="f-yellow"/><rect x="220" y="230" width="18" height="22" class="f-cyan"/><rect x="240" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="260" y="230" width="18" height="22" class="f-yellow"/><rect x="280" y="230" width="18" height="22" class="f-cyan"/><rect x="300" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="320" y="230" width="18" height="22" class="f-yellow"/><rect x="340" y="230" width="18" height="22" class="f-cyan"/><rect x="360" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="380" y="230" width="18" height="22" class="f-yellow"/><rect x="400" y="230" width="18" height="22" class="f-cyan"/><rect x="420" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="440" y="230" width="18" height="22" class="f-yellow"/><rect x="460" y="230" width="18" height="22" class="f-cyan"/><rect x="480" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="500" y="230" width="18" height="22" class="f-yellow"/><rect x="520" y="230" width="18" height="22" class="f-cyan"/><rect x="540" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="560" y="230" width="18" height="22" class="f-yellow"/><rect x="580" y="230" width="18" height="22" class="f-cyan"/><rect x="600" y="230" width="18" height="22" class="f-violet"/>
+        <rect x="620" y="230" width="18" height="22" class="f-yellow"/><rect x="640" y="230" width="18" height="22" class="f-cyan"/>
+      </g>
+      <text class="s" x="20" y="282">blok berurutan (gaya Qwen2-VL, pembagian yang sama)</text>
+      <g data-tip="<b>Blok berurutan</b><br>11 frekuensi pertama untuk t, 11 berikutnya h, 10 terakhir w.">
+        <rect x="20" y="290" width="218" height="22" class="f-yellow"/><rect x="240" y="290" width="218" height="22" class="f-cyan"/><rect x="460" y="290" width="198" height="22" class="f-violet"/>
+      </g>
+      <text class="s" x="20" y="334">frekuensi tinggi → rendah</text>
+      <rect x="700" y="222" width="14" height="14" class="f-yellow"/><text class="s" x="720" y="234">t (waktu)</text>
+      <rect x="700" y="244" width="14" height="14" class="f-cyan"/><text class="s" x="720" y="256">h (tinggi)</text>
+      <rect x="700" y="266" width="14" height="14" class="f-violet"/><text class="s" x="720" y="278">w (lebar)</text>
+      <text class="s" x="700" y="310">video: t naik per kelompok</text>
+      <text class="s" x="700" y="328">2 frame (temporal_patch_size 2)</text>
+    </svg>
+    <figcaption><b>Gambar 34.5.</b> M-RoPE: tiga sumbu posisi. ID dari <code>Qwen3_5Model.get_rope_index</code> (riset R34) dan <code>code/mrope_ids.py</code>; pola interleaved dari source <code>modeling_qwen3_5.py</code> transformers 5.27.1 dan config Qwen3.5 (<code>mrope_section</code> [11, 11, 10], <code>partial_rotary_factor</code> 0,25, <code>head_dim</code> 256).</figcaption>
+  </figure>
+
+  <p><b>Pembagian frekuensi di config 2026.</b> Qwen3.5, Qwen3.8, dan Qwen4 memakai <code>mrope_section</code> [11, 11, 10] dengan <code>mrope_interleaved</code> true dan <code>partial_rotary_factor</code> 0,25: dari <code>head_dim</code> 256 hanya 64 dimensi yang diputar, yaitu 32 pasangan = 11 + 11 + 10. GLM-5.4 memakai [8, 12, 12] dengan <code>partial_rotary_factor</code> 1,0. "Interleaved" berarti kelompok t, h, w diselang-seling di seluruh spektrum frekuensi, bukan tiga blok berurutan; Qwen3-VL menyebutnya "enhanced interleaved-MRoPE for stronger spatial-temporal modeling". Dengan blok berurutan, sumbu w hanya mendapat frekuensi paling rendah; dengan selang-seling, setiap sumbu mendapat frekuensi tinggi dan rendah.</p>
+  <p><b>Hitung sendiri seberapa besar bedanya.</b> RoPE memakai frekuensi \(\theta_j = \text{base}^{-j/32}\) untuk pasangan \(j = 0, \dots, 31\) (64 dimensi berputar); config Qwen3.5-0.8B menulis <code>rope_theta</code> 10.000.000. Pada tata letak blok, sumbu w kebagian \(j = 22, \dots, 31\): rotasi terbesarnya \(\theta_{22} = 10^{7 \cdot (-22/32)} \approx 1{,}54 \cdot 10^{-5}\) radian per kolom. Melintasi 60 kolom gambar Full HD, sudutnya baru berubah 0,00092 radian; skor attention nyaris tidak bisa membedakan kolom kiri dari kolom kanan lewat posisi. Pada tata letak selang-seling, sumbu w kebagian \(j = 2, 5, \dots, 29\), termasuk \(\theta_2 = 10^{-0{,}4375} \approx 0{,}365\) radian per kolom: dua kolom bertetangga sudah berbeda sudut jelas. Ini hitungan dari config, bukan pengukuran mutu; laporan Qwen3-VL sendiri hanya menulis "stronger spatial-temporal modeling". Untuk waktu video, Qwen2.5-VL memakai "absolute time encoding", sedangkan Qwen3-VL beralih ke "explicit textual timestamp alignment".</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "M-RoPE memberi tiga embedding posisi terpisah yang dijumlahkan."</b> Tidak ada penjumlahan dan tidak ada tabel embedding posisi. Yang dibagi adalah pasangan dimensi Q dan K yang diputar: sebagian berputar menurut waktu, sebagian menurut baris, sebagian menurut kolom.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     S6 — Multimodal native dan encoder-free
+     ===================================================================== -->
+<section class="sec" id="s-native-encoder-free" data-title="Native dan tanpa encoder">
+  <h2>Multimodal native dan model tanpa encoder</h2>
+  <h3>Multimodal sebagai bawaan</h3>
+  <p>Pada 2023–2024, VLM biasanya varian terpisah dari LLM: "-VL", "-Vision", "LLaVA-…". Pada Desember 2026 polanya berbalik. Dari 16 checkpoint dengan <code>vision_config</code> di cache proyek, selain SmolVLM (VLM khusus) dan Llama 4 Scout (2025), keempat belas lainnya adalah flagship atau model umum: Qwen3.5 0.8B dan 397B, Qwen3.8-27B, Qwen4-35B-A3B, Gemma 4 E2B, 26B A4B, dan 31B, Mistral Small 3.2, Mistral Large 4, Kimi K3, MiniMax-M3, Step-5-Preview, GLM-5.4, dan DeepSeek-V4.1-Flash. Qwen3.5-0.8B, model Qwen terkecil yang dicek di riset ini, pun bertipe <code>Qwen3_5ForConditionalGeneration</code> dengan encoder visi.</p>
+  <p>Di modul ini, <span data-g="Multimodal native">multimodal native</span> berarti kemampuan visi dilatih sebagai bagian dari model utama dan dirilis dalam checkpoint yang sama, bukan adaptor yang ditempel belakangan. Seberapa dini data multimodal masuk ke pretraining hanya bisa dikutip bila laporan teknis menyebutnya: config tidak membuktikannya. Kartu Gemma 4, misalnya, menyatakan data pretraining-nya "includes web documents, code, images, audio".</p>
+
+  <h3>Tanpa encoder terpisah</h3>
+  <p>Pertanyaan berikutnya: perlukah encoder ViT sama sekali? Arsitektur <span data-g="Encoder-free">encoder-free</span> memproyeksikan patch piksel mentah langsung ke embedding LLM, dan decoder yang sama belajar visi. Daya tariknya mudah dilihat dari bagian sebelumnya: tidak ada resolusi latih encoder yang mengikat, tidak ada dua jaringan dengan jadwal training berbeda, dan seluruh model bisa di-fine-tune sekaligus. Risikonya juga jelas: semua pengetahuan visual yang biasanya datang gratis dari encoder kontrastif praterlatih harus dipelajari decoder dari nol.</p>
+  <ul>
+    <li><b>Fuyu-8B</b> (Adept, repo Oktober 2023, CC BY-NC 4.0). Kartu modelnya: "Architecturally, Fuyu is a vanilla decoder-only transformer - there is no image encoder. Image patches are instead linearly projected into the first layer of the transformer, bypassing the embedding lookup."</li>
+    <li><b>EVE</b> (Diao dkk., NeurIPS 2024) menemukan bahwa "direct training without encoders results in slow convergence and large performance gaps", lalu memberi resep "bridging vision-language representation inside one unified decoder". EVEv2 (2025) melaporkan encoder-free "rapidly narrowing the performance gap".</li>
+    <li><b>Gemma 4 12B Unified</b> (repo dibuat 23 Mei 2026, Apache-2.0) adalah model rilis besar pertama dengan desain ini yang dicek riset modul ini. Buktinya tiga lapis. Kartu model: "eliminates these encoders entirely, projecting raw image patches and audio waveforms directly into the LLM's embedding space through lightweight linear layers", dan tabel propertinya menulis Vision Encoder Parameters "-" (E2B/E4B ±150M, 31B ±550M). Config: <code>Gemma4UnifiedForConditionalGeneration</code>, <code>vision_config</code> tanpa layer, <code>model_patch_size</code> 48, <code>num_soft_tokens</code> 280. Introspeksi kelas di transformers 5.27.1: <code>patch_ln1</code> LayerNorm(6.912) → <code>patch_dense</code> Linear(6.912 → 3.840) → <code>patch_ln2</code> → <code>pos_embedding</code> (1.120, 2, 3.840) → <code>pos_norm</code> → <code>embedding_projection</code> Linear(3.840 → 3.840).</li>
+  </ul>
+  <p><b>Hitung jalur visinya.</b> 6.912 = 48 × 48 × 3 piksel per patch. LayerNorm(6.912) = 13.824 parameter; Linear 6.912 → 3.840 dengan bias = 26.545.920; LayerNorm(3.840) dua kali = 2 × 7.680; tabel posisi 1.120 × 2 × 3.840 = 8.601.600; proyeksi 3.840 × 3.840 = 14.745.600. Total <b>49.922.304</b> parameter, 0,42% dari 11.959.730.176. Bandingkan dengan tower visi Gemma 4 31B yang terhitung 569.548.080 parameter. Dimensi tengah 2 pada tabel posisi konsisten dengan tabel terpisah untuk sumbu x dan y (tafsiran dari shape, belum dibaca dari laporan teknis).</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Perbandingan Gemma 4 31B dengan encoder visi 27 layer dan Gemma 4 12B Unified tanpa encoder: patch 48 piksel mentah langsung diproyeksikan Linear ke 3.840 dimensi; tabel skor resmi MMMU Pro dan OmniDocBench">
+      <defs><marker id="ah-g6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t big" x="30" y="26">Gemma 4 31B: dengan encoder</text>
+      <text class="t big" x="500" y="26">Gemma 4 12B Unified: tanpa encoder</text>
+      <g data-tip="<b>Patch 16 px</b><br>16 × 16 × 3 = 768 angka per patch.">
+        <rect class="box" x="30" y="300" width="400" height="40" rx="8"/><text class="t" x="230" y="325" text-anchor="middle">patch 16 px</text>
+      </g>
+      <path class="ln" d="M230 296V272" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>Vision tower</b><br>27 layer, 1.152-d, patch 16; ±550M parameter menurut kartu, 569.548.080 terhitung dari instansiasi meta.">
+        <rect class="box cyan" x="30" y="206" width="400" height="62" rx="10"/>
+        <text class="t" x="230" y="232" text-anchor="middle">vision tower: 27 layer, 1.152-d</text>
+        <text class="s m" x="230" y="252" text-anchor="middle">569.548.080 parameter (kartu: ±550M)</text>
+      </g>
+      <path class="ln" d="M230 202V180" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>Pooling 3 × 3 + proyeksi</b><br>Anggaran 280 soft token; Linear 1.152 → 5.376 = 6.193.152 parameter.">
+        <rect class="box green" x="30" y="124" width="400" height="52" rx="10"/>
+        <text class="t" x="230" y="146" text-anchor="middle">pooling 3 × 3 → Linear 1.152 → 5.376</text>
+        <text class="s m" x="230" y="165" text-anchor="middle">6.193.152 parameter</text>
+      </g>
+      <path class="ln" d="M230 120V100" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>Decoder</b><br>60 layer (kartu model).">
+        <rect class="box violet" x="30" y="44" width="400" height="52" rx="10"/><text class="t" x="230" y="75" text-anchor="middle">decoder 60 layer</text>
+      </g>
+      <g data-tip="<b>Patch mentah 48 px</b><br>48 × 48 × 3 = 6.912 angka; satu patch = satu soft token (280 per gambar).">
+        <rect class="box" x="500" y="300" width="430" height="40" rx="8"/><text class="t" x="715" y="325" text-anchor="middle">patch mentah 48 px = 6.912 angka</text>
+      </g>
+      <path class="ln" d="M715 296V272" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>Proyeksi patch</b><br>patch_ln1 LayerNorm(6.912) 13.824 + patch_dense Linear 6.912 → 3.840 26.545.920 + patch_ln2 7.680.">
+        <rect class="box green" x="500" y="222" width="430" height="46" rx="10"/>
+        <text class="t" x="715" y="243" text-anchor="middle">LayerNorm → Linear 6.912 → 3.840 → LayerNorm</text>
+        <text class="s m" x="715" y="261" text-anchor="middle">26.567.424 parameter</text>
+      </g>
+      <path class="ln" d="M715 218V198" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>Posisi 2D + proyeksi</b><br>pos_embedding (1.120, 2, 3.840) = 8.601.600; pos_norm 7.680; embedding_projection 3.840 × 3.840 = 14.745.600.">
+        <rect class="box green" x="500" y="138" width="430" height="56" rx="10"/>
+        <text class="t" x="715" y="160" text-anchor="middle">+ posisi (1.120 × 2 × 3.840) → Linear 3.840 → 3.840</text>
+        <text class="s m" x="715" y="180" text-anchor="middle">23.354.880 parameter</text>
+      </g>
+      <path class="ln" d="M715 134V100" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>Decoder</b><br>48 layer (kartu model). Jalur visi total 49.922.304 = 0,42% model.">
+        <rect class="box violet" x="500" y="44" width="430" height="52" rx="10"/><text class="t" x="715" y="68" text-anchor="middle">decoder 48 layer</text>
+        <text class="s m" x="715" y="86" text-anchor="middle">jalur visi total 49.922.304 (0,42%)</text>
+      </g>
+      <text class="t" x="30" y="370">MMMU Pro 76,9% · OmniDocBench 1.5: 0,131</text>
+      <text class="t" x="500" y="370">MMMU Pro 69,1% · OmniDocBench 1.5: 0,164</text>
+      <text class="s" x="30" y="392">skor model instruksi, kartu Gemma 4 (Des 2026); jarak edit OmniDocBench: lebih kecil lebih baik. Ukuran model berbeda: efek "tanpa encoder" tidak terisolasi.</text>
+    </svg>
+    <figcaption><b>Gambar 34.6.</b> Model dengan encoder terpisah vs tanpa encoder dalam satu keluarga. Sumber: kartu model <code>google/gemma-4-12B-it</code>, config resmi, dan introspeksi kelas di transformers 5.27.1 (riset R34).</figcaption>
+  </figure>
+
+  <h3>Komprominya: yang terbukti dan yang belum</h3>
+  <ul>
+    <li><b>Kompresi.</b> Encoder + penggabungan bisa meringkas sebelum masuk LLM. Gemma 4 12B Unified tetap memakai anggaran 280 soft token (48 px per token), jadi biaya konteks per gambar setara saudaranya.</li>
+    <li><b>Biaya training.</b> Tanpa encoder praterlatih, decoder harus belajar visi dari data; EVE melaporkan konvergensi lambat.</li>
+    <li><b>Skor</b> (kartu Gemma 4, model instruksi): MMMU Pro 76,9% (31B, dengan encoder) vs 69,1% (12B Unified) vs 52,6% (E4B, dengan encoder); OmniDocBench 1.5 jarak edit 0,131 / 0,164 / 0,181. Ukuran ketiganya berbeda, jadi efek "tanpa encoder" tidak bisa dipisahkan dari efek ukuran.</li>
+    <li><b>Klaim vendor:</b> "reducing multimodal latency and allowing the entire model to be fine-tuned in one pass" <span class="claim" data-claim="resmi"></span>, belum ada pengukuran pihak ketiga yang dicek.</li>
+  </ul>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Encoder visi wajib ada."</b> Fuyu-8B dan Gemma 4 12B Unified membuktikan sebaliknya: satu LayerNorm dan beberapa Linear dari patch mentah sudah cukup sebagai pintu masuk, dan decoder belajar sisanya. Namun "encoder-free selalu lebih baik" juga belum terbukti: data yang ada mencampur efek arsitektur dengan efek ukuran model.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     S7 — Dokumen dan video
+     ===================================================================== -->
+<section class="sec" id="s-dokumen-video" data-title="Dokumen dan video">
+  <h2>Dokumen dan video: mengapa mahal, bagaimana menekannya</h2>
+  <h3>Dokumen</h3>
+  <p>Satu halaman A4 rapat bisa memuat 500–800 kata (aturan praktis). Huruf 10 pt pada pindaian 130 DPI hanya \(10/72 \times 130 \approx 18\) piksel setinggi badan huruf penuh, dan huruf kecilnya belasan piksel. Encoder 224 px membuatnya kabur total. Satu-satunya jalan adalah resolusi tinggi (ubin atau resolusi dinamis), yang berarti ribuan token. Contoh dokumen Anthropic: pindaian A4 130 DPI = 1.075 × 1.520 piksel = 39 × 55 = <b>2.145 token</b> di tier resolusi tinggi; di tier standar gambar di-resize ke 924 × 1.307 = 1.551 token.</p>
+  <p><b>Halaman sebagai gambar vs halaman sebagai teks.</b> Pindaian A4 130 DPI yang sama, dihitung dengan aturan tiap skema: Gemma 4 (anggaran 280) 266 token, SmolVLM dengan ubin 832, Qwen3.5 1.632, Claude tier standar 1.551, GPT-6.3 Astra <code>detail: high</code> 1.959, Claude tier resolusi tinggi 2.145, dan Pixtral 2.200. Teks halaman itu sendiri, 500–800 kata, hanya 730–1.168 token di tokenizer Qwen3.5. Bila teksnya tersedia (PDF digital, bukan pindaian), mengirim teks biasanya lebih murah daripada mengirim gambar halaman, dan tidak bergantung pada mutu OCR model. Gambar halaman baru sepadan bila tata letak, tabel, atau grafiknya ikut penting. Anggaran 266 token Gemma 4 terlihat paling hemat, tetapi itu berarti satu token mewakili 48 × 48 piksel teks rapat; murah belum tentu terbaca.</p>
+  <p>Uji nyata dengan SmolVLM-256M: tanpa ubin (64 token) model gagal membaca "HALO 2026" dan menjawab "The image contains a text. The text is written in a language that is…". Dengan ubin (1.088 token) ia menjawab "The text in the image is "HALO 2026". Harganya terasa di mesin pembuat: 22–24 detik per jawaban dengan ubin, 1,3–1,9 detik tanpa ubin (CPU, beban paralel, tiga kali jalan).</p>
+  <p>Benchmark dokumen yang aktif: DocVQA (2020), ChartQA (2022), CharXiv (2024; 2.323 grafik dari paper arXiv, stress test "can deteriorate performance by up to 34.5%"), OCRBench v2 (2024; 31 skenario, 10.000 pertanyaan terverifikasi manusia, "most LMMs score below 50"), dan OmniDocBench (2024; sembilan sumber dokumen), yang dipakai kartu Gemma 4 (Des 2026).</p>
+  <p><b><span data-g="Optical compression">Optical compression</span>.</b> DeepSeek-OCR (2025) membalik intuisi: teks panjang dirender sebagai gambar lalu dibaca kembali. Abstraknya: "when the number of text tokens is within 10 times that of vision tokens (i.e., a compression ratio &lt; 10x), the model can achieve decoding (OCR) precision of 97%. Even at a compression ratio of 20x, the OCR accuracy still remains at about 60%". Dalam kondisi tertentu, satu token gambar bisa memuat hingga ±10 token teks.</p>
+
+  <h3>Video</h3>
+  <p>Video adalah deretan frame. Jumlah tokennya:</p>
+  $$N_{\text{video}} = \frac{\text{fps} \times \text{durasi (detik)} \times N_{\text{per frame}}}{k_{\text{temporal}}}$$
+  <dl class="eq-explain">
+    <dt>fps</dt><dd>frame yang diambil per detik (sampling, bukan fps asli video)</dd>
+    <dt>\(N_{\text{per frame}}\)</dt><dd>token per frame, dihitung seperti gambar pada resolusi frame</dd>
+    <dt>\(k_{\text{temporal}}\)</dt><dd>berapa frame berurutan digabung menjadi satu kelompok token; Qwen3.5 <code>temporal_patch_size</code> 2</dd>
+  </dl>
+  <ul>
+    <li><b>Qwen3.5</b>: dua frame berurutan masuk satu patch 3D (\(k_{\text{temporal}} = 2\)). Video 60 detik pada 2 fps dengan frame 448 × 448 (196 token): \(2 \times 60 \times 196 / 2 = 11.760\) token. Frame 1280 × 720 (880 token sesudah dibulatkan ke 1280 × 704): 52.800 token.</li>
+    <li><b>Gemini 4 dan 3</b>: 70 token per frame (default/low/medium), 280 pada <code>high</code>; mode <i>static</i> mengambil 1 FPS → 60 detik = 4.200 token visual. Audio dihitung terpisah, 25 token per detik.</li>
+    <li><b>Gemma 4</b>: video processor default 32 frame × 70 soft token = 2.240 token.</li>
+    <li><b>Kimi K3</b>: <code>sample_fps</code> 8 dan <code>temporal_merge_kernel_size</code> 4 → 2 kelompok waktu per detik (dihitung dari config).</li>
+  </ul>
+  <p><b>Skala satu jam.</b> Video 60 menit di Gemini dengan setelan default (1 fps × 70) = 252.000 token visual, ditambah 90.000 token audio. Di Qwen3.5 pada 2 fps dengan frame 448 × 448 menjadi 705.600 token; dengan frame 1280 × 720, 3.168.000 token, dua belas kali jendela konteks Qwen3.5-0.8B. Satu video panjang bisa lebih mahal daripada ratusan dokumen.</p>
+  <p>Cara menekannya: turunkan fps, kecilkan resolusi per frame, gabungkan frame berurutan, atau biarkan model memilih segmen. Gemini 2026 punya mode <i>agentic</i> yang "dynamically navigates the video timeline" dengan klaim "Up to 88% more token-efficient and ~7% higher quality on long-form content" <span class="claim" data-claim="resmi"></span>, belum diukur pihak ketiga; Gemini Helium memakai mode <i>auto</i> sebagai default. Penggabungan frame pada <b>generasi</b> video, dengan istilah <span data-g="Kompresi temporal">kompresi temporal</span>, dibahas di <a href="../m36-generasi-multimodal/index.html#s-video-generatif">M36</a>. Riset terbaru seperti CoVisco (2026) menekan token video sejak encoder dengan token abstrak per segmen. Benchmark yang sering dipakai: Video-MME (900 video, 254 jam, 2.700 pasangan tanya-jawab, durasi 11 detik sampai 1 jam).</p>
+  <p class="src-date" data-sumber="config dan processor_config resmi (Qwen3.5, Gemma 4, Kimi K3); dokumen Gemini Media resolution dan Video understanding" data-tanggal="dibaca 24 Des 2026"></p>
+
+  <p>Lab berikut menyatukan semua aturan: jumlah gambar, ukuran, model, dan video, dibandingkan dengan jendela konteks dan harga snapshot.</p>
+
+  <div class="lab" id="lab-anggaran-gambar" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Anggaran Token Gambar &amp; Video</h3></div>
+    <p class="lab-goal">Yang harus disadari: gambar tidak gratis, video jauh lebih mahal, skema vendor untuk gambar yang sama bisa berbeda 2–4 kali, dan jendela konteks cepat penuh.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bar" aria-label="Batang bertumpuk token teks prompt, gambar, video, dan audio dibanding batas jendela konteks model terpilih"></canvas>
+        <div class="table-wrap" data-role="tabel"></div>
+        <p class="stage-cap"><b>Atas:</b> token permintaan untuk model terpilih; garis merah = jendela konteks. <b>Tabel:</b> input yang sama di semua skema; baris terpilih disorot. Hanya biaya input.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model</span><select data-c="model"><option value="opus">Claude Opus 5.6 (resolusi tinggi)</option><option value="haiku">Claude Haiku 4.5 (tier standar)</option><option value="astra">GPT-6.3 Astra (detail: high)</option><option value="carbon" selected>Gemini Carbon</option><option value="helium">Gemini Helium</option><option value="qwen">Qwen3.5-0.8B (self-host)</option><option value="gemma">Gemma 4 E2B (anggaran 280)</option><option value="smol">SmolVLM-256M (ubin)</option></select></label>
+        <label class="ctrl" data-role="mrbox"><span>Gemini media_resolution (gambar)</span><select data-c="mr"><option value="default" selected>default (gambar 1.120, frame 70)</option><option value="low">low (gambar 280, frame 70)</option><option value="medium">medium (gambar 560, frame 70)</option><option value="high">high (gambar 1.120, frame 280)</option><option value="ultra_high">ultra_high (gambar 2.240)</option></select></label>
+        <label class="ctrl"><span>Jumlah gambar</span><output></output><input type="range" data-c="n" min="0" max="600" step="1" value="10" aria-label="Jumlah gambar"></label>
+        <label class="ctrl"><span>Ukuran gambar</span><select data-c="size"><option value="512x512">512 × 512</option><option value="1000x1000">1000 × 1000</option><option value="1920x1080" selected>1920 × 1080 (Full HD)</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1075x1520">1075 × 1520 (A4 130 DPI)</option><option value="4096x512">4096 × 512 (panorama)</option></select></label>
+        <label class="ctrl"><span>Durasi video (detik)</span><output></output><input type="range" data-c="dur" min="0" max="3600" step="10" value="60" aria-label="Durasi video"></label>
+        <label class="ctrl"><span>fps sampling</span><select data-c="fps"><option value="0.5">0,5</option><option value="1" selected>1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option></select></label>
+        <label class="ctrl" data-role="framebox"><span>Resolusi frame</span><select data-c="frame"><option value="448x448" selected>448 × 448</option><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option></select></label>
+        <label class="toggle" data-role="audiobox"><input type="checkbox" data-c="audio"> Hitung audio video (Gemini, 25 token/detik)</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="aturan token: dokumen Anthropic Vision, OpenAI Images and vision, Gemini Media resolution/Video understanding; harga input: halaman Vision Anthropic dan FACTS-RISET; konteks: dokumen model vendor, config Qwen3.5-0.8B, Gemma 4 E2B, SmolVLM-256M" data-tanggal="24 Des 2026 (SmolVLM: config dicek 26 Des 2026)"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (Gemini Carbon, 10 gambar Full HD, video 60 detik 1 fps): gambar 11.200 token, video 4.200, total 15.900 dengan 500 token teks. Lihat tabel: Full HD bernilai 264 token (Gemma 4) sampai 2.691 (Claude Opus 5.6).</li>
+        <li>Pilih Claude Haiku 4.5 dan geser jumlah gambar ke 600: lab menandai batas 100 gambar per permintaan untuk model berkonteks 200 ribu. Pilih Claude Opus 5.6 dengan 600 gambar Full HD: 1.614.600 token gambar, melebihi jendela 1 juta.</li>
+        <li>Pilih Qwen3.5, frame 448 × 448, 2 fps, durasi 60 detik: 11.760 token video (kompresi temporal 2). Ganti frame ke 1280 × 720: 52.800 token. Video satu jam pada setelan itu: 3.168.000 token, 12 kali konteks Qwen3.5-0.8B.</li>
+        <li>Kolom "/1.000 gambar" (layar lebar) membandingkan biaya input 1.000 gambar Full HD: Opus 5.6 $10,76; Haiku 4.5 $1,56; GPT-6.3 Astra $19,58; Gemini Carbon $4,48; Helium $1,68. Ganti ukuran ke 512 × 512: Gemini tetap 1.120 token per gambar, Claude turun ke 361.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     S8 — Halusinasi visual
+     ===================================================================== -->
+<section class="sec" id="s-halusinasi-visual" data-title="Halusinasi visual">
+  <h2>Halusinasi visual dan grounding</h2>
+  <p>VLM bisa salah dengan cara yang khas: menyebut objek yang tidak ada, salah menghitung, salah membaca teks, atau mempercayai prior bahasa lebih dari gambarnya. Ini bentuk visual dari <span data-g="Halusinasi">halusinasi</span> (<a href="../m30-halusinasi/index.html#s-taksonomi">M30</a>). Lawannya adalah <span data-g="Grounding visual">grounding visual</span>: setiap kata atau klaim dalam jawaban terhubung ke wilayah gambar yang benar.</p>
+
+  <h3>Peta attention sebagai alat grounding</h3>
+  <p>Alat paling sederhana untuk memeriksa grounding adalah <span data-g="Attention map">peta attention</span> dari token jawaban ke token gambar. Kita rekam di SmolVLM-256M untuk jawaban "In this image we can see a house and the sun." (rata-rata 30 layer × 9 head):</p>
+  <ul>
+    <li>Kata "sun" memuncak di sel (0,6), yang 28% isinya matahari; sel kedua (2,6) 12% matahari. Sel ketiga justru (7,7), pojok rumput. Sel inti matahari (1,6), 97% matahari, tidak masuk tiga besar.</li>
+    <li>Kata "house" memuncak di sel (4,4), 100% dinding rumah. Sel kedua (0,7) adalah langit di samping matahari, dan sel ketiga (4,6) langit di kanan rumah.</li>
+    <li>Hanya ±10% massa attention token jawaban jatuh ke 64 token gambar (0,0973 untuk "sun"). Sekitar 36–41% jatuh ke satu token pertama, pola <span data-g="Attention sink">attention sink</span> (<a href="../m17-efisiensi-attention/index.html#s-attention-sink">M17</a>); sisanya ke teks.</li>
+  </ul>
+  <p>Batas tafsir dari <a href="../m10-self-attention/index.html#s-membaca-peta">M10</a> berlaku penuh: attention bukan penjelasan kausal, dan rata-rata head menyembunyikan head yang berbeda fungsi. Peta ini petunjuk, bukan bukti.</p>
+
+  <div class="lab" id="lab-atensi-lintas-modal" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kata Ini Melihat Bagian Mana?</h3></div>
+    <p class="lab-goal">Yang harus disadari: token jawaban memang membaca token patch, dan untuk objek yang jelas (matahari) puncaknya jatuh di wilayah yang benar. Tetapi peta attention bising, hanya ±10% massa jatuh ke gambar, dan peta tidak membuktikan sebab.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="img" aria-label="Gambar rumah_matahari dengan overlay heatmap attention 8 kali 8 dari kata terpilih ke token gambar; sel puncak dibingkai"></canvas>
+        <canvas data-role="massa" aria-label="Batang massa attention ke gambar dan ke token pertama per layer"></canvas>
+        <div class="callout warn m34-batas"><p><b>Batas tafsir (M10).</b> Attention ≠ penjelasan kausal. Rata-rata head menyembunyikan head yang berbeda fungsi. Sebagian besar massa jatuh ke token pertama (attention sink), bukan ke gambar. Peta dinormalisasi ke maksimumnya untuk tampilan; skala asli ada di readout.</p></div>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Kata jawaban</span><div class="seg" data-c="kata"></div></div>
+        <div class="ctrl"><span>Posisi query</span><div class="seg" data-c="posisi"><button type="button" data-value="kata" class="on">posisi kata</button><button type="button" data-value="prediktor">posisi prediktor</button></div></div>
+        <label class="ctrl"><span>Layer</span><select data-c="layer"></select></label>
+        <label class="ctrl"><span>Head</span><select data-c="head"></select></label>
+        <label class="ctrl"><span>Opasitas overlay</span><output></output><input type="range" data-c="op" min="0" max="1" step="0.05" value="0.6" aria-label="Opasitas overlay"></label>
+        <div class="ctrl"><span>Grid logit lens</span><div class="seg" data-c="lens"><button type="button" data-value="0" class="on">mati</button><button type="button" data-value="28">layer 28</button><button type="button" data-value="30">layer 30</button></div></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="inferensi CPU SmolVLM-256M-Instruct (Apache-2.0, rev d039ab0d), attention eager 30 layer × 9 head, gambar rumah_matahari tanpa ubin, jawaban tetap; aset vlm-artefak (uint8 per baris), code/vlm_cpu.py" data-tanggal="praterhitung 26 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default "sun", posisi kata, rata-rata layer dan head: puncak (0,6), tiga teratas sel 6, 22, 63; massa ke gambar 0,0973. Ganti ke posisi prediktor ("the", token yang memprediksi "sun"): puncak tetap (0,6), massa 0,0955.</li>
+        <li>Pilih "house": puncak (4,4) di dinding, tetapi sel kedua (0,7) ada di langit. Posisi prediktor ("a"): puncak (4,0), langit kiri, massa 0,1194.</li>
+        <li>Pilih layer 0: peta relatif rata (sel puncak 2,65 kali rata-rata sel, readout "maks ÷ rata-rata"). Layer 15: 9,43; layer 25: 21,86. Makin dalam, makin tajam. Lalu pilih head satu per satu di layer yang sama: polanya berbeda jauh, dan rata-rata menyembunyikannya.</li>
+        <li>Nyalakan grid logit lens layer 28: sel (0,5), (1,7), dan (2,5) terbaca " Sun", sel (0,1) " Sky". Di layer 30 (logit sebenarnya) hanya (2,5) yang terbaca " Sun".</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Jenis halusinasi visual</h3>
+  <ol>
+    <li><b>Objek yang tidak ada.</b> CHAIR (Rohrbach dkk., 2018) mengukur porsi objek dalam caption yang tidak ada di anotasi gambar, dalam dua varian: CHAIR<sub>I</sub> = objek halusinasi ÷ semua objek yang disebut, dan CHAIR<sub>S</sub> = caption yang memuat halusinasi ÷ semua caption. POPE (Li dkk., 2023) memakai "polling-based query method": tanya ya/tidak apakah objek X ada di gambar, dengan objek negatif dari tiga setelan, yaitu random, popular (objek paling sering di dataset), dan adversarial (objek yang sering muncul bersama objek di gambar). Abstraknya mencatat objek yang sering muncul atau sering muncul bersama "are obviously prone to be hallucinated".</li>
+    <li><b>Salah hitung.</b> SmolVLM-256M menjawab "6" untuk gambar tujuh titik biru.</li>
+    <li><b>Salah baca teks.</b> Tanpa resolusi cukup, model menebak bahasanya alih-alih membaca hurufnya.</li>
+    <li><b>Bahasa mengalahkan penglihatan.</b> HallusionBench menguji "Entangled Language Hallucination and Visual Illusion" (judul paper) dengan 346 gambar dan 1.129 pertanyaan buatan ahli; GPT-4V hanya mencapai 31,42% akurasi pasangan pertanyaan <span class="claim" data-claim="terukur"></span>.</li>
+    <li><b>Menjawab padahal gambar tidak ada.</b> Bentuk <span data-g="Halusinasi input">halusinasi input</span> (M30): system card GPT-5 menguji CharXiv tanpa gambar; laju jawaban menipu o3 0,87 vs gpt-5-thinking 0,09 <span class="claim" data-claim="resmi"></span>.</li>
+  </ol>
+  <p>Benchmark lain yang aktif: AMBER ("LLM-free Multi-dimensional Benchmark") dan MMHal-Bench dari LLaVA-RLHF "with a special focus on penalizing hallucinations"; paper yang sama mengusulkan RLHF untuk penyelarasan visi–bahasa.</p>
+  <p><b>Menekan halusinasi visual di aplikasi.</b> Banyak perbaikan datang dari input, bukan dari model. (1) Naikkan resolusi efektif untuk pertanyaan detail: crop wilayah yang ditanyakan, aktifkan ubin, atau pakai tier/<code>detail</code> tinggi; uji HALO di atas menunjukkan bedanya. (2) Minta jawaban yang bisa diperiksa: koordinat kotak atau nama wilayah, bukan hanya kalimat. Anthropic, misalnya, menyarankan pre-resize agar koordinat bisa dipetakan balik dengan tepat. (3) Pecah pertanyaan majemuk menjadi pertanyaan ya/tidak per objek, seperti POPE, lalu cocokkan jawabannya. (4) Beri model jalan keluar: instruksikan "tidak terlihat" sebagai jawaban sah dan ukur seberapa sering ia memakainya (abstain dan kalibrasi dibahas di <a href="../m30-halusinasi/index.html#s-abstain">M30</a>). Di sisi training, LLaVA-RLHF adalah contoh penyelarasan preferensi yang menghukum halusinasi secara eksplisit.</p>
+
+  <h3>Probe nyata: satu model, delapan pertanyaan</h3>
+  <p>Delapan pertanyaan berikut dijalankan pada SmolVLM-256M dengan generasi greedy (<code>code/vlm_cpu.py --bagian jawaban</code>). Model yang sama, gambar yang sama sederhananya:</p>
+  <div class="table-wrap">
+    <table class="m34-tabel">
+      <thead><tr><th>Gambar</th><th>Pertanyaan</th><th class="n">Token gambar</th><th>Jawaban model</th><th>Benar?</th></tr></thead>
+      <tbody>
+        <tr><td>rumah_matahari</td><td>Describe this image in one sentence.</td><td class="n">64</td><td>In this image we can see a house and the sun.</td><td>ya</td></tr>
+        <tr><td>rumah_matahari</td><td>Is there a cat in the image? Answer yes or no.</td><td class="n">64</td><td>No.</td><td>ya (gaya POPE)</td></tr>
+        <tr><td>rumah_matahari</td><td>Is there a house in the image? Answer yes or no.</td><td class="n">64</td><td>Yes.</td><td>ya (gaya POPE)</td></tr>
+        <tr><td>tujuh_titik</td><td>How many blue circles are in the image? Answer with a number.</td><td class="n">64</td><td>6</td><td><b>tidak</b> (7)</td></tr>
+        <tr><td>teks_halo</td><td>What text is written in the image?</td><td class="n">64</td><td>The image contains a text. The text is written in a language that is</td><td><b>tidak</b></td></tr>
+        <tr><td>teks_halo (ubin)</td><td>What text is written in the image?</td><td class="n">1.088</td><td>The text in the image is "HALO 2026</td><td>ya</td></tr>
+        <tr><td>grafik_batang</td><td>What is the value of bar B in the chart? Answer with a number.</td><td class="n">64</td><td>7.</td><td>ya</td></tr>
+        <tr><td>lingkaran_merah</td><td>What shape and color is in the image?</td><td class="n">64</td><td>The image contains a red circle.</td><td>ya</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="generasi greedy SmolVLM-256M-Instruct (rev d039ab0d) di CPU, max_new_tokens 5–40; jawaban terpotong di batas token" data-tanggal="dijalankan 26 Des 2026 (sama persis dengan riset 24 Des 2026)"></p>
+  <div class="code" data-lang="python" data-file="code/vlm_cpu.py --bagian jawaban (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+model = AutoModelForImageTextToText.from_pretrained(MID, revision=REV, dtype=torch.float32).eval()   # sdpa: aman untuk ubin
+for (nama, tanya, ubin, n) in soal:
+    x = proc(text=prompt_untuk(proc, tanya), images=[gambar[nama]], return_tensors="pt", do_image_splitting=ubin)
+    n_img = int((x["input_ids"][0] == tok.convert_tokens_to_ids("<image>")).sum())
+    with torch.no_grad():
+        g = model.generate(**x, max_new_tokens=n, do_sample=False)            # greedy
+    ans = tok.decode(g[0, x["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+    print(f"[{nama} | ubin={ubin} | {n_img} token gambar] {tanya}\n    -> {ans!r}")
+</script>
+    <ol class="ann">
+      <li data-lines="1">Untuk generasi pakai <code>sdpa</code> bawaan: attention eager pada 17 ubin kehabisan memori.</li>
+      <li data-lines="4">Selalu cetak jumlah token <code>&lt;image&gt;</code>: 64 tanpa ubin, 1.088 dengan ubin untuk gambar 512 × 512.</li>
+      <li data-lines="7">Potong prompt sebelum decode.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[tujuh_titik | ubin=False | 64 token gambar] How many blue circles are in the image? Answer with a number.
+    -> '6'
+[teks_halo | ubin=False | 64 token gambar] What text is written in the image?
+    -> 'The image contains a text. The text is written in a language that is'
+[teks_halo | ubin=True | 1088 token gambar] What text is written in the image?
+    -> 'The text in the image is "HALO 2026'</pre>
+  <div class="fn-ref" data-fns="transformers.GenerationMixin.generate"></div>
+
+  <p><b>Mengapa menghitung sulit: satu dugaan yang bisa diuji.</b> Tanpa ubin, setiap token SmolVLM mewakili blok 64 × 64 piksel. Titik di gambar kita berdiameter 70 piksel, jadi satu titik terbelah ke dua sampai empat token, dan satu token bisa memuat potongan dua titik. Untuk menghitung, LLM harus menyatukan potongan-potongan itu kembali menjadi tujuh instans, padahal tidak ada token yang berarti "satu titik utuh". Deskripsi kasar tidak butuh penyatuan itu: cukup tahu bahwa ada banyak biru di atas latar putih. Dugaan ini memprediksi bahwa ubin, yang membuat titik lebih besar relatif terhadap token, bisa membantu menghitung seperti ia membantu membaca. Latihan 34.2 mengujinya.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Kalau model bisa mendeskripsikan gambar, ia pasti bisa menghitung dan membaca teks kecil di dalamnya."</b> Deskripsi kasar cukup dengan sedikit token beresolusi rendah. Menghitung butuh pemisahan setiap instans, dan membaca butuh resolusi per huruf. Tabel di atas memperlihatkan ketiganya pada model dan gambar yang sama sederhananya: deskripsi benar, hitungan salah, baca teks gagal tanpa ubin dan berhasil dengan ubin.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Uji kemampuan secara terpisah.</b> Untuk produk yang memakai VLM, buat set uji kecil per kemampuan: deskripsi, keberadaan objek (gaya POPE, termasuk objek yang tidak ada), hitungan, baca teks, posisi. Lulus satu tidak berarti lulus yang lain. Untuk OCR dan hitungan, uji juga resolusi dan crop: perbaikan sering datang dari input, bukan dari model.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     S9 — Peta VLM
+     ===================================================================== -->
+<section class="sec" id="s-peta-vlm" data-title="Peta VLM 2026">
+  <h2>Peta VLM per 24 Desember 2026</h2>
+  <p>Tabel berikut merangkum model terbuka yang dicek riset modul ini: lisensi dan tanggal repo dari API Hugging Face, encoder dan skema token dari config resmi. Lisensi "other" berarti lisensi kustom; baca teks lisensinya sebelum memakai.</p>
+  <div class="table-wrap">
+    <table class="m34-tabel">
+      <thead><tr><th>Model</th><th>Lisensi</th><th>Repo dibuat</th><th class="n">Parameter (API)</th><th>Encoder visi</th><th>Token per gambar</th></tr></thead>
+      <tbody>
+        <tr><td>SmolVLM-256M-Instruct</td><td>Apache-2.0</td><td>2025-01-17</td><td class="n">256.484.928</td><td>gaya SigLIP 12L, 768-d, p16, 512 px</td><td>64 per ubin; ubin default</td></tr>
+        <tr><td>Qwen3-VL-2B-Instruct</td><td>Apache-2.0</td><td>2025-10-19</td><td class="n">2.127.532.032</td><td>—</td><td>—</td></tr>
+        <tr><td>Qwen3.5-0.8B</td><td>Apache-2.0</td><td>2026-02-28</td><td class="n">873.438.784</td><td>12L, 768-d, p16</td><td>dinamis 64–16.384</td></tr>
+        <tr><td>Gemma 4 E2B</td><td>Apache-2.0</td><td>2026-03-02</td><td class="n">5.123.178.051</td><td>±150M (kartu), 16L, 768-d</td><td>anggaran 70–1.120 (280)</td></tr>
+        <tr><td>Gemma 4 E4B</td><td>Apache-2.0</td><td>2026-03-02</td><td class="n">7.996.156.490</td><td>±150M (kartu)</td><td>anggaran 70–1.120 (280)</td></tr>
+        <tr><td>Gemma 4 31B</td><td>Apache-2.0</td><td>2026-03-11</td><td class="n">31.273.088.876</td><td>±550M (kartu), 27L, 1.152-d</td><td>anggaran 70–1.120 (280)</td></tr>
+        <tr><td>Gemma 4 12B Unified</td><td>Apache-2.0</td><td>2026-05-23</td><td class="n">11.959.730.224</td><td><b>tidak ada</b> (encoder-free, patch 48 px)</td><td>280</td></tr>
+        <tr><td>Mistral Small 3.2 24B</td><td>Apache-2.0</td><td>2025-06-19</td><td class="n">24.011.361.280</td><td>Pixtral 24L, 1.024-d, p14</td><td>dinamis ≤ 1.540 px + token baris</td></tr>
+        <tr><td>Llama 4 Scout 17B-16E</td><td>other (gated)</td><td>2025-04-02</td><td class="n">108.641.793.536</td><td>34L, 1.408-d, p14, 336 px</td><td>144 per ubin 336 px</td></tr>
+        <tr><td>MiniMax-M3</td><td>other (minimax-community)</td><td>2026-06-02</td><td class="n">427.040.140.160</td><td>32L, 1.280-d, p14, RoPE 3D</td><td>576 pada 672² (gabung 2 × 2)</td></tr>
+        <tr><td>Kimi K3</td><td>other (kimi-k3)</td><td>2026-06-13</td><td class="n">2.779.931.837.184</td><td>27L, 1.024-d, p14 (gaya MoonViT)</td><td>≤ 16.384</td></tr>
+        <tr><td>Step-5-Preview</td><td>other</td><td>2026-09-20</td><td class="n">604.339.504.832</td><td>Perception Encoder 47L, 1.536, 728 px</td><td>—</td></tr>
+        <tr><td>Mistral Large 4 1T-A52B</td><td>other</td><td>2026-09-30</td><td class="n">—</td><td>Pixtral 30L, 2.048-d, p14, RoPE aksial</td><td>dinamis (gabung 2 × 2)</td></tr>
+        <tr><td>GLM-5.4</td><td>other</td><td>2026-12-01</td><td class="n">753.985.860.610</td><td>24L, 1.024-d, p14, gabung 2</td><td>16–8.000</td></tr>
+        <tr><td>Qwen4-35B-A3B</td><td>Apache-2.0</td><td>2026-12-03</td><td class="n">56.823.261.843</td><td>27L, 1.152-d, p16</td><td>dinamis 64–16.384</td></tr>
+        <tr><td>DeepSeek-V4.1-Flash-1214</td><td>MIT</td><td>2026-12-12</td><td class="n">763.205.315.794</td><td>32L, 1.024-d, p14, downsample 3</td><td>maks 1.024</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="huggingface.co/api/models (lisensi, createdAt, safetensors.total) dan config.json resmi; riset R34 sidecar peta_vlm, aset konfig-model" data-tanggal="24 Des 2026"></p>
+  <p><b>Membaca tabel ini.</b> Empat pola langsung terlihat. Pertama, patch 14 atau 16 piksel hampir universal; yang berbeda adalah cara memadatkan sesudahnya: gabung 2 × 2 (Qwen, GLM, MiniMax, Mistral, Kimi), pooling 3 × 3 (Gemma 4), pixel shuffle (SmolVLM, Llama 4 Scout), atau downsample (DeepSeek). Kedua, encoder flagship besar: 24 sampai 47 layer, sedangkan projector tetap kecil. Ketiga, plafon token per gambar sangat beragam: 280 (Gemma 4, anggaran default), 1.024 (DeepSeek-V4.1-Flash), 8.000 (GLM-5.4), 16.384 (Qwen, Kimi). Keempat, lisensi: model kecil dan menengah kebanyakan Apache-2.0, sedangkan flagship terbesar umumnya memakai lisensi kustom ("other") yang wajib dibaca sebelum dipakai komersial; pengecualiannya DeepSeek-V4.1-Flash (MIT). Angka-angka ini berganti dalam hitungan bulan; tanggal di kotak sumber adalah bagian dari datanya.</p>
+  <p>Tabel kedua dibaca langsung dari <code>config.json</code> resmi yang dibundel kursus (aset <code>konfig-model</code>), jadi kamu bisa mencocokkan setiap angka di atas dengan sumbernya:</p>
+  <div class="table-wrap m34-cfg" id="m34-tabel-konfig"><p class="muted small" style="padding:10px 14px;margin:0">Memuat config…</p></div>
+  <h3>Model tertutup: hanya yang dinyatakan resmi</h3>
+  <ul>
+    <li><b>Anthropic</b> (Claude Fable 5.2, Mythos 5.2, Opus 5.6, Sonnet 5.6, Haiku 5.5, dan lainnya di daftar halaman Vision): menerima gambar; token = ⌈w/28⌉ × ⌈h/28⌉; tier resolusi tinggi untuk "Claude 4.7 and later models" (2.576 px, 4.784 token); maksimal 600 gambar per permintaan API, 100 untuk model berkonteks 200 ribu <span class="claim" data-claim="resmi"></span>. Arsitektur visi tidak diungkap.</li>
+    <li><b>OpenAI</b> (GPT-6.3 Astra): patch 32 px, <code>detail</code> low/high/original/auto, multiplier <code>gpt-6-astra</code> 1,2 <span class="claim" data-claim="resmi"></span>. Arsitektur visi tidak diungkap.</li>
+    <li><b>Google</b> (Gemini Carbon, Neon, Helium): <code>media_resolution</code> per item; video static, agentic, auto <span class="claim" data-claim="resmi"></span>. Arsitektur visi tidak diungkap.</li>
+  </ul>
+  <p>Setiap klaim lain tentang encoder, projector, atau data visi model tertutup adalah <span class="claim" data-claim="spekulasi"></span> sampai vendornya menulis sebaliknya.</p>
+</section>
+
+<!-- =====================================================================
+     Praktik industri
+     ===================================================================== -->
+<section class="sec" id="s-praktik" data-title="Praktik industri">
+  <h2>Praktik industri: gambar di produksi</h2>
+  <div class="grid-3">
+    <div class="card"><h4>Resize dan crop sendiri</h4><p>Biaya dan koordinat menjadi bisa diprediksi. Kirim hanya wilayah yang relevan.</p></div>
+    <div class="card"><h4>Pilih resolusi per tugas</h4><p>OCR dan detail kecil: tier atau <code>detail</code> tinggi, atau crop. Deskripsi kasar: resolusi rendah cukup.</p></div>
+    <div class="card"><h4>Uji per kemampuan</h4><p>Deskripsi, keberadaan objek, hitungan, baca teks, posisi: lulus satu tidak berarti lulus yang lain.</p></div>
+    <div class="card"><h4>Video hemat dulu</h4><p>Mulai dari fps dan resolusi frame rendah; naikkan hanya bila ada teks di frame.</p></div>
+    <div class="card"><h4>Hitung di anggaran konteks</h4><p>600 gambar × 1.560 token ≈ 0,94 juta token: hampir satu jendela konteks penuh.</p></div>
+    <div class="card"><h4>Kunci revisi</h4><p>Jumlah token bergantung pada processor; pin revisi model dan processor di produksi.</p></div>
+  </div>
+  <div class="callout industry">
+    <p><b>Debugging jumlah token.</b> Bila tagihan atau panjang konteks tidak sesuai harapan, cetak <code>(input_ids == image_token_id).sum()</code> dan <code>pixel_values.shape</code> (dimensi ke-2 = jumlah ubin). Perubahan kecil pada default processor, seperti <code>do_image_splitting</code>, bisa mengubah 64 token menjadi 1.088.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     Latihan
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 34.1 — Audit biaya gambar</h3>
+    <div class="meta">±30 menit · Python (<code>code/patchify.py</code>) atau Lab 34.1 dan 34.4</div>
+    <p>Ambil lima gambar milikmu: foto, tangkapan layar, dokumen, grafik, dan panorama. Hitung tokennya di Claude tier standar, Claude resolusi tinggi, GPT-6.3 Astra <code>detail: high</code>, Gemini default, Qwen3.5, dan Gemma 4 anggaran 280 dengan <code>python code/patchify.py --w W --h H</code>. Laporkan skema termurah dan termahal per jenis gambar, lalu biaya 10.000 gambar per bulan dengan harga snapshot 24 Des 2026 (sebut tanggalnya).</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel 5 gambar × 6 skema; untuk satu gambar, angkamu cocok dengan Lab 34.1 dan Lab 34.4.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 34.2 — Probe halusinasi kecil</h3>
+    <div class="meta">±1 jam · inferensi CPU (±1 menit per putaran), boleh dijalankan</div>
+    <p>Ubah <code>code/vlm_cpu.py</code> untuk membuat gambar berisi 3, 5, 7, 9, dan 11 titik, lalu tanyakan jumlahnya secara greedy, tanpa ubin dan dengan ubin. Buat juga lima pertanyaan ya/tidak gaya POPE untuk <code>rumah_matahari</code>: tiga objek yang ada, dua yang tidak ada.</p>
+    <div class="accept"><b>Kriteria selesai:</b> akurasi hitung per jumlah titik (tanpa dan dengan ubin) dan akurasi POPE; satu paragraf yang menjawab: apakah ubin membantu menghitung seperti ia membantu membaca?</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 34.3 — Template label</h3>
+    <div class="meta">±20 menit · <code>code/kontrastif_cpu.py</code></div>
+    <p>Ganti label CLIP dengan template "a drawing of {}" dan "gambar {}" lalu ukur ulang akurasi zero-shot Inggris dan Indonesia. Bandingkan dengan 7/7 dan 5/7 di Lab 34.2.</p>
+    <div class="accept"><b>Kriteria selesai:</b> akurasi kedua bahasa dengan dan tanpa template, plus satu hipotesis mengapa template mengubah (atau tidak mengubah) hasil.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>LLM tidak "melihat". Gambar dipotong menjadi patch, tiap patch menjadi vektor (<code>Conv2d</code> stride = kernel = Linear per patch), diproses encoder, dipetakan projector ke dimensi embedding, lalu disisipkan di posisi <code>&lt;image&gt;</code>.</li>
+      <li>Jumlah token = \((H/pm)(W/pm)\): naik kuadratik terhadap sisi gambar. Full HD = 2.040 token di Qwen3.5, 1.120–2.691 di API frontier, setara ±770–1.840 kata Indonesia.</li>
+      <li>Encoder visi dilatih kontrastif: CLIP dengan softmax per baris dan kolom, SigLIP dengan sigmoid per sel (\(t = 10\), \(b = -10\) di awal). Hasilnya zero-shot: klasifikasi dengan membandingkan vektor, sensitif terhadap bahasa label.</li>
+      <li>Projector kecil (1–36 juta parameter, < 3% model). Soft token gambar berdimensi sama dengan kata tetapi di wilayah lain (norma ±47×, cosine ≤ 0,19); makna objek tetap terlokalisasi di sel yang benar di layer dalam.</li>
+      <li>Kompresi (gabung 2 × 2, pooling 3 × 3, pixel shuffle, resampler) dan M-RoPE (t, h, w; teks t = h = w) adalah dua alat utama model 2026. Encoder-free kini ada di model rilis (Gemma 4 12B Unified).</li>
+      <li>Bisa mendeskripsikan ≠ bisa menghitung atau membaca. Uji setiap kemampuan terpisah, dan perlakukan peta attention sebagai petunjuk, bukan bukti.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Judul, kanal, durasi, dan status embed dicek dengan <code>tools/yt-verify.mjs</code> (riset 24 Des 2026, dicek ulang 26 Des 2026). Tidak ada video terverifikasi yang membahas model 2026 atau tarif token gambar terkini; angka model dan biaya di video sudah usang, pakai angka di modul ini.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Lima referensi pertama diberi catatan cara membaca.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/models/konfig-model.js"></script>
+<script src="../../assets/models/vlm-artefak.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+# NOTICE — aset `delta-finetune`
+
+- **Isi:** statistik turunan dari selisih bobot dua checkpoint publik, bukan bobot aslinya. Disimpan di `VAI.assets['delta-finetune']`:
+  - `ringkasan`: 35 baris (lapis 0, 7, 15, 22, 29 × `q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, `down_proj`): nama, shape (out, in), ‖ΔW‖/‖W‖ (`rel`), persen elemen bf16 yang tidak berubah (`tetap`), stable rank, effective rank, `r50`/`r90`/`r99` (rank terkecil yang menangkap 50/90/99% energi ΔW), galat Frobenius relatif aproksimasi rank-r terbaik `err[r]` untuk r ∈ {1, 2, 4, 8, 16, 32, 64, 128, 256}, `W_r90` (spektrum W base sendiri), `rand_r90` dan `rand_err` (pembanding acak);
+  - `spektrum`: untuk 35 matriks, nilai singular menurun `d` (ΔW), `w` (W base), `g` (matriks Gaussian acak berbentuk sama dan bernorma Frobenius sama, numpy `default_rng(23)`), dibulatkan 4 angka penting;
+  - `unggulan`: 8 matriks yang ditampilkan di dropdown lab;
+  - `fungsional`: KL(instruct ‖ varian) per token, persen top-1 sama, dan NLL jawaban instruct ketika ΔW di 210 matriks proyeksi diganti aproksimasi rank-r (r = 0, 1, 4, 16, 64, 128, 256, penuh) dan untuk model base murni.
+  Dipakai M23: `lab-lora-rank` (dan angka di prosa `s-bukti-lowrank`).
+- **Model sumber:** [`HuggingFaceTB/SmolLM2-135M`](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) revisi `93efa2f097d58c2a74874c7e644dbc9b0cee75a2` dan [`HuggingFaceTB/SmolLM2-135M-Instruct`](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) revisi `12fd25f77366fa6b3b4b768ec3050bf629380bac`, berkas `model.safetensors` (masing-masing 269.060.552 byte, BF16), dari cache kursus `.work/cache/hf` (diunduh agen riset 24 Des 2026).
+- **Lisensi:** Apache-2.0 untuk kedua model (field lisensi repositori di Hugging Face; dicek riset dan verifikator R23 lewat API, 24 Des 2026). Aset ini hasil analisis bobot (statistik turunan), bukan salinan bobot.
+- **Tanggal dibuat:** 25 Desember 2026.
+- **Pustaka:** Python 3.12, numpy 2.5.5, huggingface_hub 2.8.0 (`hf_hub_download(..., local_files_only=True)` hanya untuk menemukan berkas di cache), torch 2.16.0+cpu, transformers 5.27.1, safetensors 0.8.0 (uji fungsional). CPU saja; spektrum ±17 detik, uji fungsional ±80 detik (satu mesin, beban paralel).
+- **Perintah pembuat** (dari `modules/m23-peft-lora/code/`):
+  1. `python delta_bobot.py` → `out/delta.json` (safetensors dibaca langsung, bf16 → float32 dengan geser 16 bit, ΔW dalam float64, `numpy.linalg.svd`);
+  2. `python delta_fungsional.py` → `out/fungsional.json` (inferensi saja; 6 prompt chat bahasa Inggris, jawaban greedy model instruct 40 token);
+  3. `python buat_aset_delta.py` → `assets/models/delta-finetune.js`.
+- **Verifikasi (keluaran skrip, 25 Des 2026):** L0.q_proj r50/r90/r99 = 5/37/187, galat rank-8/16/64 = 0,599/0,458/0,234, acak r90 = 294; L15.down_proj 107/349/526, galat rank-16 = 0,936; L0.v_proj ‖ΔW‖/‖W‖ = 0,3278, r90 = 22; galat rank-16 lapis 15–29 = 0,798–0,948 (acak 0,905–0,966); elemen tak berubah 0,44–4,95%. Fungsional: KL rank 0 = 0,9663, rank 16 = 0,3711 (top-1 74,8%), rank 64 = 0,1495 (83,7%), base murni = 1,1262. Semua identik dengan sidecar `research/data/R23-peft-lora.json` (`delta_finetune_smollm2`, `delta_finetune_fungsional`). Selftest halaman (`VAI.m23.selftest()`) memeriksa ulang angka ini dari aset di browser.
+- **Ukuran berkas:** 343.431 byte (anggaran aset 1,5 MB). SHA-256: `721c285dc12c9cca505b5cb671a9917310bcf3fe48ed218d51db0b8a6e87f227`.
+- **Perubahan:** tidak ada penyuntingan tangan; isi persis keluaran skrip. Bobot model tidak ikut dikemas.
+- **Catatan pemakaian:** kartu SmolLM2-135M-Instruct mencantumkan SmolLM2-135M sebagai `base_model`, tetapi dari luar tidak bisa dipastikan SFT dimulai dari checkpoint yang identik bit per bit dengan rilis base (belum terverifikasi; R23 §15). Uji fungsional memakai 6 prompt dan ≤ 40 token jawaban, jadi angkanya ilustratif, bukan benchmark. Aproksimasi rank-r di sini bersifat pasca-hoc atas update fine-tuning penuh; LoRA yang dilatih dari awal bisa menemukan solusi low-rank lain.

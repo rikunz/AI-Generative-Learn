@@ -1,0 +1,1523 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M06 · Tokenisasi: dari Karakter ke BPE — Generative AI Engineering</title>
+<meta name="description" content="Bagaimana teks menjadi deretan bilangan: Unicode dan UTF-8, karakter vs kata vs subword, BPE (training dan encoding) dengan jejak merge yang dicocokkan dengan library tokenizers, WordPiece, Unigram, special token, serta dampaknya pada biaya, konteks, dan kemampuan model, termasuk untuk Bahasa Indonesia.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  /* gaya kecil khusus M06 */
+  .lab > .src-date { margin: 0 18px 14px; }
+  .m06-utf8 { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; min-height: 120px; }
+  .m06-g { border: 1px solid var(--line-2); border-radius: 10px; padding: 6px; background: var(--bg); display: flex; flex-direction: column; gap: 5px; max-width: 100%; }
+  .m06-g .gl { font-size: 26px; line-height: 1.25; text-align: center; color: var(--ink); min-height: 32px; }
+  .m06-g .gl.sp { font: 600 13px var(--font-mono); color: var(--muted); padding-top: 8px; }
+  .m06-g .cps { display: flex; flex-wrap: wrap; gap: 5px; }
+  .m06-cp { border: 1px solid var(--yellow); border-radius: 8px; padding: 4px; display: flex; flex-direction: column; gap: 4px; background: color-mix(in srgb, var(--yellow) 9%, transparent); max-width: 100%; }
+  .m06-cp .h { font: 600 11px var(--font-mono); text-align: center; color: var(--ink-2); white-space: nowrap; }
+  .m06-cp .bs { display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; }
+  .m06-b { font: 600 11.5px/1.35 var(--font-mono); padding: 2px 5px; border-radius: 5px; border: 1px solid var(--line-2); color: var(--ink); white-space: nowrap; }
+  .m06-b.b1 { border-color: var(--cyan); background: color-mix(in srgb, var(--cyan) 14%, transparent); }
+  .m06-b.b2 { border-color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
+  .m06-b.b3 { border-color: var(--violet); background: color-mix(in srgb, var(--violet) 16%, transparent); }
+  .m06-b.b4 { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .m06-b .mk { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .m06-b.b1 .mk { color: var(--cyan); }
+  .m06-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .m06-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .m06-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid; }
+  .m06-forms { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .m06-forms td, .m06-forms th { padding: 3px 6px 3px 0; text-align: left; border-bottom: 1px solid var(--line); }
+  .m06-forms td.m, .m06-forms th.m { font-family: var(--font-mono); }
+  .m06-forms tr.on td { color: var(--accent); }
+  .m06-forms tr.diff td:first-child::after { content: ' ≠'; color: var(--accent); }
+  .m06-warn { color: var(--red); font-weight: 600; }
+  .m06-small { font-size: 12.5px; color: var(--muted); }
+  .m06-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .m06-chip { font: 600 12px var(--font-mono); padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--ink); white-space: pre; }
+  .m06-chip.af { border-color: var(--green); background: color-mix(in srgb, var(--green) 16%, transparent); }
+  .m06-chip.new { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .m06-presets { display: flex; flex-wrap: wrap; gap: 5px; }
+  .m06-presets button { font: 600 13px var(--font-mono); border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); border-radius: 7px; padding: 4px 8px; cursor: pointer; min-height: 32px; }
+  .m06-presets button:hover { border-color: var(--accent); }
+  .m06-ta { width: 100%; min-height: 64px; resize: vertical; font: 500 13.5px/1.5 var(--font-mono); background: var(--bg); color: var(--ink); border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 9px; box-sizing: border-box; }
+  .m06-in { width: 100%; font: 500 13.5px var(--font-mono); background: var(--bg); color: var(--ink); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 8px; box-sizing: border-box; }
+  .m06-num { width: 100%; font: 500 13.5px var(--font-mono); background: var(--bg); color: var(--ink); border: 1px solid var(--line-2); border-radius: 8px; padding: 5px 8px; box-sizing: border-box; }
+  .m06-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; font-size: 13px; }
+  .m06-checks label { display: flex; align-items: center; gap: 6px; }
+  .m06-calc { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .m06-calc th, .m06-calc td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .m06-calc th:first-child, .m06-calc td:first-child { text-align: left; }
+  .m06-calc tr.best td { color: var(--green); }
+  .m06-calc tr.worst td { color: var(--red); }
+  .m06-calc-wrap { overflow-x: auto; }
+  .m06-expl { font-size: 13.5px; line-height: 1.55; }
+  .m06-expl b { color: var(--ink); }
+  .m06-progress { font: 500 12.5px var(--font-mono); color: var(--muted); }
+  .m06-tbl td:first-child, .m06-tbl th:first-child { white-space: nowrap; }
+  .m06-mono td { font-family: var(--font-mono); font-size: 12.5px; }
+  .m06-trace td, .m06-trace th { font-family: var(--font-mono); font-size: 12.5px; white-space: nowrap; }
+  .m06-trace td:first-child { text-align: right; }
+  .m06-steps code { white-space: pre; }
+  pre.m06-pre { font: 500 13px/1.55 var(--font-mono); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-x: auto; color: var(--ink-2); }
+  .m06-kbd { font-family: var(--font-mono); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 5px; padding: 0 4px; }
+</style>
+</head>
+<body class="course" data-module="m06" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M06</span><span data-mod-part></span></div>
+      <h1>Tokenisasi: dari Karakter ke BPE</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> mengapa model tidak membaca huruf atau kata, melainkan "token", dan apa akibat pilihan itu? Sebuah <span data-g="Language model">language model</span> tidak pernah melihat teks. Ia menerima deretan bilangan bulat yang dibuat oleh <span data-g="Tokenizer">tokenizer</span>: program terpisah yang dilatih lebih dulu dengan statistik sederhana, lalu dibekukan. Keanehan seperti "model tidak bisa menghitung huruf r", "angka panjang kacau", atau "teks Indonesia lebih mahal" berakar di tahap ini.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-gambaran">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-bpe-trainer">Langsung ke lab BPE</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m06"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menelusuri teks dari karakter ke code point ke byte UTF-8, dan menjelaskan normalisasi NFC/NFKC.</li>
+            <li>Membandingkan tokenisasi karakter, kata, dan subword dari sisi ukuran vocabulary, panjang sekuens, dan kata yang tidak dikenal, dengan contoh imbuhan Bahasa Indonesia.</li>
+            <li>Menjalankan algoritma BPE dengan tangan: training (hitung pasangan, gabung) dan encoding (terapkan merge menurut peringkat), termasuk varian byte-level GPT-2.</li>
+            <li>Menjelaskan perbedaan WordPiece dan Unigram/SentencePiece terhadap BPE.</li>
+            <li>Membaca pipeline library <code>tokenizers</code> (normalizer → pre-tokenizer → model → post-processor → decoder) dan memakai <code>tiktoken</code> serta <code>AutoTokenizer</code> dengan benar.</li>
+            <li>Menjelaskan special token, padding, attention mask, dan pemotongan.</li>
+            <li>Menghitung dampak tokenisasi pada biaya dan konteks, dan menjelaskan kegagalan yang berakar pada tokenisasi (angka, ejaan, spasi, token yang jarang dilatih).</li>
+            <li>Menjelaskan hubungan token ID dengan tabel embedding berukuran \(V \times d\).</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-teks seg-tokenizer seg-id seg-embedding"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- ===================================================================== GAMBARAN -->
+<section class="sec" id="s-gambaran" data-title="Gambaran besar">
+  <h2>Gambaran besar: model membaca bilangan, bukan huruf</h2>
+  <p>Di M03 kamu melihat bahwa language model memberi peluang untuk "token berikutnya". Modul ini menjawab pertanyaan yang tertunda di sana: token itu sebenarnya apa? Jawabannya ditentukan oleh tokenizer, dan tokenizer adalah keputusan desain yang dampaknya terasa sampai ke tagihan API.</p>
+  <p>Ambil kalimat <code>Selamat pagi, Indonesia!</code>. Tokenizer GPT-2 (2019) mengubahnya menjadi delapan bilangan: <code>[48767, 321, 265, 279, 18013, 11, 16256, 0]</code>, yaitu potongan <code>Sel</code>, <code>am</code>, <code>at</code>, <code>␣p</code>, <code>agi</code>, <code>,</code>, <code>␣Indonesia</code>, <code>!</code> (tanda <code>␣</code> berarti spasi). Tokenizer <code>o200k_base</code>, yang menurut pustaka <code>tiktoken</code> dipakai GPT-4o sampai GPT-5 <span class="claim" data-claim="resmi"></span>, mengubah kalimat yang sama menjadi enam bilangan: <code>[28059, 16873, 154622, 11, 24664, 0]</code>. Teksnya sama, jumlah tokennya beda, dan ID-nya tidak ada yang sama kecuali tanda baca. Model yang dilatih dengan tokenizer pertama tidak bisa memakai ID dari tokenizer kedua.</p>
+  <p>Setiap bilangan itu disebut <span data-g="Token ID">token ID</span>. Model memakainya sebagai nomor baris: ID 16256 berarti "ambil baris ke-16256 dari tabel embedding". Tabel itu dipelajari model; tokenizer sendiri tidak punya bobot yang dilatih dengan gradien. Tokenizer GPT-2 dibuat lebih dulu dengan menghitung frekuensi pasangan simbol bersebelahan pada korpusnya (algoritma BPE), lalu dibekukan selama training model. Pada peta anatomi di atas, modul ini menyorot tiga kotak pertama (teks, tokenizer, ID) dan satu kotak model pertama (embedding).</p>
+  <div class="callout intuition">
+    <p>Bayangkan mesin kasir yang hanya membaca kode barang. Kasir tidak tahu bahwa "kopi bubuk 200 g" itu kopi; ia hanya melihat nomor 8991002. Toko lain memakai daftar nomor yang berbeda untuk barang yang sama. Model bahasa ada di posisi kasir ini: ia hanya melihat nomor token, dan daftar nomornya ditentukan oleh tokenizer yang dipakai saat model dilatih.</p>
+  </div>
+  <p>Perjalanan teks menjadi tensor punya empat lapis, dan urutan modul mengikutinya:</p>
+  <ol class="steps">
+    <li><b>Teks → byte</b> (<a href="#s-unicode">Unicode dan UTF-8</a>): satu huruf yang tampak bisa terdiri atas beberapa code point dan beberapa byte.</li>
+    <li><b>Byte → token</b> (<a href="#s-granularitas">granularitas</a>, <a href="#s-bpe">BPE</a>, <a href="#s-wordpiece-unigram">WordPiece dan Unigram</a>): memilih potongan mana yang menjadi satu token.</li>
+    <li><b>Token → tensor ID</b> (<a href="#s-pipeline">pipeline</a>, <a href="#s-special-token">special token</a>): normalisasi, pemotongan, penanda awal-akhir, padding, dan mask.</li>
+    <li><b>ID → vektor</b> (<a href="#s-lookup">lookup embedding</a>): ID memilih satu baris tabel \(V \times d\).</li>
+  </ol>
+  <p>Di antara lapis-lapis itu ada <a href="#s-dampak">dampaknya</a>: biaya per token, kapasitas konteks, kesulitan aritmetika dan ejaan, dan keadilan antarbahasa. Bagian itu memakai pengukuran nyata pada 1.997 kalimat paralel: dengan tokenizer GPT-2, teks Indonesia butuh 2,04 kali token teks Inggris yang setara; dengan <code>o200k_base</code> 1,27 kali; dengan tokenizer Qwen3.5 1,11 kali.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "tokenizer dilatih bersama model".</b> Tidak. Tokenizer dilatih lebih dulu dengan algoritma statistik (BPE atau Unigram) pada korpusnya sendiri, lalu dibekukan. Model belajar embedding untuk ID yang sudah tetap. Bukti tidak langsung yang kuat adalah glitch token: string " SolidGoldMagikarp" mendapat satu ID di vocabulary GPT-2, padahal hampir tidak pernah muncul di data training model. Itu hanya mungkin bila tokenizer dibuat dari data yang berbeda (<a href="#s-dampak">rinciannya</a>). Mengganti tokenizer berarti membuat model baru.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-unicode -->
+<section class="sec" id="s-unicode" data-title="Unicode dan UTF-8">
+  <h2>Teks adalah byte: code point, UTF-8, dan normalisasi</h2>
+  <p>Komputer tidak menyimpan huruf. Ia menyimpan bilangan. Unicode memberi setiap simbol sebuah nomor, lalu UTF-8 menuliskan nomor itu sebagai 1 sampai 4 byte. Tokenizer modern bekerja di atas byte ini, jadi sebelum membahas token kita perlu tahu persis bagaimana huruf menjadi byte.</p>
+
+  <h3>Code point dan grapheme</h3>
+  <p><span data-g="Code point">Code point</span> adalah bilangan bulat di ruang Unicode U+0000 sampai U+10FFFF, ditulis dalam heksadesimal dengan awalan <code>U+</code>. Ruang itu dibagi menjadi 17 bidang yang masing-masing berisi \(2^{16} = 65.536\) posisi, jadi totalnya \(17 \times 65.536 = 1.114.112\) posisi. Contoh: <code>A</code> = U+0041, <code>é</code> = U+00E9, <code>€</code> = U+20AC, huruf Jawa <code>ꦲ</code> (HA) = U+A9B2, dan 😀 = U+1F600.</p>
+  <p>Yang dilihat manusia sebagai satu karakter disebut <b>grapheme</b>, dan satu grapheme bisa terdiri atas beberapa code point. 👍🏽 adalah U+1F44D (jempol) diikuti U+1F3FD (pengubah warna kulit). Bendera 🇮🇩 adalah dua "regional indicator", U+1F1EE (I) dan U+1F1E9 (D), yang digambar sebagai satu bendera. Emoji keluarga 👨‍👩‍👧 adalah lima code point: tiga orang yang disambung dengan dua karakter penyambung tak terlihat U+200D (zero width joiner).</p>
+
+  <h3>UTF-8: 1 sampai 4 byte per code point</h3>
+  <p><span data-g="UTF-8">UTF-8</span> adalah pengodean panjang-variabel. Code point kecil (ASCII) memakai 1 byte; code point besar memakai lebih banyak. Bit pertama tiap byte memberi tahu perannya: byte awal 1-byte diawali <code>0</code>, byte awal 2-, 3-, dan 4-byte diawali <code>110</code>, <code>1110</code>, dan <code>11110</code>, dan byte lanjutan selalu diawali <code>10</code>. Sisa bit (<code>x</code>) membawa nilai code point.</p>
+
+  <figure class="fig wide" id="g6-utf8">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Tata letak byte UTF-8 untuk 1 sampai 4 byte dengan contoh A, é, euro, dan emoji">
+      <text class="t" x="10" y="22">Byte</text><text class="t" x="70" y="22">Pola bit (penanda berwarna, x = bit nilai)</text><text class="t" x="560" y="22">Rentang code point</text><text class="t" x="760" y="22">Contoh</text>
+      <g data-tip="<b>1 byte</b>: ASCII, 7 bit nilai. <code>A</code> = U+0041 = <code>0100 0001</code> → <code>41</code>.">
+        <text class="t big" x="22" y="68">1</text>
+        <rect class="box cyan" x="70" y="46" width="112" height="34" rx="6"/><text class="t m" x="126" y="68" text-anchor="middle"><tspan class="f-cyan">0</tspan>xxxxxxx</text>
+        <text class="s m" x="560" y="68">U+0000 – U+007F</text><text class="t m" x="760" y="60">A  U+0041</text><text class="s m" x="760" y="76">41</text>
+      </g>
+      <g data-tip="<b>2 byte</b>: 5 + 6 = 11 bit nilai, sampai U+07FF. <code>é</code> = U+00E9 = <code>00011 101001</code> → <code>110·00011 10·101001</code> = <code>C3 A9</code>.">
+        <text class="t big" x="22" y="134">2</text>
+        <rect class="box green" x="70" y="112" width="112" height="34" rx="6"/><text class="t m" x="126" y="134" text-anchor="middle"><tspan class="f-green">110</tspan>xxxxx</text>
+        <rect class="box" x="192" y="112" width="112" height="34" rx="6"/><text class="t m" x="248" y="134" text-anchor="middle"><tspan class="f-acc">10</tspan>xxxxxx</text>
+        <text class="s m" x="560" y="134">U+0080 – U+07FF</text><text class="t m" x="760" y="126">é  U+00E9</text><text class="s m" x="760" y="142">C3 A9</text>
+      </g>
+      <g data-tip="<b>3 byte</b>: 4 + 6 + 6 = 16 bit nilai, sampai U+FFFF. <code>€</code> = U+20AC = <code>0010 000010 101100</code> → <code>E2 82 AC</code>. Aksara Jawa juga 3 byte.">
+        <text class="t big" x="22" y="200">3</text>
+        <rect class="box violet" x="70" y="178" width="112" height="34" rx="6"/><text class="t m" x="126" y="200" text-anchor="middle"><tspan class="f-violet">1110</tspan>xxxx</text>
+        <rect class="box" x="192" y="178" width="112" height="34" rx="6"/><text class="t m" x="248" y="200" text-anchor="middle"><tspan class="f-acc">10</tspan>xxxxxx</text>
+        <rect class="box" x="314" y="178" width="112" height="34" rx="6"/><text class="t m" x="370" y="200" text-anchor="middle"><tspan class="f-acc">10</tspan>xxxxxx</text>
+        <text class="s m" x="560" y="200">U+0800 – U+FFFF</text><text class="t m" x="760" y="192">€  U+20AC</text><text class="s m" x="760" y="208">E2 82 AC</text>
+      </g>
+      <g data-tip="<b>4 byte</b>: 3 + 6 + 6 + 6 = 21 bit nilai; Unicode berhenti di U+10FFFF. 😀 = U+1F600 → <code>F0 9F 98 80</code>.">
+        <text class="t big" x="22" y="266">4</text>
+        <rect class="box acc" x="70" y="244" width="112" height="34" rx="6"/><text class="t m" x="126" y="266" text-anchor="middle"><tspan class="f-acc">11110</tspan>xxx</text>
+        <rect class="box" x="192" y="244" width="112" height="34" rx="6"/><text class="t m" x="248" y="266" text-anchor="middle"><tspan class="f-acc">10</tspan>xxxxxx</text>
+        <rect class="box" x="314" y="244" width="112" height="34" rx="6"/><text class="t m" x="370" y="266" text-anchor="middle"><tspan class="f-acc">10</tspan>xxxxxx</text>
+        <rect class="box" x="436" y="244" width="112" height="34" rx="6"/><text class="t m" x="492" y="266" text-anchor="middle"><tspan class="f-acc">10</tspan>xxxxxx</text>
+        <text class="s m" x="560" y="266">U+10000 – U+10FFFF</text><text class="t m" x="760" y="258">😀  U+1F600</text><text class="s m" x="760" y="274">F0 9F 98 80</text>
+      </g>
+      <text class="s" x="10" y="314">Byte lanjutan selalu 10xxxxxx, sehingga pembaca bisa menemukan awal karakter dari posisi mana pun. Arahkan kursor ke tiap baris untuk hitungan bitnya.</text>
+    </svg>
+    <figcaption><b>Gambar 6.1.</b> Tata letak byte UTF-8 (standar RFC 3629). Warna menandai bit penanda; contoh dihitung ulang dengan <code>str.encode</code> Python 3.12.</figcaption>
+  </figure>
+
+  <p>Cara menghitung byte sebuah code point: tentukan rentangnya, tulis nilainya dalam biner, lalu isi bit <code>x</code> dari kanan. Untuk € = U+20AC:</p>
+  $$\texttt{0x20AC} = \underbrace{0010}_{4\ \text{bit}}\ \underbrace{000010}_{6\ \text{bit}}\ \underbrace{101100}_{6\ \text{bit}} \;\longrightarrow\; \texttt{1110}\,0010\ \ \texttt{10}\,000010\ \ \texttt{10}\,101100 = \texttt{E2 82 AC}.$$
+  <p>Untuk é = U+00E9 = biner <code>000 1110 1001</code> (11 bit cukup): bagi menjadi 5 + 6 bit, <code>00011</code> dan <code>101001</code>, lalu beri penanda: <code>110·00011</code> = C3 dan <code>10·101001</code> = A9. Untuk 😀 = U+1F600, 21 bit <code>000 011111 011000 000000</code> menjadi F0 9F 98 80. Batas tiap pola mengikuti jumlah bit nilainya:</p>
+  $$n(c) = \begin{cases} 1 & c < 2^{7} = \texttt{0x80} \\ 2 & c < 2^{11} = \texttt{0x800} \\ 3 & c < 2^{16} = \texttt{0x10000} \\ 4 & c \le \texttt{0x10FFFF} \end{cases}$$
+  <dl class="eq-explain">
+    <dt>\(c\)</dt><dd>nilai code point (bilangan bulat)</dd>
+    <dt>\(n(c)\)</dt><dd>jumlah byte UTF-8; bit nilai berturut-turut 7, 5 + 6 = 11, 4 + 6 + 6 = 16, dan 3 + 6 + 6 + 6 = 21</dd>
+  </dl>
+
+  <h3>"Panjang string" punya tiga jawaban, plus satu jebakan JavaScript</h3>
+  <p>Karena ada tiga lapis (grapheme, code point, byte), pertanyaan "berapa panjang teks ini?" punya tiga jawaban. <code>len()</code> di Python menghitung code point. <code>.length</code> di JavaScript menghitung unit UTF-16 (code point di atas U+FFFF dihitung dua). Tabel ini hasil menjalankan Python dan JavaScript sungguhan:</p>
+  <div class="table-wrap">
+    <table class="m06-mono">
+      <thead><tr><th>Teks</th><th>Grapheme</th><th>Code point (<code>len</code> Python)</th><th>Byte UTF-8</th><th>Unit UTF-16 (<code>.length</code> JS)</th></tr></thead>
+      <tbody>
+        <tr><td>A</td><td>1</td><td>1</td><td>1 (41)</td><td>1</td></tr>
+        <tr><td>é (NFC)</td><td>1</td><td>1</td><td>2 (C3 A9)</td><td>1</td></tr>
+        <tr><td>é (NFD: e + U+0301)</td><td>1</td><td>2</td><td>3 (65 CC 81)</td><td>2</td></tr>
+        <tr><td>€</td><td>1</td><td>1</td><td>3 (E2 82 AC)</td><td>1</td></tr>
+        <tr><td>ꦲ (aksara Jawa HA)</td><td>1</td><td>1</td><td>3 (EA A6 B2)</td><td>1</td></tr>
+        <tr><td>😀</td><td>1</td><td>1</td><td>4 (F0 9F 98 80)</td><td>2</td></tr>
+        <tr><td>👍🏽</td><td>1</td><td>2</td><td>8</td><td>4</td></tr>
+        <tr><td>🇮🇩</td><td>1</td><td>2</td><td>8</td><td>4</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Bendera 🇮🇩 menarik untuk tokenisasi: satu grapheme, dua code point, delapan byte, dan enam token di tokenizer GPT-2 (<code>[8582, 229, 106, 8582, 229, 102]</code>), karena tidak ada merge yang menggabungkan seluruh delapan byte itu. Token bisa lebih kecil dari satu huruf.</p>
+
+  <h3>Normalisasi Unicode</h3>
+  <p>Satu tampilan bisa punya beberapa urutan code point. Huruf é bisa ditulis sebagai satu code point (U+00E9, bentuk "tersusun") atau sebagai <code>e</code> diikuti tanda aksen gabungan U+0301 (bentuk "terurai"). Di layar keduanya identik; di memori keduanya berbeda. <span data-g="Normalisasi Unicode">Normalisasi Unicode</span> memilih satu bentuk baku:</p>
+  <ul>
+    <li><b>NFC</b> menyusun: <code>e</code> + ◌́ → <code>é</code>.</li>
+    <li><b>NFD</b> mengurai: <code>é</code> → <code>e</code> + ◌́. Sistem berkas macOS secara historis menyimpan nama berkas dalam bentuk mirip NFD.</li>
+    <li><b>NFKC</b> dan <b>NFKD</b> juga melebur bentuk "kompatibilitas": ligatur ﬁ (U+FB01) → <code>fi</code>, pangkat ² → <code>2</code>, huruf lebar Ａ (U+FF21) → <code>A</code>. Ini mengubah makna (² bukan 2), jadi NFKC adalah pilihan yang agresif.</li>
+  </ul>
+  <p>Akibatnya pada token nyata: "kafé" dalam bentuk NFC menjadi <code>[74, 103112]</code> di <code>o200k_base</code> (2 token: <code>k</code>, <code>afé</code>), sedangkan bentuk NFD menjadi <code>[74, 6903, 13430]</code> (3 token: <code>k</code>, <code>afe</code>, ◌́). Tokenizer Gemma 4 juga memberi hasil berbeda (<code>ka|fé</code> vs <code>ka|fe|◌́</code>) karena tidak memasang normalizer NFC. Tokenizer Qwen3.5 memasang normalizer NFC di <code>tokenizer.json</code>-nya, jadi kedua bentuk menjadi sama. Normalisasi adalah keputusan desain tokenizer, bukan sifat bawaan teks.</p>
+  <div class="callout warn">
+    <p><b>Dua teks yang tampak identik bisa menjadi deret ID berbeda.</b> Teks yang disalin dari nama berkas macOS, PDF, atau papan ketik tertentu bisa datang dalam bentuk NFD. Bila jumlah token "aneh" untuk teks yang tampak biasa, cek dulu <code>unicodedata.normalize("NFC", s) == s</code>. Normalisasikan sesuai yang dipakai tokenizer modelmu, jangan asal NFKC.</p>
+  </div>
+  <p><b>Miskonsepsi.</b> "Satu huruf = satu byte" hanya benar untuk ASCII. "<code>len()</code> = jumlah huruf" salah untuk emoji dan aksara gabungan. Dan "satu huruf = satu token" salah ke dua arah: kata utuh seperti <code>␣Indonesia</code> bisa satu token, sedangkan satu emoji bisa beberapa token.</p>
+
+  <div class="lab" id="lab-utf8" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Dari Huruf ke Byte</h3></div>
+    <p class="lab-goal">Yang harus disadari: satu "huruf" bisa terdiri atas beberapa code point dan beberapa byte, dan dua teks yang tampak sama bisa berbeda byte. Kotak luar = grapheme, kotak kuning = code point, chip kecil = byte UTF-8 (warna = panjang pola 1/2/3/4 byte).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m06-utf8" data-role="view" role="img" aria-label="Grapheme, code point, dan byte UTF-8 dari teks yang diketik"></div>
+        <div class="m06-legend" data-role="legend">
+          <span><i style="border-color:var(--cyan);background:color-mix(in srgb,var(--cyan) 14%,transparent)"></i>1 byte (ASCII)</span>
+          <span><i style="border-color:var(--green);background:color-mix(in srgb,var(--green) 14%,transparent)"></i>pola 2 byte</span>
+          <span><i style="border-color:var(--violet);background:color-mix(in srgb,var(--violet) 16%,transparent)"></i>pola 3 byte</span>
+          <span><i style="border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)"></i>pola 4 byte</span>
+        </div>
+        <p class="stage-cap" data-role="note"></p>
+        <div class="info-panel" data-role="forms"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Teks (maks 200 karakter)</span><input type="text" class="m06-in" data-c="text" value="kafé 👍🏽🇮🇩" maxlength="200" aria-label="Teks untuk dipecah menjadi byte"></label>
+        <div class="m06-presets" data-role="presets" aria-label="Contoh teks">
+          <button type="button" data-p="&#xE9;">é NFC</button><button type="button" data-p="e&#x301;">é NFD</button><button type="button" data-p="€">€</button><button type="button" data-p="ꦲꦤꦕꦫꦏ">ꦲꦤꦕꦫꦏ</button><button type="button" data-p="😀">😀</button><button type="button" data-p="👍🏽">👍🏽</button><button type="button" data-p="🇮🇩">🇮🇩</button><button type="button" data-p="&#x1F468;&#x200D;&#x1F469;&#x200D;&#x1F467;">👨‍👩‍👧</button><button type="button" data-p="ﬁ">ﬁ</button><button type="button" data-p="²">²</button><button type="button" data-p="Ａ">Ａ</button>
+        </div>
+        <label class="ctrl"><span>Bentuk normalisasi</span><select data-c="form"><option value="asli">asli (tanpa normalisasi)</option><option value="NFC">NFC (susun)</option><option value="NFD">NFD (urai)</option><option value="NFKC">NFKC (susun + kompatibilitas)</option><option value="NFKD">NFKD (urai + kompatibilitas)</option></select></label>
+        <div><label class="toggle"><input type="checkbox" data-c="bits"> Tampilkan bit (penanda pola digaris bawah)</label></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Klik <b>é NFC</b> lalu <b>é NFD</b>. Tampilannya sama, tetapi readout berubah dari 1 code point / 2 byte menjadi 2 code point / 3 byte (<code>65 CC 81</code>). Pilih bentuk NFC: keduanya menjadi <code>C3 A9</code>.</li>
+        <li>Klik <b>👨‍👩‍👧</b>: 1 grapheme, 5 code point, 18 byte, dan <code>.length</code> JavaScript 8. Empat angka berbeda untuk satu "huruf".</li>
+        <li>Klik <b>ﬁ</b>, <b>²</b>, atau <b>Ａ</b>, lalu pilih NFKC: berubah menjadi <code>fi</code>, <code>2</code>, <code>A</code>. Bentuk NFC tidak mengubahnya.</li>
+        <li>Nyalakan "Tampilkan bit" pada <b>€</b>: byte pertama diawali <code>1110</code>, dua byte lanjutan diawali <code>10</code>, persis Gambar 6.1.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Kode berikut menghitung ulang tabel di atas dan memperlihatkan efek normalisasi pada token nyata. Label di kepala blok kode menyebut tingkat verifikasinya (lihat <a href="../m00-orientasi/index.html#s-toolchain">M00</a>): <span class="verif v-dijalankan">dijalankan</span> berarti keluaran di bawahnya hasil menjalankan kode itu di mesin pembuat kursus.</p>
+  <div class="code" data-lang="python" data-file="code/unicode_dasar.py" data-verif="dijalankan">
+<script type="text/plain">
+import unicodedata
+import tiktoken
+
+for s in ["A", "é", "e\u0301", "€", "ꦲ", "😀", "👍🏽", "🇮🇩"]:
+    b = s.encode("utf-8")                            # str → bytes, 1–4 byte per code point
+    cps = " ".join(f"U+{ord(c):04X}" for c in s)
+    print(f"{s!r:12} code point: {cps:20} len={len(s)}  byte={len(b)}  {b.hex(' ').upper()}")
+
+nfc = unicodedata.normalize("NFC", "kafe\u0301")     # menyusun: e + ◌́ → é
+nfd = unicodedata.normalize("NFD", "kafé")           # mengurai: é → e + ◌́
+print(nfc == nfd, len(nfc), len(nfd), unicodedata.normalize("NFKC", "ﬁ²Ａ"))
+enc = tiktoken.get_encoding("o200k_base")
+print("o200k NFC:", enc.encode(nfc), " NFD:", enc.encode(nfd))
+try:
+    "é".encode("ascii")
+except UnicodeEncodeError as e:
+    print("UnicodeEncodeError:", e)
+print(b"\xf0\x9f\x98".decode("utf-8", errors="replace"))   # 3 dari 4 byte 😀 → U+FFFD
+</script>
+    <ol class="ann">
+      <li data-lines="5">Python menyimpan string sebagai deret code point; <code>encode</code> baru menghasilkan byte. <code>len(s)</code> menghitung code point.</li>
+      <li data-lines="9-11">NFC dan NFD tidak sama (<code>False</code>), panjangnya 4 vs 5 code point. NFKC melebur ﬁ²Ａ menjadi <code>fi2A</code>.</li>
+      <li data-lines="12-13">Normalisasi mengubah token: 2 token (NFC) vs 3 token (NFD) di <code>o200k_base</code>.</li>
+      <li data-lines="18">Potongan UTF-8 yang tidak lengkap menjadi <code>�</code>: gejala yang sama dengan men-decode token emoji satu per satu saat streaming.</li>
+    </ol>
+  </div>
+  <pre class="code-out">'A'          code point: U+0041               len=1  byte=1  41
+'é'          code point: U+00E9               len=1  byte=2  C3 A9
+'e&#x301;'         code point: U+0065 U+0301        len=2  byte=3  65 CC 81
+'€'          code point: U+20AC               len=1  byte=3  E2 82 AC
+'ꦲ'          code point: U+A9B2               len=1  byte=3  EA A6 B2
+'😀'          code point: U+1F600              len=1  byte=4  F0 9F 98 80
+'👍🏽'         code point: U+1F44D U+1F3FD      len=2  byte=8  F0 9F 91 8D F0 9F 8F BD
+'🇮🇩'         code point: U+1F1EE U+1F1E9      len=2  byte=8  F0 9F 87 AE F0 9F 87 A9
+False 4 5 fi2A
+o200k NFC: [74, 103112]  NFD: [74, 6903, 13430]
+UnicodeEncodeError: 'ascii' codec can't encode character '\xe9' in position 0: ordinal not in range(128)
+�</pre>
+  <div class="fn-ref" data-fns="str.encode,bytes.decode,unicodedata.normalize"></div>
+</section>
+
+<!-- ===================================================================== s-granularitas -->
+<section class="sec" id="s-granularitas" data-title="Karakter, kata, subword">
+  <h2>Tiga granularitas: karakter, kata, subword</h2>
+  <p>Setelah teks menjadi byte, kita harus memutuskan satuan terkecil yang dilihat model. Satuan itulah <span data-g="Token">token</span>, dan himpunan semua token yang mungkin adalah <span data-g="Vocabulary">vocabulary</span>, berukuran \(V\). Pilihan ini adalah tarik-ulur antara dua biaya:</p>
+  <ul>
+    <li><b>Panjang deret</b> \(T\). Makin kecil satuannya, makin panjang deretnya. Deret panjang menghabiskan jendela konteks dan memperbesar biaya attention, yang naik kira-kira sebanding \(T^2\) (<a href="../m10-self-attention/index.html#s-sifat">M10</a>).</li>
+    <li><b>Ukuran vocabulary</b> \(V\). Makin besar satuannya, makin banyak jenis token. Setiap token butuh satu baris tabel embedding dan satu kolom di lapisan logit, masing-masing berukuran \(d\) (<a href="#s-lookup">di akhir modul</a>).</li>
+  </ul>
+  <p>Ada masalah ketiga: kata yang belum pernah dilihat. Vocabulary dibuat dari data latih, sedangkan teks baru selalu memuat kata baru. Kata di luar vocabulary disebut <span data-g="OOV">OOV</span> (out-of-vocabulary) dan biasanya diganti satu token <code>&lt;UNK&gt;</code>, sehingga informasinya hilang.</p>
+
+  <h3>Angka nyata: teks UU Hak Cipta</h3>
+  <p>Untuk melihat tarik-ulur ini dengan angka, riset modul ini memakai teks UU No. 28 Tahun 2014 tentang Hak Cipta (109.916 code point; teks peraturan tidak dilindungi hak cipta menurut Pasal 42 UU itu sendiri). Vocabulary dibangun dari 90% awal teks, lalu diuji pada 10% akhir. Kata = deret huruf/angka atau satu tanda baca, setelah diubah ke huruf kecil. BPE = byte-level BPE <code>tokenizers</code> 0.23.3 (algoritmanya di <a href="#s-bpe">bagian berikut</a>).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Granularitas</th><th>Ukuran vocabulary</th><th>Panjang teks uji (token)</th><th>Token uji tak dikenal</th></tr></thead>
+      <tbody>
+        <tr><td>Karakter (code point)</td><td>74</td><td>10.992</td><td>0 (0%)</td></tr>
+        <tr><td>Kata</td><td>1.598</td><td>2.055</td><td>103 (5,01%)</td></tr>
+        <tr><td>BPE 100 merge</td><td>356</td><td>6.032</td><td>0</td></tr>
+        <tr><td>BPE 500 merge</td><td>756</td><td>3.447</td><td>0</td></tr>
+        <tr><td>BPE 1.000 merge</td><td>1.256</td><td>2.956</td><td>0</td></tr>
+        <tr><td>BPE jenuh (3.913 merge)</td><td>4.169</td><td>2.340</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="hitung riset M06 pada aset teks-uu28-2014 (tokenizers 0.23.3); diulang di browser oleh lab di bawah" data-tanggal="24 Des 2026"></p>
+  <p>Bacaan tabel: tokenisasi karakter tidak pernah gagal, tetapi teks uji menjadi 10.992 token. Tokenisasi kata memendekkannya menjadi 2.055, tetapi 103 kata uji (5,01%) tidak dikenal. Contohnya <i>pemilihan, kreasi, dimasukan, mengalihwujudkan, merubah, kegunaan, didasarkan, menikmati, dimilikinya, pemusnahan, menghindari, penambahan</i>. Banyak di antaranya adalah akar yang sudah dikenal dengan imbuhan baru, ada juga ejaan tidak baku (<i>dimasukan</i>, <i>merubah</i>) yang memang tertulis di sumbernya. BPE dengan 1.000 merge memberi vocabulary yang lebih kecil dari vocabulary kata (1.256 vs 1.598), deret yang hanya 44% lebih panjang (2.956 vs 2.055), dan tidak satu pun token tak dikenal, karena paling buruk ia mundur ke byte.</p>
+  <p>Seberapa mahal deret yang panjang? Untuk teks uji yang sama, tokenisasi karakter menghasilkan \(10.992 / 2.956 \approx 3{,}72\) kali lebih banyak token daripada BPE 1.000 merge. Bila seluruh teks diproses dalam satu konteks, bagian attention yang biayanya sebanding \(T^2\) menjadi \(3{,}72^2 \approx 13{,}8\) kali lipat, dan setiap langkah generasi hanya menghasilkan satu karakter, bukan rata-rata ±3,75 byte. Di ujung lain, vocabulary kata tidak pernah "selesai": distribusi kata mengikuti <span data-g="Hukum Zipf">hukum Zipf</span> (M03), jadi selalu ada ekor panjang kata langka dan bentuk baru, dan setiap kata yang masuk vocabulary menambah satu baris tabel embedding. Subword adalah cara membayar kedua biaya itu secukupnya.</p>
+
+  <h3>Bahasa Indonesia: satu akar, puluhan bentuk</h3>
+  <p>Morfologi Indonesia membuat masalah OOV lebih tajam. Imbuhan <code>me-</code>/<code>mem-</code>/<code>meng-</code>/<code>meny-</code>, <code>ber-</code>, <code>di-</code>, <code>ter-</code>, <code>pe-</code>/<code>per-</code>, <code>ke-…-an</code>, <code>-kan</code>, <code>-an</code>, dan <code>-nya</code> membuat satu akar menghasilkan puluhan bentuk. Tokenizer kata memperlakukan <i>baca, membaca, membacakan, dibacakan, pembacaan, bacaannya</i> sebagai enam simbol tanpa hubungan, dan cukup satu bentuk yang tidak muncul di data latih untuk menghasilkan <code>&lt;UNK&gt;</code>. <span data-g="Subword">Subword</span> bisa berbagi potongan: <code>o200k_base</code> memecah " bacaannya" menjadi <code>␣baca|annya</code>. Namun potongannya tidak selalu morfem; " membacakan" menjadi <code>␣memb|ac|akan</code>.</p>
+
+  <figure class="fig wide" id="g3-spektrum">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Spektrum karakter, subword, kata dengan angka vocabulary, panjang uji, dan OOV">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <path class="ln" d="M120 150H840" marker-end="url(#ah-g3)" marker-start="url(#ah-g3)"/>
+      <text class="s" x="480" y="40" text-anchor="middle">vocabulary membesar →</text><path class="ln dash" d="M300 48H660" marker-end="url(#ah-g3)"/>
+      <text class="s" x="480" y="268" text-anchor="middle">← deret makin panjang</text><path class="ln dash" d="M660 252H300" marker-end="url(#ah-g3)"/>
+      <g data-tip="<b>Karakter</b> (code point). Vocabulary kecil, tidak pernah OOV, tetapi deret panjang dan tiap token miskin makna. Angka: teks UU, uji 10%.">
+        <circle cx="160" cy="150" r="12" class="f-cyan"/><text class="t" x="160" y="118" text-anchor="middle">Karakter</text>
+        <text class="s m" x="160" y="186" text-anchor="middle">V = 74</text><text class="s m" x="160" y="202" text-anchor="middle">uji = 10.992 token</text><text class="s m" x="160" y="218" text-anchor="middle">OOV 0%</text>
+      </g>
+      <g data-tip="<b>Subword (BPE 1.000 merge)</b>. Kompromi: vocabulary sedang, deret sedang, OOV 0% karena bisa mundur ke byte. Imbuhan yang sering menjadi token.">
+        <circle cx="480" cy="150" r="14" class="f-acc"/><text class="t" x="480" y="118" text-anchor="middle">Subword (BPE)</text>
+        <text class="s m" x="480" y="186" text-anchor="middle">V = 1.256</text><text class="s m" x="480" y="202" text-anchor="middle">uji = 2.956 token</text><text class="s m" x="480" y="218" text-anchor="middle">OOV 0%</text>
+      </g>
+      <g data-tip="<b>Kata</b>. Deret pendek, tetapi OOV 5,0% pada teks yang sama dan vocabulary meledak untuk bahasa berimbuhan dan korpus besar.">
+        <circle cx="800" cy="150" r="12" class="f-violet"/><text class="t" x="800" y="118" text-anchor="middle">Kata</text>
+        <text class="s m" x="800" y="186" text-anchor="middle">V = 1.598</text><text class="s m" x="800" y="202" text-anchor="middle">uji = 2.055 token</text><text class="s m" x="800" y="218" text-anchor="middle">OOV 5,0%</text>
+      </g>
+      <text class="s" x="10" y="292">Angka dari teks UU 28/2014 (latih 90% awal, uji 10% akhir). Arahkan kursor ke tiap titik untuk komprominya.</text>
+    </svg>
+    <figcaption><b>Gambar 6.2.</b> Spektrum granularitas. Subword berada di tengah: vocabulary sedang, deret sedang, dan tidak pernah OOV. Sumber angka: dihitung riset M06.</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-granularitas" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Karakter vs Kata vs Subword</h3></div>
+    <p class="lab-goal">Yang harus disadari: vocabulary kecil berarti deret panjang; tokenisasi kata menghasilkan OOV; BPE berada di tengah dan tidak pernah OOV. Geser jumlah merge BPE dan lihat titik BPE bergerak di sepanjang kurva antara karakter dan kata.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="plot" aria-label="Grafik panjang teks uji terhadap ukuran vocabulary untuk karakter, kata, dan BPE dengan k merge"></canvas>
+        <div class="info-panel" data-role="oov"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Teks</span><select data-c="src"><option value="uu">UU 28/2014 (109.916 karakter)</option><option value="mini">Bahasa Mini corpus(300, 1)</option><option value="paste">Teks tempelan</option></select></label>
+        <label class="ctrl" data-role="pastebox" style="display:none"><span>Tempel teks (maks 20.000 karakter)</span><textarea class="m06-ta" data-c="paste" maxlength="20000" aria-label="Teks tempelan untuk lab granularitas"></textarea></label>
+        <label class="ctrl"><span>Jumlah merge BPE (k)</span><output></output><input type="range" data-c="k" min="0" max="4000" step="50" value="1000"></label>
+        <div><label class="toggle"><input type="checkbox" data-c="logy"> Skala log untuk sumbu panjang</label></div>
+        <p class="m06-progress" data-role="prog"></p>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="teks UU 28/2014 dari peraturan.go.id (aset teks-uu28-2014; tanpa hak cipta menurut Pasal 42); BPE dihitung di browser dengan TXT.bpe" data-tanggal="aset 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default k = 1.000: BPE memberi V = 1.256 dan 2.956 token uji, dengan 0 token tak dikenal. Kata memberi 2.055 token uji tetapi 103 OOV (5,01%).</li>
+        <li>Geser k ke 0: BPE menjadi byte murni (V = 256) dan panjang uji naik ke jumlah byte teks uji. Geser ke 4.000: berhenti di titik jenuh 3.913 merge (V = 4.169, 2.340 token uji), sedikit di atas panjang tokenisasi kata.</li>
+        <li>Lihat daftar OOV di panel: kata seperti <i>pemilihan</i> atau <i>mengalihwujudkan</i> hilang bagi tokenizer kata, tetapi BPE memecahnya menjadi beberapa potongan yang dikenal (pada k = 1.000: <code>␣meng|alih|w|ujud|kan</code>).</li>
+        <li>Pilih Bahasa Mini: kosakatanya tertutup (77 kata), jadi tokenisasi kata tidak punya OOV dan BPE akhirnya sama dengan tokenisasi kata. Teks nyata tidak pernah setertutup itu.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "satu token sama dengan satu kata".</b> Pada teks berita Inggris NTREX, tokenizer modern memberi 1,23–1,26 token per kata. Pada teks Indonesia yang setara: 1,46 (Qwen3.5) sampai 2,64 (GPT-2). Kata panjang berimbuhan seperti " mempertanggungjawabkan" menjadi 9 token di GPT-2 dan 5 token di <code>o200k_base</code>, sedangkan " Indonesia" atau " strawberry" hanya satu token. Satu emoji bisa beberapa token. Kalau kamu memperkirakan biaya atau panjang konteks, hitung tokennya, jangan kata.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-bpe -->
+<section class="sec" id="s-bpe" data-title="BPE: training dan encoding">
+  <h2>BPE: training, encoding, dan byte-level</h2>
+  <p><span data-g="BPE">BPE</span> (Byte Pair Encoding) lahir sebagai algoritma kompresi data (Gage 1994): cari pasangan byte bersebelahan yang paling sering, ganti dengan satu simbol baru, ulangi. Sennrich, Haddow, dan Birch (2016) memakainya untuk memecah kata langka dalam terjemahan mesin. Kalimat kunci dari makalah mereka: <i>"The final symbol vocabulary size is equal to the size of the initial vocabulary, plus the number of merge operations – the latter is the only hyperparameter of the algorithm. For efficiency, we do not consider pairs that cross word boundaries."</i> Dua hal dari kutipan itu akan kita hitung sebentar lagi: vocabulary = awal + jumlah merge, dan merge tidak pernah melintasi batas kata.</p>
+
+  <figure class="fig">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-bpe.png" src="../../videos/v-bpe.mp4" aria-label="Video: BPE bekerja merge demi merge pada korpus mini"></video>
+    <figcaption><b>Video 93 detik, bernarasi.</b> BPE merge demi merge pada korpus mini 236 byte yang sama dengan lab di bawah: a+n (16×) digabung pertama, seri k+an vs Ġ+m diputuskan dengan ID terkecil, sepuluh merge memangkas 236 menjadi 160 token, lalu kata baru “dimainkannya” dipotong menjadi Ġ · di · m · ain · kan · nya. Penutupnya membandingkan GPT-2 (8 token) dan o200k (6 token) pada “Selamat pagi, Indonesia!”. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <h3>Algoritma training</h3>
+  <p>Secara formal, training BPE pada korpus berjalan begini:</p>
+  <ol class="steps">
+    <li><b>Pra-tokenisasi.</b> Pecah korpus menjadi "kata" (<span data-g="Pre-tokenization">pre-tokenization</span>) dan hitung frekuensi tiap kata \(f(w)\). Merge tidak pernah melintasi batas kata.</li>
+    <li><b>Simbol dasar.</b> Tulis tiap kata sebagai deret simbol dasar: karakter, atau byte pada byte-level BPE.</li>
+    <li><b>Hitung pasangan.</b> Untuk setiap pasangan bersebelahan \((a, b)\): \(\text{count}(a,b) = \sum_w f(w)\cdot \#\{(a,b) \text{ di } w\}\).</li>
+    <li><b>Pilih.</b> \((a^*, b^*) = \arg\max \text{count}\). Tambahkan simbol baru \(a^*b^*\) ke vocabulary dan catat sebagai <span data-g="Merge rule">merge rule</span> peringkat \(k\).</li>
+    <li><b>Ganti.</b> Ganti setiap kemunculan \(a^*\,b^*\) di setiap kata dengan \(a^*b^*\), dari kiri ke kanan tanpa tumpang-tindih. Ulangi dari langkah 3 sampai jumlah merge tercapai atau tidak ada pasangan tersisa.</li>
+  </ol>
+  <dl class="eq-explain">
+    <dt>\(f(w)\)</dt><dd>berapa kali kata \(w\) muncul di korpus (kata dihitung sekali per jenis, dibobot frekuensi; ini yang membuat training cepat)</dd>
+    <dt>\(\#\{(a,b) \text{ di } w\}\)</dt><dd>berapa kali simbol \(a\) langsung diikuti \(b\) di dalam kata \(w\)</dd>
+    <dt>\(k\)</dt><dd>peringkat merge: 0 untuk merge pertama, 1 untuk kedua, dan seterusnya. Peringkat inilah yang dipakai saat encoding</dd>
+  </dl>
+  <p><b>Aturan seri.</b> Bila beberapa pasangan punya hitungan sama, implementasi harus memilih salah satu secara deterministik. <code>BpeTrainer</code> di library <code>tokenizers</code> memilih pasangan dengan (ID kiri, ID kanan) terkecil. Riset modul ini memverifikasinya secara empiris: implementasi dari nol dengan aturan itu identik dengan library pada enam korpus mini, pada Bahasa Mini (120 merge), dan pada teks UU (60 merge), termasuk langkah dengan seri sampai delapan arah. minbpe karya Karpathy memakai <code>max(stats, key=stats.get)</code>, yang memilih pasangan yang pertama muncul, sehingga hasilnya bisa berbeda dari <code>tokenizers</code> saat terjadi seri.</p>
+
+  <h3>Jejak sepuluh merge pada korpus mini</h3>
+  <p>Korpus mini berikut sengaja dibuat penuh imbuhan (236 byte, 37 pra-token, 21 kata unik):</p>
+  <pre class="m06-pre">ibu membacakan cerita. ayah memainkan musik. kakak meminjamkan bukunya. adik memasukkan mainannya. cerita itu dibacakan. musik itu dimainkan. bukunya dipinjamkan. mainannya dimasukkan. bacaan itu menyenangkan. permainannya menyenangkan.</pre>
+  <p>Pra-tokenisasi gaya GPT-2 menghasilkan <code>ibu</code>, <code>␣membacakan</code>, <code>␣cerita</code>, <code>.</code>, <code>␣ayah</code>, …: spasi menempel di depan kata (di berkas GPT-2 ditulis sebagai <code>Ġ</code>, akan dijelaskan di bawah). Setiap byte adalah satu token awal, jadi korpus mulai dengan 236 token. Hitungan pasangan awal, dua belas teratas: <code>a+n</code> 16, <code>k+a</code> 12, <code>Ġ+m</code> 10, <code>i+n</code> 7, <code>m+a</code> 7, <code>n+y</code> 7, <code>m+e</code> 6, <code>y+a</code> 6, <code>a+i</code> 5, <code>d+i</code> 5, <code>i+t</code> 5, <code>n+a</code> 5.</p>
+  <div class="table-wrap">
+    <table class="m06-trace">
+      <thead><tr><th>Langkah</th><th>Merge</th><th>Jumlah</th><th>Seri</th><th>Token baru (ID)</th><th>Total token</th><th>Byte/token</th><th>Pesaing berikutnya</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>236</td><td>1,0000</td><td>—</td></tr>
+        <tr><td>1</td><td>a + n</td><td>16</td><td>1</td><td>an (256)</td><td>220</td><td>1,0727</td><td>k+a 12, Ġ+m 10, i+n 7</td></tr>
+        <tr><td>2</td><td>k + an</td><td>10</td><td>2 (vs Ġ+m: 74 &lt; 220)</td><td>kan (257)</td><td>210</td><td>1,1238</td><td>Ġ+m 10, i+n 7, m+a 7</td></tr>
+        <tr><td>3</td><td>Ġ + m</td><td>10</td><td>1</td><td>Ġm (258)</td><td>200</td><td>1,1800</td><td>i+n 7, m+a 7, n+y 7</td></tr>
+        <tr><td>4</td><td>i + n</td><td>7</td><td>2 (vs n+y: 72 &lt; 77)</td><td>in (259)</td><td>193</td><td>1,2228</td><td>n+y 7, y+a 6, Ġm+e 6</td></tr>
+        <tr><td>5</td><td>n + y</td><td>7</td><td>1</td><td>ny (260)</td><td>186</td><td>1,2688</td><td>y+a 6, Ġm+e 6, a+in 5</td></tr>
+        <tr><td>6</td><td>Ġm + e</td><td>6</td><td>1</td><td>Ġme (261)</td><td>180</td><td>1,3111</td><td>a+in 5, d+i 5, i+t 5</td></tr>
+        <tr><td>7</td><td>a + in</td><td>5</td><td>5</td><td>ain (262)</td><td>175</td><td>1,3486</td><td>d+i 5, i+t 5, m+a 5</td></tr>
+        <tr><td>8</td><td>d + i</td><td>5</td><td>3</td><td>di (263)</td><td>170</td><td>1,3882</td><td>i+t 5, ny+a 5, u+k 4</td></tr>
+        <tr><td>9</td><td>i + t</td><td>5</td><td>2</td><td>it (264)</td><td>165</td><td>1,4303</td><td>ny+a 5, u+k 4, Ġ+di 4</td></tr>
+        <tr><td>10</td><td>ny + a</td><td>5</td><td>1</td><td>nya (265)</td><td>160</td><td>1,4750</td><td>u+k 4, Ġ+di 4, Ġme+m 4</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="jejak riset M06 (bpe_core.py), identik dengan tokenizers 0.23.3 BpeTrainer sampai ke ID; dihitung ulang oleh code/bpe_dari_nol.py" data-tanggal="24–25 Des 2026"></p>
+  <p>Tiga hal terlihat dari jejak ini. Pertama, imbuhan <code>-kan</code> (langkah 2), <code>me-</code> (langkah 6, sebagai <code>Ġme</code>), <code>di-</code> (langkah 8), dan <code>-nya</code> (langkah 10) menjadi token tanpa ada yang mengajarkan morfologi. Statistik saja cukup. Kedua, seri sering terjadi dan aturan seri menentukan hasilnya: di langkah 2, <code>k+an</code> dan <code>Ġ+m</code> sama-sama 10, dan <code>k+an</code> menang karena ID <code>k</code> (74) lebih kecil dari ID <code>Ġ</code> (220). Ketiga, total token turun tepat sebesar jumlah pasangan yang digabung: 236 − 16 = 220, 220 − 10 = 210, dan seterusnya, karena setiap kemunculan mengubah dua token menjadi satu.</p>
+  <p>Aturan "turun sebesar hitungan" hanya berlaku selama kemunculan pasangan tidak tumpang-tindih. Pada deret <code>aaaa</code>, hitungan \((a, a)\) adalah 3 (posisi 1–2, 2–3, 3–4), tetapi penggantian kiri ke kanan hanya menggabung 2 pasangan: <code>aa aa</code>.</p>
+
+  <h3>Encoding: terapkan merge menurut peringkat</h3>
+  <p>Setelah training, tokenizer hanya menyimpan daftar merge urut peringkat. Untuk meng-encode potongan baru, ulangi: cari pasangan bersebelahan yang punya peringkat merge terendah, gabungkan semua kemunculannya, berhenti bila tidak ada pasangan yang tercatat. Kata " dimainkannya" tidak ada di korpus; dengan sepuluh merge di atas:</p>
+  <pre class="m06-pre">Ġ d i m a i n k a n n y a        (13 byte)
+merge#0 an  → Ġ d i m a i n k an n y a
+merge#1 kan → Ġ d i m a i n kan n y a
+merge#3 in  → Ġ d i m a in kan n y a
+merge#4 ny  → Ġ d i m a in kan ny a
+merge#6 ain → Ġ d i m ain kan ny a
+merge#7 di  → Ġ di m ain kan ny a
+merge#9 nya → Ġ di m ain kan nya      → ID [220, 263, 76, 262, 257, 265]</pre>
+  <p>Library <code>tokenizers</code> memberi ID yang sama dan men-decode kembali ke " dimainkannya". Imbuhan <code>di</code>, <code>kan</code>, dan <code>nya</code> tertangkap, tetapi akar "main" terbelah menjadi <code>m</code> + <code>ain</code>. Padahal di korpus ini <code>main</code> muncul 5 kali, sesering <code>ain</code>. Hitungannya terpecah: langkah 3 sudah menggabungkan <code>Ġ+m</code>, sehingga sesudah <code>ain</code> terbentuk ada dua pasangan berbeda, <code>m+ain</code> (3 kali) dan <code>Ġm+ain</code> (2 kali). Keduanya kalah dari <code>d+i</code>, <code>i+t</code>, dan <code>ny+a</code> yang masing-masing muncul 5 kali, dan sepuluh merge sudah habis. <b>BPE bukan analisis morfologi</b>: ia hanya menggabung pasangan yang sering.</p>
+
+  <figure class="fig wide" id="g2-pohon">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Pohon merge BPE untuk kata dimainkannya: 13 byte digabung menjadi 6 token">
+      <text class="s" x="10" y="20">peringkat merge (#) dari korpus mini · hijau = imbuhan, abu-abu = potongan yang bukan morfem</text>
+      <!-- daun: 13 byte -->
+      <g class="m">
+        <rect class="box" x="30" y="270" width="52" height="32" rx="6"/><text class="t m" x="56" y="291" text-anchor="middle">Ġ</text>
+        <rect class="box" x="96" y="270" width="52" height="32" rx="6"/><text class="t m" x="122" y="291" text-anchor="middle">d</text>
+        <rect class="box" x="162" y="270" width="52" height="32" rx="6"/><text class="t m" x="188" y="291" text-anchor="middle">i</text>
+        <rect class="box" x="228" y="270" width="52" height="32" rx="6"/><text class="t m" x="254" y="291" text-anchor="middle">m</text>
+        <rect class="box" x="294" y="270" width="52" height="32" rx="6"/><text class="t m" x="320" y="291" text-anchor="middle">a</text>
+        <rect class="box" x="360" y="270" width="52" height="32" rx="6"/><text class="t m" x="386" y="291" text-anchor="middle">i</text>
+        <rect class="box" x="426" y="270" width="52" height="32" rx="6"/><text class="t m" x="452" y="291" text-anchor="middle">n</text>
+        <rect class="box" x="492" y="270" width="52" height="32" rx="6"/><text class="t m" x="518" y="291" text-anchor="middle">k</text>
+        <rect class="box" x="558" y="270" width="52" height="32" rx="6"/><text class="t m" x="584" y="291" text-anchor="middle">a</text>
+        <rect class="box" x="624" y="270" width="52" height="32" rx="6"/><text class="t m" x="650" y="291" text-anchor="middle">n</text>
+        <rect class="box" x="690" y="270" width="52" height="32" rx="6"/><text class="t m" x="716" y="291" text-anchor="middle">n</text>
+        <rect class="box" x="756" y="270" width="52" height="32" rx="6"/><text class="t m" x="782" y="291" text-anchor="middle">y</text>
+        <rect class="box" x="822" y="270" width="52" height="32" rx="6"/><text class="t m" x="848" y="291" text-anchor="middle">a</text>
+      </g>
+      <!-- tingkat 1 -->
+      <g data-tip="<b>merge #0</b>: a + n → an (16 kemunculan di korpus mini)"><path class="ln" d="M584 270L617 236M650 270L617 236"/><rect class="box" x="587" y="204" width="60" height="32" rx="6"/><text class="t m" x="617" y="225" text-anchor="middle">an #0</text></g>
+      <g data-tip="<b>merge #3</b>: i + n → in (7)"><path class="ln" d="M386 270L419 236M452 270L419 236"/><rect class="box" x="389" y="204" width="60" height="32" rx="6"/><text class="t m" x="419" y="225" text-anchor="middle">in #3</text></g>
+      <g data-tip="<b>merge #4</b>: n + y → ny (7)"><path class="ln" d="M716 270L749 236M782 270L749 236"/><rect class="box" x="719" y="204" width="60" height="32" rx="6"/><text class="t m" x="749" y="225" text-anchor="middle">ny #4</text></g>
+      <!-- tingkat 2 -->
+      <g data-tip="<b>merge #1</b>: k + an → kan (10). Seri dengan Ġ + m, menang karena ID k (74) &lt; ID Ġ (220)."><path class="ln" d="M518 270L560 168M617 204L560 168"/><rect class="box green" x="522" y="136" width="76" height="32" rx="6"/><text class="t m" x="560" y="157" text-anchor="middle">kan #1</text></g>
+      <g data-tip="<b>merge #6</b>: a + in → ain (5). Bukan morfem: akar 'main' terbelah menjadi m + ain."><path class="ln" d="M320 270L370 168M419 204L370 168"/><rect class="box" x="332" y="136" width="76" height="32" rx="6"/><text class="t m" x="370" y="157" text-anchor="middle">ain #6</text></g>
+      <g data-tip="<b>merge #7</b>: d + i → di (5). Imbuhan di- tertangkap."><path class="ln" d="M122 270L155 168M188 270L155 168"/><rect class="box green" x="117" y="136" width="76" height="32" rx="6"/><text class="t m" x="155" y="157" text-anchor="middle">di #7</text></g>
+      <g data-tip="<b>merge #9</b>: ny + a → nya (5). Imbuhan -nya tertangkap."><path class="ln" d="M749 204L798 168M848 270L798 168"/><rect class="box green" x="760" y="136" width="76" height="32" rx="6"/><text class="t m" x="798" y="157" text-anchor="middle">nya #9</text></g>
+      <!-- akar / hasil -->
+      <g>
+        <path class="ln dash" d="M56 270V100M155 136V100M254 270V100M370 136V100M560 136V100M798 136V100"/>
+        <rect class="box yellow" x="26" y="64" width="60" height="34" rx="7"/><text class="t m" x="56" y="86" text-anchor="middle">Ġ</text>
+        <rect class="box yellow" x="117" y="64" width="76" height="34" rx="7"/><text class="t m" x="155" y="86" text-anchor="middle">di</text>
+        <rect class="box yellow" x="224" y="64" width="60" height="34" rx="7"/><text class="t m" x="254" y="86" text-anchor="middle">m</text>
+        <rect class="box yellow" x="332" y="64" width="76" height="34" rx="7"/><text class="t m" x="370" y="86" text-anchor="middle">ain</text>
+        <rect class="box yellow" x="522" y="64" width="76" height="34" rx="7"/><text class="t m" x="560" y="86" text-anchor="middle">kan</text>
+        <rect class="box yellow" x="760" y="64" width="76" height="34" rx="7"/><text class="t m" x="798" y="86" text-anchor="middle">nya</text>
+        <text class="s m" x="56" y="54" text-anchor="middle">220</text><text class="s m" x="155" y="54" text-anchor="middle">263</text><text class="s m" x="254" y="54" text-anchor="middle">76</text><text class="s m" x="370" y="54" text-anchor="middle">262</text><text class="s m" x="560" y="54" text-anchor="middle">257</text><text class="s m" x="798" y="54" text-anchor="middle">265</text>
+      </g>
+      <text class="s" x="10" y="324">13 byte → 6 token. Token ID di atas tiap kotak kuning: [220, 263, 76, 262, 257, 265] (sama dengan library tokenizers).</text>
+    </svg>
+    <figcaption><b>Gambar 6.3.</b> Pohon merge BPE untuk " dimainkannya" dengan sepuluh merge korpus mini. Imbuhan menjadi token, tetapi akarnya terbelah: BPE ≠ morfologi. Sumber: dihitung riset M06, diulang di lab di bawah.</figcaption>
+  </figure>
+
+  <details class="deep">
+    <summary>Pendalaman: mengapa encoding menurut peringkat memberi segmentasi yang sama dengan training <span class="badge">opsional</span></summary>
+    <p>Saat training, merge ke-\(k\) diterapkan ke semua kata setelah merge 0 … \(k-1\). Saat encoding, kita memilih pasangan berperingkat terendah yang ada. Misalkan pasangan itu berperingkat \(r\). Setelah digabung, pasangan baru yang muncul pasti melibatkan token hasil merge \(r\), dan setiap merge yang memakai token itu lahir sesudah \(r\), jadi peringkatnya lebih besar dari \(r\). Pasangan lain yang sudah ada sebelumnya juga berperingkat lebih besar dari \(r\), karena \(r\) adalah minimum. Jadi urutan peringkat yang diterapkan selalu naik, persis seperti urutan training yang dibatasi pada merge yang relevan untuk kata itu. Penggantian kiri ke kanan tanpa tumpang-tindih juga sama di kedua tahap. Lab di bawah memanfaatkan sifat ini: ia menerapkan setiap merge ke kata uji pada saat merge itu lahir.</p>
+  </details>
+
+  <h3>Merge, vocabulary, dan kompresi</h3>
+  <p>Untuk byte-level BPE dengan \(k\) merge dan \(s\) <span data-g="Special token">special token</span>, ukuran vocabulary langsung mengikuti kutipan Sennrich:</p>
+  $$|V| = 256 + k + s.$$
+  <p>Cek dengan GPT-2: berkas <code>merges.txt</code>-nya berisi tepat 50.000 baris setelah header <code>#version: 0.2</code>, dan ada satu special token <code>&lt;|endoftext|&gt;</code>. Jadi \(|V| = 256 + 50.000 + 1 = 50.257\), sama dengan <code>vocab_size</code> di <code>config.json</code> GPT-2.</p>
+  <p>Kompresi korpus juga bisa diturunkan. Misalkan korpus awal punya \(N_0\) byte (= token awal) dan merge ke-\(i\) menggabung \(c_i\) pasangan tak tumpang-tindih. Setiap gabungan mengurangi satu token, jadi setelah \(k\) merge:</p>
+  $$N_k = N_0 - \sum_{i=1}^{k} c_i, \qquad \text{rasio kompresi} = \frac{N_0}{N_k}\ \text{byte per token}.$$
+  <dl class="eq-explain">
+    <dt>\(N_0\)</dt><dd>jumlah byte korpus = jumlah token sebelum merge apa pun</dd>
+    <dt>\(c_i\)</dt><dd>jumlah pasangan yang benar-benar digabung pada merge ke-\(i\) (sama dengan hitungannya bila tidak ada tumpang-tindih)</dd>
+    <dt>\(N_k\)</dt><dd>jumlah token setelah \(k\) merge</dd>
+  </dl>
+  <p>Cek numerik pada korpus mini: \(N_0 = 236\), \(c_1 … c_{10} = 16, 10, 10, 7, 7, 6, 5, 5, 5, 5\), jumlahnya 76, jadi \(N_{10} = 160\) dan rasionya \(236/160 = 1{,}4750\), sama dengan tabel jejak. Karena \(c_i\) cenderung menurun (pasangan paling sering diambil lebih dulu), kurva rasio terhadap \(k\) cekung: merge awal sangat berguna, merge akhir hanya menghemat sedikit.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Merge \(k\)</th><th>Vocabulary</th><th>Byte/token UU (latih)</th><th>Byte/token UU (uji)</th><th>Byte/token Bahasa Mini</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>256</td><td>1,000</td><td>1,000</td><td>1,000</td></tr>
+        <tr><td>10</td><td>266</td><td>—</td><td>—</td><td>1,292</td></tr>
+        <tr><td>50</td><td>306</td><td>1,598</td><td>1,543</td><td>2,040</td></tr>
+        <tr><td>100</td><td>356</td><td>1,924</td><td>1,838</td><td>2,876</td></tr>
+        <tr><td>200</td><td>456</td><td>2,373</td><td>2,430</td><td>jenuh pada 224 merge: 5,158</td></tr>
+        <tr><td>500</td><td>756</td><td>3,314</td><td>3,217</td><td>—</td></tr>
+        <tr><td>1.000</td><td>1.256</td><td>4,227</td><td>3,751</td><td>—</td></tr>
+        <tr><td>2.000</td><td>2.256</td><td>5,143</td><td>4,308</td><td>—</td></tr>
+        <tr><td>3.913 (jenuh)</td><td>4.169</td><td>5,890</td><td>4,738</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="hitung riset M06 (tokenizers 0.23.3; Bahasa Mini = ' '.join(' '.join(s) for s in corpus(300, 1)), 9.423 byte)" data-tanggal="24 Des 2026"></p>
+  <p>Dua pelajaran dari tabel. Bahasa Mini punya kosakata tertutup (77 kata), jadi setelah 224 merge setiap kata menjadi satu token: BPE pada kosakata tertutup akhirnya sama dengan tokenisasi kata. Pada teks UU, rasio latih (5,89) jauh di atas rasio uji (4,74) pada titik jenuh. Merge akhir "menghafal" kata khas data latih yang jarang muncul di teks baru, gejala yang mirip overfitting.</p>
+
+  <h3>Byte-level BPE gaya GPT-2</h3>
+  <p>BPE versi Sennrich bekerja di atas karakter. Radford dkk. (2019, §2.2 makalah GPT-2) menjelaskan masalahnya: BPE berbasis code point butuh <i>"a base vocabulary of over 130,000 before any multi-symbol tokens are added"</i>, sedangkan <span data-g="Byte-level BPE">byte-level BPE</span> hanya butuh 256 simbol dasar, dan tetap bisa meng-encode teks apa pun. Mereka juga mencegah BPE menggabung lintas kategori karakter (huruf dengan tanda baca, misalnya) dengan pengecualian untuk spasi. Implementasinya punya dua bagian.</p>
+  <p><b>1. Regex pra-tokenisasi.</b> Pola asli GPT-2 (dicatat dalam komentar di <code>tiktoken_ext/openai_public.py</code>):</p>
+  <pre class="m06-pre">'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+</pre>
+  <div class="table-wrap">
+    <table class="m06-tbl">
+      <thead><tr><th>Bagian pola</th><th>Arti</th><th>Contoh potongan</th></tr></thead>
+      <tbody>
+        <tr><td><code>'s|'t|'re|'ve|'m|'ll|'d</code></td><td>kontraksi bahasa Inggris (huruf kecil saja)</td><td><code>I'm</code> → <code>I</code>, <code>'m</code></td></tr>
+        <tr><td><code>&nbsp;?\p{L}+</code></td><td>huruf berurutan dengan satu spasi opsional di depan</td><td><code>␣dunia</code></td></tr>
+        <tr><td><code>&nbsp;?\p{N}+</code></td><td>angka berurutan (berapa pun panjangnya)</td><td><code>␣1234567</code></td></tr>
+        <tr><td><code>&nbsp;?[^\s\p{L}\p{N}]+</code></td><td>tanda baca/simbol berurutan</td><td><code>!</code>, <code>␣(</code></td></tr>
+        <tr><td><code>\s+(?!\S)</code></td><td>spasi yang tidak diikuti non-spasi: spasi terakhir dibiarkan menempel ke kata berikutnya</td><td>"␣␣dua" → <code>␣</code>, <code>␣dua</code></td></tr>
+        <tr><td><code>\s+</code></td><td>sisa spasi</td><td>spasi di akhir teks</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><code>\p{L}</code> berarti "huruf apa pun" dan <code>\p{N}</code> "angka apa pun" dalam Unicode. Modul <code>re</code> bawaan Python tidak mendukungnya, jadi kode memakai paket <code>regex</code>. tiktoken memakai versi setara yang lebih cepat dengan quantifier posesif (<code>++</code>), yang tidak didukung JavaScript; lab di halaman ini memakai pola asli di atas.</p>
+  <p><b>2. Pemetaan <code>bytes_to_unicode</code>.</b> Berkas <code>vocab.json</code> dan <code>merges.txt</code> adalah teks, sedangkan byte seperti spasi (32), newline (10), atau 0x80 tidak bisa dicetak dengan rapi. GPT-2 memetakan 188 byte "terlihat" (33–126, 161–172, 174–255) ke karakter dirinya sendiri, dan 68 byte lain (0–32, 127–160, 173) ke U+0100 + n. Spasi (byte 32) menjadi <code>Ġ</code> (U+0120) dan newline menjadi <code>Ċ</code> (U+010A). Pemetaan ini hanya trik tampilan; yang diproses tetap byte. ID 0–255 GPT-2 adalah 256 karakter ini diurutkan menurut code point: <code>!</code> = 0, <code>Ā</code> (byte 0) = 188, <code>Ċ</code> = 198, <code>Ġ</code> = 220, <code>Ń</code> = 255. ID 256 adalah merge pertama GPT-2, <code>Ġt</code> (baris pertama <code>merges.txt</code> adalah <code>Ġ t</code>, baris terakhir <code>Ġg azed</code>).</p>
+  <p><b>tiktoken: algoritma setara berbasis peringkat byte.</b> tiktoken tidak menyimpan daftar merge. Ia menyimpan peta <code>byte token → peringkat</code>, dan untuk GPT-2 peringkat itu sama dengan ID (riset modul ini mengecek: 0 selisih antara <code>vocab.json</code> GPT-2 dan <code>r50k_base</code>). Encoding: pecah potongan menjadi byte, lalu berulang kali gabung pasangan bersebelahan yang hasil gabungannya punya peringkat terendah. Hasilnya identik dengan menerapkan merge menurut peringkat. Generasi tokenizer berikutnya mengganti regex-nya: <code>cl100k_base</code> memecah angka menjadi grup 1–3 digit (<code>\p{N}{1,3}</code>) dan mengenali kontraksi tanpa membedakan huruf besar; <code>o200k_base</code> memecah menurut kelas huruf besar/kecil, sehingga "SolidGoldMagikarp" sudah terbelah menjadi <code>Solid</code>, <code>Gold</code>, <code>Magikarp</code> sebelum BPE dijalankan.</p>
+
+  <div class="lab" id="lab-bpe-trainer" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">BPE Trainer Langkah demi Langkah</h3></div>
+    <p class="lab-goal">Yang harus disadari: subword muncul sendiri dari statistik, dan imbuhan yang sering dipakai menjadi token. Klik "1 merge" berulang kali: batang teratas di tabel pasangan digabung, token baru masuk vocabulary (hijau = imbuhan umum), dan rasio byte/token naik cepat lalu melandai.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid">
+          <canvas data-role="pairs" aria-label="Sepuluh pasangan bersebelahan dengan hitungan terbanyak pada keadaan sekarang"></canvas>
+          <canvas data-role="curve" aria-label="Rasio byte per token terhadap jumlah merge"></canvas>
+        </div>
+        <canvas data-role="corpus" aria-label="Korpus dengan batas token saat ini"></canvas>
+        <canvas data-role="tree" aria-label="Pohon merge untuk kata uji"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Korpus</span><select data-c="src"><option value="mini">Korpus mini imbuhan (236 byte)</option><option value="bm">Bahasa Mini corpus(300, 1)</option><option value="paste">Teks tempelan</option></select></label>
+        <label class="ctrl" data-role="pastebox" style="display:none"><span>Tempel teks (maks 20.000 karakter)</span><textarea class="m06-ta" data-c="paste" maxlength="20000" aria-label="Teks tempelan untuk BPE trainer"></textarea></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="one">1 merge</button><button class="btn sm" type="button" data-c="ten">10 merge</button><button class="btn sm" type="button" data-c="auto">Otomatis</button><button class="btn sm" type="button" data-c="reset">Ulang</button></div>
+        <label class="ctrl"><span>Kecepatan otomatis (merge/detik)</span><output></output><input type="range" data-c="speed" min="1" max="20" step="1" value="4"></label>
+        <label class="ctrl"><span>Lompat ke jumlah merge</span><output></output><input type="range" data-c="target" min="0" max="300" step="1" value="0"></label>
+        <label class="ctrl"><span>Uji encode (kata baru)</span><input type="text" class="m06-in" data-c="test" value=" dimainkannya" maxlength="60" aria-label="Teks uji encode"></label>
+        <div><label class="toggle"><input type="checkbox" data-c="vis"> Tampilkan Ġ sebagai ␣</label></div>
+        <div class="info-panel" data-role="vocab"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Klik "1 merge" sekali: <code>a+n</code> (16) digabung, total token 236 → 220. Tabel pasangan kini menandai merge berikutnya sebagai seri: <code>k+an</code> dan <code>Ġ+m</code> sama-sama 10, dan <code>k+an</code> menang karena ID 74 &lt; 220. Klik lagi: <code>k+an</code> digabung, total token 220 → 210.</li>
+        <li>Klik "10 merge" dari awal: vocabulary 266, 160 token, rasio 1,4750. Pohon kata uji menunjukkan <code>Ġ | di | m | ain | kan | nya</code> = ID 220, 263, 76, 262, 257, 265.</li>
+        <li>Pilih Bahasa Mini dan geser "Lompat" ke 10: rasio 1,2915. Geser ke 300 (atau klik "Otomatis" dengan kecepatan 20): korpus jenuh pada 224 merge (vocabulary 480, rasio 5,1576), saat setiap kata sudah satu token.</li>
+        <li>Ganti kata uji menjadi <code> permainannya</code>: dengan 10 merge hasilnya <code>Ġ p e r m ain an nya</code>, imbuhan tertangkap, akar tidak.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Kode lengkap BPE dari nol ada di <code>code/bpe_dari_nol.py</code>. Inti trainernya, dengan aturan seri <code>tokenizers</code>:</p>
+  <div class="code" data-lang="python" data-file="code/bpe_dari_nol.py (inti)" data-verif="dijalankan">
+<script type="text/plain">
+import regex as re
+from collections import Counter
+
+GPT2_PAT = r"""'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+# B2U = bytes_to_unicode() dan pretokenize() (regex + pemetaan byte) ada di berkas lengkap
+def train(text, num_merges):
+    alphabet = sorted(B2U.values(), key=ord)                  # ID 0..255 menurut code point ('Ġ' = 220)
+    tid = {c: i for i, c in enumerate(alphabet)}
+    words = Counter(tuple(w) for w in pretokenize(text))      # kata (tuple simbol) → frekuensi
+    merges = []
+    for step in range(1, num_merges + 1):
+        pairs = Counter()
+        for w, c in words.items():
+            for a, b in zip(w, w[1:]):
+                pairs[(a, b)] += c
+        if not pairs:
+            break
+        (a, b), cnt = min(pairs.items(), key=lambda kv: (-kv[1], tid[kv[0][0]], tid[kv[0][1]]))  # seri: ID terkecil
+        tid[a + b] = len(tid)
+        merges.append((a, b))
+        new = {}
+        for w, c in words.items():                            # ganti a b → ab, kiri ke kanan
+            out, i = [], 0
+            while i < len(w):
+                if i + 1 < len(w) and w[i] == a and w[i + 1] == b:
+                    out.append(a + b); i += 2
+                else:
+                    out.append(w[i]); i += 1
+            new[tuple(out)] = new.get(tuple(out), 0) + c
+        words = new
+    return merges, tid
+</script>
+    <ol class="ann">
+      <li data-lines="7-8">ID dasar mengikuti <code>tokenizers</code>: 256 karakter <code>bytes_to_unicode</code> diurutkan menurut code point.</li>
+      <li data-lines="9">Kata dihitung sekali per jenis dan dibobot frekuensinya; korpus mini hanya punya 21 kata unik.</li>
+      <li data-lines="18">Kunci <code>(-hitungan, ID kiri, ID kanan)</code>: hitungan terbesar, lalu ID terkecil. Dengan <code>max(..., key=hitungan)</code> ala minbpe, seri dipecah menurut kemunculan pertama dan hasilnya bisa berbeda dari library.</li>
+      <li data-lines="22-29">Penggantian kiri ke kanan tanpa tumpang-tindih.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python code/bpe_dari_nol.py
+korpus: 236 byte, 37 pra-token, 21 pra-token unik
+merge 1: a + n -> 'an' (16)  seri 1  ID 256  token 220  byte/token 1.0727
+merge 2: k + an -> 'kan' (10)  seri 2  ID 257  token 210  byte/token 1.1238
+merge 3: Ġ + m -> 'Ġm' (10)  seri 1  ID 258  token 200  byte/token 1.1800
+merge 4: i + n -> 'in' (7)  seri 2  ID 259  token 193  byte/token 1.2228
+merge 5: n + y -> 'ny' (7)  seri 1  ID 260  token 186  byte/token 1.2688
+merge 6: Ġm + e -> 'Ġme' (6)  seri 1  ID 261  token 180  byte/token 1.3111
+merge 7: a + in -> 'ain' (5)  seri 5  ID 262  token 175  byte/token 1.3486
+merge 8: d + i -> 'di' (5)  seri 3  ID 263  token 170  byte/token 1.3882
+merge 9: i + t -> 'it' (5)  seri 2  ID 264  token 165  byte/token 1.4303
+merge 10: ny + a -> 'nya' (5)  seri 1  ID 265  token 160  byte/token 1.4750
+rasio akhir 1.4750 byte/token · vocab 266 · 0.002 s
+encode ' dimainkannya' -> [220, 263, 76, 262, 257, 265]  ['Ġ', 'di', 'm', 'ain', 'kan', 'nya']
+decode -> ' dimainkannya'
+cocok dengan tokenizers: True  (merge 10, ID [220, 263, 76, 262, 257, 265])</pre>
+  <p>Dengan <code>--korpus bahasa-mini --merges 120</code>, skrip yang sama memberi 120 merge yang identik dengan <code>tokenizers</code> dan rasio 3,2504. Proyek benang merah <code>llm_mini</code> memakai algoritma yang sama dalam kelas <code>Tokenizer</code> (<code>project/llm_mini/tokenizer.py</code>). Ada satu perbedaan yang disengaja: ID 0–255 adalah nilai byte seperti di minbpe (<code>b"A"</code> = 65, spasi = 32). Aturan seri tetap memakai urutan <code>tokenizers</code>, jadi daftar merge-nya identik dengan library. Tokenizer ini dipakai lagi di M13 dan M15.</p>
+  <div class="code" data-lang="python" data-file="code/pakai_tokenizer_llm_mini.py" data-verif="dijalankan">
+<script type="text/plain">
+import tempfile
+from llm_mini.bahasa_mini import corpus          # project/ ada di sys.path (lihat berkas lengkap)
+from llm_mini.tokenizer import Tokenizer
+
+teks = " ".join(" ".join(s) for s in corpus(300, seed=1))       # Bahasa Mini, 9.423 byte
+tok = Tokenizer()                                               # regex GPT-2, ID byte = nilai byte
+tok.train(teks, vocab_size=256 + 30 + 1, special_tokens=("<|endoftext|>",))
+print(len(tok), tok.special_tokens, [tok.vocab[i] for i in range(256, 262)])
+ids = tok.encode("budi membaca buku .<|endoftext|>", allowed_special="all")
+print(ids, [tok.vocab.get(i, b"<special>") for i in ids])
+print(repr(tok.decode(ids)))
+with tempfile.TemporaryDirectory() as d:
+    tok.save(f"{d}/tok.json")
+    print(Tokenizer.load(f"{d}/tok.json").encode("budi membaca buku .") == tok.encode("budi membaca buku ."))
+</script>
+    <ol class="ann">
+      <li data-lines="7">30 merge + 1 special token: \(|V| = 256 + 30 + 1 = 287\). Special token mendapat ID sesudah semua merge (286).</li>
+      <li data-lines="9">Default <code>allowed_special="none"</code> memperlakukan <code>&lt;|endoftext|&gt;</code> sebagai teks biasa; <code>"all"</code> mengenalinya. Ada juga <code>"none_raise"</code> yang menolak, seperti default tiktoken.</li>
+    </ol>
+  </div>
+  <pre class="code-out">287 {'&lt;|endoftext|&gt;': 286} [b' .', b' m', b'ng', b' me', b' d', b'mb']
+[98, 117, 100, 105, 274, 97, 99, 97, 279, 107, 117, 256, 286] [b'b', b'u', b'd', b'i', b' memb', b'a', b'c', b'a', b' bu', b'k', b'u', b' .', b'&lt;special&gt;']
+'budi membaca buku .&lt;|endoftext|&gt;'
+True</pre>
+  <div class="fn-ref" data-fns="regex.findall"></div>
+  <div class="callout industry">
+    <p><b>Uji paritas dengan library acuan.</b> Implementasi BPE sendiri yang "hampir benar" berbeda dari library hanya pada langkah seri, dan perbedaan satu merge menggeser semua ID sesudahnya. Selalu bandingkan daftar merge dan ID hasil encode dengan library acuan pada beberapa korpus, termasuk korpus yang sengaja penuh seri. Kursus ini memakai <code>tokenizers==0.23.3</code>; versi 1.0.0 menghapus modul trainer (rinciannya di <a href="#s-pipeline">bagian pipeline</a>).</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-wordpiece-unigram -->
+<section class="sec" id="s-wordpiece-unigram" data-title="WordPiece dan Unigram">
+  <h2>WordPiece, Unigram, dan SentencePiece</h2>
+  <p>BPE bukan satu-satunya cara membuat vocabulary subword. Dua keluarga lain banyak dipakai: <span data-g="WordPiece">WordPiece</span> (BERT) dan <span data-g="Unigram tokenizer">Unigram</span> (T5, XLM-R, mT5), yang biasanya dikemas dalam <span data-g="SentencePiece">SentencePiece</span>. Perbedaannya ada di dua tempat: cara memilih token saat training, dan cara memotong teks saat encoding.</p>
+
+  <h3>WordPiece: prefiks terpanjang dulu</h3>
+  <p>WordPiece diperkenalkan Schuster dan Nakajima (2012) untuk pencarian suara bahasa Jepang dan Korea, lalu dipakai sistem terjemahan GNMT Google (Wu dkk. 2016) dan BERT. Kriteria training versi aslinya: tambahkan unit yang paling menaikkan likelihood data latih menurut sebuah language model. Google tidak pernah merilis kode training WordPiece; kursus LLM Hugging Face menulis hal ini secara eksplisit dan menyajikan tebakan berbasis skor:</p>
+  $$\text{skor}(a, b) = \frac{\text{freq}(ab)}{\text{freq}(a)\,\text{freq}(b)}.$$
+  <p>Skor ini mirip PMI: yang dihargai adalah pasangan yang muncul bersama lebih sering daripada yang diharapkan dari frekuensi masing-masing unsurnya. Pasangan yang sering hanya karena kedua unsurnya memang sering mendapat skor kecil. Perlakukan rumus ini sebagai rekonstruksi kursus Hugging Face, bukan algoritma Google.</p>
+  <p>Yang lebih penting dipahami adalah <b>encoding</b>-nya, karena di sinilah WordPiece paling berbeda dari BPE. Per kata: ambil prefiks terpanjang yang ada di vocabulary, lalu lanjutkan sisanya dengan potongan berawalan <code>##</code> (penanda "lanjutan kata"). Bila di suatu titik tidak ada potongan yang cocok, <b>seluruh kata</b> menjadi <code>[UNK]</code>. Contoh nyata (dijalankan riset modul ini):</p>
+  <ul>
+    <li><code>bert-base-uncased</code> (vocabulary 30.522): "tokenization" → <code>token ##ization</code>; "unaffordable" → <code>una ##ff ##ord ##able</code>. Prefiks terpanjang <code>una</code> dipilih lebih dulu, walaupun <code>un</code> + <code>afford</code> lebih bermakna. "ketidakadilan" → <code>ke ##ti ##dak ##adi ##lan</code>. "halo dunia" → <code>[CLS] halo dun ##ia [SEP]</code> = <code>[101, 17201, 24654, 2401, 102]</code>.</li>
+    <li><code>bert-base-multilingual-cased</code> (119.547): "ketidakadilan membacakan permainannya" → <code>ket ##ida ##kad ##ilan membaca ##kan permainan ##nya</code>.</li>
+    <li>IndoBERT <code>indobenchmark/indobert-base-p1</code> (<code>vocab.txt</code> 30.521 token, padahal <code>vocab_size</code> di config 50.000, jadi sebagian baris embedding tidak pernah dipakai): "bacaannya" → <code>bacaan ##nya</code>, "berlarian" → <code>berlari ##an</code>, "kebersamaan" → satu token. Tokenizer yang dilatih pada teks Indonesia menangkap imbuhan jauh lebih rapi.</li>
+  </ul>
+
+  <h3>Unigram LM: model peluang atas segmentasi</h3>
+  <p>Kudo (2018) memandang vocabulary sebagai model unigram: setiap potongan \(x_i\) punya peluang \(p(x_i)\), dan potongan dianggap independen. Satu kalimat \(X\) bisa dipotong dengan banyak cara; himpunan semua segmentasinya kita sebut \(S(X)\). Peluang satu segmentasi \(\mathbf{x} = (x_1, \dots, x_M)\) dan segmentasi terbaiknya:</p>
+  $$P(\mathbf{x}) = \prod_{i=1}^{M} p(x_i), \qquad \mathbf{x}^* = \arg\max_{\mathbf{x} \in S(X)} \sum_{i=1}^{M} \log p(x_i).$$
+  <dl class="eq-explain">
+    <dt>\(p(x_i)\)</dt><dd>peluang potongan \(x_i\) menurut model unigram (dijumlah 1 atas vocabulary)</dd>
+    <dt>\(S(X)\)</dt><dd>semua cara memotong \(X\) menjadi potongan yang ada di vocabulary; jumlahnya bisa eksponensial terhadap panjang \(X\)</dd>
+    <dt>\(\mathbf{x}^*\)</dt><dd>segmentasi dengan jumlah log-peluang terbesar (perkalian diganti penjumlahan log agar stabil)</dd>
+  </dl>
+  <p>Karena \(S(X)\) bisa sangat besar, \(\mathbf{x}^*\) dicari dengan pemrograman dinamis <b>Viterbi</b>. Misalkan \(\text{best}[j]\) adalah skor terbaik untuk awalan \(X_{0:j}\). Maka</p>
+  $$\text{best}[0] = 0, \qquad \text{best}[j] = \max_{i < j}\ \Big(\text{best}[i] + \log p(X_{i:j})\Big),$$
+  <p>dan segmentasinya dibaca mundur dari \(\text{best}[|X|]\). Contoh angka dengan model Unigram XLM-R (<code>FacebookAI/xlm-roberta-base</code>; berkasnya bernama <code>sentencepiece.bpe.model</code>, tetapi <code>trainer_spec.model_type</code> = UNIGRAM), kata "membacakan":</p>
+  <div class="table-wrap">
+    <table class="m06-mono">
+      <thead><tr><th>Segmentasi (n-best)</th><th>log p per potongan</th><th>Jumlah</th></tr></thead>
+      <tbody>
+        <tr><td>▁membaca + kan</td><td>−12,2611 + −8,4570</td><td><b>−20,7181</b> (terbaik)</td></tr>
+        <tr><td>▁membaca + ka + n</td><td>−12,2611 − 7,8713 − 6,0935</td><td>−26,2259</td></tr>
+        <tr><td>▁membaca + k + an</td><td>−12,2611 − 7,4716 − 7,2058</td><td>−26,9385</td></tr>
+        <tr><td>▁memba + ca + kan</td><td>−12,6548 − 8,6312 − 8,4570</td><td>−29,7430</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cek baris kedua: \(-12{,}2611 - 7{,}8713 - 6{,}0935 = -26{,}2259\). Potongan <code>ka</code> dan <code>n</code> masing-masing lebih mungkin daripada <code>kan</code>, tetapi setiap potongan tambahan menambah satu suku log negatif. Segmentasi dengan lebih sedikit potongan cenderung menang.</p>
+  <p><b>Training Unigram</b> berjalan dari atas ke bawah, kebalikan BPE. Mulai dari vocabulary benih yang sangat besar, lalu ulangi sampai ukuran target tercapai: perkirakan \(p\) dengan algoritma EM (expectation–maximization: bergantian menghitung seberapa sering tiap potongan dipakai dalam segmentasi-segmentasi yang mungkin menurut peluang sekarang, lalu memperbarui peluang dari hitungan itu), hitung berapa likelihood korpus turun bila tiap potongan dibuang, dan buang sebagian potongan yang paling tidak penting (karakter tunggal selalu dipertahankan). Default sentencepiece 0.2.3 (dibaca dari log trainer): <code>seed_sentencepiece_size</code> 1.000.000, <code>shrinking_factor</code> 0,75, <code>num_sub_iterations</code> 2, <code>max_sentencepiece_length</code> 16. Karena model memberi peluang ke semua segmentasi, kita bisa <b>mengambil sampel</b> segmentasi saat training model (subword regularization): kata yang sama dilihat dalam beberapa potongan, sehingga model lebih tahan terhadap variasi.</p>
+
+  <h3>SentencePiece: library dan format, bukan algoritma ketiga</h3>
+  <p>SentencePiece (Kudo dan Richardson 2018) memperlakukan input sebagai aliran mentah tanpa pra-tokenisasi berbasis spasi, mengganti spasi dengan <code>▁</code> (U+2581), dan bisa melatih Unigram maupun BPE. Default 0.2.3: <code>add_dummy_prefix</code> 1 (spasi semu di awal teks), <code>split_by_whitespace</code> 1, <code>byte_fallback</code> 0, <code>character_coverage</code> 0,9995, <code>unk_id</code> 0, <code>bos_id</code> 1, <code>eos_id</code> 2, <code>pad_id</code> −1 (nonaktif). Dengan <code>byte_fallback=True</code>, karakter yang tidak ada di vocabulary dipecah menjadi potongan byte <code>&lt;0xNN&gt;</code>: "ꦲ" → <code>▁ &lt;0xEA&gt; &lt;0xA6&gt; &lt;0xB2&gt;</code>. Gemma memakai pendekatan ini: BPE dalam format gaya SentencePiece dengan byte fallback.</p>
+
+  <figure class="fig wide" id="g4-banding">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Perbandingan BPE, WordPiece, dan Unigram: arah training, kriteria, encoding, penanda, dan contoh">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>BPE</b> (Sennrich dkk. 2016): gabung pasangan paling sering, bawah ke atas. Encoding = terapkan merge menurut peringkat.">
+        <rect class="box acc" x="10" y="10" width="300" height="340" rx="12"/>
+        <text class="t big" x="160" y="40" text-anchor="middle">BPE</text>
+        <path class="ln acc" d="M160 120V64" marker-end="url(#ah-g4)"/><text class="s" x="172" y="98">gabung (bawah → atas)</text>
+        <text class="s" x="26" y="146">kriteria: frekuensi pasangan</text>
+        <text class="s" x="26" y="168">encoding: merge menurut peringkat</text>
+        <text class="s" x="26" y="190">penanda: Ġ = spasi di depan</text>
+        <text class="s" x="26" y="212">kata baru: tidak pernah UNK (byte)</text>
+        <text class="t" x="26" y="252">GPT-2 " membacakan"</text>
+        <text class="t m" x="26" y="278">␣mem | b | ac | ak | an</text>
+        <text class="s" x="26" y="306">GPT-2, o200k, Qwen, DeepSeek</text>
+      </g>
+      <g data-tip="<b>WordPiece</b> (Schuster &amp; Nakajima 2012; BERT): gabung unit, bawah ke atas. Encoding = longest-match-first per kata; buntu → seluruh kata [UNK].">
+        <rect class="box cyan" x="330" y="10" width="300" height="340" rx="12"/>
+        <text class="t big" x="480" y="40" text-anchor="middle">WordPiece</text>
+        <path class="ln cyan" d="M480 120V64" marker-end="url(#ah-g4)"/><text class="s" x="492" y="98">gabung (bawah → atas)</text>
+        <text class="s" x="346" y="146">kriteria: likelihood (tebakan HF: ala PMI)</text>
+        <text class="s" x="346" y="168">encoding: prefiks terpanjang dulu</text>
+        <text class="s" x="346" y="190">penanda: ## = lanjutan kata</text>
+        <text class="s" x="346" y="212">kata baru: [UNK] seluruh kata</text>
+        <text class="t" x="346" y="252">BERT "unaffordable"</text>
+        <text class="t m" x="346" y="278">una | ##ff | ##ord | ##able</text>
+        <text class="s" x="346" y="306">BERT, IndoBERT</text>
+      </g>
+      <g data-tip="<b>Unigram</b> (Kudo 2018): pangkas vocabulary besar, atas ke bawah, dengan EM. Encoding = Viterbi segmentasi paling mungkin; bisa disampel.">
+        <rect class="box violet" x="650" y="10" width="300" height="340" rx="12"/>
+        <text class="t big" x="800" y="40" text-anchor="middle">Unigram</text>
+        <path class="ln violet" d="M800 64V120" marker-end="url(#ah-g4)"/><text class="s" x="812" y="98">pangkas (atas → bawah)</text>
+        <text class="s" x="666" y="146">kriteria: turunnya likelihood (EM)</text>
+        <text class="s" x="666" y="168">encoding: Viterbi, bisa disampel</text>
+        <text class="s" x="666" y="190">penanda: ▁ = spasi di depan</text>
+        <text class="s" x="666" y="212">kata baru: &lt;unk&gt; atau byte fallback</text>
+        <text class="t" x="666" y="252">XLM-R "membacakan"</text>
+        <text class="t m" x="666" y="278">▁membaca | kan  (−20,72)</text>
+        <text class="s" x="666" y="306">T5, XLM-R, mT5</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 6.4.</b> Tiga algoritma subword. Diadaptasi dari Sennrich dkk. (2016), Schuster &amp; Nakajima (2012), dan Kudo (2018); contoh dijalankan riset M06. Alternatif kedua XLM-R (<code>▁membaca | ka | n</code>) bernilai −26,23.</figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>BPE</th><th>WordPiece</th><th>Unigram (SentencePiece)</th></tr></thead>
+      <tbody>
+        <tr><td>Arah training</td><td>bawah ke atas: gabung pasangan</td><td>bawah ke atas: gabung unit</td><td>atas ke bawah: pangkas vocabulary besar</td></tr>
+        <tr><td>Kriteria</td><td>frekuensi pasangan</td><td>kenaikan likelihood (asli); skor ala PMI (tebakan HF)</td><td>penurunan likelihood bila potongan dibuang (EM)</td></tr>
+        <tr><td>Encoding</td><td>terapkan merge menurut peringkat</td><td>longest-match-first per kata</td><td>Viterbi: segmentasi paling mungkin</td></tr>
+        <tr><td>Penanda</td><td><code>Ġ</code> = spasi di depan (byte-level)</td><td><code>##</code> = lanjutan kata</td><td><code>▁</code> = spasi di depan</td></tr>
+        <tr><td>Kata tak dikenal</td><td>tidak ada (byte-level)</td><td><code>[UNK]</code> seluruh kata</td><td><code>&lt;unk&gt;</code> atau byte fallback</td></tr>
+        <tr><td>Sampling segmentasi</td><td>BPE-dropout (opsional)</td><td>tidak</td><td>ya (subword regularization)</td></tr>
+        <tr><td>Contoh model</td><td>GPT-2, GPT-4o (o200k), Qwen, DeepSeek, Llama 3</td><td>BERT, IndoBERT</td><td>T5, XLM-R, mT5; Gemma memakai BPE format SentencePiece</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Kode berikut melatih model Unigram kecil pada teks UU, menampilkan n-best dan sampel segmentasi, lalu mengulang perhitungan Viterbi XLM-R di atas:</p>
+  <div class="code" data-lang="python" data-file="code/sentencepiece_unigram.py" data-verif="dijalankan">
+<script type="text/plain">
+kalimat = [k.strip() for k in re.split(r"(?<=[.;:])\s+", teks) if k.strip()]
+print(len(kalimat), "kalimat; terpanjang", max(len(k.encode()) for k in kalimat), "byte")
+
+with tempfile.TemporaryDirectory() as d:
+    prefix = os.path.join(d, "sp_unigram")
+    log = open(os.path.join(d, "log.txt"), "w", encoding="utf-8")     # logstream harus berkas sungguhan
+    spm.SentencePieceTrainer.train(sentence_iterator=iter(kalimat), model_prefix=prefix, vocab_size=1000,
+                                   model_type="unigram", character_coverage=1.0, byte_fallback=True, logstream=log)
+    log.close()
+    sp = spm.SentencePieceProcessor(model_file=prefix + ".model")
+    print(sp.get_piece_size(), [sp.id_to_piece(i) for i in range(3)])
+    print(sp.encode("ketidakadilan pencipta", out_type=str))
+    print(sp.nbest_encode_as_pieces("penciptaan", 3))
+    print(sp.encode("ꦲ", out_type=str))                                     # byte fallback: <0xNN>
+    for _ in range(3):                                                      # subword regularization
+        print(sp.encode("penciptaan", out_type=str, enable_sampling=True, alpha=0.1, nbest_size=-1))
+
+xlmr = spm.SentencePieceProcessor(model_file=hf_hub_download("FacebookAI/xlm-roberta-base", "sentencepiece.bpe.model"))
+for pieces in xlmr.nbest_encode_as_pieces("membacakan", 4):                  # Viterbi n-best, model Unigram XLM-R
+    skor = [xlmr.get_score(xlmr.piece_to_id(p)) for p in pieces]
+    print(pieces, [round(s, 4) for s in skor], round(sum(skor), 4))
+</script>
+    <ol class="ann">
+      <li data-lines="1-2">Teks UU dipecah per kalimat. Berkas aslinya hanya 3 baris (terpanjang 82.866 byte), dan SentencePiece diam-diam melewati baris di atas 4.192 byte sampai training gagal.</li>
+      <li data-lines="7-8">Training Unigram = EM + pemangkasan (bukan training neural), selesai dalam hitungan detik.</li>
+      <li data-lines="13">n-best: segmentasi terbaik dan alternatifnya, urut skor.</li>
+      <li data-lines="15-16">Dengan <code>enable_sampling</code>, segmentasi disampel dari distribusi model, jadi hasilnya berbeda tiap panggilan dan tiap jalan; tiga baris sampel di keluaran hanyalah satu contoh jalan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">1103 kalimat; terpanjang 608 byte
+1000 ['&lt;unk&gt;', '&lt;s&gt;', '&lt;/s&gt;']
+['▁ke', 'ti', 'dak', 'a', 'd', 'il', 'an', '▁pencipta']
+[['▁pencipta', 'an'], ['▁pencipta', 'a', 'n'], ['▁pen', 'c', 'i', 'p', 'ta', 'an']]
+['▁', '&lt;0xEA&gt;', '&lt;0xA6&gt;', '&lt;0xB2&gt;']
+['▁pencipta', 'a', 'n']
+['▁pencipta', 'a', 'n']
+['▁pencipta', 'an']
+['▁membaca', 'kan'] [-12.2611, -8.457] -20.7181
+['▁membaca', 'ka', 'n'] [-12.2611, -7.8713, -6.0935] -26.2259
+['▁membaca', 'k', 'an'] [-12.2611, -7.4716, -7.2058] -26.9385
+['▁memba', 'ca', 'kan'] [-12.6548, -8.6312, -8.457] -29.743</pre>
+  <div class="fn-ref" data-fns="sentencepiece.SentencePieceTrainer.train,sentencepiece.SentencePieceProcessor"></div>
+</section>
+
+<!-- ===================================================================== s-pipeline -->
+<section class="sec" id="s-pipeline" data-title="Pipeline tokenizer">
+  <h2>Pipeline tokenizer: dari string sampai tensor ID</h2>
+  <p>Library <code>tokenizers</code> (Hugging Face) membagi tokenizer menjadi empat tahap maju dan satu tahap balik. Docstring kelas <code>tokenizers.Tokenizer</code> 0.23.3 menulis urutannya: normalizer → pre-tokenizer → model → post-processor, ditambah decoder untuk arah sebaliknya. Semua tahap disimpan dalam satu berkas <code>tokenizer.json</code>, sehingga membaca berkas itu sama dengan membaca desain tokenizernya.</p>
+
+  <figure class="fig wide" id="g1-pipeline">
+    <svg class="dg" viewBox="0 0 960 380" role="img" aria-label="Pipeline tokenisasi dari string sampai tensor ID, dengan decoder sebagai arah balik">
+      <defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Teks mentah</b>: string Python = deret code point."><rect class="box yellow" x="6" y="40" width="120" height="66" rx="10"/><text class="t" x="66" y="66" text-anchor="middle">Teks</text><text class="s m" x="66" y="88" text-anchor="middle">"Halo dunia!"</text></g>
+      <g data-tip="<b>Normalizer</b>: NFC/NFKC, huruf kecil, ganti spasi → ▁. GPT-2: tidak ada; Qwen3.5: NFC; Gemma 4: Replace(' ' → '▁')."><rect class="box" x="150" y="40" width="120" height="66" rx="10"/><text class="t" x="210" y="66" text-anchor="middle">Normalizer</text><text class="s" x="210" y="88" text-anchor="middle">NFC (é NFD → NFC)</text></g>
+      <g data-tip="<b>Pre-tokenizer</b>: regex pemecah + pemetaan byte → karakter. Regex GPT-2: 'Halo' · ' dunia' · '!'; spasi menjadi Ġ."><rect class="box" x="294" y="40" width="130" height="66" rx="10"/><text class="t" x="359" y="66" text-anchor="middle">Pre-tokenizer</text><text class="s m" x="359" y="88" text-anchor="middle">Halo·Ġdunia·!</text></g>
+      <g data-tip="<b>Model BPE</b>: terapkan 50.000 merge GPT-2 menurut peringkat. Ini satu-satunya tahap yang 'dilatih', dan itu pun hasil statistik, bukan gradien."><rect class="box acc" x="448" y="40" width="130" height="66" rx="10"/><text class="t" x="513" y="66" text-anchor="middle">Model (BPE)</text><text class="s m" x="513" y="88" text-anchor="middle">H·alo·Ġdun·ia·!</text></g>
+      <g data-tip="<b>Post-processor</b>: tambah BOS/EOS/CLS/SEP menurut templat. GPT-2 tidak menambah apa-apa; BERT: [CLS] … [SEP]."><rect class="box" x="602" y="40" width="130" height="66" rx="10"/><text class="t" x="667" y="66" text-anchor="middle">Post-processor</text><text class="s m" x="667" y="88" text-anchor="middle">&lt;|bos|&gt; … &lt;|eos|&gt;?</text></g>
+      <g data-tip="<b>Token ID</b> GPT-2 untuk 'Halo dunia!': [39, 7335, 12574, 544, 0]."><rect class="box yellow" x="756" y="40" width="198" height="66" rx="10"/><text class="t" x="855" y="66" text-anchor="middle">ID</text><text class="s m" x="855" y="88" text-anchor="middle">[39, 7335, 12574, 544, 0]</text></g>
+      <path class="ln" d="M126 73H148" marker-end="url(#ah-g1)"/><path class="ln" d="M270 73H292" marker-end="url(#ah-g1)"/><path class="ln" d="M424 73H446" marker-end="url(#ah-g1)"/><path class="ln" d="M578 73H600" marker-end="url(#ah-g1)"/><path class="ln" d="M732 73H754" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Padding + mask</b>: batch dibuat sama panjang dengan PAD (GPT-2: 50256 = EOS) dan attention_mask 1/0. Hasil: input_ids (B, T)."><rect class="box yellow" x="560" y="170" width="394" height="104" rx="10"/><text class="t" x="757" y="194" text-anchor="middle">Padding + attention mask → tensor (B, T)</text>
+        <text class="s m" x="574" y="222">[[50256, 50256, 50256, 50256, 50256, 39, 7335],</text><text class="s m" x="574" y="240"> [48767, 321, 265, 279, 18013, 5026, 6413]]</text><text class="s m" x="574" y="262">mask [[0,0,0,0,0,1,1], [1,1,1,1,1,1,1]]</text></g>
+      <path class="ln" d="M855 106V168" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Tabel embedding</b> V × d: ID memilih baris. Bagian model, bukan tokenizer (M07, M12)."><rect class="box cyan dash" x="200" y="184" width="300" height="76" rx="10"/><text class="t" x="350" y="212" text-anchor="middle">Tabel embedding V × d (M07)</text><text class="s m" x="350" y="236" text-anchor="middle">(2, 7) → (2, 7, 768) untuk GPT-2</text></g>
+      <path class="ln" d="M560 222H502" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Decoder</b> (arah balik): ID → byte token → string. ByteLevel mengembalikan Ġ ke spasi."><path class="ln dash" d="M855 290V330H66V108" marker-end="url(#ah-g1)"/><rect class="box" x="360" y="312" width="220" height="38" rx="9"/><text class="t" x="470" y="336" text-anchor="middle">Decoder: ID → byte → teks</text></g>
+      <text class="s" x="10" y="372">Kotak 1–5 tidak punya bobot yang dilatih dengan gradien: hanya tabel hasil statistik. Bobot pertama ada di tabel embedding.</text>
+    </svg>
+    <figcaption><b>Gambar 6.5.</b> Pipeline tokenisasi dari string sampai tensor ID. Diadaptasi dari docstring pipeline <code>tokenizers.Tokenizer</code> 0.23.3; ID dan tensor dari tokenizer GPT-2 asli (transformers 5.27.1, padding kiri).</figcaption>
+  </figure>
+
+  <h3>Membaca <code>tokenizer.json</code> nyata</h3>
+  <p>Tabel ini disusun dari berkas <code>tokenizer.json</code> resmi empat model. Desainnya ternyata beragam, bahkan di antara sesama byte-level BPE:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tahap</th><th>GPT-2</th><th>Qwen3.5 (<code>Qwen/Qwen3.5-0.8B</code>)</th><th>Gemma 4 (<code>google/gemma-4-E2B-it</code>)</th><th>DeepSeek-V4-Flash</th></tr></thead>
+      <tbody>
+        <tr><td>normalizer</td><td><code>null</code></td><td><code>NFC</code></td><td><code>Replace(" " → "▁")</code></td><td><code>Sequence([])</code> (kosong)</td></tr>
+        <tr><td>pre-tokenizer</td><td><code>ByteLevel</code> (regex GPT-2, <code>add_prefix_space=false</code>)</td><td><code>Split</code> regex (angka <b>per digit</b>) + <code>ByteLevel(use_regex=false)</code></td><td><code>Split(" ", MergedWithPrevious)</code>, praktis tanpa pemecahan karena spasi sudah menjadi <code>▁</code></td><td>tiga <code>Split</code>: grup 1–3 digit, deret CJK, regex huruf/tanda baca; lalu <code>ByteLevel</code></td></tr>
+        <tr><td>model</td><td><code>BPE</code>, 50.257 vocab, 50.000 merge</td><td><code>BPE</code>, 248.044 vocab + 26 added</td><td><code>BPE</code>, <code>byte_fallback: true</code>, 262.144 vocab, 514.639 merge</td><td><code>BPE</code>, 128.000 vocab + 1.283 added (total 129.280 ID unik = config)</td></tr>
+        <tr><td>post-processor</td><td><code>ByteLevel</code></td><td><code>ByteLevel</code></td><td><code>TemplateProcessing</code></td><td><code>ByteLevel</code></td></tr>
+        <tr><td>decoder</td><td><code>ByteLevel</code></td><td><code>ByteLevel</code></td><td><code>Replace("▁"→" ")</code> + <code>ByteFallback</code> + <code>Fuse</code></td><td><code>ByteLevel</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="tokenizer.json resmi di huggingface.co (dibaca riset M06)" data-tanggal="24 Des 2026"></p>
+  <p>Struktur berkas lain yang akan kamu temui: <code>merges.txt</code> GPT-2 (baris pertama <code>#version: 0.2</code>, lalu 50.000 baris <code>kiri kanan</code> urut peringkat); <code>vocab.json</code> GPT-2 (peta string → ID, 50.257 entri); berkas tiktoken <code>*.tiktoken</code> (tiap baris <code>base64(byte token) peringkat</code>; <code>o200k_base</code> punya 199.998 peringkat dan special token <code>&lt;|endoftext|&gt;</code> = 199999 dan <code>&lt;|endofprompt|&gt;</code> = 200018, total <code>n_vocab</code> 200.019); dan model SentencePiece <code>.model</code> (protobuf berisi potongan, skor, dan <code>trainer_spec</code>).</p>
+
+  <h3>Empat pustaka, empat peran</h3>
+  <p>Kode tokenisasi Python biasanya memakai salah satu dari empat pustaka berikut, dan mencampurnya adalah sumber bug yang umum:</p>
+  <ul>
+    <li><code>tiktoken</code> (OpenAI): encoding OpenAI yang sudah jadi (<code>r50k_base</code>, <code>cl100k_base</code>, <code>o200k_base</code>, <code>o200k_harmony</code>), dengan encode/decode yang cepat. Pakai untuk menghitung token teks bagi model yang memang memakai encoding itu.</li>
+    <li><code>tokenizers</code> (Hugging Face, inti Rust): pipeline lengkap di atas, bisa melatih tokenizer baru (<code>BpeTrainer</code> dan kawan-kawan), menyimpan <code>tokenizer.json</code>, dan memberi <code>offsets</code>: posisi karakter awal-akhir setiap token di teks asli, berguna untuk menyorot teks atau memetakan label kembali ke kata.</li>
+    <li><code>transformers</code> (<code>AutoTokenizer</code>): pembungkus yang memuat tokenizer milik sebuah repo model, lalu mengurus special token model itu, padding, truncation, dan tensor <code>(B, T)</code>. Untuk memakai model Hugging Face, tokenizer harus berasal dari repo yang sama dengan bobotnya.</li>
+    <li><code>sentencepiece</code> (Google): melatih dan memakai model <code>.model</code> (Unigram atau BPE), misalnya tokenizer XLM-R di atas.</li>
+  </ul>
+  <p><b>Miskonsepsi: "semua model memakai tokenizer yang sama".</b> Tabel <code>tokenizer.json</code> di atas sudah membantahnya: empat model, empat desain, dan vocabulary dari 50.257 sampai 262.144 token. Karena itu kesalahan yang paling sering adalah menghitung token sebuah model dengan tokenizer model lain, misalnya memakai <code>tiktoken</code> untuk memperkirakan biaya model yang tokenizernya berbeda. Lab di bawah memperlihatkan seberapa jauh dua tokenizer bisa berbeda pada teks yang sama.</p>
+
+  <h3>Melatih tokenizer sendiri</h3>
+  <p>Pipeline yang sama dipakai untuk melatih tokenizer baru. Kode berikut melatih BPE byte-level 2.000 token pada teks UU, dengan tiga special token dan templat BOS/EOS. Training tokenizer adalah hitungan pasangan, bukan training neural, jadi boleh dijalankan sungguhan dan selesai dalam sepersekian detik:</p>
+  <div class="code" data-lang="python" data-file="code/latih_tokenizer.py" data-verif="dijalankan">
+<script type="text/plain">
+from tokenizers import Tokenizer, decoders, models, normalizers, pre_tokenizers, processors, trainers
+
+tok = Tokenizer(models.BPE())                                                 # model kosong, siap dilatih
+tok.normalizer = normalizers.NFC()
+tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+tok.decoder = decoders.ByteLevel()
+trainer = trainers.BpeTrainer(vocab_size=2000, show_progress=False,
+                              special_tokens=["<|pad|>", "<|bos|>", "<|eos|>"],
+                              initial_alphabet=pre_tokenizers.ByteLevel.alphabet())
+t0 = time.time()
+tok.train_from_iterator([teks], trainer=trainer)                              # teks = UU 28/2014
+print(f"vocab {tok.get_vocab_size()} · {time.time() - t0:.2f} s · ID <|bos|> = {tok.token_to_id('<|bos|>')}")
+tok.post_processor = processors.TemplateProcessing(
+    single="<|bos|> $A <|eos|>", special_tokens=[("<|bos|>", 1), ("<|eos|>", 2)])
+e = tok.encode("Hak Cipta adalah hak eksklusif pencipta.")
+print(e.tokens)
+print(e.ids)
+print(repr(tok.decode(e.ids)))
+with tempfile.TemporaryDirectory() as d:
+    p = Path(d) / "tok_uu.json"
+    tok.save(str(p))
+    j = json.loads(p.read_text(encoding="utf-8"))
+    print(p.stat().st_size, "byte;", list(j.keys()), "; merge pertama:", j["model"]["merges"][:3])
+</script>
+    <ol class="ann">
+      <li data-lines="3-6">Empat tahap pipeline dipasang satu per satu. <code>add_prefix_space=False</code> mengikuti GPT-2; default library adalah <code>True</code>.</li>
+      <li data-lines="7-9"><code>vocab_size</code> termasuk alfabet dan special token. Special token mendapat ID 0, 1, 2, lalu 256 byte, jadi merge pertama ber-ID 259.</li>
+      <li data-lines="13-14">Post-processor menambah <code>&lt;|bos|&gt;</code> dan <code>&lt;|eos|&gt;</code> di setiap encode.</li>
+      <li data-lines="22-23">Merge disimpan sebagai pasangan list, bukan string <code>"a n"</code> seperti di <code>merges.txt</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">vocab 2000 · 0.16 s · ID &lt;|bos|&gt; = 1
+['&lt;|bos|&gt;', 'H', 'ak', 'ĠCipta', 'Ġadalah', 'Ġhak', 'Ġeksklusif', 'Ġpencipta', '.', '&lt;|eos|&gt;']
+[1, 42, 263, 297, 455, 396, 1437, 1378, 16, 2]
+'Hak Cipta adalah hak eksklusif pencipta.'
+123923 byte; ['version', 'truncation', 'padding', 'added_tokens', 'normalizer', 'pre_tokenizer', 'post_processor', 'decoder', 'model'] ; merge pertama: [['a', 'n'], ['Ġ', 'd'], ['e', 'n']]</pre>
+  <p>Perhatikan <code>H</code> + <code>ak</code>: "Hak" di awal kalimat tidak didahului spasi, jadi ia pra-token yang berbeda dari <code>Ġhak</code> dan cukup jarang di teks UU sehingga tidak menjadi satu token. Masalah "spasi di depan" ini muncul lagi di <a href="#s-dampak">bagian dampak</a>.</p>
+
+  <h3>Perubahan API 2026 yang mematahkan tutorial lama</h3>
+  <ul>
+    <li><b>tokenizers 1.0.0</b> (PyPI 15 Des 2026) mengubah <code>Tokenizer</code> menjadi spesifikasi yang bisa diedit: tidak ada <code>encode</code> dan <code>train_from_iterator</code>, encode dilakukan objek hasil <code>tokenizer.compile()</code> (<code>CompiledTokenizer</code>), dan modul <code>tokenizers.trainers</code> tidak ada lagi. Catatan rilis kandidat 1.0 menyebut fitur training "will be redesigned and come back after 1.0". Kode training di modul ini pasti patah di 1.0.0, jadi kursus mem-pin <code>tokenizers==0.23.3</code>.</li>
+    <li><b>transformers v5</b> (5.0.0 rilis 26 Jan 2026; kursus 5.27.1) menyatukan backend tokenizer (<code>TokenizersBackend</code>, <code>SentencePieceBackend</code>, <code>PythonBackend</code>), menghapus <code>encode_plus</code> dan <code>batch_encode_plus</code>, dan membolehkan <code>padding_side</code> per panggilan.</li>
+    <li><b>Jebakan offline.</b> Dengan <code>HF_HUB_OFFLINE=1</code> dan berkas tokenizer belum ada di cache, <code>AutoTokenizer.from_pretrained</code> di transformers 5.27.1 tidak melempar exception: ia mengembalikan tokenizer kosong (mBERT: 5 token), dan semua kata menjadi <code>[UNK]</code>. Selalu cek <code>len(tok)</code> sesudah memuat.</li>
+  </ul>
+  <div class="code" data-lang="python" data-file="tokenizers_1_0.py" data-verif="tidak-dijalankan" data-verif-note="tokenizers 1.0.0 sengaja tidak dipasang di venv kursus; perilaku dari introspeksi riset M06 di venv sekali-pakai">
+<script type="text/plain">
+# [tidak dijalankan: tokenizers 1.0.0 sengaja tidak dipasang di venv kursus; perilaku dari introspeksi riset M06]
+from tokenizers import Tokenizer                  # tokenizers 1.0.0 (PyPI 15 Des 2026)
+tok = Tokenizer.from_file("tokenizer.json")       # berkas format "1.0" di-upgrade ke "2.0" saat dimuat
+hasattr(tok, "encode")                            # False: Tokenizer kini spesifikasi yang bisa diedit
+compiled = tok.compile()                          # → CompiledTokenizer; encode dilakukan oleh objek ini
+import tokenizers.trainers                        # ModuleNotFoundError: trainer dihapus di 1.0.0
+</script>
+  </div>
+
+  <div class="lab" id="lab-tokenizer-explorer" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Tokenizer Explorer</h3></div>
+    <p class="lab-goal">Yang harus disadari: tokenizer berbeda memberi jumlah token, batas token, dan ID berbeda untuk teks yang sama. Teks dipotong oleh dua tokenizer nyata yang dibundel offline: GPT-2 (<code>r50k_base</code>, 2019) dan <code>o200k_base</code> (GPT-4o sampai GPT-5 menurut pemetaan tiktoken). Arahkan kursor ke sebuah token untuk melihat ID dan byte-nya.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="a" aria-label="Token hasil tokenizer pertama, berwarna bergantian, dengan ID"></canvas>
+        <canvas data-role="b" aria-label="Token hasil tokenizer kedua untuk perbandingan"></canvas>
+        <p class="stage-cap" data-role="hover">Arahkan kursor atau ketuk sebuah token.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Teks</span><textarea class="m06-ta" data-c="text" maxlength="20000" aria-label="Teks untuk ditokenisasi">Selamat pagi, Indonesia! Saya sedang belajar tokenisasi.</textarea></label>
+        <div class="m06-presets" data-role="presets" aria-label="Contoh teks">
+          <button type="button" data-p="Selamat pagi, Indonesia! Saya sedang belajar tokenisasi.">Indonesia</button><button type="button" data-p="The quick brown fox jumps over the lazy dog.">Inggris</button><button type="button" data-p="Harga: Rp150.000 (2026)">angka</button><button type="button" data-p="ꦲꦤꦕꦫꦏ">aksara Jawa</button><button type="button" data-p="🙂👍🏽">emoji</button><button type="button" data-p="<|endoftext|>">special</button>
+        </div>
+        <div><label class="toggle"><input type="checkbox" data-c="cmp" checked> Banding dua tokenizer</label></div>
+        <label class="ctrl" data-role="selbox"><span>Tokenizer</span><select data-c="tok"><option value="o200k">o200k_base (GPT-4o sampai GPT-5)</option><option value="r50k">GPT-2 r50k_base</option></select></label>
+        <div><label class="toggle"><input type="checkbox" data-c="ids" checked> ID di bawah token</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="hex"> Byte hex sebagai label</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="sp" checked> Spasi terlihat (· dan ↵)</label></div>
+        <label class="ctrl"><span>Harga contoh (USD per 1 juta token)</span><input type="number" class="m06-num" data-c="price" value="1" min="0" max="1000" step="0.01" aria-label="Harga contoh per satu juta token"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="tok-gpt2: vocab.json openai-community/gpt2 (MIT); tok-modern: tokenizer.json openai/gpt-oss-20b (Apache-2.0), identik dengan tiktoken o200k_base; harga hanya contoh, harga nyata di M45" data-tanggal="aset 25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Teks bawaan: GPT-2 memberi 19 token, <code>o200k_base</code> 12 token. " pagi", " Saya", " sedang", " belajar" masing-masing satu token di o200k tetapi terpecah di GPT-2 (<code>␣p|agi</code>, <code>␣S|aya</code>, <code>␣sed|ang</code>, <code>␣bel|aj|ar</code>).</li>
+        <li>Klik <b>Inggris</b>: kedua tokenizer memberi 10 token dengan batas yang sama, tetapi ID-nya berbeda (" quick" = 2068 di GPT-2, 4853 di o200k). Biaya teks Inggris hampir sama di kedua tokenizer; biaya teks Indonesia tidak.</li>
+        <li>Klik <b>emoji</b>: GPT-2 memberi 7 token yang semuanya potongan UTF-8 tak lengkap (merah), o200k 4 token. Klik <b>aksara Jawa</b>: kedua tokenizer memberi 15 token = 15 byte, tanpa satu pun merge.</li>
+        <li>Klik <b>special</b>: <code>&lt;|endoftext|&gt;</code> diperlakukan sebagai teks biasa (7 token), seperti <code>encode_ordinary</code>. Lab sengaja tidak mengenalinya sebagai special token.</li>
+      </ul>
+    </details>
+  </div>
+  <div class="fn-ref" data-fns="tokenizers.Tokenizer,tokenizers.models.BPE,tokenizers.trainers.BpeTrainer,tokenizers.pre_tokenizers.ByteLevel,tokenizers.normalizers.NFC,tokenizers.processors.TemplateProcessing,tokenizers.decoders.ByteLevel"></div>
+</section>
+
+<!-- ===================================================================== s-special-token -->
+<section class="sec" id="s-special-token" data-title="Special token dan padding">
+  <h2>Special token, padding, mask, dan pemotongan</h2>
+  <p>Teks biasa tidak cukup untuk melatih dan memakai model. Model perlu tahu di mana sekuens mulai dan selesai, batch perlu panjang yang seragam, dan aplikasi chat perlu menandai siapa yang berbicara. Untuk itu tokenizer menyediakan special token: token yang tidak berasal dari teks biasa dan punya fungsi kontrol.</p>
+  <ul>
+    <li><span data-g="BOS/EOS">BOS/EOS</span>: penanda awal (beginning of sequence) dan akhir (end of sequence). GPT-2 hanya punya satu special token, <code>&lt;|endoftext|&gt;</code> (ID 50256), yang dipakai sebagai BOS, EOS, dan UNK sekaligus; <code>pad_token</code>-nya <code>None</code>. Model 260K di kursus ini memakai <code>&lt;s&gt;</code> = 1 sebagai BOS, sehingga "Once upon a time" menjadi <code>[1, 403, 407, 261, 378]</code>.</li>
+    <li><b>UNK</b>: pengganti token tak dikenal. Byte-level BPE tidak membutuhkannya, WordPiece membutuhkannya.</li>
+    <li><span data-g="Padding">Padding</span> dan <b>PAD</b>: tensor batch harus persegi panjang, jadi sekuens pendek diisi PAD sampai sepanjang yang terpanjang.</li>
+  </ul>
+
+  <h3>Padding kanan vs kiri, dan attention mask</h3>
+  <p>Tanpa <code>pad_token</code>, <code>tokenizer(..., padding=True)</code> GPT-2 gagal dengan <code>ValueError: Asking to pad but the tokenizer does not have a padding token…</code>. Perbaikan yang umum adalah memakai EOS sebagai PAD. Untuk batch <code>["Halo", "Selamat pagi semua"]</code> (2 dan 7 token), hasil nyata transformers 5.27.1:</p>
+  <div class="table-wrap">
+    <table class="m06-mono">
+      <thead><tr><th>Sisi padding</th><th><code>input_ids</code> baris 1</th><th><code>attention_mask</code> baris 1</th></tr></thead>
+      <tbody>
+        <tr><td>kanan</td><td>[39, 7335, 50256, 50256, 50256, 50256, 50256]</td><td>[1, 1, 0, 0, 0, 0, 0]</td></tr>
+        <tr><td>kiri</td><td>[50256, 50256, 50256, 50256, 50256, 39, 7335]</td><td>[0, 0, 0, 0, 0, 1, 1]</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Baris kedua (<code>[48767, 321, 265, 279, 18013, 5026, 6413]</code>) tidak berubah karena sudah terpanjang. <span data-g="Padding mask">Padding mask</span> (di library disebut <code>attention_mask</code>) bernilai 1 untuk token asli dan 0 untuk PAD. Attention memakai mask ini agar PAD tidak diperhatikan (mekanismenya di <a href="../m10-self-attention/index.html#s-mask">M10</a>), dan loss training mengabaikan posisi PAD (<a href="../m13-gpt-dari-nol/index.html#s-data-batch">M13</a>).</p>
+  <p>Mengapa sisi padding penting? Model decoder-only membangkitkan token berikutnya dari posisi terakhir. Dengan padding kanan, posisi terakhir baris pendek adalah PAD, sehingga lanjutan teks dihitung dari tempat yang salah. Untuk generasi batch, aturan praktisnya padding kiri: posisi terakhir setiap baris adalah token asli. Untuk training, padding kanan dengan mask biasanya cukup.</p>
+  <p><b>Truncation</b> (pemotongan) membuang token yang melebihi <code>max_length</code>. Dengan <code>truncation=True, max_length=4</code>, "Selamat pagi semua orang di Indonesia" menjadi <code>['Sel', 'am', 'at', 'Ġp']</code>: kata "pagi" pun terpotong di tengah. Pemotongan bisa membuang informasi penting di akhir teks; <code>truncation_side</code> mengatur sisi mana yang dibuang.</p>
+
+  <figure class="fig wide" id="g5-special">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Special token dalam satu batch: BOS, EOS, PAD di kiri, attention mask, dan kotak token chat">
+      <text class="s" x="10" y="20">Batch dua baris (potongan teks dari o200k_base; BOS, EOS, PAD generik; padding kiri)</text>
+      <g data-tip="Baris 1: BOS + 6 token o200k_base untuk 'Siapa presiden pertama?' + EOS. Semua token asli: mask 1.">
+        <text class="s" x="10" y="60">baris 1</text>
+        <rect class="box violet" x="80" y="40" width="56" height="30" rx="6"/><text class="t m" x="108" y="60" text-anchor="middle">BOS</text>
+        <rect class="box yellow" x="142" y="40" width="40" height="30" rx="6"/><text class="t m" x="162" y="60" text-anchor="middle">Si</text>
+        <rect class="box yellow" x="188" y="40" width="50" height="30" rx="6"/><text class="t m" x="213" y="60" text-anchor="middle">apa</text>
+        <rect class="box yellow" x="244" y="40" width="66" height="30" rx="6"/><text class="t m" x="277" y="60" text-anchor="middle">␣pres</text>
+        <rect class="box yellow" x="316" y="40" width="54" height="30" rx="6"/><text class="t m" x="343" y="60" text-anchor="middle">iden</text>
+        <rect class="box yellow" x="376" y="40" width="92" height="30" rx="6"/><text class="t m" x="422" y="60" text-anchor="middle">␣pertama</text>
+        <rect class="box yellow" x="474" y="40" width="34" height="30" rx="6"/><text class="t m" x="491" y="60" text-anchor="middle">?</text>
+        <rect class="box violet" x="514" y="40" width="56" height="30" rx="6"/><text class="t m" x="542" y="60" text-anchor="middle">EOS</text>
+        <text class="s m" x="588" y="60">mask 1 1 1 1 1 1 1 1</text>
+      </g>
+      <g data-tip="Baris 2 lebih pendek ('Halo!' = 2 token o200k_base): PAD ditaruh di kiri agar token terakhir adalah token asli. Mask 0 untuk PAD.">
+        <text class="s" x="10" y="112">baris 2</text>
+        <rect class="box dash" x="80" y="92" width="56" height="30" rx="6"/><text class="t m" x="108" y="112" text-anchor="middle">PAD</text>
+        <rect class="box dash" x="142" y="92" width="40" height="30" rx="6"/><text class="t m" x="162" y="112" text-anchor="middle">PAD</text>
+        <rect class="box dash" x="188" y="92" width="50" height="30" rx="6"/><text class="t m" x="213" y="112" text-anchor="middle">PAD</text>
+        <rect class="box dash" x="244" y="92" width="66" height="30" rx="6"/><text class="t m" x="277" y="112" text-anchor="middle">PAD</text>
+        <rect class="box violet" x="316" y="92" width="54" height="30" rx="6"/><text class="t m" x="343" y="112" text-anchor="middle">BOS</text>
+        <rect class="box yellow" x="376" y="92" width="92" height="30" rx="6"/><text class="t m" x="422" y="112" text-anchor="middle">Halo</text>
+        <rect class="box yellow" x="474" y="92" width="34" height="30" rx="6"/><text class="t m" x="491" y="112" text-anchor="middle">!</text>
+        <rect class="box violet" x="514" y="92" width="56" height="30" rx="6"/><text class="t m" x="542" y="112" text-anchor="middle">EOS</text>
+        <text class="s m" x="588" y="112">mask 0 0 0 0 1 1 1 1</text>
+      </g>
+      <g data-tip="Token chat (format harmony gpt-oss, dari o200k_harmony tiktoken 0.14.0) hanya ilustrasi; template chat dibahas di M22.">
+        <rect class="box cyan dash" x="80" y="160" width="620" height="78" rx="10"/>
+        <text class="t" x="96" y="184">Token chat (rinci di M22) — contoh nama token o200k_harmony:</text>
+        <text class="s m" x="96" y="212">&lt;|start|&gt;user&lt;|message|&gt;Siapa presiden pertama?&lt;|end|&gt;&lt;|start|&gt;assistant …</text>
+      </g>
+      <g data-tip="Sudut pertahanan: teks pengguna tidak boleh bisa menyisipkan token kontrol. tiktoken menolak special token di teks secara default.">
+        <path d="M770 170 l40 -14 l40 14 v34 c0 26 -24 40 -40 48 c-16 -8 -40 -22 -40 -48 z" class="box red"/>
+        <text class="t" x="810" y="205" text-anchor="middle">!</text>
+        <text class="s" x="730" y="284">teks pengguna tidak boleh</text><text class="s" x="730" y="300">menyisipkan token kontrol</text>
+      </g>
+      <text class="s" x="10" y="322">Ungu = special token, kuning = token teks, garis putus = PAD. Nama BOS/EOS generik; tiap model punya string sendiri.</text>
+    </svg>
+    <figcaption><b>Gambar 6.6.</b> Special token dalam satu batch dan contoh token chat. Susunan sendiri: potongan teks dihitung dengan <code>o200k_base</code>, BOS/EOS/PAD generik, nama token chat dari <code>o200k_harmony</code> (tiktoken 0.14.0) hanya sebagai ilustrasi.</figcaption>
+  </figure>
+
+  <h3>Special token di teks pengguna</h3>
+  <p>Special token yang bisa diketik pengguna adalah lubang keamanan: bila teks pengguna berisi <code>&lt;|endoftext|&gt;</code> atau token chat dan tokenizer mengenalinya sebagai token kontrol, pengguna bisa "menutup" giliran bicara atau menyamar sebagai peran lain. Pustaka berbeda bersikap berbeda:</p>
+  <ul>
+    <li><code>tiktoken</code> menolak secara default: <code>ValueError: Encountered text corresponding to disallowed special token '&lt;|endoftext|&gt;'</code>. Dengan <code>allowed_special="all"</code> hasilnya <code>[199999]</code> (o200k); dengan <code>disallowed_special=()</code> atau <code>encode_ordinary</code> menjadi 7 token biasa.</li>
+    <li><code>GPT2Tokenizer</code> transformers mengenali <code>&lt;|endoftext|&gt;</code> di teks mentah sebagai added token → <code>[50256]</code>, kecuali dipanggil dengan <code>split_special_tokens=True</code> (lalu menjadi 7 token).</li>
+  </ul>
+  <div class="callout warn">
+    <p><b>Jangan sekadar menambahkan <code>allowed_special="all"</code> untuk membungkam error.</b> Error itu fitur pertahanan. Putuskan kebijakan eksplisit untuk teks yang tidak dipercaya: tolak, atau perlakukan sebagai teks biasa (<code>encode_ordinary</code>, <code>split_special_tokens=True</code>). Template chat yang aman dan pertahanan terhadap injeksi dibahas di <a href="../m22-instruction-tuning/index.html#s-token-khusus">M22</a> dan <a href="../m43-safety-regulasi/index.html#s-jailbreak-injeksi">M43</a>.</p>
+  </div>
+  <p>Kode berikut memperlihatkan semua perilaku di atas dengan <code>tiktoken</code> dan <code>transformers</code>:</p>
+  <div class="code" data-lang="python" data-file="code/tiktoken_transformers.py" data-verif="dijalankan">
+<script type="text/plain">
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")
+ids = enc.encode("Selamat pagi, Indonesia!")
+print(ids, repr(enc.decode(ids)))
+print([enc.decode_single_token_bytes(i) for i in ids[:3]])
+print(tiktoken.encoding_for_model("gpt-5").name)
+try:
+    tiktoken.encoding_for_model("gpt-6.3-astra")
+except KeyError as e:
+    print("KeyError:", str(e)[:60], "…")
+try:
+    enc.encode("<|endoftext|>")                        # default: special token di teks = error
+except ValueError as e:
+    print("ValueError:", str(e)[:75], "…")
+print(enc.encode("<|endoftext|>", allowed_special="all"), len(enc.encode_ordinary("<|endoftext|>")))
+r50k = tiktoken.get_encoding("r50k_base")
+print(r50k.decode([47249]), r50k.decode([47249, 222]))  # separuh 😀 → '�'; lengkap → 😀
+
+from transformers import AutoTokenizer
+
+tok = AutoTokenizer.from_pretrained("openai-community/gpt2")
+assert len(tok) > 1000, "tokenizer kosong: berkas tokenizer belum ada di cache"
+print(type(tok).__name__, len(tok), tok.pad_token)
+tok.pad_token = tok.eos_token                          # GPT-2 tidak punya PAD
+for side in ("right", "left"):
+    b = tok(["Halo", "Selamat pagi semua"], padding=True, padding_side=side, return_tensors="pt")
+    print(side, tuple(b["input_ids"].shape), b["input_ids"][0].tolist(), b["attention_mask"][0].tolist())
+print(tok.convert_ids_to_tokens([16256, 220, 50256]))
+print(tok.decode([[16256], [15496, 995]]))
+t = tok("Selamat pagi semua orang di Indonesia", truncation=True, max_length=4)
+print(tok.convert_ids_to_tokens(t["input_ids"]))
+</script>
+    <ol class="ann">
+      <li data-lines="7-11">Pemetaan nama model hanya untuk model OpenAI yang dikenal tiktoken 0.14.0; nama GPT-6 → <code>KeyError</code>.</li>
+      <li data-lines="12-16">Special token di teks ditolak secara default; <code>encode_ordinary</code> memperlakukannya sebagai 7 token biasa.</li>
+      <li data-lines="23">Cek <code>len(tok)</code>: di mode offline, tokenizer kosong bisa lolos tanpa error.</li>
+      <li data-lines="25-28">Padding kanan vs kiri dan mask-nya; shape <code>(2, 7)</code> = <code>(B, T)</code>.</li>
+      <li data-lines="29">Token mentah memakai <code>Ġ</code> untuk spasi; untuk teks pakai <code>decode</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[28059, 16873, 154622, 11, 24664, 0] 'Selamat pagi, Indonesia!'
+[b'Sel', b'amat', b' pagi']
+o200k_base
+KeyError: 'Could not automatically map gpt-6.3-astra to a tokeniser. P …
+ValueError: Encountered text corresponding to disallowed special token '&lt;|endoftext|&gt;'. …
+[199999] 7
+� 😀
+GPT2Tokenizer 50257 None
+right (2, 7) [39, 7335, 50256, 50256, 50256, 50256, 50256] [1, 1, 0, 0, 0, 0, 0]
+left (2, 7) [50256, 50256, 50256, 50256, 50256, 39, 7335] [0, 0, 0, 0, 0, 1, 1]
+['ĠIndonesia', 'Ġ', '&lt;|endoftext|&gt;']
+[' Indonesia', 'Hello world']
+['Sel', 'am', 'at', 'Ġp']</pre>
+  <div class="fn-ref" data-fns="tiktoken.get_encoding,tiktoken.encoding_for_model,tiktoken.Encoding.encode,tiktoken.Encoding.encode_ordinary,tiktoken.Encoding.decode,tiktoken.Encoding.decode_single_token_bytes,transformers.AutoTokenizer.from_pretrained,transformers.PreTrainedTokenizerBase.__call__,transformers.PreTrainedTokenizerBase.convert_ids_to_tokens"></div>
+</section>
+
+<!-- ===================================================================== s-dampak -->
+<section class="sec" id="s-dampak" data-title="Dampak tokenisasi">
+  <h2>Dampak tokenisasi: biaya, konteks, dan kemampuan</h2>
+  <p>Sejauh ini tokenisasi tampak seperti urusan teknis pra-proses. Bagian ini menunjukkan sebaliknya: pilihan tokenizer menentukan berapa yang kamu bayar, berapa banyak teks yang muat di jendela konteks, dan beberapa kegagalan model yang terkenal.</p>
+
+  <h3>Biaya dan kapasitas konteks</h3>
+  <p>Harga API dihitung per token, dan batas konteks juga dinyatakan dalam token. Misalkan teks Inggris butuh \(N_{\text{en}}\) token dan terjemahan Indonesianya butuh \(N_{\text{id}}\) token pada tokenizer yang sama. Petrov dkk. (2023) menyebut rasionya <b>premium</b>:</p>
+  $$r = \frac{N_{\text{id}}}{N_{\text{en}}}, \qquad \text{biaya}_{\text{id}} = r \cdot \text{biaya}_{\text{en}}, \qquad \text{isi efektif jendela } W = \frac{W}{r}\ \text{token-setara Inggris}.$$
+  <dl class="eq-explain">
+    <dt>\(r\)</dt><dd>premium tokenisasi: berapa kali lebih banyak token yang dibutuhkan teks bahasa X dibanding teks Inggris yang setara</dd>
+    <dt>\(W\)</dt><dd>ukuran jendela konteks dalam token</dd>
+  </dl>
+  <p>Cek numerik dengan pengukuran riset pada 1.997 kalimat paralel NTREX-128: dengan <code>o200k_base</code>, teks Inggris 51.860 token dan teks Indonesia 65.935 token, jadi \(r = 65.935 / 51.860 = 1{,}2714\). Biaya naik 27%, dan jendela 1.000.000 token hanya memuat isi setara \(1.000.000 / 1{,}2714 \approx 786.532\) token Inggris. Dengan tokenizer GPT-2, \(r = 106.189 / 52.128 = 2{,}0371\): jendela yang sama hanya memuat ±49% isi.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Bahasa</th><th>GPT-2 r50k</th><th>cl100k</th><th>o200k</th><th>Qwen3.5</th><th>Gemma 4</th><th>DeepSeek-V4</th><th>XLM-R</th></tr></thead>
+      <tbody>
+        <tr><td>Inggris</td><td>1,000</td><td>1,000</td><td>1,000</td><td>1,000</td><td>1,000</td><td>1,000</td><td>1,000</td></tr>
+        <tr><td><b>Indonesia</b></td><td><b>2,037</b></td><td><b>1,570</b></td><td><b>1,271</b></td><td><b>1,109</b></td><td><b>1,152</b></td><td><b>1,376</b></td><td><b>0,962</b></td></tr>
+        <tr><td>Melayu</td><td>1,972</td><td>1,562</td><td>1,267</td><td>1,157</td><td>1,174</td><td>1,377</td><td>0,932</td></tr>
+        <tr><td>Vietnam</td><td>4,450</td><td>2,454</td><td>1,490</td><td>1,322</td><td>1,353</td><td>2,127</td><td>1,183</td></tr>
+        <tr><td>Hindi</td><td>7,635</td><td>4,909</td><td>1,617</td><td>2,073</td><td>1,345</td><td>2,908</td><td>1,291</td></tr>
+        <tr><td>Thai</td><td>8,231</td><td>4,002</td><td>1,832</td><td>1,174</td><td>1,507</td><td>1,718</td><td>1,057</td></tr>
+        <tr><td>Mandarin</td><td>3,220</td><td>1,904</td><td>1,259</td><td>0,931</td><td>1,094</td><td>0,952</td><td>0,970</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="hitung riset M06, diulang code/bandingkan_tokenizer.py; NTREX-128 (Federmann dkk. 2022, CC BY-SA 4.0), tiktoken 0.14.0 dan tokenizer.json resmi" data-tanggal="24–25 Des 2026"></p>
+  <p><b>Miskonsepsi: "jumlah token teks Indonesia sama dengan teks Inggris yang setara".</b> Tabel membantahnya: dengan enam tokenizer BPE di atas, teks Indonesia butuh 1,11 sampai 2,04 kali token teks Inggris. Bacaan tabel: teks Indonesia NTREX punya <b>lebih sedikit kata</b> (40.159 vs 42.034) tetapi <b>lebih banyak karakter</b> (286.972 vs 247.720) daripada teks Inggris setara, karena kata berimbuhan panjang. Tokenizer GPT-2, yang dibuat untuk model yang dilatih pada data berbahasa Inggris, membayar dua kali lipat. Tokenizer 2024–2026 dengan vocabulary 200–262 ribu menurunkan premium Indonesia ke 1,11–1,27. Aturan praktis untuk teks berita: <b>1.000 kata Indonesia ≈ 1.460–1.640 token</b> pada tokenizer modern, dan ≈ 2.640 pada GPT-2. Nilai XLM-R di bawah 1 tidak berarti tokenizer itu lebih efisien untuk teks Indonesia: vocabulary 250.002 token SentencePiece-nya dibuat untuk banyak bahasa, dan teks Inggrisnya justru dipecah menjadi lebih banyak token (59.156, dibanding 51.860 di <code>o200k_base</code>), sehingga pembagi rasionya ikut besar.</p>
+  <p><b>Tokenizer model tertutup.</b> Dokumentasi Anthropic menyatakan <i>"1M tokens is roughly 555k words or 2.5M Unicode characters on the current tokenizer (introduced with Claude Opus 4.7)"</i> <span class="claim" data-claim="resmi"></span>. Itu ≈ 1,80 token per kata dan ≈ 0,40 token per karakter, untuk teks yang tidak dirinci. Sebagai pembanding yang tidak setara (teksnya lain), <code>o200k_base</code> pada teks Inggris NTREX memberi 1,23 token per kata dan 0,21 token per karakter. Catatan rilis Anthropic juga menyatakan tokenizer sejak Opus 4.7 menghasilkan sekitar 30% lebih banyak token untuk teks yang sama <span class="claim" data-claim="resmi"></span>, jadi harga per token tidak bisa dibandingkan lintas generasi model. Tokenizer Claude, GPT-6, dan Gemini tidak dipublikasikan, sehingga premiumnya tidak bisa diukur offline; untuk menghitung token Claude pakai endpoint penghitung token resmi, dan <code>tiktoken</code> 0.14.0 tidak memetakan nama GPT-6. Perbandingan harga per token antarvendor dibahas di <a href="../m45-ekonomi-model/index.html#s-satuan-biaya">M45</a>.</p>
+  <p class="src-date" data-sumber="platform.claude.com/docs (models overview, pricing, release notes), dikutip FACTS-RISET kursus" data-tanggal="24 Des 2026"></p>
+
+  <div class="lab" id="lab-token-indonesia" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Biaya Token Bahasa Indonesia</h3></div>
+    <p class="lab-goal">Yang harus disadari: jumlah token teks Indonesia tidak sama dengan teks Inggris setara, pengalinya bergantung pada tokenizer, dan tokenizer baru jauh lebih adil daripada GPT-2. Batang = hasil ukur nyata pada 1.997 kalimat paralel; Indonesia disorot. Kalkulator di bawah mengubah premium menjadi biaya dan isi konteks.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Batang berkelompok premium atau token per kata untuk sepuluh bahasa dan beberapa tokenizer"></canvas>
+        <div class="info-panel m06-calc-wrap" data-role="calc"></div>
+        <canvas data-role="morf" aria-label="Pemecahan satu kata berimbuhan oleh lima tokenizer"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Metrik</span><select data-c="metric"><option value="premium">premium terhadap Inggris</option><option value="tpw">token per kata</option><option value="tpc">token per karakter</option></select></label>
+        <div class="ctrl"><span>Tokenizer</span>
+          <div class="m06-checks" data-role="toks">
+            <label><input type="checkbox" data-t="gpt2_r50k" checked> GPT-2</label><label><input type="checkbox" data-t="cl100k"> cl100k</label>
+            <label><input type="checkbox" data-t="o200k" checked> o200k</label><label><input type="checkbox" data-t="qwen3.5" checked> Qwen3.5</label>
+            <label><input type="checkbox" data-t="gemma4" checked> Gemma 4</label><label><input type="checkbox" data-t="deepseek_v4"> DeepSeek-V4</label>
+            <label><input type="checkbox" data-t="xlmr"> XLM-R</label><label><input type="checkbox" data-t="indobert"> IndoBERT</label>
+          </div>
+        </div>
+        <label class="ctrl"><span>Jumlah kata Indonesia</span><input type="number" class="m06-num" data-c="words" value="1000" min="1" max="100000000" step="1" aria-label="Jumlah kata Indonesia"></label>
+        <label class="ctrl"><span>Harga contoh (USD per 1 juta token)</span><input type="number" class="m06-num" data-c="price" value="1" min="0" max="1000" step="0.01" aria-label="Harga contoh per satu juta token"></label>
+        <label class="ctrl"><span>Jendela konteks</span><select data-c="win"><option value="128000">128.000 token</option><option value="200000">200.000 token</option><option value="1000000" selected>1.000.000 token</option></select></label>
+        <label class="ctrl"><span>Kata berimbuhan</span><select data-c="kata"></select></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Diukur pada NTREX-128 (Federmann dkk. 2022, CC BY-SA 4.0); angka hasil hitung riset M06 (aset tabel-token-bahasa). Harga hanya contoh; harga nyata per model di M45" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Lihat kelompok "ind": premium GPT-2 2,04, o200k 1,27, Gemma 4 1,15, Qwen3.5 1,11. Di tabel kalkulator, 1.000 kata Indonesia = 2.644,2 token (GPT-2) vs 1.459,5 token (Qwen3.5); dengan jendela 1.000.000 token, isi setara Inggris 490.898 vs 901.352.</li>
+        <li>Nyalakan IndoBERT: premium Indonesia 0,75 (tampak paling murah), tetapi batang IndoBERT untuk Vietnam, Hindi, Arab, Thai, Mandarin, dan Jepang diarsir karena lebih dari 5% tokennya <code>[UNK]</code> (Vietnam 5,6%, Thai 47%, Arab, Hindi, Mandarin, dan Jepang 90–98%). Angka kecil di sana berarti informasi dibuang, bukan efisiensi.</li>
+        <li>Ganti metrik ke "token per kata": Inggris 1,23–1,26 untuk tokenizer modern; Indonesia 1,46–2,64. Bahasa tanpa spasi (Thai, Mandarin, Jepang) tidak ditampilkan karena "kata" dipisah spasi tidak bermakna di sana.</li>
+        <li>Pilih kata "mempertanggungjawabkan": GPT-2 9 token, o200k 5, Qwen3.5 dan Gemma 4 4, IndoBERT 2. Rata-rata 26 kata berimbuhan: 4,38 / 2,81 / 1,92 / 2,38 / 1,35 token.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Angka dan aritmetika</h3>
+  <p>Regex dan merge menentukan bagaimana angka dipotong, dan pilihan tokenizer berbeda-beda. GPT-2 memotong angka sembarang menurut merge yang kebetulan ada: "12345678" → <code>123|45|678</code>, " 1234567" → <code>␣123|45|67</code>, "2026" → <code>20|26</code>. <code>o200k_base</code> dan DeepSeek-V4 memotong per tiga digit dari kiri ("12345678" → <code>123|456|78</code>, "2026" → <code>202|6</code>), sedangkan Qwen3.5 dan Gemma 4 memotong per digit ("2026" → <code>2|0|2|6</code>). Dengan pemotongan sembarang, digit yang sama jatuh di posisi token berbeda antarbilangan, sehingga pola "satuan, puluhan, ratusan" sulit dipelajari. Tokenizer modern memilih pemotongan yang teratur; ini aturan desain yang masuk akal, bukan jaminan bahwa model lalu pandai berhitung.</p>
+  <h3>Ejaan dan menghitung huruf</h3>
+  <figure class="fig" id="video-hitung-huruf">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-hitung-huruf.jpg" src="../../videos/v-hitung-huruf.mp4" aria-label="Video: Mengapa model bahasa bisa salah menghitung huruf"></video>
+    <figcaption><b>Video 179 detik, bernarasi.</b> Kata strawberry sampai ke model sebagai satu nomor, bukan sepuluh huruf. Potongan dan nomor tokennya dihitung dengan tokenizer GPT-2 yang sama dengan lab Jebakan Tokenisasi di bawah. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>" strawberry" adalah satu token di GPT-2, cl100k, <code>o200k_base</code>, Qwen3.5, Gemma 4, dan DeepSeek-V4. Model menerima satu ID, bukan sepuluh huruf, sehingga pertanyaan "berapa huruf r di strawberry?" menuntut pengetahuan ejaan yang harus tersimpan di bobot, karena hurufnya tidak pernah terlihat. Versi Indonesia: " mengerjakan" = satu token <code>Ġmengerjakan</code> di Qwen3.5, tetapi <code>␣meng|er|jakan</code> di <code>o200k_base</code>.</p>
+  <h3>Spasi di depan dan kapitalisasi</h3>
+  <p>"halo", " halo", "Halo", dan " Halo" adalah empat token berbeda dengan empat ID berbeda di <code>o200k_base</code>: 141376, 111421, 193254, 99475. "HALO" bahkan dua token (<code>HAL|O</code>). " Indonesia" adalah satu token di semua tokenizer yang diuji, tetapi "Indonesia" di awal teks (tanpa spasi) menjadi tiga token di GPT-2 (<code>Ind|ones|ia</code>), dan " INDONESIA" tiga token di o200k (<code>␣IND|ONES|IA</code>). Model harus mempelajari bahwa ID-ID yang berbeda total ini bermakna sama.</p>
+  <p>Ada jebakan yang lebih halus: <b>spasi di akhir prompt</b>. Karena regex menempelkan spasi ke kata berikutnya, "Ibu kota Indonesia adalah␣" berakhir dengan token spasi yatim: <code>I|bu|␣kota|␣Indonesia|␣adalah|␣</code> di o200k. Di data latih, spasi hampir selalu menempel di depan kata, jadi model jarang melihat token spasi tunggal sebelum sebuah kata. Hapus spasi di akhir prompt.</p>
+  <h3>Salah ketik</h3>
+  <p>" pemerintah" = satu token di o200k. " pemerinth" = <code>␣pemer|inth</code>, " pmerintah" = <code>␣p|mer|intah</code>, " pemerintahh" = <code>␣pemerintah|h</code>. Satu huruf salah mengubah seluruh deret ID, dan model harus belajar memetakan deret-deret yang sama sekali berbeda ke makna yang sama.</p>
+  <h3>Glitch token</h3>
+  <p><span data-g="Glitch token">Glitch token</span> adalah token yang ada di vocabulary tetapi (hampir) tidak pernah muncul di data training model. Rumbelow dan Watkins (2023) melaporkan bahwa " SolidGoldMagikarp" memicu perilaku aneh pada model keluarga GPT; Land dan Bartolo (2024) mengembangkan metode otomatis untuk mendeteksi token semacam itu di banyak model, dengan analisis tokenizer, indikator berbasis bobot, dan konfirmasi lewat prompting. Di <code>r50k_base</code>, " SolidGoldMagikarp" = ID 43453, " petertodd" = 37444, dan " davidjl" = 23282, masing-masing satu token. Di <code>o200k_base</code> ketiganya pecah menjadi beberapa token biasa (" SolidGoldMagikarp" → <code>␣Solid|Gold|Mag|ik|arp</code>).</p>
+  <p>Akar masalahnya adalah fakta yang dibahas di awal modul: tokenizer dilatih pada data yang berbeda dari data model. String yang sering muncul di korpus tokenizer (misalnya nama pengguna dari forum tertentu) mendapat token sendiri, tetapi bila string itu hampir tidak ada di data training model, baris embedding-nya nyaris tidak pernah diperbarui gradien. Dari sudut pertahanan, praktik yang berguna adalah mendeteksi token kurang terlatih dari bobot dan tokenizer sebelum rilis, lalu menyaring atau menangani token itu di masukan.</p>
+
+  <div class="lab" id="lab-jebakan-token" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Jebakan Tokenisasi</h3></div>
+    <p class="lab-goal">Yang harus disadari: model melihat ID, bukan huruf atau digit. Pilih kategori: setiap contoh menampilkan token dan ID nyata per tokenizer. Kolom "coba sendiri" ditokenisasi langsung oleh dua tokenizer yang dibundel.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="cards" aria-label="Contoh jebakan tokenisasi dengan token dan ID per tokenizer"></canvas>
+        <div class="info-panel m06-expl" data-role="expl"></div>
+        <canvas data-role="try" aria-label="Token teks yang diketik sendiri"></canvas>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Kategori</span><div class="seg" data-c="cat">
+          <button type="button" data-v="angka" class="on">Angka</button><button type="button" data-v="spasi">Spasi &amp; kapital</button><button type="button" data-v="salah_ketik">Salah ketik</button><button type="button" data-v="hitung_huruf">Hitung huruf</button><button type="button" data-v="spasi_akhir">Spasi akhir</button><button type="button" data-v="glitch">Glitch token</button>
+        </div></div>
+        <div><label class="toggle"><input type="checkbox" data-c="all"> Bandingkan semua 6 tokenizer (praterhitung)</label></div>
+        <label class="ctrl"><span>Coba sendiri</span><input type="text" class="m06-in" data-c="try" value="12345678 + 87654321 = 99999999" maxlength="200" aria-label="Teks coba sendiri"></label>
+        <label class="ctrl"><span>Tokenizer untuk "coba sendiri"</span><select data-c="tk"><option value="both">GPT-2 dan o200k</option><option value="r50k">GPT-2 r50k_base</option><option value="o200k">o200k_base</option></select></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="praterhitung riset M06: tiktoken 0.14.0 (r50k, cl100k, o200k) dan tokenizer.json resmi Qwen3.5, Gemma 4, DeepSeek-V4; 'coba sendiri' dihitung di browser dengan aset tok-gpt2 dan tok-modern" data-tanggal="24–25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Kategori <b>Angka</b>: "12345678" = <code>123|45|678</code> di GPT-2, <code>123|456|78</code> di o200k. Teks "coba sendiri" bawaan memberi 12 token GPT-2 dan 13 token o200k; perhatikan " 87654321" menjadi <code>␣87|65|43|21</code> di GPT-2 tetapi <code>␣|876|543|21</code> di o200k.</li>
+        <li>Kategori <b>Spasi &amp; kapital</b>: <code>halo</code>, <code>␣halo</code>, <code>Halo</code>, <code>␣Halo</code> = ID 141376, 111421, 193254, 99475 di o200k.</li>
+        <li>Nyalakan "semua 6 tokenizer" pada <b>Angka</b>: Qwen3.5 dan Gemma 4 memotong setiap digit sendiri.</li>
+        <li>Kategori <b>Glitch token</b>: " SolidGoldMagikarp" satu token (43453) di GPT-2 tetapi lima token di tokenizer lain. Ketik <code> davidjl</code> di "coba sendiri": 1 token GPT-2, 2 token o200k.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "tokenisasi hanya urusan pra-proses dan tidak memengaruhi kemampuan".</b> Tokenizer menentukan biaya, panjang konteks efektif, cara angka dipotong, apakah huruf sebuah kata terlihat, ketahanan terhadap salah ketik, dan keadilan antarbahasa. Petrov dkk. (2023) melaporkan panjang tokenisasi teks terjemahan yang sama bisa berbeda <i>"up to 15 times"</i> antarbahasa. Tao dkk. (2024) menurunkan bahwa ukuran vocabulary optimal ikut naik dengan compute: vocabulary optimal Llama2-70B <i>"should have been at least 216K, 7 times larger than its vocabulary of 32K"</i>, dan menaikkan 32K → 43K memperbaiki ARC-Challenge dari 29,1 ke 32,0 pada 2,3·10²¹ FLOPs.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Hitung token dengan tokenizer model yang kamu pakai.</b> Aturan praktis "karakter per token" yang beredar biasanya diukur pada teks Inggris. Pada data NTREX, <code>o200k_base</code> memberi ±4,8 karakter per token untuk teks Inggris (247.720 / 51.860), sedangkan GPT-2 hanya ±2,7 untuk teks Indonesia (286.972 / 106.189). Untuk anggaran biaya, ukur premium pada sampel teks produksimu sendiri (Latihan 6.2), dan untuk model tertutup pakai penghitung token resmi vendornya.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-lookup -->
+<section class="sec" id="s-lookup" data-title="ID ke baris embedding">
+  <h2>Dari ID ke baris embedding</h2>
+  <p>Tokenizer berhenti di deret ID. Langkah pertama di dalam model adalah mengubah setiap ID menjadi vektor. Caranya sederhana: model menyimpan tabel embedding \(E \in \mathbb{R}^{V \times d}\), satu baris per token, dan token ID \(t\) memilih baris \(E_{t,:}\). Makna dan geometri baris-baris itu adalah pokok bahasan <a href="../m07-embedding-kata/index.html#s-one-hot">M07</a>; di sini kita lihat hubungannya dengan <span data-g="Fully connected layer">fully connected layer</span> dari M04.</p>
+  <p>Tulis token \(t\) sebagai vektor one-hot \(\mathbf{e}_t \in \{0, 1\}^V\): semua nol kecuali angka 1 di posisi \(t\). Perkalian vektor ini dengan \(E\):</p>
+  $$\mathbf{e}_t^\top E \;=\; \sum_{i=1}^{V} [\mathbf{e}_t]_i\, E_{i,:} \;=\; 1 \cdot E_{t,:} + \sum_{i \ne t} 0 \cdot E_{i,:} \;=\; E_{t,:}.$$
+  <dl class="eq-explain">
+    <dt>\(E\)</dt><dd>tabel embedding berukuran \(V \times d\): \(V\) baris (satu per token), \(d\) kolom (dimensi model)</dd>
+    <dt>\(\mathbf{e}_t\)</dt><dd>vektor one-hot panjang \(V\) untuk token ID \(t\)</dd>
+    <dt>\(E_{t,:}\)</dt><dd>baris ke-\(t\) dari \(E\), vektor panjang \(d\)</dd>
+  </dl>
+  <p>Jadi lookup tabel embedding sama persis dengan fully connected layer tanpa bias yang masukannya one-hot (bobotnya \(E\), dengan konvensi baris). Ini menjelaskan mengapa tabel embedding dilatih dengan gradien seperti matriks bobot lain. Implementasinya tidak pernah membuat vektor one-hot: perkalian itu akan menghabiskan \(2Vd\) FLOP per token (perkalian dan penjumlahan) untuk mengalikan nol. Lookup langsung mengambil barisnya.</p>
+  <p>Cek numerik kecil: \(V = 6\), \(d = 4\), \(E_{ij} = (i \cdot d + j)/10 - 1\) (dibulatkan satu desimal, indeks mulai 0). Baris 3 adalah \((3 \cdot 4 + 0)/10 - 1 = 0{,}2\) sampai \((3 \cdot 4 + 3)/10 - 1 = 0{,}5\), yaitu \([0{,}2;\ 0{,}3;\ 0{,}4;\ 0{,}5]\). Deret ID <code>[3, 0, 3]</code> memberi baris \([0{,}2;\ 0{,}3;\ 0{,}4;\ 0{,}5]\), \([-1{,}0;\ -0{,}9;\ -0{,}8;\ -0{,}7]\), \([0{,}2;\ 0{,}3;\ 0{,}4;\ 0{,}5]\), dan one-hot × \(E\) memberi hasil identik (kode di bawah). Untuk GPT-2 small, matmul one-hot akan memakan \(2 \times 50.257 \times 768 = 77.194.752\) FLOP per token, sedangkan lookup hanya menyalin 768 angka.</p>
+  <p><b>Sisi gradien.</b> Karena lookup = one-hot × \(E\), turunannya juga berbentuk one-hot. Misalkan \(\boldsymbol\delta = \partial L / \partial \mathbf{x}\) adalah <span data-g="Gradien">gradien</span> yang tiba di vektor embedding \(\mathbf{x} = E_{t,:}\) pada satu posisi. Dari \(x_j = \sum_i [\mathbf{e}_t]_i E_{ij}\) diperoleh \(\partial L / \partial E_{ij} = [\mathbf{e}_t]_i\, \delta_j\), atau dalam bentuk matriks</p>
+  $$\frac{\partial L}{\partial E} = \mathbf{e}_t\, \boldsymbol\delta^\top,$$
+  <p>matriks \(V \times d\) yang semua barisnya nol kecuali baris \(t\). Dijumlah atas semua posisi di batch, hanya baris token yang benar-benar muncul yang diperbarui (backpropagation di <a href="../m05-backprop-optimisasi/index.html#s-backprop">M05</a>). Token yang hampir tidak pernah muncul di data model hampir tidak pernah mendapat gradien dari sisi masukan; inilah mekanisme di balik glitch token. Bila tabel diikat dengan unembedding, baris itu masih menerima gradien dari lapisan logit, tetapi isinya hanya dorongan untuk menurunkan logit token tersebut.</p>
+
+  <h3>Ukuran tabel embedding model nyata</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>V</th><th>d</th><th>\(V \times d\)</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>stories260K (model 260K kursus)</td><td>512</td><td>64</td><td>32.768</td><td>12,6% dari 260.032 parameter</td></tr>
+        <tr><td>GPT-2 small</td><td>50.257</td><td>768</td><td>38.597.376</td><td>31,02% dari 124.439.808; berbagi bobot dengan unembedding</td></tr>
+        <tr><td>SmolLM2-135M</td><td>49.152</td><td>576</td><td>28.311.552</td><td>21,05% dari 134.515.008 (<code>tie_word_embeddings: true</code>)</td></tr>
+        <tr><td>Qwen3-0.6B</td><td>151.936</td><td>1.024</td><td>155.582.464</td><td>26,10% dari 596.049.920 parameter unik (tied)</td></tr>
+        <tr><td>Qwen3-8B</td><td>151.936</td><td>4.096</td><td>622.329.856</td><td>tidak tied: ×2 bersama <code>lm_head</code></td></tr>
+        <tr><td>DeepSeek-V4-Flash</td><td>129.280</td><td>4.096</td><td>529.530.880</td><td>tidak tied</td></tr>
+        <tr><td>gpt-oss-120b</td><td>201.088</td><td>2.880</td><td>579.133.440</td><td>tidak tied</td></tr>
+        <tr><td>Kimi-K3</td><td>163.840</td><td>7.168</td><td>1.174.405.120</td><td>tidak tied</td></tr>
+        <tr><td>Gemma 4 31B-it</td><td>262.144</td><td>5.376</td><td>1.409.286.144</td><td>4,51% dari 31.273.088.876 (tied); bf16 ≈ 2,82 GB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi di huggingface.co (vocab_size, hidden_size, tie_word_embeddings), dihitung riset M06; stories260K dari FACTS kursus" data-tanggal="24 Des 2026"></p>
+  <p>Pada model kecil, tabel ini memakan porsi besar parameter: 31% untuk GPT-2 small. Pada model besar porsinya kecil (4,51% untuk Gemma 4 31B), walau angka absolutnya miliaran. "Tied" berarti tabel embedding dipakai ulang sebagai matriks unembedding di ujung model (<a href="../m12-blok-transformer/index.html#s-masuk-keluar">M12</a>); tanpa tying, parameter untuk vocabulary menjadi dua kali lipat. Dua detail lagi dari <code>config.json</code>:</p>
+  <ul>
+    <li><code>vocab_size</code> bisa lebih besar dari jumlah token tokenizer. Qwen3.5 punya 248.044 + 26 = 248.070 token, tetapi tabelnya 248.320 baris (= 128 × 1.940). Baris sisa tidak pernah dipilih. Pembulatan ke kelipatan 64 atau 128 adalah aturan praktis untuk efisiensi GPU; 50.304, 129.280, 151.936, 163.840, 200.064, 201.088, dan 248.320 semuanya kelipatan 128, sedangkan GPT-2 (50.257) tidak.</li>
+    <li>ID PAD tetap punya baris embedding. Yang membuat PAD diabaikan adalah mask, bukan barisnya. ID ≥ V memicu <code>IndexError: index out of range in self</code> di PyTorch; ini terjadi bila token baru ditambahkan ke tokenizer tanpa memperbesar tabel.</li>
+  </ul>
+
+  <div class="lab" id="lab-embedding-lookup-3d" data-tags="3D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Dari ID ke Baris Embedding</h3></div>
+    <p class="lab-goal">Yang harus disadari: tabel embedding adalah fully connected layer tanpa bias yang inputnya one-hot. Bidang berwarna = matriks \(E\) (baris = token, kolom = dimensi). Pita kiri = vektor one-hot dengan satu sel menyala; baris terpilih terangkat keluar dari bidang. Klik "Tunjukkan perkalian one-hot" untuk melihat semua baris lain dikalikan nol.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Mode</span><select data-c="mode"><option value="A">A: sintetis V = 6, d = 4</option><option value="B">B: stories260K nyata (512 × 64)</option></select></label>
+        <label class="ctrl" data-role="idbox"><span>Token ID</span><output></output><input type="range" data-c="id" min="0" max="5" step="1" value="3"></label>
+        <label class="ctrl" data-role="txtbox" style="display:none"><span>Teks (tokenizer 512 token)</span><input type="text" class="m06-in" data-c="txt" value="Once upon a time" maxlength="60" aria-label="Teks untuk tokenizer model 260K"></label>
+        <label class="ctrl" data-role="posbox" style="display:none"><span>Posisi token</span><output></output><input type="range" data-c="pos" min="0" max="4" step="1" value="2"></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="anim">Tunjukkan perkalian one-hot</button></div>
+        <label class="ctrl"><span>Kecepatan animasi</span><output></output><input type="range" data-c="speed" min="1" max="10" step="1" value="4"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Mode B: tabel token_embedding_table karpathy/tinyllamas stories260K (MIT, aset stories260k), dibaca di browser" data-tanggal="aset 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Mode A, ID 3: baris \([0{,}2;\ 0{,}3;\ 0{,}4;\ 0{,}5]\) terangkat. Geser ke ID 0: \([-1{,}0;\ -0{,}9;\ -0{,}8;\ -0{,}7]\); ID 5: \([1{,}0;\ 1{,}1;\ 1{,}2;\ 1{,}3]\).</li>
+        <li>Klik "Tunjukkan perkalian one-hot": sapuan melewati keenam baris, dan jumlah berjalan hanya berubah di baris yang one-hot-nya 1. Readout: lookup 0 perkalian vs one-hot × E 48 FLOP (2 · 6 · 4); selisih hasil 0.</li>
+        <li>Mode B: "Once upon a time" → ID [1, 403, 407, 261, 378]. Geser posisi: setiap ID mengangkat satu dari 512 baris. One-hot × E di sini 65.536 FLOP per token (2 · 512 · 64).</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="code" data-lang="python" data-file="code/embedding_lookup.py" data-verif="dijalankan">
+<script type="text/plain">
+import torch
+import torch.nn.functional as F
+
+V, d = 6, 4
+W = torch.tensor([[round((i * d + j) / 10 - 1, 1) for j in range(d)] for i in range(V)])   # W_ij = (i·d + j)/10 − 1
+ids = torch.tensor([3, 0, 3])
+oh = F.one_hot(ids, num_classes=V).float()          # (3, 6): satu angka 1 per baris
+print(oh.tolist())
+print([[round(x, 1) for x in r] for r in W[ids].tolist()])   # lookup: ambil baris 3, 0, 3
+print(torch.equal(oh @ W, W[ids]))                   # one-hot × W = lookup, persis
+
+emb = torch.nn.Embedding(V, d)                       # tabel yang bisa dilatih (rinci di M07)
+with torch.no_grad():
+    emb.weight.copy_(W)
+print(emb(ids).shape, torch.equal(emb(ids), W[ids]), sum(p.numel() for p in emb.parameters()))
+try:
+    emb(torch.tensor([6]))                           # ID ≥ V
+except IndexError as e:
+    print("IndexError:", e)
+for nama, V_, d_ in [("GPT-2 small", 50257, 768), ("Qwen3-0.6B", 151936, 1024), ("Gemma 4 31B", 262144, 5376)]:
+    print(f"{nama:12} V×d = {V_ * d_:,}  · FLOP one-hot×W per token = 2·V·d = {2 * V_ * d_:,}")
+</script>
+    <ol class="ann">
+      <li data-lines="7">Selalu isi <code>num_classes=V</code>; default −1 menebak panjang dari isi batch.</li>
+      <li data-lines="10">Perkalian one-hot dan lookup identik bit demi bit, bukan hanya mendekati.</li>
+      <li data-lines="12">Di PyTorch tabel ini <code>nn.Embedding</code> (kartunya milik <a href="../m07-embedding-kata/index.html#s-one-hot">M07</a>); parameternya \(V \cdot d = 24\), tanpa bias.</li>
+      <li data-lines="16-19">ID di luar vocabulary gagal dengan <code>IndexError</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[[0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]]
+[[0.2, 0.3, 0.4, 0.5], [-1.0, -0.9, -0.8, -0.7], [0.2, 0.3, 0.4, 0.5]]
+True
+torch.Size([3, 4]) True 24
+IndexError: index out of range in self
+GPT-2 small  V×d = 38,597,376  · FLOP one-hot×W per token = 2·V·d = 77,194,752
+Qwen3-0.6B   V×d = 155,582,464  · FLOP one-hot×W per token = 2·V·d = 311,164,928
+Gemma 4 31B  V×d = 1,409,286,144  · FLOP one-hot×W per token = 2·V·d = 2,818,572,288</pre>
+  <div class="fn-ref" data-fns="torch.nn.functional.one_hot"></div>
+  <div class="callout intuition">
+    <p>Tabel embedding seperti lemari arsip dengan \(V\) laci bernomor. Token ID adalah nomor laci; isi laci adalah vektor \(d\) angka. Training mengubah isi laci, tidak pernah mengubah penomorannya. Karena itu tokenizer harus dibekukan sebelum training: mengganti nomor laci berarti semua isi lemari kehilangan artinya.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-arah-baru -->
+<section class="sec" id="s-arah-baru" data-title="Arah baru">
+  <h2>Arah baru: vocabulary membesar, byte kembali dilirik</h2>
+  <p>Dua tren berjalan bersamaan per Desember 2026. Vocabulary tokenizer subword terus membesar, dan model yang bekerja langsung di tingkat byte sudah punya bobot publik, tetapi belum menjadi pilihan model flagship.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>Tahun</th><th><code>vocab_size</code></th><th>Algoritma tokenizer</th></tr></thead>
+      <tbody>
+        <tr><td>BERT-base-uncased</td><td>2018</td><td>30.522</td><td>WordPiece</td></tr>
+        <tr><td>GPT-2</td><td>2019</td><td>50.257</td><td>byte-level BPE (256 + 50.000 merge + 1)</td></tr>
+        <tr><td>XLM-R base</td><td>2019</td><td>250.002</td><td>SentencePiece Unigram</td></tr>
+        <tr><td>Llama 3</td><td>2024</td><td>128K</td><td>tiktoken BPE: 100K + 28K token non-Inggris (makalah)</td></tr>
+        <tr><td>Qwen3-8B</td><td>2025</td><td>151.936</td><td>byte-level BPE</td></tr>
+        <tr><td>gpt-oss-20b/120b</td><td>2025</td><td>201.088</td><td><code>o200k_harmony</code></td></tr>
+        <tr><td>DeepSeek-V4-Flash</td><td>2026</td><td>129.280</td><td>byte-level BPE</td></tr>
+        <tr><td>Kimi-K3</td><td>2026</td><td>163.840</td><td>tiktoken (sama dengan Kimi-K2)</td></tr>
+        <tr><td>Mistral-Large-4</td><td>2026</td><td>204.800</td><td>Tekken</td></tr>
+        <tr><td>Qwen3.5</td><td>2026</td><td>248.320</td><td>byte-level BPE (tokenizer 248.070 token)</td></tr>
+        <tr><td>Qwen4-35B-A3B</td><td>2026</td><td>248.320</td><td>berkas <code>tiktoken.model</code> (+ salinan <code>tokenizer.json</code> kompatibilitas)</td></tr>
+        <tr><td>Gemma 4 (E2B … 31B)</td><td>2026</td><td>262.144</td><td>BPE + byte fallback (gaya SentencePiece)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi (vocab_size); tahun 2018–2019 dari makalah/rilis, 2024–2026 = tanggal pembuatan repo Hugging Face; Llama 3 dari makalah arXiv 2407.21783 (repo gated)" data-tanggal="24 Des 2026"></p>
+  <p><b>Mengapa vocabulary membesar.</b> Vocabulary besar memendekkan deret (lebih murah dan lebih banyak isi per konteks) dan lebih adil untuk bahasa non-Inggris, dengan harga tabel embedding dan lapisan logit yang lebih besar. Tao dkk. (2024) menunjukkan ukuran vocabulary optimal ikut naik dengan compute. Over-Tokenized Transformer (Huang dkk. 2025) memisahkan vocabulary input yang sangat besar (multi-gram) dan melaporkan hubungan log-linear antara ukuran vocabulary input dan loss.</p>
+  <p><b>Variasi BPE baru.</b> SuperBPE (Liu dkk. 2025) membolehkan token melintasi spasi ("superword"); pada vocabulary 200K, makalahnya melaporkan <i>"up to 33% fewer tokens than BPE on average"</i> dan model 8B yang +4,0% rata-rata di 30 tugas (+8,2% MMLU) dengan model, vocabulary, dan compute yang sama. Parity-aware BPE (Foroutan dkk. 2025) memilih merge untuk bahasa yang kompresinya paling buruk; abstraknya melaporkan ketimpangan biaya token antarbahasa (koefisien Gini) turun hingga 89% dengan dampak kecil pada kompresi global. Varian ini sudah ada sebagai <code>ParityBpeTrainer</code> di <code>tokenizers</code> 0.23.3.</p>
+  <h3>Model tingkat byte dan tanpa tokenizer (status 24 Des 2026)</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pendekatan</th><th>Sumber primer</th><th>Bobot publik</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>BLT (Byte Latent Transformer): patch byte dinamis berdasarkan entropi byte berikutnya; studi scaling sampai 8B parameter dan 4T byte</td><td>Pagnoni dkk., arXiv 2412.09871</td><td><code>facebook/blt-1b</code>, <code>facebook/blt-7b</code>; lisensi "other", akses bergerbang</td><td>riset dengan bobot</td></tr>
+        <tr><td>H-Net (dynamic chunking end-to-end)</td><td>Hwang, Wang &amp; Gu, arXiv 2507.07955</td><td>bobot resmi tidak dicek</td><td>riset</td></tr>
+        <tr><td>HAT / TFree-HAT (encoder byte → kata → backbone → decoder byte)</td><td>arXiv 2501.10322; Aleph Alpha arXiv 2603.15953 (sampai 70B)</td><td><code>Aleph-Alpha/llama-3_1-8b-tfree-hat-*</code>, versi 70B; lisensi "other"</td><td>model menengah terbuka</td></tr>
+        <tr><td>Bolmo ("byteifying" model subword)</td><td>arXiv 2512.15586</td><td><code>allenai/Bolmo-1B</code>, <code>allenai/Bolmo-7B</code>; Apache-2.0</td><td>model terbuka kecil–menengah</td></tr>
+        <tr><td>EvaByte</td><td>makalah tidak dicek</td><td><code>EvaByte/EvaByte</code>; Apache-2.0</td><td>riset</td></tr>
+        <tr><td>ByT5, MambaByte</td><td>2021, 2024</td><td><code>google/byt5-*</code>, <code>JunxiongWang/MambaByte_*</code></td><td>historis</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="arXiv dan Hugging Face API, dicek riset M06" data-tanggal="24 Des 2026"></p>
+  <p><b>Harga pendekatan byte: deret yang jauh lebih panjang.</b> Pada teks Inggris NTREX, <code>o200k_base</code> rata-rata memuat ±4,8 byte per token (247.745 byte / 51.860 token), dan pada teks Indonesia ±4,4 (287.761 / 65.935). Model yang membaca byte mentah harus memproses empat sampai lima kali lebih banyak posisi untuk teks yang sama, dengan semua akibat biaya yang dihitung di bagian granularitas. BLT menanggapinya dengan patch byte yang panjangnya dinamis: awal patch baru ditentukan oleh seberapa sulit byte berikutnya ditebak (entropi), sehingga bagian teks yang mudah ditebak dikelompokkan menjadi patch panjang dan bagian yang sulit dipecah menjadi lebih banyak patch.</p>
+  <p>Kesimpulannya: pendekatan tanpa tokenizer sudah punya bobot terbuka sampai skala 70B, tetapi tidak satu pun flagship terbuka yang dicek (Gemma 4, Qwen3.5/Qwen4, DeepSeek-V4, Kimi-K3, Mistral-Large-4, GLM-5.4, MiniMax-M3, gpt-oss) memakainya. Semuanya masih subword. Vendor model tertutup tidak menyatakan memakai byte-level, jadi klaim bahwa model tertutup tertentu "sudah tanpa tokenizer" adalah <span class="claim" data-claim="spekulasi"></span>. Rincian arsitektur byte-level ada di <a href="../m21-arsitektur-alternatif/index.html#s-byte-jepa">M21</a>.</p>
+  <div class="callout note">
+    <p><b>Sesudah tokenizer: Engram.</b> DeepSeek (arXiv 2601.07372, Jan 2026) menambahkan "conditional memory" di dalam model: tabel embedding n-gram dengan lookup berbasis hash, sebagai sumbu sparsity kedua di samping MoE. Model ini tetap memakai tokenizer biasa; Engram bekerja di atas deret token yang sudah jadi. Rinciannya di <a href="../m20-bedah-model-terbuka/index.html#s-engram">M20</a>.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-debug -->
+<section class="sec" id="s-debug" data-title="Debugging tokenizer">
+  <h2>Kesalahan umum dan cara mendiagnosisnya</h2>
+  <p>Sebagian besar bug tokenisasi tidak memicu error: model tetap jalan, hanya keluarannya aneh atau angkanya meleset. Tabel ini merangkum gejala yang paling sering, penyebabnya, dan cara mengeceknya. Semuanya bersumber dari pengujian riset modul ini.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Gejala</th><th>Penyebab</th><th>Cek / perbaikan</th></tr></thead>
+      <tbody>
+        <tr><td>Keluaran model kacau total</td><td>tokenizer tidak cocok dengan model</td><td>muat tokenizer dari repo yang sama dengan bobot; bandingkan <code>len(tok)</code> dengan <code>vocab_size</code> di config</td></tr>
+        <tr><td>Semua kata menjadi <code>[UNK]</code></td><td>transformers v5 offline membuat tokenizer kosong bila berkas tokenizer belum ada di cache</td><td><code>assert len(tok) &gt; 1000</code>; unduh <code>tokenizer.json</code>/<code>vocab.txt</code> dulu</td></tr>
+        <tr><td><code>ValueError: Asking to pad but the tokenizer does not have a padding token</code></td><td>GPT-2 tidak punya PAD</td><td><code>tok.pad_token = tok.eos_token</code>, dan pastikan posisi PAD diabaikan saat menghitung loss (M13)</td></tr>
+        <tr><td>Lanjutan generasi aneh pada batch</td><td>padding kanan pada model decoder-only</td><td><code>padding_side="left"</code> untuk generasi</td></tr>
+        <tr><td><code>�</code> saat streaming</td><td>men-decode token yang berisi potongan byte UTF-8</td><td>kumpulkan byte (<code>decode_single_token_bytes</code>) sampai karakternya lengkap</td></tr>
+        <tr><td><code>ValueError: Encountered text corresponding to disallowed special token</code></td><td>teks pengguna memuat <code>&lt;|endoftext|&gt;</code></td><td>jangan sekadar <code>allowed_special="all"</code>; putuskan kebijakan (tolak atau perlakukan sebagai teks biasa)</td></tr>
+        <tr><td>Hitungan token Claude/GPT-6 meleset</td><td>memakai tiktoken untuk model lain</td><td>pakai penghitung token resmi vendor; <code>encoding_for_model</code> nama GPT-6 → <code>KeyError</code></td></tr>
+        <tr><td>Jumlah token berbeda untuk teks yang tampak sama</td><td>NFC vs NFD</td><td><code>unicodedata.normalize("NFC", s)</code> sebelum tokenisasi, sesuai tokenizer</td></tr>
+        <tr><td>SentencePiece gagal <code>[!sentences_.empty()]</code></td><td>baris &gt; <code>max_sentence_length</code> (4.192 byte) dilewati</td><td>pecah per kalimat, pakai <code>sentence_iterator</code>, atau naikkan batas</td></tr>
+        <tr><td>Kode training tokenizer patah setelah upgrade</td><td>tokenizers 1.0.0 tanpa <code>trainers</code> dan tanpa <code>Tokenizer.encode</code></td><td>pin <code>tokenizers==0.23.3</code></td></tr>
+        <tr><td><code>AttributeError: … encode_plus</code></td><td>transformers v5</td><td>ganti dengan <code>tok(...)</code></td></tr>
+        <tr><td>Hasil BPE sendiri ≠ library</td><td>aturan seri berbeda (minbpe vs tokenizers)</td><td>pakai kunci (hitungan, −ID kiri, −ID kanan) seperti di bagian BPE</td></tr>
+        <tr><td>Token pertama teks berbeda dari token yang sama di tengah kalimat</td><td><code>ByteLevel(add_prefix_space=True)</code> default atau dummy prefix SentencePiece</td><td>samakan konfigurasi dengan <code>tokenizer.json</code> resmi</td></tr>
+        <tr><td><code>UnicodeEncodeError</code> saat mencetak token di konsol Windows</td><td>konsol cp1252</td><td><code>PYTHONIOENCODING=utf-8</code> atau <code>sys.stdout.reconfigure(encoding="utf-8")</code></td></tr>
+        <tr><td>Perplexity dua model tidak bisa dibandingkan</td><td>tokenizer berbeda</td><td>ubah ke bit per byte pada teks yang sama (<a href="../m03-probabilitas-ngram/index.html#s-perplexity">M03</a>)</td></tr>
+        <tr><td><code>IndexError: index out of range in self</code> di <code>nn.Embedding</code></td><td>ID ≥ V (token tambahan tanpa memperbesar tabel)</td><td>perbesar tabel embedding setelah <code>add_tokens</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ===================================================================== latihan -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 6.1 — Ubah korpus, lihat merge berubah</h3>
+    <div class="meta">±25 menit · Python (<code>code/bpe_dari_nol.py</code>) atau lab BPE Trainer</div>
+    <p>Jalankan <code>python code/bpe_dari_nol.py --korpus mini --merges 10 --tabel 5</code>. Lalu salin korpus mini ke berkas teks, tambahkan dua kalimat yang memuat <code>ber-</code> (misalnya "adik bermain bola. kakak bersepeda."), dan jalankan dengan <code>--korpus berkas.txt</code>. <b>Prediksi dulu</b> merge mana yang akan berubah dan apakah <code>Ġber</code> muncul dalam 10 merge pertama, lalu cocokkan dengan keluaran skrip dan baris <code>cocok dengan tokenizers</code>.</p>
+    <div class="accept"><b>Kriteria selesai:</b> kamu bisa menjelaskan dari tabel hitungan pasangan mengapa <code>Ġber</code> muncul atau tidak muncul, dan skrip melaporkan <code>True</code> untuk kecocokan dengan library.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 6.2 — Ukur premium teksmu sendiri</h3>
+    <div class="meta">±30 menit · Python (<code>code/bandingkan_tokenizer.py</code>)</div>
+    <p>Tulis 10 kalimat Indonesia dari domain kerjamu (atau bahasa daerah yang kamu kuasai) beserta terjemahan Inggrisnya, satu kalimat per baris, di <code>id.txt</code> dan <code>en.txt</code>. Jalankan <code>python code/bandingkan_tokenizer.py --paralel id.txt en.txt --tokenizer gpt2_r50k,o200k,qwen3.5</code>. Bandingkan premiumnya dengan tabel NTREX di bagian dampak, lalu jelaskan selisihnya (topik, panjang kata, nama diri, angka).</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel premium tiga tokenizer untuk teksmu, dan satu paragraf penjelasan mengapa angkanya lebih tinggi atau lebih rendah dari 2,04 / 1,27 / 1,11.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 6.3 — WordPiece longest-match-first dari nol</h3>
+    <div class="meta">±40 menit · Python</div>
+    <p>Dengan <code>vocab.txt</code> IndoBERT (<code>indobenchmark/indobert-base-p1</code>), tulis encoder WordPiece ±20 baris: per kata, ambil prefiks terpanjang yang ada di vocabulary, lanjutkan sisanya dengan potongan berawalan <code>##</code>, dan kembalikan <code>[UNK]</code> untuk seluruh kata bila buntu. Cocokkan dengan <code>tokenizers.models.WordPiece</code> pada kata-kata berimbuhan di lab Biaya Token (kata huruf kecil, tanpa spasi di depan).</p>
+    <div class="accept"><b>Kriteria selesai:</b> "bacaannya" → <code>bacaan ##nya</code>, "berlarian" → <code>berlari ##an</code>, dan hasilmu sama dengan library untuk semua kata uji.</div>
+  </div>
+</section>
+
+<!-- ===================================================================== ringkasan -->
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Model membaca deret token ID. Tokenizer adalah program terpisah yang dilatih lebih dulu dengan statistik, lalu dibekukan; model hanya belajar embedding untuk ID yang sudah tetap.</li>
+      <li>Teks adalah byte: grapheme → code point → 1–4 byte UTF-8. "Panjang string" punya tiga jawaban, dan dua teks yang tampak sama (NFC vs NFD) bisa menjadi deret ID berbeda.</li>
+      <li>Karakter: vocabulary kecil, deret panjang. Kata: deret pendek, tetapi OOV. Subword di tengah dan, dalam versi byte-level, tidak pernah OOV.</li>
+      <li>BPE: hitung pasangan → gabung yang terbanyak (seri: ID terkecil) → ulangi. Encoding menerapkan merge menurut peringkat. \(|V| = 256 + k + s\); \(N_k = N_0 - \sum c_i\). Imbuhan sering menjadi token, tetapi BPE bukan analisis morfologi.</li>
+      <li>WordPiece memotong dengan prefiks terpanjang dan <code>##</code>; Unigram memilih segmentasi dengan Viterbi atas log-peluang dan bisa disampel; SentencePiece adalah library dan format dengan penanda <code>▁</code>.</li>
+      <li>Special token, padding, mask, dan truncation membentuk tensor <code>(B, T)</code>. Padding kiri untuk generasi; teks pengguna tidak boleh bisa menyisipkan token kontrol.</li>
+      <li>Premium tokenisasi = pengali biaya dan pembagi isi konteks: teks Indonesia 2,04× (GPT-2), 1,27× (<code>o200k_base</code>), 1,11× (Qwen3.5). Angka, ejaan, spasi, salah ketik, dan glitch token adalah kegagalan yang berakar di tokenizer.</li>
+      <li>Token ID memilih satu baris tabel \(V \times d\): lookup = one-hot × \(E\) = fully connected layer tanpa bias. Pada model kecil tabel ini memakan porsi besar parameter.</li>
+    </ul>
+  </div>
+  <p>Modul berikutnya, <a href="../m07-embedding-kata/index.html#s-one-hot">M07</a>, mengisi baris-baris tabel itu dengan makna: bagaimana vektor kata dipelajari dari konteks, dan geometri apa yang muncul.</p>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Lima soal adalah soal hitungan. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, dan durasi dicek dengan <code>tools/yt-verify.mjs</code> (riset 24 Des 2026, dicek ulang 25 Des 2026). Video penjelasan buatan kursus untuk BPE merge demi merge ada di bagian <a href="#s-bpe">BPE</a>.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Lima referensi pertama diberi catatan cara membaca. Kode pendamping dan keluaran nyatanya ada di <code>modules/m06-tokenisasi/code/README.md</code>.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/js/lib/lm.js"></script>
+<script src="../../assets/models/teks-uu28-2014.js"></script>
+<script src="../../assets/models/tok-gpt2.js"></script>
+<script src="../../assets/models/tok-modern.js"></script>
+<script src="../../assets/models/tabel-token-bahasa.js"></script>
+<script src="../../assets/models/stories260k.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

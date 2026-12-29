@@ -1,0 +1,1380 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M33 · Harness Engineering: Agent untuk Tugas Panjang — Generative AI Engineering</title>
+<meta name="description" content="Rekayasa di sekitar model yang membuat agent sanggup bekerja berjam-jam: orkestrasi orchestrator–subagent, isolasi konteks, memori berkas, sandbox, checkpoint dan resume, anggaran tugas, verifikasi mandiri, platform agent terkelola, dan biaya. Studi kasus: swarm yang membangun kursus ini.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .lab .m33-adv summary { cursor: pointer; font-weight: 600; color: var(--ink-2); font-size: 14px; }
+  .lab .m33-adv[open] { display: grid; gap: 10px; }
+  .lab .m33-log { font: 11.5px/1.45 var(--font-mono); white-space: pre-wrap; max-height: 240px; overflow: auto; margin: 0; color: var(--ink-2); }
+  .lab .lab-stage > .info-panel { margin-top: 12px; }
+</style>
+</head>
+<body class="course" data-module="m33" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M33</span><span data-mod-part></span></div>
+      <h1>Harness Engineering: Agent untuk Tugas Panjang</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> model yang sama bisa gagal dalam sepuluh menit atau bekerja rapi selama sepuluh jam. Apa yang membedakan keduanya bila bukan modelnya? Jawabannya ada di <span data-g="Harness">harness</span>: semua yang mengelilingi model, dari loop dan tool sampai berkas catatan, anggaran, dan pemeriksa hasil. Pada 2026 harness dijual sebagai produk, dan skor benchmark untuk model yang sama bisa berbeda jauh hanya karena harness-nya berbeda. Modul ini juga membuka dapur kursus: halaman-halaman ini dibangun oleh swarm agent, dan log pekerjaannya menjadi data lab.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-apa-itu-harness">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-antrean-jalur">Langsung ke simulator antrean</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m33" aria-label="Gantt mini: delapan modul diriset di empat jalur, tiap modul riset lalu verifikasi, dihitung dengan simulator antrean"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>9 tujuan</small></h3>
+          <ol>
+            <li>Mendefinisikan harness: semua yang mengelilingi model (loop, tool, konteks, memori, izin, pemulihan) dan menjelaskan mengapa ia menentukan hasil.</li>
+            <li>Merancang orkestrasi: satu agent, pipeline, fan-out paralel, orchestrator–subagent, hierarki.</li>
+            <li>Menjelaskan isolasi konteks dan handoff: apa yang dikirim ke subagent, apa yang kembali, dan informasi yang hilang di antaranya.</li>
+            <li>Memakai berkas sebagai memori bersama: rencana, status, log, kepemilikan berkas.</li>
+            <li>Merancang kerja yang tahan terputus: menulis bertahap, langkah idempoten, checkpoint, resume.</li>
+            <li>Mengatur anggaran: token, waktu, jumlah agent paralel, batas pemakaian.</li>
+            <li>Menambahkan verifikasi mandiri dan tahap review yang independen.</li>
+            <li>Menjelaskan platform agent terkelola dan apa yang diambil alihnya.</li>
+            <li>Menghitung biaya per tugas dan memilih tier model untuk tiap peran.</li>
+          </ol>
+        </div>
+        <div data-anatomy="ring-pemakaian"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- 1 =================================================================== -->
+<section class="sec" id="s-apa-itu-harness" data-title="Apa itu harness">
+  <h2>Apa itu harness, dan mengapa ia menentukan hasil</h2>
+  <p>Model bahasa hanya melakukan satu hal: memetakan isi konteks ke token berikutnya. Semua yang membuatnya "bekerja berjam-jam" berada di luar bobot. Siapa yang memutuskan langkah berikutnya? Apa yang masuk ke konteks di setiap langkah, dan apa yang dibuang? Di mana catatan disimpan? Bagaimana tool dijalankan, dan apa yang terjadi bila prosesnya mati? Kapan harus berhenti, dan siapa yang memeriksa hasilnya? Jawaban atas semua pertanyaan itu adalah satu sistem perangkat lunak yang disebut <span data-g="Harness">harness</span>.</p>
+  <p>Modul <a href="../m32-agent/index.html#s-loop-agent">M32</a> membahas loop agent dasar: model berpikir, memanggil tool, membaca hasilnya, lalu berpikir lagi. Loop itu cukup untuk tugas lima menit. Tugas lima jam butuh lebih: konteks yang dijaga tetap bersih, catatan yang tahan terhadap sesi yang terputus, batas biaya, beberapa agent yang bekerja bersamaan tanpa saling menimpa, dan pemeriksa yang tidak ikut menilai karyanya sendiri. Modul ini membahas lapisan itu.</p>
+
+  <div class="callout intuition">
+    <p>Anthropic memakai analogi insinyur yang bekerja bergiliran shift, dan setiap insinyur datang tanpa ingatan tentang shift sebelumnya. Pekerjaan hanya bisa berlanjut bila ada catatan serah terima yang baik: apa yang sudah selesai, apa yang sedang dikerjakan, apa yang tidak boleh disentuh ("Effective harnesses for long-running agents", 26 Nov 2025). Setiap sesi agent baru adalah insinyur baru seperti itu. Harness adalah kantor tempat mereka bekerja: papan tugas, buku log, aturan, dan supervisor.</p>
+  </div>
+
+  <h3>Definisi yang beredar</h3>
+  <p>Istilah ini belum baku. Tiga definisi dari sumber primer menunjukkan rentangnya:</p>
+  <ul>
+    <li><b>ARC Prize</b> (FAQ, dibaca 24 Des 2026), paling ringkas dan operasional: "A harness controls what information a model carries from one action to the next."</li>
+    <li><b>Anthropic</b> ("Scaling Managed Agents", 8 Apr 2026) memakai kata itu dalam arti sempit. Sistem agent dipecah menjadi tiga komponen: <i>session</i> ("the append-only log of everything that happened"), <i>harness</i> ("the loop that calls Claude and routes Claude's tool calls to the relevant infrastructure"), dan <i>sandbox</i>.</li>
+    <li><b>LangChain</b> (17 Feb 2026), dari sudut tujuan: "The goal of a harness is to mold the inherently spiky intelligence of a model for tasks we care about ... Design decisions include the system prompt, tool choice, and execution flow."</li>
+  </ul>
+  <p>Modul ini memakai definisi kerja yang luas. <b>Harness</b> adalah sistem perangkat lunak di sekitar model yang menentukan delapan hal: (1) loop dan alur kendali, (2) tool dan antarmukanya, (3) apa yang masuk dan keluar dari konteks di setiap langkah, (4) memori di luar konteks, (5) izin dan sandbox, (6) penyimpanan keadaan dan pemulihan, (7) anggaran, dan (8) verifikasi. <i>Scaffold</i>, istilah yang biasa dipakai makalah benchmark dan didefinisikan di <a href="../m32-agent/index.html#s-loop-agent">M32</a>, adalah lapisan dalamnya: prompt, tool, dan loop. Harness mencakup scaffold ditambah semua yang membuatnya tahan lama dan bisa dioperasikan.</p>
+
+  <figure class="fig wide" id="g1-lapisan">
+    <svg class="dg" viewBox="0 0 960 430" role="img" aria-label="Lapisan sistem agent: model di inti, loop atau scaffold di sekitarnya, delapan komponen harness, dan platform di luar">
+      <defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Platform</b><br>Infrastruktur sesi, kontainer, penjadwalan, observabilitas, dan penagihan. Contoh 2026: Claude Managed Agents, OpenAI Agents API, Gemini Managed Agents. Dibahas di bagian platform terkelola."><rect class="box dash" x="14" y="14" width="932" height="402" rx="18"/><text class="t" x="34" y="40">Platform</text><text class="s" x="112" y="40">sesi · kontainer · penjadwalan · observabilitas · penagihan</text></g>
+      <g data-tip="<b>Harness</b><br>Semua yang membuat loop tahan lama dan bisa dioperasikan. Bisa ditulis sendiri (skrip workflow kursus ini) atau disewa dari platform."><rect class="box yellow" x="44" y="56" width="872" height="336" rx="16"/><text class="t" x="64" y="82">Harness</text><text class="s" x="136" y="82">ditulis pengembang atau disediakan platform</text></g>
+      <g data-tip="<b>Konteks</b><br>Apa yang masuk dan keluar di setiap langkah: compaction, prompt caching, context reset. Dasarnya di M27."><rect class="box" x="74" y="100" width="190" height="52" rx="10"/><text class="t" x="169" y="122" text-anchor="middle">Konteks</text><text class="s" x="169" y="140" text-anchor="middle">compaction · cache · reset</text></g>
+      <g data-tip="<b>Memori berkas</b><br>Rencana, status, log, dan kepemilikan di berkas; tahan terhadap sesi yang terputus."><rect class="box" x="284" y="100" width="190" height="52" rx="10"/><text class="t" x="379" y="122" text-anchor="middle">Memori berkas</text><text class="s" x="379" y="140" text-anchor="middle">rencana · status · log</text></g>
+      <g data-tip="<b>Izin</b><br>Berkas mana yang boleh ditulis, perintah mana yang butuh persetujuan, kredensial apa yang terjangkau."><rect class="box" x="494" y="100" width="190" height="52" rx="10"/><text class="t" x="589" y="122" text-anchor="middle">Izin</text><text class="s" x="589" y="140" text-anchor="middle">berkas · perintah · kredensial</text></g>
+      <g data-tip="<b>Sandbox</b><br>Lingkungan eksekusi terisolasi tempat kode buatan model berjalan. Istilahnya didefinisikan di M32."><rect class="box" x="704" y="100" width="190" height="52" rx="10"/><text class="t" x="799" y="122" text-anchor="middle">Sandbox</text><text class="s" x="799" y="140" text-anchor="middle">eksekusi terisolasi</text></g>
+      <g data-tip="<b>Sesi dan checkpoint</b><br>Keadaan disimpan di luar proses agar kerja bisa dilanjutkan setelah terputus."><rect class="box" x="74" y="314" width="190" height="52" rx="10"/><text class="t" x="169" y="336" text-anchor="middle">Sesi + checkpoint</text><text class="s" x="169" y="354" text-anchor="middle">resume · idempoten</text></g>
+      <g data-tip="<b>Anggaran</b><br>Token, dolar, waktu, jumlah agent paralel, dan kebijakan saat batas tercapai."><rect class="box" x="284" y="314" width="190" height="52" rx="10"/><text class="t" x="379" y="336" text-anchor="middle">Anggaran</text><text class="s" x="379" y="354" text-anchor="middle">token · waktu · konkurensi</text></g>
+      <g data-tip="<b>Orkestrasi</b><br>Satu agent, pipeline, fan-out, orchestrator–subagent, atau hierarki."><rect class="box" x="494" y="314" width="190" height="52" rx="10"/><text class="t" x="589" y="336" text-anchor="middle">Orkestrasi</text><text class="s" x="589" y="354" text-anchor="middle">pembagian kerja antar-agent</text></g>
+      <g data-tip="<b>Verifikasi</b><br>Lint, tes, reviewer berkonteks terpisah, grader: klaim sukses diubah menjadi bukti."><rect class="box" x="704" y="314" width="190" height="52" rx="10"/><text class="t" x="799" y="336" text-anchor="middle">Verifikasi</text><text class="s" x="799" y="354" text-anchor="middle">lint · tes · reviewer</text></g>
+      <g data-tip="<b>Loop / scaffold</b> (M32)<br>Prompt sistem, definisi tool, dan loop panggil–eksekusi: model memanggil tool, harness menjalankannya dan mengembalikan hasil."><rect class="box cyan" x="300" y="170" width="360" height="126" rx="14"/><text class="t" x="480" y="194" text-anchor="middle">Loop / scaffold (M32)</text><text class="s" x="480" y="212" text-anchor="middle">prompt sistem · definisi tool · loop panggil–eksekusi</text></g>
+      <g data-tip="<b>Model</b><br>Bobot + API inferensi, mis. claude-opus-5-6 atau gpt-6.3-astra. Hanya memetakan konteks ke token berikutnya."><rect class="box acc" x="390" y="224" width="180" height="56" rx="12"/><text class="t big" x="480" y="248" text-anchor="middle">Model</text><text class="s" x="480" y="267" text-anchor="middle">bobot + API inferensi</text></g>
+      <path class="ln" d="M24 232H296" marker-end="url(#ah-g1)"/><text class="s" x="30" y="224">tugas</text>
+      <path class="ln" d="M662 232H938" marker-end="url(#ah-g1)"/><text class="s" x="800" y="224">artefak + laporan</text>
+    </svg>
+    <figcaption><b>Gambar 33.1.</b> Lapisan sistem agent: model di inti, loop/scaffold di sekitarnya, delapan komponen harness, dan platform di luar. Arahkan kursor ke tiap kotak. Definisinya belum baku; ARC Prize meringkasnya sebagai pengendali informasi yang dibawa model dari satu aksi ke aksi berikutnya. Diadaptasi dari dekomposisi session/harness/sandbox Anthropic (8 Apr 2026).</figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Lapisan</th><th>Isi</th><th>Siapa memiliki</th><th>Contoh konkret 2026</th></tr></thead>
+      <tbody>
+        <tr><td>Model</td><td>bobot + API inferensi</td><td>vendor model</td><td><code>claude-opus-5-6</code>, <code>gpt-6.3-astra</code>, <code>gemini-helium</code></td></tr>
+        <tr><td>Loop / scaffold</td><td>prompt sistem, definisi tool, loop panggil–eksekusi</td><td>pengembang</td><td>loop ReAct, mini-SWE-agent (bash saja)</td></tr>
+        <tr><td>Harness</td><td>konteks, memori berkas, izin, sandbox, sesi/checkpoint, anggaran, orkestrasi, verifikasi</td><td>pengembang atau platform</td><td>Claude Agent SDK, harness Codex, harness swarm kursus ini</td></tr>
+        <tr><td>Platform</td><td>infrastruktur sesi, kontainer, penjadwalan, observabilitas, penagihan</td><td>vendor platform</td><td>Claude Managed Agents, OpenAI Agents API, Gemini Managed Agents</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Bukti: model sama, harness beda, skor beda</h3>
+  <p>Klaim bahwa harness menentukan hasil bisa diuji: ambil satu model, ganti harness-nya, ukur ulang. Papan benchmark mulai melaporkan hasil per harness, sehingga eksperimen ini tersedia sebagai data publik.</p>
+  <p><b>ARC-AGI-3</b> (permainan interaktif; papan dibaca 24 Des 2026) punya dua harness resmi. <i>Standard</i>: model bermain dan menulis catatannya sendiri antarlangkah, percakapan panjang dipotong, setelannya sama untuk semua model. <i>Provider Adapter</i>: setelan yang direkomendasikan tiap vendor; misalnya adapter OpenAI "preserves opaque reasoning between turns and automatically compacts long conversations". Hasilnya, diukur pihak ketiga <span class="claim" data-claim="terukur"></span>:</p>
+  <ul>
+    <li><a href="https://arcprize.org/results/anthropic-claude-opus-5-6" target="_blank" rel="noopener">Claude Opus 5.6</a>: 86,6% (Standard) → 100,0% (Provider Adapter).</li>
+    <li>GPT-6.2 Sol: 54,9% → 98,2%. Gemini 4 Carbon: 65,1% → 99,1%. Claude Sonnet 5.5: 24,3% → 72,4%. Claude Haiku 5.5: 0,5% → 2,8%.</li>
+    <li>Pada effort XHigh, run Adapter Opus 5.6 juga <b>lebih murah</b>: $7,6 ribu dibanding $12,0 ribu untuk Standard. Di kelima level effort, Adapter lebih tinggi dan lebih murah.</li>
+  </ul>
+  <p>Selisih ini bukan selisih kecerdasan: modelnya sama. Yang berbeda adalah informasi yang dibawa dari satu aksi ke aksi berikutnya, persis definisi ARC Prize. Harness yang buruk membuang token untuk mengulang apa yang sebenarnya sudah diketahui. Angka ARC Prize hanya dikutip di sini dengan tautan dan tidak digambar ulang: Legal Terms ARC Prize mengizinkan pemakaian pribadi tanpa reproduksi.</p>
+
+  <figure class="fig wide" id="g6-skor-harness">
+    <svg class="dg" viewBox="0 0 960 490" role="img" aria-label="Skor model yang sama dengan harness berbeda: sembilan harness Claude Sonnet 4 di SWE-bench Verified dari 57,0 sampai 74,8 persen, Terminal Bench 2.0 dari 52,8 ke 66,5 persen, dan SWE-agent plus 10,7 poin">
+      <text class="t" x="16" y="24">A · SWE-bench Verified · Claude Sonnet 4 (20250514) · satu percobaan · 500 tugas</text>
+      <rect x="642.8" y="40" width="134.8" height="232" style="fill:var(--cyan-soft);opacity:.55" data-tip="Rentang entri yang diverifikasi tim SWE-bench: 64,93–70,8% (selisih 5,9 poin)."/>
+      <g class="s m">
+        <line class="ln" x1="300" y1="276" x2="920" y2="276"/>
+        <text x="345.9" y="294" text-anchor="middle">52</text><text x="437.8" y="294" text-anchor="middle">56</text><text x="529.6" y="294" text-anchor="middle">60</text><text x="621.5" y="294" text-anchor="middle">64</text><text x="713.3" y="294" text-anchor="middle">68</text><text x="805.2" y="294" text-anchor="middle">72</text><text x="897.0" y="294" text-anchor="middle">76</text>
+      </g>
+      <g data-tip="<b>Harness AI</b> 74,8% · 31 Jul 2025 · klaim pengirim. Nama produk perusahaan Harness (harness.io), kebetulan sama dengan istilah."><text class="s" x="290" y="58" text-anchor="end">Harness AI (perusahaan harness.io)</text><circle cx="869.5" cy="54" r="6" style="fill:var(--panel);stroke:var(--cyan);stroke-width:2"/><text class="s m" x="881" y="58">74,8</text></g>
+      <g data-tip="<b>Lingxi-v1.5</b> 74,6% · 20 Jul 2025 · klaim pengirim"><text class="s" x="290" y="84" text-anchor="end">Lingxi-v1.5</text><circle cx="864.9" cy="80" r="6" style="fill:var(--panel);stroke:var(--cyan);stroke-width:2"/><text class="s m" x="877" y="84">74,6</text></g>
+      <g data-tip="<b>Tools</b> 72,4% · 22 Mei 2025 · klaim pengirim (situs pengirim anthropic.com, tanpa tag organisasi)"><text class="s" x="290" y="110" text-anchor="end">Tools (pengirim anthropic.com)</text><circle cx="814.4" cy="106" r="6" style="fill:var(--panel);stroke:var(--cyan);stroke-width:2"/><text class="s m" x="826" y="110">72,4</text></g>
+      <g data-tip="<b>Bloop</b> 71,2% · 10 Jul 2025 · klaim pengirim"><text class="s" x="290" y="136" text-anchor="end">Bloop</text><circle cx="786.8" cy="132" r="6" style="fill:var(--panel);stroke:var(--cyan);stroke-width:2"/><text class="s m" x="799" y="136">71,2</text></g>
+      <g data-tip="<b>Moatless Tools</b> 70,8% · 11 Jun 2025 · diverifikasi tim SWE-bench"><text class="s" x="290" y="162" text-anchor="end">Moatless Tools</text><circle cx="777.6" cy="158" r="6" class="f-cyan"/><text class="s m" x="790" y="162">70,8</text></g>
+      <g data-tip="<b>OpenHands</b> 70,4% · 24 Mei 2025 · diverifikasi tim SWE-bench"><text class="s" x="290" y="188" text-anchor="end">OpenHands</text><circle cx="768.4" cy="184" r="6" class="f-cyan"/><text class="s m" x="780" y="188">70,4</text></g>
+      <g data-tip="<b>SWE-agent</b> 66,6% · 22 Mei 2025 · diverifikasi tim SWE-bench"><text class="s" x="290" y="214" text-anchor="end">SWE-agent</text><circle cx="681.2" cy="210" r="6" class="f-cyan"/><text class="s m" x="693" y="214">66,6</text></g>
+      <g data-tip="<b>Entri 64,93%</b> · 26 Jul 2025 · diverifikasi tim SWE-bench. Di data papan entri ini bernama &quot;Claude 4 Sonnet (20250514)&quot;; atribusi ke harness minimal mini-SWE-agent berasal dari riset dan belum dicek di field lain."><text class="s" x="290" y="240" text-anchor="end">harness minimal tim SWE-bench*</text><circle cx="642.8" cy="236" r="6" class="f-cyan"/><text class="s m" x="655" y="240">64,93</text></g>
+      <g data-tip="<b>Artemis Agent v2</b> 57,0% · 24 Sep 2025 · klaim pengirim"><text class="s" x="290" y="266" text-anchor="end">Artemis Agent v2</text><circle cx="460.7" cy="262" r="6" style="fill:var(--panel);stroke:var(--cyan);stroke-width:2"/><text class="s m" x="473" y="266">57,0</text></g>
+      <text class="t" x="16" y="330">B · Terminal Bench 2.0 · gpt-5.2-codex tetap · 89 tugas · hanya prompt, tool, dan middleware diubah (LangChain)</text>
+      <g data-tip="<b>LangChain deepagents-cli</b> (17 Feb 2026): 52,8% → 66,5% dengan model yang sama; tanpa interval kepercayaan. Top 30 → Top 5 papan."><line x1="364.3" y1="356" x2="678.9" y2="356" style="stroke:var(--accent);stroke-width:3"/><circle cx="364.3" cy="356" r="7" style="fill:var(--panel);stroke:var(--accent);stroke-width:2.5"/><circle cx="678.9" cy="356" r="7" class="f-acc"/><text class="s m" x="352" y="360" text-anchor="end">52,8 sebelum</text><text class="s m" x="691" y="360">66,5 sesudah (+13,7 poin)</text></g>
+      <text class="t" x="16" y="402">C · SWE-bench Lite · GPT-4 Turbo · antarmuka agent–komputer khusus vs shell Linux biasa (SWE-agent, Yang dkk. 2024)</text>
+      <g data-tip="<b>SWE-agent</b> (arXiv 2405.15793): antarmuka agent–komputer khusus menambah 10,7 poin persentase dibanding agent dengan shell Linux biasa, model sama."><rect x="300" y="418" width="245.7" height="16" rx="4" class="f-violet" style="opacity:.85"/><text class="s m" x="556" y="431">+10,7 poin persentase</text></g>
+      <text class="s" x="16" y="462">Titik terisi = diverifikasi tim SWE-bench; titik kosong = klaim pengirim. Panel A dan B memakai skala sama (poin persen); panel C hanya selisih.</text><text class="s" x="16" y="480">Protokol berbeda antarpanel: jangan dibandingkan antarpapan.</text>
+    </svg>
+    <figcaption><b>Gambar 33.2.</b> Model tetap, harness berganti. Data: papan SWE-bench (<code>data/leaderboards.json</code>, berkas terakhir diubah 1 Sep 2026, lisensi CC BY-NC 4.0, dibaca riset 24 Des 2026), LangChain (17 Feb 2026), dan Yang dkk. (2024). *Lihat tooltip. Angka ARC-AGI-3 di atas sengaja tidak digambar.</figcaption>
+  </figure>
+  <p class="src-date" data-sumber="SWE-bench leaderboards.json (CC BY-NC 4.0); arcprize.org/leaderboard dan /faqs; blog LangChain; arXiv 2405.15793 (riset R33 §2.1, sidecar harness_vs_skor_*)" data-tanggal="24 Des 2026"></p>
+
+  <p>Cara membaca angka seperti ini dengan benar:</p>
+  <ul>
+    <li><b>Entri yang tidak diverifikasi adalah klaim pengirim.</b> Di antara entri yang diverifikasi tim SWE-bench saja, Claude Sonnet 4 masih berkisar 64,93–70,8%.</li>
+    <li><b>Bandingkan selisih dengan derau.</b> Galat baku binomial (seberapa jauh skor bisa bergeser hanya karena jumlah tugasnya terbatas) untuk 500 tugas di sekitar 70% adalah \(\sqrt{0{,}7 \cdot 0{,}3 / 500} = 0{,}0205\), atau 2,05 poin. Rentang 5,9 poin di antara entri terverifikasi lebih besar dari derau sampling tugas, tetapi variasi antar-run tidak dilaporkan.</li>
+    <li><b>Hitung derau untuk set kecil.</b> Terminal Bench 2.0 hanya 89 tugas: galat baku tiap skor sekitar 5 poin (5,29 dan 5,00), sehingga selisih 13,7 poin setara 1,88 galat baku selisih bila kedua run independen (galat baku selisih \(\sqrt{5{,}29^2 + 5{,}00^2} = 7{,}28\) poin, dan \(13{,}7/7{,}28 = 1{,}88\)). Bukti ini kuat secara arah, lemah secara presisi.</li>
+  </ul>
+
+  <h3>Harga kualitas: contoh dengan biaya</h3>
+  <p>Anthropic ("Harness design for long-running application development", 24 Mar 2026) memberi contoh yang menyertakan menit dan dolar. Prompt satu kalimat untuk membuat pembuat game retro 2D dikerjakan Opus 4.5 dengan dua cara. Agent tunggal: 20 menit, $9, dan fitur intinya (mode main) rusak. Harness tiga agent (planner, generator, evaluator): 6 jam, $200, dan game-nya bisa dimainkan. "The harness was over 20x more expensive, but the difference in output quality was immediately apparent."</p>
+  <p>Dari tulisan yang sama datang prinsip yang akan kita pakai berkali-kali: "Every component in a harness encodes an assumption about what the model can't do on its own, and those assumptions are worth stress testing ... they can quickly go stale as models improve." Contohnya nyata. <span data-g="Context reset">Context reset</span>, yaitu membuang konteks dan memulai agent baru dengan catatan serah terima, diperlukan untuk Sonnet 4.5 yang menunjukkan "context anxiety", tetapi menjadi "dead weight" pada Opus 4.5 (Anthropic, 8 Apr 2026).</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Kalau tugas gagal, modelnya kurang pintar."</b> Sering harness-nya yang kurang. Sebelum menyalahkan model, jalankan tiga uji. (1) Apakah informasi yang dibutuhkan pernah masuk ke konteks? (2) Apakah agent punya cara memeriksa hasilnya sendiri: tes, browser, lint? (3) Apakah kegagalan terjadi saat konteks penuh atau sesi terputus? Contoh Anthropic: Claude menandai fitur selesai tanpa uji end-to-end, sampai diberi tool otomasi browser; sesudah itu kinerjanya "dramatically improved". Data ARC-AGI-3 di atas memperlihatkan hal yang sama dalam angka: 86,6% → 100,0% tanpa mengganti model.</p>
+  </div>
+
+  <p>Pada 2026 harness dijual sebagai bagian dari "model". OpenAI Agents API (beta publik sejak 10 Sep 2026) "gives your application access to the Codex harness through an OpenAI-managed API" <span class="claim" data-claim="resmi"></span>. Claude Managed Agents menyebut dirinya "Pre-built, configurable agent harness that runs in managed infrastructure" <span class="claim" data-claim="resmi"></span>. Dokumentasi Gemini menulis "Managed agents ... give you a configurable agent harness" <span class="claim" data-claim="resmi"></span>. Ketiganya memakai empat konsep yang hampir sama: agent, environment atau sandbox, session, dan events. Rinciannya di <a href="#s-platform-terkelola">bagian platform terkelola</a>; sebelum itu, kita bongkar komponen harness satu per satu.</p>
+</section>
+
+<!-- 2 =================================================================== -->
+<section class="sec" id="s-orkestrasi" data-title="Pola orkestrasi">
+  <h2>Pola orkestrasi dan harga koordinasi</h2>
+  <p>Satu agent dengan satu context window cukup untuk banyak tugas. Ia mulai kewalahan bila konteksnya penuh oleh keluaran tool, bila tugasnya terlalu panjang untuk satu sesi, atau bila ada banyak pekerjaan yang sebenarnya bisa dikerjakan bersamaan. Saat itu kerja dipecah ke beberapa agent. Cara memecahnya disebut <b>pola orkestrasi</b>. Yang membedakan pola satu dengan lainnya adalah pertanyaan sederhana: siapa yang memutuskan langkah berikutnya?</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pola</th><th>Siapa memutuskan langkah berikutnya</th><th>Cocok untuk</th><th>Gagal bila</th></tr></thead>
+      <tbody>
+        <tr><td><b>Satu agent</b></td><td>model, giliran demi giliran</td><td>tugas sekuensial yang saling bergantung</td><td>konteks penuh; tugas terlalu panjang untuk satu jendela</td></tr>
+        <tr><td><b>Pipeline</b></td><td>urutan tetap di kode</td><td>tahap yang jelas (riset → verifikasi, build → review)</td><td>satu tahap lambat menahan semua; informasi hilang di serah terima</td></tr>
+        <tr><td><b><span data-g="Fan-out">Fan-out</span> paralel</b></td><td>kode (skrip) membagi dan menggabung</td><td>banyak subtugas identik dan independen (audit 500 berkas)</td><td>subtugas ternyata saling bergantung; penggabungan butuh penilaian</td></tr>
+        <tr><td><b><span data-g="Orchestrator">Orchestrator</span>–<span data-g="Subagent">subagent</span></b></td><td>agent utama merencanakan, mendelegasikan, menyintesis</td><td>riset luas, eksplorasi paralel</td><td>brief kabur; subagent menduplikasi kerja; orchestrator kebanjiran laporan</td></tr>
+        <tr><td><b>Hierarki</b></td><td>orchestrator → sub-orchestrator → pekerja</td><td>sangat banyak subtugas yang berkelompok</td><td>biaya koordinasi berlipat; informasi hilang di tiap tingkat</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="fig wide" id="g2-pola">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Lima pola orkestrasi: satu agent, pipeline, fan-out paralel, orchestrator-subagent, dan hierarki, masing-masing dengan waktu total model ilustratif">
+      <defs>
+        <marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      </defs>
+      <!-- panel 1: satu agent -->
+      <g transform="translate(8,0)" data-tip="<b>Satu agent</b><br>Satu konteks menampung semua keluaran tool: 10.000 + 8 × 30.000 = 250.000 token, melewati jendela 200.000.">
+        <rect class="box" x="0" y="8" width="180" height="284" rx="12"/>
+        <text class="t" x="90" y="32" text-anchor="middle">Satu agent</text>
+        <path class="ln" d="M112 104 A38 38 0 1 1 68 104" marker-end="url(#ah-g2)"/>
+        <circle cx="90" cy="132" r="26" class="f-acc" style="opacity:.85"/>
+        <text class="s" x="90" y="196" text-anchor="middle">loop: pikir → tool → hasil</text>
+        <text class="t" x="90" y="252" text-anchor="middle">T 85 / 85 mnt</text>
+        <text class="s" x="90" y="272" text-anchor="middle">0 pesan</text>
+      </g>
+      <!-- panel 2: pipeline -->
+      <g transform="translate(198,0)" data-tip="<b>Pipeline</b><br>Urutan tetap di kode. Tidak mempercepat satu tugas, tetapi konteks tiap tahap tetap kecil.">
+        <rect class="box" x="0" y="8" width="180" height="284" rx="12"/>
+        <text class="t" x="90" y="32" text-anchor="middle">Pipeline</text>
+        <circle cx="32" cy="132" r="18" class="f-cyan" style="opacity:.8"/><circle cx="90" cy="132" r="18" class="f-cyan" style="opacity:.8"/><circle cx="148" cy="132" r="18" class="f-cyan" style="opacity:.8"/>
+        <path class="ln" d="M51 132H69" marker-end="url(#ah-g2)"/><path class="ln" d="M109 132H127" marker-end="url(#ah-g2)"/>
+        <text class="s" x="90" y="196" text-anchor="middle">tahap tetap di kode</text>
+        <text class="t" x="90" y="252" text-anchor="middle">T 92 / 92 mnt</text>
+        <text class="s" x="90" y="272" text-anchor="middle">7 pesan</text>
+      </g>
+      <!-- panel 3: fan-out -->
+      <g transform="translate(388,0)" data-tip="<b>Fan-out paralel</b><br>Skrip membagi ke pekerja, satu agent sintesis membaca laporan. Paling cepat bila subtugas independen; lambat bila berantai.">
+        <rect class="box" x="0" y="8" width="180" height="284" rx="12"/>
+        <text class="t" x="90" y="32" text-anchor="middle">Fan-out (skrip)</text>
+        <rect class="box yellow" x="54" y="48" width="72" height="26" rx="6"/><text class="s" x="90" y="65" text-anchor="middle">skrip</text>
+        <path class="ln" d="M78 74L32 118M86 74L72 118M94 74L108 118M102 74L148 118"/>
+        <circle cx="32" cy="128" r="11" class="f-cyan"/><circle cx="72" cy="128" r="11" class="f-cyan"/><circle cx="108" cy="128" r="11" class="f-cyan"/><circle cx="148" cy="128" r="11" class="f-cyan"/>
+        <path class="ln green" d="M32 140L82 184M72 140L86 184M108 140L94 184M148 140L98 184"/>
+        <circle cx="90" cy="196" r="14" class="f-acc" style="opacity:.85"/>
+        <text class="s" x="132" y="200">sintesis</text>
+        <text class="t" x="90" y="252" text-anchor="middle">T 33 / 93 mnt</text>
+        <text class="s" x="90" y="272" text-anchor="middle">16 pesan</text>
+      </g>
+      <!-- panel 4: orchestrator-subagent -->
+      <g transform="translate(578,0)" data-tip="<b>Orchestrator–subagent</b><br>Lead merencanakan (p), menulis brief (biru), membaca laporan (hijau), menyintesis. Konteks lead: 10.000 + 8 × (1.000 + 1.500) = 30.000 token.">
+        <rect class="box" x="0" y="8" width="180" height="284" rx="12"/>
+        <text class="t" x="90" y="32" text-anchor="middle">Orchestrator–subagent</text>
+        <circle cx="90" cy="68" r="20" class="f-acc" style="opacity:.85"/>
+        <path class="ln cyan" d="M80 86L30 156M86 88L70 156M94 88L106 156M100 86L146 156"/>
+        <path class="ln green dash" d="M36 156L86 88M76 156L90 88M112 156L94 88M152 156L98 88"/>
+        <circle cx="32" cy="168" r="13" class="f-cyan"/><circle cx="72" cy="168" r="13" class="f-cyan"/><circle cx="108" cy="168" r="13" class="f-cyan"/><circle cx="148" cy="168" r="13" class="f-cyan"/>
+        <text class="s" x="90" y="208" text-anchor="middle">brief turun · laporan naik</text>
+        <text class="t" x="90" y="252" text-anchor="middle">T 44 / 104 mnt</text>
+        <text class="s" x="90" y="272" text-anchor="middle">16 pesan</text>
+      </g>
+      <!-- panel 5: hierarki -->
+      <g transform="translate(768,0)" data-tip="<b>Hierarki (G = 2)</b><br>Lead → 2 sub-orchestrator → masing-masing 4 pekerja. Pesan dibaca paralel di dua kelompok, tetapi ada tingkat koordinasi tambahan.">
+        <rect class="box" x="0" y="8" width="184" height="284" rx="12"/>
+        <text class="t" x="92" y="32" text-anchor="middle">Hierarki</text>
+        <circle cx="92" cy="60" r="17" class="f-acc" style="opacity:.85"/>
+        <path class="ln" d="M82 74L52 110M102 74L132 110"/>
+        <circle cx="46" cy="120" r="13" class="f-violet" style="opacity:.85"/><circle cx="138" cy="120" r="13" class="f-violet" style="opacity:.85"/>
+        <path class="ln" d="M40 131L16 172M44 133L36 172M48 133L56 172M52 131L76 172M132 131L108 172M136 133L128 172M140 133L148 172M144 131L168 172"/>
+        <circle cx="16" cy="180" r="8" class="f-cyan"/><circle cx="36" cy="180" r="8" class="f-cyan"/><circle cx="56" cy="180" r="8" class="f-cyan"/><circle cx="76" cy="180" r="8" class="f-cyan"/>
+        <circle cx="108" cy="180" r="8" class="f-cyan"/><circle cx="128" cy="180" r="8" class="f-cyan"/><circle cx="148" cy="180" r="8" class="f-cyan"/><circle cx="168" cy="180" r="8" class="f-cyan"/>
+        <text class="s" x="92" y="212" text-anchor="middle">lead → sub-lead → pekerja</text>
+        <text class="t" x="92" y="252" text-anchor="middle">T 48 / 124 mnt</text>
+        <text class="s" x="92" y="272" text-anchor="middle">20 pesan</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 33.3.</b> Lima pola orkestrasi. Angka di bawah tiap panel: waktu total untuk subtugas independen / berantai, dan jumlah pesan, dari model ilustratif di bawah (K = 8 subtugas × 10 menit, h = 1 menit per pesan, L = 4 agent bersamaan). Merah muda = agent yang menyintesis, biru = pekerja, ungu = sub-orchestrator, kotak kuning = skrip (bukan LLM).</figcaption>
+  </figure>
+
+  <p>Anthropic sudah menamai variasi pola ini sejak "Building effective agents" (19 Des 2024): <i>prompt chaining</i>, <i>routing</i>, <i>parallelization</i> (dipecah per bagian atau voting), <i>orchestrator-workers</i>, dan <i>evaluator-optimizer</i>. Dokumentasi Claude Code (dibaca 24 Des 2026) menunjukkan perbedaan yang paling berguna untuk praktik. Pada subagent dan agent teams, <b>model</b> yang memegang rencana, dan hasil antara masuk ke context window-nya. Pada <span data-g="Workflow dinamis">dynamic workflow</span>, <b>skrip</b> yang memegang loop; hasil antara berada di variabel skrip, "so Claude's context holds only the final answer". Swarm yang membangun kursus ini memakai cara kedua: skrip JavaScript membagi modul ke jalur, dan orchestrator hanya menerima ringkasan terstruktur.</p>
+
+  <h3>Model waktu dan konteks: menurunkan rumusnya</h3>
+  <p>Kita butuh model sederhana untuk menjawab "pola mana yang lebih cepat, dan berapa harganya". Bayangkan tugas yang terdiri dari K subtugas. Setiap subtugas butuh kerja w menit dan menghasilkan c token keluaran tool mentah (hasil pencarian, isi berkas, log tes). Setiap pesan yang ditulis atau dibaca LLM butuh h menit: inilah <b>biaya koordinasi</b>.</p>
+  <dl class="eq-explain">
+    <dt>\(K, w, c\)</dt><dd>jumlah subtugas, menit kerja per subtugas, token keluaran tool mentah per subtugas</dd>
+    <dt>\(b, r, S\)</dt><dd>token brief ke subagent, token laporan balik, token konteks dasar (system prompt, tool, tugas)</dd>
+    <dt>\(h\)</dt><dd>menit per pesan yang ditulis atau dibaca LLM (koordinasi)</dd>
+    <dt>\(p, s\)</dt><dd>menit perencanaan dan menit sintesis akhir</dd>
+    <dt>\(L, G\)</dt><dd>konkurensi maksimum (agent bersamaan) dan jumlah sub-orchestrator pada hierarki</dd>
+  </dl>
+  <p>Satu agent mengerjakan semua subtugas berurutan lalu menyintesis. Pipeline menambah satu serah terima di antara tiap pasangan tahap berurutan, jadi K − 1 pesan:</p>
+  $$T_{\text{satu}} = Kw + s, \qquad T_{\text{pipeline}} = Kw + (K-1)h + s.$$
+  <p>Pada fan-out, skrip membagi K subtugas ke L agent sekaligus. Agent berjalan dalam \(\lceil K/L\rceil\) gelombang, lalu agent sintesis membaca K laporan satu per satu. Orchestrator–subagent sama, ditambah perencanaan p dan K brief yang ditulis lead sebelum pekerja mulai:</p>
+  $$T_{\text{fan-out}} = \Big\lceil \tfrac{K}{L} \Big\rceil w + Kh + s, \qquad T_{\text{orkestrator}} = p + Kh + \Big\lceil \tfrac{K}{L} \Big\rceil w + Kh + s.$$
+  <p>Hierarki membagi K subtugas ke G kelompok berisi \(k = \lceil K/G\rceil\) pekerja, masing-masing dengan konkurensi \(\lfloor L/G\rfloor\). Lead menulis G brief, tiap sub-orchestrator merencanakan (p′), menulis k brief, menunggu pekerjanya, membaca k laporan, dan menyintesis; lalu lead membaca G laporan dan menyintesis:</p>
+  $$T_{\text{hierarki}} = p + Gh + \Big[p' + kh + \Big\lceil \tfrac{k}{\lfloor L/G\rfloor} \Big\rceil w + kh + s\Big] + Gh + s.$$
+  <p>Bila subtugas <b>berantai</b> (tiap subtugas butuh hasil sebelumnya), tidak ada yang bisa paralel: semua suku \(\lceil\cdot\rceil w\) menjadi \(Kw\), dan pada hierarki kelompoknya pun berurutan. Untuk konteks, yang penting adalah ukuran puncak tiap agent. Satu agent menumpuk semua keluaran mentah, \(S + Kc\). Subagent hanya melihat brief dan kerjanya, \(b + c\). Orchestrator melihat konteks dasar ditambah semua brief dan laporan, \(S + K(b + r)\).</p>
+  <p>Contoh angka, dihitung ulang dengan skrip riset (<code>labvectors.py</code>, dijalankan) dan oleh lab di bawah: K = 8, w = 10, c = 30.000, r = 1.500, b = 1.000, S = 10.000, h = 1, p = p′ = 3, s = 5, L = 4, G = 2. Fan-out: \(\lceil 8/4\rceil \cdot 10 + 8 \cdot 1 + 5 = 20 + 8 + 5 = 33\) menit. Orchestrator: \(3 + 8 + 20 + 8 + 5 = 44\) menit. Hierarki: tiap kelompok 4 pekerja dengan konkurensi 2, jadi \(3 + 4 + 2 \cdot 10 + 4 + 5 = 36\) menit, dan totalnya \(3 + 2 + 36 + 2 + 5 = 48\) menit.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Topologi</th><th>T independen (mnt)</th><th>T berantai (mnt)</th><th>Pesan</th><th>Konteks puncak satu agent</th><th>Σ konteks puncak</th></tr></thead>
+      <tbody>
+        <tr><td>Satu agent</td><td>85</td><td>85</td><td>0</td><td>250.000 (melewati 200.000)</td><td>250.000</td></tr>
+        <tr><td>Pipeline</td><td>92</td><td>92</td><td>7</td><td>41.500</td><td>332.000</td></tr>
+        <tr><td>Fan-out (skrip)</td><td>33</td><td>93</td><td>16</td><td>31.000</td><td>270.000</td></tr>
+        <tr><td>Orchestrator–subagent</td><td>44</td><td>104</td><td>16</td><td>31.000</td><td>278.000</td></tr>
+        <tr><td>Hierarki (G = 2)</td><td>48</td><td>124</td><td>20</td><td>31.000</td><td>305.000</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Empat pelajaran keluar dari tabel ini. (1) Pada subtugas independen, orchestrator 85/44 = 1,93× lebih cepat dari satu agent; pada subtugas berantai ia justru <b>lebih lambat</b> (104 vs 85 menit), karena membayar koordinasi tanpa mendapat paralelisme. (2) Pipeline tidak mempercepat satu tugas, tetapi menjaga konteks tiap agent tetap kecil (41.500 vs 250.000 token). (3) Total token sistem multi-agent lebih besar, walaupun konteks per agent kecil. (4) Bila koordinasi mahal, misalnya h = 3 menit, orchestrator menjadi 76 menit (naik dari 44) dan hierarki 72 menit; hierarki menang karena laporan dibaca paralel di dua kelompok. Ini model ilustratif buatan riset R33, bukan dari makalah; arah kesimpulannya sejalan dengan data di bawah, tetapi angka menitnya sintetis.</p>
+
+  <h3>Kapan multi-agent menang, kapan kalah: data</h3>
+  <ul>
+    <li><b>Kim dkk., "Towards a Science of Scaling Agent Systems"</b> (arXiv 2512.08296, v3 8 Apr 2026) menguji 260 konfigurasi: 6 benchmark agentic, 5 arsitektur (satu agent; Independent, Centralized, Decentralized, Hybrid), 3 keluarga LLM, dengan tool, prompt, dan compute yang distandarkan. Perubahan relatif terhadap satu agent berkisar dari <b>+80,8%</b> pada penalaran finansial yang bisa dipecah sampai <b>−70,0%</b> pada perencanaan sekuensial. Arsitektur tanpa verifikasi terpusat cenderung menyebarkan galat. Model mereka memprediksi arsitektur terbaik untuk 87% konfigurasi.</li>
+    <li><b>Cemri dkk., "Why Do Multi-Agent LLM Systems Fail?"</b> (arXiv 2503.13657, v3) mengumpulkan lebih dari 1.600 jejak dari 7 framework dan menyusun taksonomi 14 mode gagal dalam 3 kategori: masalah desain sistem, misalignment antar-agent, dan verifikasi tugas. Taksonomi dibangun dari 150 jejak dengan kesepakatan anotator kappa 0,88.</li>
+    <li><b>Anthropic</b> ("How we built our multi-agent research system", 13 Jun 2025): Opus 4 sebagai lead dengan subagent Sonnet 4 mengungguli Opus 4 tunggal sebesar 90,2% pada eval riset internal <span class="claim" data-claim="resmi"></span>. Harganya: agent memakai sekitar 4× token percakapan biasa, sistem multi-agent sekitar 15×. Pada BrowseComp, "token usage by itself explains 80% of the variance"; token, jumlah tool call, dan pilihan model bersama-sama menjelaskan 95%. Prompt lead-nya punya aturan skala upaya: 1 agent dengan 3–10 tool call untuk fakta sederhana, 2–4 subagent × 10–15 call untuk perbandingan, lebih dari 10 subagent untuk riset kompleks. Mereka juga mencatat "most coding tasks involve fewer truly parallelizable tasks than research".</li>
+    <li><b>Anthropic, C compiler</b> ("Building a C compiler with a team of parallel Claudes", 5 Feb 2026): 16 agent paralel efektif selama ada banyak tes gagal yang berbeda-beda. Saat mengompilasi kernel Linux, semua agent menabrak masalah yang sama: "Every agent would hit the same bug, fix that bug, and then overwrite each other's changes. Having 16 agents running didn't help." Perbaikannya membuat tugas bisa dipecah lagi: GCC dipakai sebagai acuan, sebagian berkas dikompilasi GCC dan sisanya oleh compiler buatan Claude, sehingga tiap agent memburu bug yang berbeda.</li>
+  </ul>
+  <p>Bacaan yang jujur atas data ini: multi-agent sering menang karena <b>membelanjakan lebih banyak token</b> secara paralel, bukan karena "kerja sama" yang ajaib. Ia kalah ketika pekerjaan tidak bisa dipisah.</p>
+
+  <div class="lab" id="lab-topologi-agent-3d" data-tags="3D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Topologi Multi-agent</h3></div>
+    <p class="lab-goal">Yang harus disadari: paralelisme mempercepat hanya bila subtugas benar-benar bisa dipisah, dan koordinasi punya harga dalam menit dan token. Bola = agent, jari-jarinya ∝ √konteks puncak, merah bila melewati jendela 200.000 token. Model ilustratif dari rumus di atas (w = 10 menit, c = 30.000 token per subtugas), bukan data nyata.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="bars" aria-label="Perbandingan waktu total kelima topologi pada parameter saat ini, subtugas independen dan berantai"></canvas>
+        <p class="stage-cap"><b>Atas:</b> topologi terpilih; tekan Jalankan: brief (titik biru) turun, agent yang sedang bekerja menjadi kuning (abu = belum mulai), laporan (titik hijau) naik. <b>Bawah:</b> waktu total kelima topologi pada parameter yang sama; garis tipis = versi berantai.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Topologi</span><div class="seg" data-c="topo"><button type="button" data-value="satu">Satu</button><button type="button" data-value="pipeline">Pipeline</button><button type="button" data-value="fanout">Fan-out</button><button type="button" data-value="orkestrator" class="on">Orkestrator</button><button type="button" data-value="hierarki">Hierarki</button></div></label>
+        <label class="ctrl"><span>Subtugas K</span><output></output><input type="range" data-c="K" min="2" max="16" step="1" value="8"></label>
+        <label class="ctrl"><span>Koordinasi h (menit/pesan)</span><output></output><input type="range" data-c="h" min="0" max="5" step="0.5" value="1"></label>
+        <label class="ctrl"><span>Agent bersamaan L</span><output></output><input type="range" data-c="L" min="1" max="16" step="1" value="4"></label>
+        <label class="ctrl" data-only="hierarki"><span>Sub-orchestrator G</span><output></output><input type="range" data-c="G" min="1" max="4" step="1" value="2"></label>
+        <div><label class="toggle"><input type="checkbox" data-c="chain"> Subtugas berantai (tiap subtugas butuh hasil sebelumnya)</label></div>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Jalankan</button><button class="btn sm" type="button" data-c="reset">Reset</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (Orkestrator, K = 8, h = 1, L = 4): T = 44 menit, percepatan 1,93× terhadap satu agent (85 menit). Bola satu agent merah: 250.000 token melewati jendela.</li>
+        <li>Nyalakan "Subtugas berantai": orchestrator menjadi 104 menit, lebih lambat dari satu agent; fan-out 93, hierarki 124. Pada batang bawah semua topologi multi-agent melewati garis satu agent.</li>
+        <li>Matikan berantai, geser h ke 3: orchestrator 76 menit, hierarki 72, fan-out 49. Koordinasi yang mahal memakan keuntungan paralelisme.</li>
+        <li>Kembalikan h = 1, geser L ke 8: orchestrator 34 menit (sekali putaran kerja). Geser L ke 1: orchestrator 104 menit, lebih lambat dari satu agent walau subtugas independen.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Lebih banyak agent paralel selalu lebih cepat."</b> Salah karena tiga hal yang semuanya terukur. (a) Bagian sekuensial dan koordinasi tidak ikut terbagi: model di atas dan Kim dkk. (−70,0% pada perencanaan sekuensial). (b) Agent yang mengerjakan masalah yang sama saling menimpa: 16 agent C compiler di kernel Linux. (c) Sumber daya bersama habis lebih cepat: 20 agent riset paralel menghabiskan limit 5 jam akun dalam ±46 menit, dan 8 agent menghabiskan RAM 16 GB di kursus tetangga (<a href="#s-studi-kasus-swarm">studi kasus</a>). Di simulator antrean nanti, menambah jalur dari 2 ke 16 hanya memangkas 640 menjadi 605 menit begitu batas pemakaian mengikat.</p>
+  </div>
+
+  <div class="callout industry">
+    <p><b>Mulai dari yang paling sederhana.</b> "Find the simplest solution possible, and only increase complexity when needed" (Anthropic, Des 2024). Ukur dulu satu agent dengan harness yang baik. Tambah agent hanya bila subtugasnya terbukti bisa dipisah dan anggaran token untuk paralelisme memang ada.</p>
+  </div>
+</section>
+
+<!-- 3 =================================================================== -->
+<section class="sec" id="s-isolasi-konteks" data-title="Isolasi konteks dan handoff">
+  <h2>Isolasi konteks dan handoff: siapa melihat apa</h2>
+  <p>Setiap subagent mulai dengan context window kosong ditambah brief. Ia tidak melihat percakapan orchestrator, keputusan yang diambil sebelumnya, atau berkas yang tidak disebut. Ada untungnya: pencarian yang berisik (puluhan ribu token hasil web, isi berkas, log tes) tidak mencemari konteks orchestrator. Ada ruginya: apa pun yang tidak ditulis di brief tidak ada bagi subagent.</p>
+  <p><span data-g="Isolasi konteks">Isolasi konteks</span> berarti setiap agent punya riwayat percakapan sendiri. Dokumentasi Claude Code menulis: "Each subagent runs in its own context window with a custom system prompt, specific tool access, and your permission rules". Di Claude Managed Agents, tiap agent berjalan di <i>session thread</i>, "a context-isolated event stream with its own conversation history", walaupun semua agent berbagi sandbox, filesystem, dan kredensial yang sama. Jadi isolasi konteks bukan isolasi berkas: dua agent yang tidak saling "kenal" tetap bisa menimpa berkas yang sama. <span data-g="Handoff">Handoff</span> adalah serah terima di antara mereka: brief ke bawah, laporan atau artefak ke atas.</p>
+
+  <h3>Anatomi brief yang berdiri sendiri</h3>
+  <p><span data-g="Brief subagent">Brief subagent</span> yang baik bisa dibaca orang yang tidak pernah ikut rapat. Dari prinsip delegasi Anthropic (Juni 2025: tujuan, format keluaran, panduan tool dan sumber, batas tugas) dan dari prompt yang dipakai swarm kursus ini, enam unsurnya:</p>
+  <ol class="steps">
+    <li><b>Tujuan dan alasan:</b> mengapa tugas ini ada dan apa hasil akhirnya.</li>
+    <li><b>Masukan persis:</b> path berkas, tanggal, versi, fakta final yang tidak boleh diriset ulang.</li>
+    <li><b>Batas tugas:</b> apa yang <i>tidak</i> dikerjakan; berkas mana saja yang boleh ditulis.</li>
+    <li><b>Aturan keras:</b> jangan spawn agent, kode training tidak dijalankan, batas memori.</li>
+    <li><b>Format keluaran:</b> skema laporan balik, termasuk field untuk keraguan.</li>
+    <li><b>Kriteria selesai dan cara memeriksa sendiri:</b> mis. jalankan lint sampai <code>"ok": true</code>.</li>
+  </ol>
+  <p>Anthropic memberi contoh kegagalan brief pendek. Instruksi seperti "research the semiconductor shortage" membuat satu subagent meneliti krisis chip otomotif 2021, sementara dua subagent lain sama-sama menggarap rantai pasok 2025: satu meleset, dua menduplikasi kerja. Berikut dua brief untuk tugas nyata di kursus ini (salinan lengkap di <code>code/brief_contoh.md</code>):</p>
+  <div class="grid-2">
+    <div class="card"><h4>Brief buruk (3 dari 10 fakta)</h4>
+<pre class="code-out">Riset modul M33 tentang harness agent dan
+tulis hasilnya ke research/R33-harness-agent.md.</pre>
+      <p class="small muted">Tanpa tanggal, aturan, deliverable, format laporan, kriteria selesai, dan batas berkas.</p></div>
+    <div class="card"><h4>Brief baik (ringkasan prompt riset nyata)</h4>
+<pre class="code-out">Kamu agent riset untuk SATU modul. Hari ini
+24 Desember 2026. Jangan spawn agent lain.
+TUGAS: riset M33 "Harness Engineering ...".
+SPESIFIKASI (mengikat): _swarm/curriculum/M33-...md
+KELUARAN: research/R33-harness-agent.md saja.
+FAKTA FINAL: _swarm/FACTS.md (jangan diriset ulang).
+KEPEMILIKAN: istilah modul lain hanya ditautkan.
+ATURAN: training ditulis, tidak dijalankan;
+Python ≤ 2 GB dan ≤ 3 menit.
+CARA KERJA: 16 heading dulu, simpan per bagian.
+SELESAI BILA: lint "ok": true, lalu Status: final.
+LAPORAN BALIK (JSON): status, lint_ok,
+key_findings, uncertain, spec_corrections, ...</pre></div>
+  </div>
+
+  <h3>Laporan balik: ringkas, berfield, dan menunjuk ke berkas</h3>
+  <p>Ke arah sebaliknya, subagent "might explore extensively, using tens of thousands of tokens or more, but returns only a condensed, distilled summary of its work (often 1,000-2,000 tokens)" (Anthropic, Sep 2025). Untuk keluaran besar seperti kode atau laporan panjang, lebih baik subagent menulis ke filesystem dan mengirim referensi ringan: "Subagent output to a filesystem to minimize the 'game of telephone'" (Anthropic, Juni 2025). Kursus ini melakukannya. Catatan riset ditulis ke <code>research/RNN-*.md</code>, dan ke orchestrator hanya dikirim <span data-g="Laporan balik">laporan balik</span> terstruktur dengan skema JSON yang dipaksa skrip workflow: status, lolos lint atau tidak, temuan kunci, koreksi spesifikasi, fakta lintas modul, dan hal yang belum pasti.</p>
+
+  <figure class="fig wide" id="g3-handoff">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Alur brief, kerja, dan laporan balik dengan tiga titik tempat informasi hilang">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Konteks orchestrator</b><br>Sepuluh fakta yang dibutuhkan agent riset kursus ini (F1–F10, lab di bawah). Hanya yang ditulis di brief yang ikut turun.">
+        <rect class="box acc" x="10" y="20" width="250" height="230" rx="14"/><text class="t" x="135" y="44" text-anchor="middle">Konteks orchestrator</text>
+        <g class="s">
+          <rect class="box cyan" x="24" y="58" width="108" height="24" rx="6"/><text x="78" y="74" text-anchor="middle">F1 tanggal</text>
+          <rect class="box cyan" x="140" y="58" width="108" height="24" rx="6"/><text x="194" y="74" text-anchor="middle">F2 modul</text>
+          <rect class="box cyan" x="24" y="88" width="108" height="24" rx="6"/><text x="78" y="104" text-anchor="middle">F3 spesifikasi</text>
+          <rect class="box cyan" x="140" y="88" width="108" height="24" rx="6"/><text x="194" y="104" text-anchor="middle">F4 berkas keluaran</text>
+          <rect class="box" x="24" y="118" width="108" height="24" rx="6"/><text x="78" y="134" text-anchor="middle">F5 jangan spawn</text>
+          <rect class="box" x="140" y="118" width="108" height="24" rx="6"/><text x="194" y="134" text-anchor="middle">F6 tanpa training</text>
+          <rect class="box" x="24" y="148" width="108" height="24" rx="6"/><text x="78" y="164" text-anchor="middle">F7 kepemilikan</text>
+          <rect class="box" x="140" y="148" width="108" height="24" rx="6"/><text x="194" y="164" text-anchor="middle">F8 batas mesin</text>
+          <rect class="box" x="24" y="178" width="108" height="24" rx="6"/><text x="78" y="194" text-anchor="middle">F9 skema laporan</text>
+          <rect class="box" x="140" y="178" width="108" height="24" rx="6"/><text x="194" y="194" text-anchor="middle">F10 fakta final</text>
+        </g>
+        <text class="s" x="135" y="232" text-anchor="middle">biru = ikut brief minimal</text>
+      </g>
+      <path d="M268 70 L330 104 L330 166 L268 200 Z" class="box cyan" data-tip="<b>Corong brief</b><br>Hanya fakta yang ditulis yang lewat."/><text class="t" x="299" y="140" text-anchor="middle">brief</text>
+      <g data-tip="<b>1. Fakta yang tidak ditulis di brief</b><br>Tanggal hilang → lineup model ditulis dari ingatan; larangan spawn hilang → agent tambahan diluncurkan."><circle cx="299" cy="58" r="13" style="fill:var(--red-soft);stroke:var(--red)"/><text class="t" x="299" y="63" text-anchor="middle" style="fill:var(--red)">✕</text></g>
+      <g data-tip="<b>Konteks subagent</b><br>Brief (±1.000 token) + keluaran tool mentah (±30.000 token) + jalan buntu dan keputusan kecil yang tidak tercatat.">
+        <rect class="box" x="340" y="20" width="270" height="230" rx="14"/><text class="t" x="475" y="44" text-anchor="middle">Konteks subagent</text>
+        <rect class="box cyan" x="356" y="58" width="238" height="28" rx="6"/><text class="s" x="475" y="77" text-anchor="middle">brief ±1.000 token</text>
+        <rect class="box" x="356" y="94" width="238" height="96" rx="6" style="fill:var(--panel-3)"/><text class="s" x="475" y="136" text-anchor="middle">keluaran tool mentah ±30.000 token</text><text class="s" x="475" y="154" text-anchor="middle">(web, berkas, log tes)</text>
+        <rect class="box yellow dash" x="356" y="198" width="238" height="38" rx="6"/><text class="s" x="475" y="214" text-anchor="middle">jalan buntu · keraguan · alasan</text><text class="s" x="475" y="229" text-anchor="middle">keputusan kecil (implisit)</text>
+      </g>
+      <path d="M618 104 L680 70 L680 200 L618 166 Z" class="box green" data-tip="<b>Corong laporan balik</b><br>&quot;often 1,000-2,000 tokens&quot;; isinya hanya field yang ada di skema."/><text class="t" x="649" y="130" text-anchor="middle">laporan</text><text class="s" x="649" y="148" text-anchor="middle">1–2 ribu</text>
+      <g data-tip="<b>2. Keraguan dan jalan buntu tanpa field</b><br>Tanpa field uncertain, laporan terdengar pasti dan orchestrator tidak tahu bagian mana yang perlu dicek."><circle cx="649" cy="58" r="13" style="fill:var(--red-soft);stroke:var(--red)"/><text class="t" x="649" y="63" text-anchor="middle" style="fill:var(--red)">✕</text></g>
+      <g data-tip="<b>Keputusan orchestrator</b><br>Menggabungkan banyak laporan; koreksi spesifikasi dan fakta lintas modul diterapkan ke berkas kendali.">
+        <rect class="box acc" x="690" y="20" width="260" height="230" rx="14"/><text class="t" x="820" y="44" text-anchor="middle">Keputusan orchestrator</text>
+        <text class="s" x="706" y="74">• terima atau ulang modul</text><text class="s" x="706" y="96">• terapkan koreksi spesifikasi</text><text class="s" x="706" y="118">• kumpulkan fakta lintas modul</text><text class="s" x="706" y="140">• jadwalkan verifikasi</text>
+        <text class="s" x="706" y="186">laporan prosa panjang dari 8</text><text class="s" x="706" y="202">agent jarang dibaca utuh</text>
+      </g>
+      <g data-tip="<b>3. Laporan prosa yang tidak terbaca utuh</b><br>Skema JSON yang dipaksa skrip membuat field penting tidak bisa terlewat."><circle cx="928" cy="194" r="13" style="fill:var(--red-soft);stroke:var(--red)"/><text class="t" x="928" y="199" text-anchor="middle" style="fill:var(--red)">✕</text></g>
+      <g data-tip="<b>Artefak besar ke berkas</b><br>Subagent menulis research/RNN-*.md; yang dikirim balik hanya ringkasan dan path (Anthropic, Juni 2025: menghindari 'game of telephone')."><path class="ln dash" d="M475 252V286H820V252" marker-end="url(#ah-g3)"/><rect class="box yellow" x="560" y="272" width="176" height="28" rx="6" style="fill:var(--panel)"/><text class="s m" x="648" y="291" text-anchor="middle">research/RNN-*.md</text></g>
+      <text class="s" x="10" y="322">Cognition (12 Jun 2025): "Share context, and share full agent traces, not just individual messages" · "Actions carry implicit decisions, and conflicting decisions carry bad results".</text>
+    </svg>
+    <figcaption><b>Gambar 33.4.</b> Brief, kerja, laporan balik: tiga titik tempat informasi hilang (✕ merah). Artefak besar ditulis ke berkas dan dikirim sebagai referensi (garis putus-putus). Chip biru = fakta yang ikut brief minimal "riset M33 ke research/R33…".</figcaption>
+  </figure>
+
+  <p>Gambar 33.4 menandai tiga titik. (1) Orchestrator → brief: fakta yang tidak ditulis. (2) Kerja subagent → laporan: keraguan, jalan buntu, dan alasan keputusan yang tidak punya tempat di format laporan. (3) Laporan → keputusan orchestrator: laporan prosa yang tidak dibaca utuh. Walden Yan dari Cognition ("Don't Build Multi-Agents", 12 Jun 2025) merangkumnya dalam dua prinsip: "Share context, and share full agent traces, not just individual messages" dan "Actions carry implicit decisions, and conflicting decisions carry bad results". Contohnya game Flappy Bird yang dipecah ke dua subagent: satu membuat latar bergaya Super Mario, satu lagi membuat burung dengan gaya lain, dan hasil gabungannya tidak cocok. Tidak ada subagent yang salah menurut brief-nya; keputusan implisit merekalah yang bertabrakan.</p>
+  <p>Seberapa banyak yang hilang bisa dihitung. Lab berikut memakai sepuluh fakta yang benar-benar ada di prompt riset kursus ini. Brief minimal "riset M33 ke research/R33…" hanya membawa 3 dari 10 fakta yang dibutuhkan agent riset. Tujuh fakta tidak sampai: tanggal (agent menulis lineup model dari ingatan, yang sudah usang), larangan spawn, kebijakan tanpa training, kepemilikan istilah, batas mesin, skema laporan, dan fakta final. Sebaliknya, brief lengkap dengan laporan prosa bebas kehilangan enam field balik, termasuk <code>uncertain</code>, sehingga orchestrator merasa semuanya pasti.</p>
+
+  <div class="lab" id="lab-pohon-konteks" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Siapa Melihat Apa</h3></div>
+    <p class="lab-goal">Yang harus disadari: subagent hanya tahu isi brief-nya, dan brief yang buruk menghasilkan kerja yang salah dengan penuh keyakinan. Fakta dan field diambil dari prompt riset kursus ini; daftar akibat di bawah diagram adalah ilustrasi perilaku, bukan pengukuran.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="tree" aria-label="Pohon konteks: fakta di kepala orchestrator, fakta yang turun lewat brief, dan field yang naik lewat laporan balik"></canvas>
+        <p class="stage-cap">Klik chip fakta (atas) atau chip field (bawah) untuk memasukkan atau mengeluarkannya. Hijau = sampai dan dibutuhkan, abu = sampai tetapi tidak dibutuhkan peran ini, merah = dibutuhkan tetapi tidak sampai. Arahkan kursor ke chip merah untuk melihat akibatnya.</p>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Peran subagent</span><div class="seg" data-c="role"><button type="button" data-value="riset" class="on">Riset</button><button type="button" data-value="builder">Builder</button><button type="button" data-value="verifikasi">Verifikasi</button></div></label>
+        <label class="ctrl"><span>Skenario</span><select data-c="preset"><option value="minimal">brief minimal "riset M33 ke research/R33…"</option><option value="lengkap">brief lengkap + skema penuh</option><option value="prosa">brief lengkap + laporan prosa bebas</option><option value="tanggal">brief tanpa tanggal</option><option value="builder">builder tanpa OWNERSHIP + laporan tanpa uncertain</option><option value="kustom">kustom (klik chip)</option></select></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="show">Lihat brief yang terkirim</button><button class="btn sm" type="button" data-c="all">Centang semua</button><button class="btn sm" type="button" data-c="none">Kosongkan</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Skenario awal (brief minimal, peran riset): 7 fakta merah, skor risiko 7. Laporan subagent tetap berbunyi "status: final"; tidak ada yang memberi tahu orchestrator bahwa tanggalnya tebakan.</li>
+        <li>Pilih "brief lengkap + laporan prosa bebas": semua fakta hijau, tetapi enam field balik merah, skor 6. Kerjanya mungkin benar, tetapi orchestrator tidak tahu bagian mana yang ragu.</li>
+        <li>Pilih "brief tanpa tanggal", lalu ganti peran ke Builder: skor turun dari 1 ke 0, karena builder tidak butuh F1 (tanggal ada di catatan riset yang ia baca). Kebutuhan setiap peran berbeda.</li>
+        <li>Pilih "builder tanpa OWNERSHIP…": skor 2 (F7 dan <code>uncertain</code>). Akibat F7: glosarium ganda antarmodul, insiden nyata di kursus AI Voice.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Subagent tahu apa yang diketahui orchestrator."</b> Tidak. Subagent hanya tahu brief, berkas yang ia baca, dan hasil tool yang ia panggil. Bahkan subagent bawaan Claude Code tertentu (Explore, Plan) sengaja dimulai tanpa berkas CLAUDE.md "to keep research fast and inexpensive" (dokumentasi subagents, dibaca 24 Des 2026). Memakai model yang sama tidak membuat ingatannya sama: yang dibagi hanya bobot, bukan konteks.</p>
+  </div>
+  <p>Dua konsekuensi praktis. Pertama, tulis brief seolah untuk kontraktor yang tidak pernah ikut rapat: semua yang penting tertulis, termasuk tanggal hari ini. Kedua, minta laporan dengan field eksplisit untuk keraguan (<code>uncertain</code>) dan koreksi (<code>spec_corrections</code>), karena prosa bebas cenderung terdengar yakin. Pengelolaan konteks di dalam satu agent, yaitu compaction, context editing, dan catatan di luar konteks, dibahas di <a href="../m27-prompting-konteks/index.html#s-compaction">M27</a> dan <a href="../m27-prompting-konteks/index.html#s-memori-luar">M27 (memori luar)</a>. Satu catatan untuk harness yang memadatkan riwayat agent: pakai fitur <span data-g="Compaction">compaction</span> resmi, dan jangan menyunting riwayat yang memuat reasoning model, karena reasoning bisa hilang (<a href="../m25-reasoning/index.html#s-thinking-sebagai-state">M25</a>).</p>
+</section>
+
+<!-- 4 =================================================================== -->
+<section class="sec" id="s-memori-berkas" data-title="Memori berkas">
+  <h2>Berkas sebagai memori bersama dan bidang kendali</h2>
+  <p>Konteks hilang saat sesi berakhir atau dipadatkan. Berkas tidak. Bila banyak agent dan manusia bekerja bergantian berhari-hari, berkas menjadi papan tulis bersama sekaligus pusat kendali. Kumpulan berkas dan alat yang mengatur kerja itu disebut <span data-g="Bidang kendali">bidang kendali</span> (padanan <i>control plane</i>). Polanya muncul berulang di tim yang tidak saling mencontek: Anthropic memakai <code>claude-progress.txt</code>, <code>feature_list.json</code>, dan riwayat git; OpenAI memakai <code>AGENTS.md</code> sekitar 100 baris sebagai peta dan folder <code>docs/</code> sebagai <i>system of record</i>; kursus ini memakai <code>_swarm/PLAN.md</code>, <code>STATUS.md</code>, <code>LOG.md</code>, dan <code>OWNERSHIP.md</code>.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Jenis berkas</th><th>Isi</th><th>Penulis</th><th>Contoh nyata</th></tr></thead>
+      <tbody>
+        <tr><td><b>Rencana</b></td><td>tujuan, urutan, aturan</td><td>orchestrator atau manusia</td><td><code>_swarm/PLAN.md</code>, spesifikasi <code>curriculum/MNN-*.md</code>; OpenAI: execution plan "with progress and decision logs that are checked into the repository"</td></tr>
+        <tr><td><b>Status</b></td><td>apa yang sudah selesai</td><td><b>dihitung</b> dari artefak</td><td><code>node tools/status.mjs --write</code> → <code>STATUS.md</code>; Anthropic: <code>feature_list.json</code> dengan field <code>passes</code></td></tr>
+        <tr><td><b>Log</b></td><td>kejadian, hanya-tambah</td><td>orchestrator</td><td><code>_swarm/LOG.md</code>; Anthropic: <code>claude-progress.txt</code> + riwayat git</td></tr>
+        <tr><td><b>Kepemilikan</b></td><td>siapa boleh menulis apa</td><td>ditetapkan sebelum kerja paralel</td><td><code>_swarm/OWNERSHIP.md</code>; C compiler: berkas <span data-g="Kunci tugas">kunci tugas</span> <code>current_tasks/parse_if_statement.txt</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="fig wide" id="g4-bidang-kendali">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Bidang kendali berbasis berkas: kolom rencana, status, log, dan kepemilikan, tiga agent yang membaca dan menulis, dan satu panah merah dua agent menulis berkas yang sama">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Rencana</b> (disunting tangan)<br>Sumber kebenaran: spesifikasi per modul + _course.json. Berkas turunan (modules.json, ANCHORS.md, OWNERSHIP.md, skrip workflow) dibangkitkan plan.mjs sync, tidak disunting.">
+        <rect class="box yellow" x="10" y="14" width="224" height="200" rx="12"/><text class="t" x="26" y="38">Rencana</text><text class="s" x="26" y="56">✎ disunting tangan</text>
+        <text class="s m" x="26" y="84">curriculum/M33-…md</text><text class="s m" x="26" y="104">curriculum/_course.json</text><text class="s m" x="26" y="124">PLAN.md · prompts/*.md</text>
+        <text class="s" x="26" y="160">turunan (plan.mjs sync):</text><text class="s m" x="26" y="178">modules.json, OWNERSHIP.md,</text><text class="s m" x="26" y="196">workflows/*.js</text>
+      </g>
+      <g data-tip="<b>Status</b> (dihitung)<br>status.mjs membaca header 'Status: final', menjalankan pemeriksaan, lalu menulis STATUS.md. Agent tidak menulis status; artefaknya yang dinilai.">
+        <rect class="box green" x="250" y="14" width="224" height="200" rx="12"/><text class="t" x="266" y="38">Status</text><text class="s" x="266" y="56">⚙ dihitung dari artefak</text>
+        <text class="s m" x="266" y="84">research/*.md · modules/*</text><path class="ln" d="M362 92V112" marker-end="url(#ah-g4)"/><text class="s m" x="266" y="132">tools/status.mjs --write</text><path class="ln" d="M362 140V160" marker-end="url(#ah-g4)"/><text class="s m" x="266" y="180">STATUS.md</text><text class="s" x="266" y="200">"final" = lolos cek, bukan klaim</text>
+      </g>
+      <g data-tip="<b>Log</b> (hanya-tambah)<br>Satu baris per kejadian: apa yang terjadi, angka pentingnya, apa yang berubah karenanya. Dua baris contoh dari LOG.md proyek ini.">
+        <rect class="box cyan" x="490" y="14" width="224" height="200" rx="12"/><text class="t" x="506" y="38">Log</text><text class="s" x="506" y="56">↓ hanya-tambah</text>
+        <text class="s m" x="506" y="84">LOG.md</text>
+        <text class="s" x="506" y="110">25 Des 04:22 · limit 5 jam:</text><text class="s" x="506" y="126">10 panggilan builder gagal,</text><text class="s" x="506" y="142">skrip berhenti sendiri</text>
+        <text class="s" x="506" y="170">25 Des 20:58 · resume tanpa</text><text class="s" x="506" y="186">mengulang panggilan selesai</text>
+      </g>
+      <g data-tip="<b>Kepemilikan</b> (dikunci)<br>Setiap istilah, kartu fungsi, berkas proyek, dan aset punya tepat satu modul pemilik; tiap agent punya folder scratch sendiri.">
+        <rect class="box violet" x="730" y="14" width="220" height="200" rx="12"/><text class="t" x="746" y="38">Kepemilikan</text><text class="s" x="746" y="56">⚿ satu pemilik per berkas</text>
+        <text class="s m" x="746" y="84">OWNERSHIP.md</text><text class="s m" x="746" y="104">.work/scratch/&lt;peran&gt;-&lt;kode&gt;/</text><text class="s m" x="746" y="124">current_tasks/&lt;tugas&gt;.txt</text><text class="s" x="746" y="160">istilah, kartu fungsi,</text><text class="s" x="746" y="178">berkas proyek, aset</text>
+      </g>
+      <g data-tip="<b>Agent riset</b>: membaca rencana dan fakta final, menulis satu berkas research/RNN-*.md."><circle cx="160" cy="292" r="22" class="f-cyan" style="opacity:.85"/><text class="s" x="160" y="330" text-anchor="middle">agent riset</text></g>
+      <g data-tip="<b>Builder</b>: membaca spesifikasi, riset, OWNERSHIP; menulis hanya modules/mNN-*/ dan berkas proyek miliknya."><circle cx="420" cy="292" r="22" class="f-cyan" style="opacity:.85"/><text class="s" x="420" y="330" text-anchor="middle">builder</text></g>
+      <g data-tip="<b>Reviewer</b>: konteks terpisah, membaca halaman dan sumber; menulis catatan review sendiri."><circle cx="640" cy="292" r="22" class="f-cyan" style="opacity:.85"/><text class="s" x="640" y="330" text-anchor="middle">reviewer</text></g>
+      <path class="ln" d="M150 270L110 216M170 270L330 216M410 270L130 216M420 270L380 216M430 270L800 216M630 270L360 216M650 270L580 216" style="opacity:.55"/>
+      <g data-tip="<b>Dua agent menulis berkas yang sama</b><br>Insiden nyata (AI Image, riset R06): scratchpad bersama, agent R06 menimpa parts/0.md milik R03, lalu R06 sempat dirakit dengan teks R03 dan ditandai final. Perbaikan: subfolder scratch per agent.">
+        <path d="M770 300 L840 262" style="stroke:var(--red);stroke-width:2;fill:none" marker-end="url(#ah-g4)"/><path d="M910 300 L862 262" style="stroke:var(--red);stroke-width:2;fill:none" marker-end="url(#ah-g4)"/>
+        <rect class="box red" x="808" y="232" width="84" height="26" rx="6"/><text class="s m" x="850" y="249" text-anchor="middle">parts/0.md</text>
+        <circle cx="770" cy="306" r="10" class="f-cyan"/><circle cx="910" cy="306" r="10" class="f-cyan"/><text class="s" x="770" y="330" text-anchor="middle">R03</text><text class="s" x="910" y="330" text-anchor="middle">R06</text>
+        <path d="M826 270 L874 296 M874 270 L826 296" style="stroke:var(--red);stroke-width:3"/>
+      </g>
+      <text class="s" x="10" y="366">Anthropic: claude-progress.txt + feature_list.json (hanya field "passes" yang boleh diubah) + git commit per fitur.</text>
+      <text class="s" x="10" y="388">OpenAI: AGENTS.md ±100 baris sebagai peta → pengetahuan di docs/, dijaga linter, CI, dan agent "doc-gardening".</text>
+    </svg>
+    <figcaption><b>Gambar 33.5.</b> Bidang kendali berbasis berkas di kursus ini. Garis abu = agent membaca berkas kendali; panah merah = pola yang dilarang (dua agent menulis berkas yang sama). Dua baris bawah: pola yang sama di Anthropic dan OpenAI.</figcaption>
+  </figure>
+
+  <h3>Lima prinsip</h3>
+  <ol>
+    <li><b>Satu sumber kebenaran.</b> Kursus ini menjadikan <code>_swarm/curriculum/</code> sumber rencana. <code>modules.json</code>, <code>MODULES.md</code>, <code>ANCHORS.md</code>, <code>OWNERSHIP.md</code>, dan skrip workflow adalah turunan yang dibangkitkan <code>plan.mjs sync</code> dan tidak pernah disunting tangan. Dua salinan yang disunting terpisah pasti suatu saat berbeda.</li>
+    <li><b>Status diturunkan, bukan dilaporkan.</b> Agent bisa mengklaim "final" padahal belum. <code>status.mjs</code> membaca header <code>Status: final</code>, menjalankan pemeriksaan, dan baru kemudian menulis <code>STATUS.md</code>. Anthropic melakukan hal serupa: daftar fitur untuk klon claude.ai berisi "over 200 features", semua mula-mula <code>"passes": false</code>, dan field itu baru boleh diubah setelah uji.</li>
+    <li><b>Peta, bukan ensiklopedia.</b> OpenAI (11 Feb 2026): "give Codex a map, not a 1,000-page instruction manual". <code>AGENTS.md</code> sekitar 100 baris berfungsi sebagai daftar isi; pengetahuan berada di <code>docs/</code> dan dijaga linter, CI, serta agent "doc-gardening". <code>CLAUDE.md</code> kursus ini berperan serupa: ia menunjuk ke <code>PLAN.md</code> dan dokumen acuan, bukan menyalin isinya.</li>
+    <li><b>Format yang sulit dirusak.</b> Anthropic memilih JSON untuk daftar fitur karena "the model is less likely to inappropriately change or overwrite JSON files compared to Markdown files", dan hanya mengizinkan agent mengubah field <code>passes</code>.</li>
+    <li><b>Kepemilikan mencegah tabrakan.</b> Dua insiden nyata di kursus tetangga. Di AI Voice, istilah yang sama (Shard, Lhotse Shar, Idempotensi; juga Formant dan LSGAN) didefinisikan oleh beberapa modul paralel. Di AI Image, scratchpad bersama membuat agent R06 menimpa <code>parts/0.md</code> milik R03, dan R06 sempat dirakit dengan teks R03 lalu ditandai final. Perbaikannya kini menjadi aturan: pemilik tiap istilah ditetapkan di <code>OWNERSHIP.md</code> sebelum build, dan tiap agent punya subfolder scratch sendiri.</li>
+  </ol>
+  <p>Skala yang dicapai dengan disiplin ini besar. OpenAI melaporkan repositori sekitar 1 juta baris dan sekitar 1.500 PR dalam lima bulan oleh tiga insinyur, rata-rata 3,5 PR per insinyur per hari, dengan "0 lines of manually-written code" <span class="claim" data-claim="resmi"></span>. Prinsip mereka: "Humans steer. Agents execute."</p>
+  <p>Berkas juga menyimpan pengetahuan prosedural. Agent Skills (<a href="../m31-tool-use-mcp/index.html#s-a2a-skills">M31</a>) berisi instruksi dan skrip yang dimuat hanya saat cocok. Di harness panjang, pembagiannya rapi: skill menyimpan "cara mengerjakan", berkas status menyimpan "sampai mana". LangChain menjadikan analisis jejak (<i>trace analyzer</i>) sebuah skill, sehingga langkah perbaikan harness bisa diulang. Catatan yang ditulis agent sendiri selama tugas (<span data-g="Memori di luar konteks">memori di luar konteks</span>), termasuk memory tool vendor, dibahas di <a href="../m27-prompting-konteks/index.html#s-memori-luar">M27</a>; bagian ini membahas berkas yang dibagi banyak agent.</p>
+
+  <div class="callout intuition">
+    <p>Brief yang diterima builder halaman ini adalah contoh bidang kendali yang sedang bekerja. Ia menyebut berkas yang wajib dibaca (spesifikasi, riset, <code>FACTS.md</code>, <code>OWNERSHIP.md</code>), daftar persis berkas yang boleh ditulis, folder scratch milik builder, dan bentuk laporan balik. Tanpa satu pun percakapan dengan orchestrator, builder tahu apa yang sudah final, apa miliknya, dan kapan ia selesai.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Status dari artefak, bukan dari laporan.</b> Buat pemeriksa yang membaca hasil kerja (header berkas, hasil tes, lint) dan menulis status. Simpan rencana di satu tempat, log hanya-tambah, dan tetapkan pemilik setiap berkas bersama sebelum agent paralel pertama dijalankan.</p>
+  </div>
+</section>
+
+<!-- 5 =================================================================== -->
+<section class="sec" id="s-sandbox-checkpoint" data-title="Sandbox, checkpoint, resume">
+  <h2>Sandbox, checkpoint, dan resume: kerja yang tahan terputus</h2>
+  <p>Kerja panjang pasti terputus: batas pemakaian akun tercapai, proses mati, kontainer hilang, laptop ditutup. Harness yang baik membuat gangguan berarti "lanjut dari langkah terakhir", bukan "ulang dari nol". Ada dua syarat. Keadaan harus tersimpan di luar proses (<span data-g="Checkpoint dan resume">checkpoint</span>), dan mengulang sebuah langkah tidak boleh menimbulkan efek ganda (<span data-g="Idempoten">idempoten</span>). Tempat kode buatan model dijalankan adalah sandbox: lingkungan eksekusi terisolasi yang istilahnya didefinisikan di <a href="../m32-agent/index.html#s-keamanan-agent">M32</a>. Untuk tugas panjang, sandbox perlu <b>persisten</b>: berkas yang ditulis di jam pertama masih ada di jam kelima, dan bila kontainernya mati, kontainer baru bisa disiapkan tanpa kehilangan catatan.</p>
+
+  <h3>Arsitektur rujukan: session, harness, sandbox</h3>
+  <p>Anthropic ("Scaling Managed Agents", 8 Apr 2026) memisahkan sistem agent menjadi tiga antarmuka, sehingga masing-masing bisa gagal dan diganti tanpa menyeret yang lain:</p>
+  <ul>
+    <li><b>Session</b> = log peristiwa tahan lama di luar harness: <code>emitEvent(id, event)</code>, <code>getSession(id)</code>, <code>getEvents()</code>. "The session is not Claude's context window": konteks boleh dipadatkan, tetapi log sesi tetap utuh dan bisa dibaca ulang per potongan.</li>
+    <li><b>Harness</b> = loop tanpa keadaan. Bila mati, <code>wake(sessionId)</code> lalu lanjut dari peristiwa terakhir.</li>
+    <li><b>Sandbox</b> ("hands") = tool biasa: <code>execute(name, input) → string</code>. Bila kontainer mati, harness menerima error tool, dan kontainer baru dibuat dengan <code>provision({resources})</code>.</li>
+  </ul>
+  <p>Dampak terukur yang dilaporkan: median waktu ke token pertama (p50 time-to-first-token) turun sekitar 60% setelah kontainer hanya dibuat bila dibutuhkan <span class="claim" data-claim="resmi"></span>. Ada juga pelajaran keamanan dari sudut pertahanan: token kredensial tidak pernah bisa dijangkau dari sandbox tempat kode buatan model berjalan (rinciannya di <a href="../m43-safety-regulasi/index.html#s-praktik-aman">M43</a>).</p>
+
+  <figure class="fig wide" id="g-session-harness-sandbox">
+    <svg class="dg" viewBox="0 0 960 290" role="img" aria-label="Arsitektur session, harness, sandbox: log sesi tahan lama, loop harness tanpa keadaan yang bisa dibangunkan ulang, sandbox yang bisa disiapkan ulang, dan kredensial yang tidak terjangkau dari sandbox">
+      <defs><marker id="ah-g7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Session</b><br>Log peristiwa hanya-tambah di luar harness. Sumber kebenaran untuk resume."><rect class="box cyan" x="12" y="40" width="250" height="220" rx="14"/><text class="t" x="137" y="64" text-anchor="middle">Session (log tahan lama)</text>
+        <g class="s m"><rect class="box" x="30" y="80" width="214" height="24" rx="5"/><text x="40" y="96">#1 user.message</text><rect class="box" x="30" y="110" width="214" height="24" rx="5"/><text x="40" y="126">#2 tool_use: bash</text><rect class="box" x="30" y="140" width="214" height="24" rx="5"/><text x="40" y="156">#3 tool_result</text><rect class="box" x="30" y="170" width="214" height="24" rx="5"/><text x="40" y="186">#4 … (hanya-tambah)</text></g>
+        <text class="s m" x="137" y="222" text-anchor="middle">emitEvent · getSession</text><text class="s m" x="137" y="240" text-anchor="middle">getEvents</text></g>
+      <g data-tip="<b>Model (brain)</b><br>Dipanggil harness; konteksnya bisa dipadatkan tanpa menyentuh log sesi."><rect class="box acc" x="380" y="14" width="200" height="50" rx="12"/><text class="t" x="480" y="44" text-anchor="middle">Model</text></g>
+      <g data-tip="<b>Harness</b><br>Loop tanpa keadaan. Bila proses mati: wake(sessionId), baca peristiwa terakhir, lanjut."><rect class="box yellow" x="350" y="100" width="260" height="110" rx="14"/><text class="t" x="480" y="126" text-anchor="middle">Harness (loop tanpa keadaan)</text><text class="s" x="480" y="148" text-anchor="middle">memanggil model, meneruskan tool call</text><text class="s m" x="480" y="176" text-anchor="middle">wake(sessionId)</text><text class="s" x="480" y="196" text-anchor="middle">mati? bangunkan ulang dari log</text></g>
+      <g data-tip="<b>Sandbox (hands)</b><br>Tool biasa. Kontainer mati → harness menerima error tool → provision kontainer baru."><rect class="box green" x="700" y="40" width="248" height="150" rx="14"/><text class="t" x="824" y="64" text-anchor="middle">Sandbox ("hands")</text><text class="s m" x="824" y="96" text-anchor="middle">execute(name, input) → string</text><text class="s m" x="824" y="124" text-anchor="middle">provision({resources})</text><text class="s" x="824" y="156" text-anchor="middle">dibuat hanya bila dibutuhkan</text><text class="s" x="824" y="174" text-anchor="middle">(p50 TTFT turun ±60%)</text></g>
+      <g data-tip="<b>Kredensial</b><br>Disimpan terpisah; tidak pernah terjangkau dari sandbox tempat kode buatan model berjalan."><rect class="box red dash" x="700" y="212" width="248" height="56" rx="12"/><text class="t" x="824" y="236" text-anchor="middle">⚿ Kredensial (vault)</text><text class="s" x="824" y="255" text-anchor="middle">tidak terjangkau dari sandbox</text></g>
+      <path class="ln" d="M480 66V98" marker-end="url(#ah-g7)" marker-start="url(#ah-g7)"/>
+      <path class="ln cyan" d="M348 140H266" marker-end="url(#ah-g7)"/><text class="s" x="270" y="132">emitEvent</text>
+      <path class="ln cyan dash" d="M266 176H348" marker-end="url(#ah-g7)"/><text class="s" x="282" y="196">wake</text>
+      <path class="ln green" d="M612 130H698" marker-end="url(#ah-g7)"/><text class="s" x="618" y="122">execute</text>
+      <path class="ln green dash" d="M698 160H612" marker-end="url(#ah-g7)"/><text class="s" x="618" y="178">string / error</text>
+    </svg>
+    <figcaption><b>Gambar 33.6.</b> Session, harness, sandbox sebagai tiga antarmuka yang bisa gagal sendiri-sendiri. Diadaptasi dari "Scaling Managed Agents" (Anthropic, 8 Apr 2026); Anthropic menyebut sistem dengan antarmuka umum seperti ini <span data-g="Meta-harness">meta-harness</span>.</figcaption>
+  </figure>
+
+  <h3>Checkpoint pada tool yang aktif (24 Des 2026)</h3>
+  <ul>
+    <li><b>Claude Code checkpointing.</b> Setiap prompt yang memulai giliran membuat checkpoint berkas; 100 checkpoint terakhir per sesi disimpan; snapshot dibersihkan sekitar 30 hari setelah terakhir disimpan. Perubahan lewat Bash pada berkas yang belum disunting tool edit tidak dilacak. Dokumentasinya tegas: "Not a replacement for version control".</li>
+    <li><b>Claude Code dynamic workflows</b>, alat yang dipakai swarm kursus ini. Runtime menyimpan hasil tiap agent, sehingga run bisa dilanjutkan. Saat dilanjutkan, agent yang sudah selesai mengembalikan hasil tersimpan; "The first agent whose prompt differs from the previous run ... runs again, and so does every agent after it". Agent yang sedang berjalan saat dihentikan mulai ulang, yang gagal dijalankan lagi, dan agent yang macet dimulai ulang maksimal lima kali.</li>
+    <li><b>OpenAI Agents API.</b> Header <code>Idempotency-Key</code> untuk pesan ke sesi yang sudah ada, dengan jendela putar ulang 24 jam. Tetapi untuk <b>pembuatan sesi</b>, "neither an explicit header nor <code>idempotencyKey</code> in the Node SDK guarantees a single session": coba ulang bisa membuat sesi ganda dan menjalankan input awal dua kali. Stream juga tidak memutar ulang peristiwa yang terlewat; setelah putus, ambil sesi dan item tersimpan.</li>
+    <li><b>Kursus ini.</b> Agent riset menulis kerangka 16 heading dulu lalu mengisi dan menyimpan per bagian. "Mode lanjutan" membaca berkas yang ada dan tidak menulis ulang bagian yang selesai. Langkah 0 memeriksa apakah catatan sudah final; bila ya, agent hanya menjalankan lint dan mengembalikan ringkasan. Builder halaman ini pun bekerja dengan aturan yang sama: kerangka halaman dulu, lalu bagian demi bagian.</li>
+  </ul>
+
+  <h3>Idempoten: tes "boleh dijalankan ulang?"</h3>
+  <p>Sebuah langkah idempoten bila menjalankannya dua kali menghasilkan keadaan yang sama dengan menjalankannya sekali: \(f(f(x)) = f(x)\). "Tulis berkas R33 dengan isi X" idempoten. "Tambahkan baris ke LOG" tidak: dijalankan ulang setelah crash, barisnya menjadi dua. "Tambahkan baris bila belum ada" idempoten lagi. Tes praktisnya: bisakah langkah ini dijalankan ulang setelah crash tanpa memeriksa apa yang sudah terjadi? Bila jawabannya tidak, ubah langkahnya menjadi "tulis keadaan" atau beri kunci idempotensi.</p>
+
+  <h3>Penurunan 1: kerja yang hilang per gangguan</h3>
+  <p>Ambil tugas berdurasi D yang terputus satu kali pada waktu acak, seragam di [0, D). Agent yang menulis hanya di akhir kehilangan semua yang sudah berjalan; harapannya \(D/2\). Agent yang menyimpan setiap \(\Delta = D/k\) hanya kehilangan sisa segmen yang sedang berjalan, yang juga seragam di [0, Δ); harapannya \(\Delta/2 = D/(2k)\). Bila L jalur terputus bersamaan oleh batas pemakaian, kalikan dengan L:</p>
+  $$\mathbb{E}[\text{hilang}]_{\text{akhir}} = \frac{LD}{2}, \qquad \mathbb{E}[\text{hilang}]_{\text{bertahap}} = \frac{LD}{2k}.$$
+  <p>Untuk empat jalur riset dengan D = 55 menit (riset 30 + verifikasi 25) dan k = 16 bagian: \(4 \cdot 55/2 = 110\) menit-agent hilang tanpa penulisan bertahap, dibanding \(4 \cdot 55 / 32 = 6{,}875 \approx 6{,}9\) menit-agent dengan penulisan bertahap.</p>
+
+  <h3>Penurunan 2: waktu harapan dengan gangguan acak</h3>
+  <p>Sekarang gangguan datang berulang kali sebagai proses Poisson dengan laju λ per menit (rata-rata jarak antar-gangguan \(1/\lambda\)), dan setiap gangguan memaksa segmen yang sedang berjalan diulang dari awal. Misalkan \(E\) adalah waktu harapan untuk menyelesaikan segmen sepanjang Δ. Gangguan pertama datang pada waktu \(X \sim \text{Exp}(\lambda)\), dengan kepadatan \(\lambda e^{-\lambda x}\). Ada dua kemungkinan. Bila \(X \ge \Delta\) (peluang \(e^{-\lambda\Delta}\)), segmen selesai dalam Δ. Bila \(X &lt; \Delta\), kita kehilangan X menit lalu mulai lagi dari awal, dengan harapan sisa waktu E yang sama. Jadi:</p>
+  $$E = \int_0^{\Delta} (x + E)\,\lambda e^{-\lambda x}\,dx \;+\; \Delta\, e^{-\lambda\Delta}.$$
+  <p>Pecah integralnya menjadi dua. Bagian pertama: \(E \int_0^\Delta \lambda e^{-\lambda x}dx = E(1 - e^{-\lambda\Delta})\). Bagian kedua, dengan integrasi parsial: \(\int_0^\Delta x\lambda e^{-\lambda x}dx = \tfrac{1}{\lambda}\big(1 - e^{-\lambda\Delta}\big) - \Delta e^{-\lambda\Delta}\). Masukkan ke persamaan:</p>
+  $$E = E(1 - e^{-\lambda\Delta}) + \tfrac{1}{\lambda}(1 - e^{-\lambda\Delta}) - \Delta e^{-\lambda\Delta} + \Delta e^{-\lambda\Delta}.$$
+  <p>Suku \(\Delta e^{-\lambda\Delta}\) saling menghapus. Pindahkan \(E(1 - e^{-\lambda\Delta})\) ke kiri: \(E\,e^{-\lambda\Delta} = \tfrac{1}{\lambda}(1 - e^{-\lambda\Delta})\). Kalikan kedua ruas dengan \(e^{\lambda\Delta}\):</p>
+  $$E(\Delta) = \frac{e^{\lambda\Delta} - 1}{\lambda}, \qquad T_{\text{tanpa checkpoint}} = E(D), \qquad T_{k\text{ checkpoint}} = k\,E\!\left(\frac{D}{k}\right).$$
+  <dl class="eq-explain">
+    <dt>\(\lambda\)</dt><dd>laju gangguan per menit; 1/60 berarti rata-rata satu gangguan per jam</dd>
+    <dt>\(\Delta, D, k\)</dt><dd>panjang segmen yang harus diulang bila terputus; durasi tugas; jumlah checkpoint (dianggap tanpa biaya)</dd>
+    <dt>\(E(\Delta)\)</dt><dd>waktu harapan menyelesaikan satu segmen, termasuk kerja yang diulang</dd>
+  </dl>
+  <p>Cek numerik: D = 32 menit, λ = 1/60. Tanpa checkpoint, \(\lambda D = 0{,}5333\), \(e^{0{,}5333} = 1{,}7046\), dan \(E = 0{,}7046 \times 60 = 42{,}28\) menit: sepertiga lebih lama dari kerja bersihnya. Dengan pendekatan \(e^x \approx 1 + x + x^2/2\) untuk λ kecil, tambahan waktunya \(\approx \lambda D^2/2\): tumbuh kuadratik dengan panjang tugas tanpa checkpoint, dan dibagi k bila ada k checkpoint. Simulasi Monte Carlo dengan RNG yang sama dengan lab mencocokkan rumusnya:</p>
+  <div class="code" data-lang="python" data-file="code/rumus_harness.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+def E_ulang(delta, lam):
+    """Waktu harapan menyelesaikan segmen delta yang harus diulang dari awal bila terputus."""
+    return (math.exp(lam * delta) - 1) / lam
+
+def mc(D, lam, k, trials, seed=7):
+    r = Rng(seed).uniform
+    seg, tot = D / k, 0.0
+    for _ in range(trials):
+        t = 0.0
+        for _s in range(k):
+            while True:
+                x = -math.log(1 - r()) / lam      # waktu sampai interupsi berikutnya
+                if x >= seg:
+                    t += seg
+                    break
+                t += x                           # kerja segmen ini hilang; ulang segmen
+        tot += t
+    return tot / trials
+
+for kk in (1, 4, 16):
+    print(f"k={kk:>2}: rumus {kk * E_ulang(32 / kk, 1 / 60):.3f}  Monte Carlo (100.000 percobaan) {mc(32.0, 1 / 60, kk, 100_000):.3f}")
+for C, M in [(0.5, 120), (0.5, 30), (0.05, 120), (2, 100)]:
+    print(f"C={C:g} M={M:g} -> {math.sqrt(2 * C * M):.2f} mnt")
+</script>
+    <ol class="ann">
+      <li data-lines="1-3">Rumus hasil penurunan: \((e^{\lambda\Delta} - 1)/\lambda\).</li>
+      <li data-lines="5-6">RNG proyek (<code>llm_mini.rng.Rng</code>, mulberry32): urutan angka acaknya sama persis dengan <code>SIM.rng</code> di lab.</li>
+      <li data-lines="12">Waktu antar-gangguan eksponensial: \(-\ln(1-u)/\lambda\). Memakai \(1-u\) menghindari log 0.</li>
+      <li data-lines="13-16">Segmen lolos bila gangguan datang sesudah segmen selesai; kalau tidak, kerja segmen itu hilang dan diulang.</li>
+      <li data-lines="22-23">Interval checkpoint optimum Young \(\sqrt{2CM}\) (Penurunan 3 di bawah).</li>
+    </ol>
+  </div>
+  <pre class="code-out">k= 1: rumus 42.276  Monte Carlo (100.000 percobaan) 42.274
+k= 4: rumus 34.231  Monte Carlo (100.000 percobaan) 34.247
+k=16: rumus 32.539  Monte Carlo (100.000 percobaan) 32.541
+C=0.5 M=120 -> 10.95 mnt
+C=0.5 M=30 -> 5.48 mnt
+C=0.05 M=120 -> 3.46 mnt
+C=2 M=100 -> 20.00 mnt</pre>
+  <p>Dengan 16 checkpoint, tugas 32 menit selesai rata-rata dalam 32,54 menit; tanpa checkpoint 42,28 menit. Perhatikan asumsinya: checkpoint dianggap gratis. Penurunan berikut membuang asumsi itu.</p>
+
+  <h3>Penurunan 3: seberapa sering menyimpan (Young 1974)</h3>
+  <figure class="fig" id="video-checkpoint-agent">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-checkpoint-agent.jpg" src="../../videos/v-checkpoint-agent.mp4" aria-label="Video: Checkpoint: seberapa sering agent harus menyimpan?"></video>
+    <figcaption><b>Video 178 detik, bernarasi.</b> Waktu yang terbuang dihitung untuk 120 menit kerja: menyimpan tiap 2 menit dan tiap 60 menit ternyata sama borosnya. Titik tengahnya 10,95 menit, lalu gangguannya dibuat empat kali lebih sering dan titiknya bergeser. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Bila menulis satu checkpoint butuh C menit dan rata-rata jarak antar-gangguan M menit, biaya per satuan waktu kerja kira-kira \(C/\Delta\) (biaya menulis, sekali tiap Δ) ditambah \(\Delta/(2M)\) (kerja hilang harapan per gangguan Δ/2, terjadi dengan laju 1/M). Turunkan terhadap Δ dan samakan dengan nol: \(-C/\Delta^2 + 1/(2M) = 0\), sehingga</p>
+  $$\Delta^* \approx \sqrt{2CM}.$$
+  <p>C = 0,5 menit dan M = 120 menit memberi \(\Delta^* \approx 10{,}95\) menit; gangguan lebih sering (M = 30) memperpendeknya menjadi 5,48 menit. Untuk agent riset, menulis satu bagian ke berkas hanya butuh beberapa detik. Dengan anggapan C = 0,05 menit (3 detik) dan M = 120, \(\Delta^* = 3{,}46\) menit, sejalan dengan aturan praktis kursus ini "simpan per bagian": 16 bagian dalam ±30–40 menit, kira-kira tiap 2–3 menit. Daly (2006) memberi koreksi orde lebih tinggi untuk rumus ini.</p>
+
+  <h3>Kejadian nyata: resume yang tidak mengulang apa pun</h3>
+  <p>Build gelombang 3 kursus ini (25 Des 2026, 4 jalur) terbagi tiga oleh batas pemakaian. Batas 5 jam akun tercapai beberapa menit setelah run dimulai: kesepuluh panggilan builder M14–M18 (termasuk percobaan "lanjutan") gagal, skrip berhenti sendiri setelah sekitar 6 menit, 0 modul selesai, dan tidak ada berkas modul setengah jadi selain folder scratch. Setelah reset, run dilanjutkan dengan <code>resumeFromRunId</code> dan argumen yang sama. Pukul 06:50 batas mingguan tercapai saat M19–M21 sedang dibangun; berkas parsialnya sengaja dibiarkan untuk CONTINUE MODE. Malamnya run dilanjutkan lagi: 9 hasil lama dilayani dari cache tanpa satu pun panggilan selesai yang diulang, dua builder lama dilanjutkan, dan M20 diteruskan builder baru dari berkas parsialnya (LOG proyek ini). Checkpoint bekerja di dua lapis sekaligus: hasil agent tersimpan di runtime workflow, dan kerja setengah jadi tersimpan di berkas yang ditulis bertahap. Halaman yang sedang kamu baca mengalami hal yang sama: build gelombang 5 berhenti oleh batas 5 jam pukul 01:19 (26 Des 2026) saat builder M30–M33 sedang bekerja; setelah reset, run dilanjutkan pukul 01:40 dengan <code>resumeFromRunId</code>, hasil M26–M29 dilayani dari cache, dan keempat builder melanjutkan konteksnya sendiri.</p>
+
+  <div class="lab" id="lab-checkpoint-resume" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Terputus di Tengah Jalan</h3></div>
+    <p class="lab-goal">Yang harus disadari: agent yang menulis hanya di akhir kehilangan seluruh kerja yang sedang berjalan setiap kali terputus, dan langkah tak-idempotennya (menambah entri LOG di awal setiap percobaan) meninggalkan efek ganda; agent yang menulis bertahap dan idempoten kehilangan paling banyak satu bagian. Default: tugas 32 menit = 16 bagian × 2 menit, mirip catatan riset 16 heading.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="tl" aria-label="Dua garis waktu: agent yang menulis di akhir dan agent yang menulis bertahap, dengan kerja tersimpan, kerja hilang, pemulihan, dan gangguan"></canvas>
+        <p class="stage-cap"><b>Hijau</b> = kerja yang bertahan, <b>merah</b> = kerja hilang, <b>abu</b> = pemulihan (membaca ulang brief atau berkas), <b>⚡</b> = gangguan, garis tipis = titik simpan. Mode klik: klik garis waktu untuk menambah gangguan di menit itu.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Gangguan</span><div class="seg" data-c="mode"><button type="button" data-value="klik" class="on">Klik / preset</button><button type="button" data-value="acak">Acak (Poisson)</button></div></label>
+        <label class="ctrl"><span>Durasi tugas D (menit)</span><output></output><input type="range" data-c="D" min="8" max="120" step="4" value="32"></label>
+        <label class="ctrl"><span>Jumlah titik simpan k</span><output></output><input type="range" data-c="k" min="1" max="32" step="1" value="16"></label>
+        <div class="btn-row" data-only="klik"><button class="btn sm" type="button" data-c="p21">Gangguan di 21</button><button class="btn sm" type="button" data-c="p2140">21 dan 40</button><button class="btn sm" type="button" data-c="p102030">10, 20, 30</button><button class="btn sm" type="button" data-c="clear">Hapus semua</button></div>
+        <label class="ctrl" data-only="acak"><span>Laju gangguan λ</span><select data-c="lam"><option value="120">1 per 120 menit</option><option value="60">1 per 60 menit</option><option value="30">1 per 30 menit</option><option value="15" selected>1 per 15 menit</option><option value="10">1 per 10 menit</option><option value="5">1 per 5 menit</option></select></label>
+        <label class="ctrl" data-only="acak"><span>Seed</span><output></output><input type="range" data-c="seed" min="1" max="99" step="1" value="33"></label>
+        <details class="m33-adv"><summary>Waktu pemulihan (lanjut)</summary>
+          <label class="ctrl"><span>Pulih bertahap r (menit)</span><output></output><input type="range" data-c="r" min="0" max="5" step="0.5" value="1.5"></label>
+          <label class="ctrl"><span>Pulih tulis-di-akhir r₀ (menit)</span><output></output><input type="range" data-c="r0" min="0" max="5" step="0.5" value="0.5"></label>
+        </details>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (gangguan di menit 21): tulis-di-akhir selesai menit 53,5 dengan 21 menit hilang dan 2 entri LOG; bertahap selesai menit 34,5 dengan 1 menit hilang dan 1 entri LOG.</li>
+        <li>Klik "21 dan 40": tulis-di-akhir terputus lagi di menit 40 dan selesai menit 72,5 (39,5 menit hilang, 3 entri LOG); bertahap sudah selesai di menit 34,5 sebelum gangguan kedua.</li>
+        <li>Klik "10, 20, 30": bertahap selesai 37,5 tetapi pemulihannya 4,5 menit (3 × 1,5). Pemulihan bertahap lebih mahal per gangguan; yang dihemat adalah kerja hilang.</li>
+        <li>Pilih Acak, λ 1 per 15 menit, seed 33: tulis-di-akhir butuh 9 kali mulai ulang dan baru selesai menit 155,46 (119,21 menit hilang, 10 entri LOG); bertahap selesai menit 35,68. Harapan teoretis tanpa biaya pulih untuk λ ini: 111,64 vs 34,23 menit. Satu run acak bisa jauh dari harapannya.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout industry">
+    <p><b>Tulis bertahap dan idempoten.</b> Kerangka dulu, isi per bagian, periksa berkas sebelum mulai, dan jangan menambah ke log tanpa memeriksa apakah barisnya sudah ada. Anthropic menyarankan pola serupa untuk agent coding: setiap sesi meninggalkan repositori dalam keadaan bersih ("clean state") dengan commit git per fitur, sehingga sesi berikutnya bisa mulai dari keadaan yang jelas.</p>
+  </div>
+</section>
+
+<!-- 6 =================================================================== -->
+<section class="sec" id="s-anggaran-tugas" data-title="Anggaran tugas">
+  <h2>Anggaran tugas: token, waktu, konkurensi, dan batas pemakaian</h2>
+  <p>Agent tidak punya rasa waktu. Nicholas Carlini, yang menjalankan 16 agent paralel untuk menyusun compiler C, menulis: "Claude can't tell time and, left alone, will happily spend hours running tests instead of making progress" (5 Feb 2026). Jadi harness harus menetapkan berapa token, menit, dan agent paralel yang boleh dipakai, dan apa yang terjadi saat batasnya habis. Itulah <span data-g="Anggaran tugas">anggaran tugas</span>: batas sumber daya untuk satu tugas atau run, beserta kebijakan saat batas tercapai (berhenti rapi, berhenti sementara, atau dihentikan paksa).</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kenop (24 Des 2026)</th><th>Sifat</th><th>Contoh</th></tr></thead>
+      <tbody>
+        <tr><td>Task budget (Anthropic Messages API, beta <code>task-budgets-2026-03-13</code>)</td><td><b>anjuran</b> untuk model; hitung mundur disuntikkan server dan hanya terlihat model; minimal 20.000 token</td><td><code>output_config.task_budget = {"type": "tokens", "total": 64000}</code></td></tr>
+        <tr><td><span data-g="Session budget">Session budget</span> (Claude Managed Agents)</td><td><b>keras</b>, dalam dolar harga daftar; diperiksa di antara permintaan model; sesi berhenti <code>budget_reached</code> dan bisa dilanjutkan</td><td><code>{"type": "limit", "max_list_cost": {"amount": "125", "currency": "USD"}}</code> = $1,25</td></tr>
+        <tr><td><code>max_tokens</code></td><td>keras, per permintaan</td><td>—</td></tr>
+        <tr><td>Ukuran workflow Claude Code</td><td>anjuran: small &lt; 5, medium &lt; 10, large &lt; 50 agent; peringatan bila &gt; 25 agent atau proyeksi &gt; 1,5 juta token; batas keras 1.000 <code>agent()</code> per run dan 16 agent bersamaan (default)</td><td><code>/config workflowSizeGuideline=small</code></td></tr>
+        <tr><td><code>max_concurrent_subagents</code> (OpenAI Agents API)</td><td>keras, konkurensi</td><td>default 6</td></tr>
+        <tr><td>Batas jalur kursus ini</td><td>keras, di skrip workflow</td><td>riset 4; build 4 (semula 2)</td></tr>
+        <tr><td>Berhenti saat gagal beruntun</td><td>keras, di skrip</td><td>riset 3, build 2 (<code>STOP_AFTER_FAILS</code>)</td></tr>
+        <tr><td>Batas pemakaian akun</td><td>eksternal, berjendela</td><td>log kursus: "limit 5 jam" dan limit mingguan</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Task budget patut dibaca sifatnya baik-baik: "The API does not stop Claude at the budget". Ia memberi model rasa waktu dalam satuan token sehingga model bisa menutup pekerjaan dengan rapi ("finish gracefully (summarize findings, report progress)"). Field <code>remaining</code> dipakai untuk melanjutkan anggaran setelah compaction buatan sendiri, dan mengubahnya di setiap permintaan merusak awalan cache (<a href="../m27-prompting-konteks/index.html#s-caching">M27</a>). Task budget tidak tersedia di Claude Code, Cowork, dan Managed Agents; di sana yang dipakai adalah session budget. Kartu ringkas parameternya ada di <a href="../m27-prompting-konteks/index.html#s-compaction">M27</a>.</p>
+
+  <h3>Penurunan 1: jam-dinding N tugas pada L jalur</h3>
+  <p>Swarm kursus ini memakai <span data-g="Antrean bergulir">antrean bergulir</span>: jalur yang bebas langsung mengambil tugas berikutnya dari antrean bersama. Misalkan semua tugas berdurasi sama d, dan tiap tugas punya tahap kedua \(d_2\) (verifikasi atau review) yang dikerjakan di jalur yang sama. Karena tugas dibagi merata, setiap jalur menangani paling banyak \(\lceil N/L\rceil\) tugas, dan <span data-g="Makespan">makespan</span> (waktu dari mulai sampai tugas terakhir selesai) adalah</p>
+  $$T = \Big\lceil \frac{N}{L} \Big\rceil (d + d_2), \qquad \text{idle} = L\,T - N(d + d_2), \qquad \text{percepatan} = \frac{N}{\lceil N/L\rceil} \le L.$$
+  <dl class="eq-explain">
+    <dt>\(N, L\)</dt><dd>jumlah tugas (modul) dan jumlah jalur paralel</dd>
+    <dt>\(d, d_2\)</dt><dd>menit tahap kerja dan tahap pemeriksa per tugas</dd>
+    <dt>idle</dt><dd>menit-jalur menganggur sampai run selesai: kapasitas \(L\,T\) dikurangi kerja \(N(d + d_2)\)</dd>
+  </dl>
+  <p>Contoh dengan perkiraan PLAN §5 proyek ini (riset 30 + verifikasi 25 menit): N = 8, L = 4 memberi \(2 \times 55 = 110\) menit (tanpa verifikasi 60). N = 6 juga 110 menit, karena putaran kedua tetap penuh satu putaran; idle-nya \(4 \cdot 110 - 6 \cdot 55 = 110\) menit-jalur, seperempat kapasitas. Build N = 8, L = 2, build 140 + review 40 memberi 720 menit; seluruh 47 modul memberi \(24 \times 180 = 4.320\) menit = 72 jam (PLAN §5 memperkirakan ±70 jam). Dengan 4 jalur build, aturan sejak 24 Des malam, \(12 \times 180 = 2.160\) menit = 36 jam. Varian desain: bila tahap kedua dikerjakan kolam agent terpisah yang cukup besar, jalur kerja tidak menunggu dan \(T \approx \lceil N/L\rceil d + d_2\) = 85 menit untuk contoh pertama, dengan harga lebih banyak agent bersamaan dan pemakaian per menit yang lebih tinggi.</p>
+  <p><b>Durasi tidak identik.</b> Dengan durasi acak, makespan ditentukan oleh ekor, bukan rata-rata. Batas atas penjadwalan daftar dari Graham (1966/1969): \(T \le W/L + (1 - 1/L)\,p_{\max}\), dengan W total kerja dan \(p_{\max}\) tugas terpanjang; untuk 8 tugas 55 menit di 4 jalur, \(440/4 + 0{,}75 \cdot 55 = 151{,}25\) menit. Bootstrap dari 13 durasi riset nyata kursus AI Voice (rata-rata 29,69 menit): di setiap percobaan, durasi riset tiap modul diambil acak dengan pengembalian dari 13 angka itu, ditambah verifikasi 25 menit; diulang 20.000 kali. N = 8, L = 4 memberi rata-rata 115,2 menit (p90 120: 90% percobaan selesai dalam 120 menit atau kurang), lebih dari rumus dengan rata-rata (109,4). N = 4 = L memberi 58,7 menit (p90 64), padahal rumus memberi 54,7: makespan adalah maksimum dari empat durasi, dan maksimum selalu di atas rata-rata.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Riset kursus ini (24 Des 2026)</th><th>N</th><th>Teramati</th><th>Rumus \(\lceil N/4\rceil \cdot 55\)</th><th>Agent</th><th>Tool call</th></tr></thead>
+      <tbody>
+        <tr><td>Gelombang 1 (M00–M05)</td><td>6</td><td>102 menit</td><td>110</td><td>12</td><td>663</td></tr>
+        <tr><td>Gelombang 2 (M06–M13)</td><td>8</td><td>121</td><td>110</td><td>16</td><td>1.184</td></tr>
+        <tr><td>Gelombang 3 (M14–M21)</td><td>8</td><td>107</td><td>110</td><td>16</td><td>1.112</td></tr>
+        <tr><td>Gelombang 4 (M22–M25)</td><td>4</td><td>69</td><td>55</td><td>8</td><td>613</td></tr>
+        <tr><td>Gelombang 5 (M26–M33)</td><td>8</td><td>111</td><td>110</td><td>16</td><td>1.364</td></tr>
+        <tr><td>Gelombang 6 (M34–M39)</td><td>6</td><td>97</td><td>110</td><td>12</td><td>888</td></tr>
+        <tr><td>Gelombang 7 (M40–M46)</td><td>7</td><td>116</td><td>110</td><td>14</td><td>1.187</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="_swarm/LOG.md proyek ini (run riset 4 jalur dengan verifikasi); aset log-swarm-kursus" data-tanggal="LOG 24 Des 2026, dibaca 26 Des 2026"></p>
+  <p>Rumus sederhana ini meleset paling banyak 14 menit. Gelombang 4 menyimpang paling jauh secara relatif (69 vs 55, +25%) justru karena N = L: tidak ada perataan, dan modul yang paling lambat menentukan waktu total, persis seperti hasil bootstrap.</p>
+
+  <h3>Penurunan 2: kapan batas pemakaian tercapai</h3>
+  <p>Sekarang tambahkan batas pemakaian akun. Misalkan sisa anggaran di jendela saat ini \(B_{\text{sisa}}\) unit, setiap agent aktif memakai ρ unit per menit, dan L jalur sibuk. Pemakaian bersama \(L\rho\) per menit, jadi batas tercapai pada</p>
+  $$t^* = \frac{B_{\text{sisa}}}{L\rho}.$$
+  <p>Pada saat itu <b>semua</b> agent yang sedang berjalan berhenti bersamaan, bukan satu per satu. Sebuah run berdurasi D menyedot \(L\rho D\) unit dari anggaran bersama selama hidupnya. Bila sisa anggaran saat run mulai tidak diketahui dan dianggap seragam di [0, B], peluang run selesai tanpa terputus adalah peluang sisa itu lebih besar dari \(L\rho D\):</p>
+  $$P(\text{selesai}) = \max\Big(0,\; 1 - \frac{L\rho D}{B}\Big); \qquad \text{bila sisa dianggap eksponensial berrata-rata } \bar B:\; P = e^{-L\rho D / \bar B}.$$
+  <p>Contoh ilustrasi berlabel, bukan kuota resmi: ρ = 11.000 unit per menit (sekitar 330 ribu "token" per riset ±30 menit di log AI Voice) dan B = 8.096.000, kalibrasi kasar dari insiden 20 agent (16 berjalan × 11.000 × 46 menit). Untuk run D = 55 menit: L = 1 → P = 0,925; L = 4 → 0,701; L = 8 → 0,402; L = 16 → 0, karena \(t^* = 8.096.000/(16 \cdot 11.000) = 46\) menit, sebelum run selesai. Kalibrasi ini tidak konsisten dengan proyek ini (riset gelombang 1–4 memakai ±17 juta "token" dalam ±7,5 jam tanpa menyentuh limit): paket akun, model, atau cara limit dihitung berbeda. Vendor tidak menyatakan limit akun dalam token di sumber yang dibuka riset. Yang bisa dipegang adalah bentuk hubungannya: menambah jalur memperbesar \(L\rho\), jadi memperkecil peluang tiap run selesai utuh.</p>
+
+  <h3>Penurunan 3: makespan saat batas mengikat</h3>
+  <p>Kebijakan yang lebih ramah adalah "tunggu reset": saat batas tercapai, semua agent berhenti sementara dan melanjutkan ketika jendela baru dimulai, tanpa kehilangan kerja (beginilah dynamic workflows Claude Code berperilaku bila syaratnya terpenuhi). Total pemakaian seluruh kerja \(U = N(d + d_2)\rho\), anggaran B per jendela W menit, dan L jalur cukup cepat untuk menghabiskan B sebelum jendela berakhir (\(B/(L\rho) &lt; W\)). Banyaknya jendela yang habis terpakai penuh \(n_w = \lfloor U/B \rfloor\) (bila U bukan kelipatan B), dan sisa kerjanya dikerjakan dengan kecepatan penuh di jendela terakhir:</p>
+  $$T \approx n_w W + \frac{U - n_w B}{L\rho}.$$
+  <p>Hanya suku terakhir yang mengecil bila L bertambah. Contoh N = 16, d + d₂ = 55, ρ = 1, B = 400, W = 300: \(U = 880\), \(n_w = 2\). L = 2 → \(600 + 80/2 = 640\) menit; L = 4 → 620; L = 8 → 610; L = 16 → 605. L = 1 tidak pernah menyentuh batas karena \(400/1 \ge 300\): \(16 \times 55 = 880\) menit. Dari L = 2 ke L = 16, delapan kali lipat jalur, waktu total hanya turun 35 menit. Simulasi discrete-event proyek (jam simulasi melompat dari satu kejadian ke kejadian berikutnya, misalnya agent mulai atau selesai, tanpa menunggu waktu nyata) mencocokkan rumus di setiap baris:</p>
+  <div class="code" data-lang="python" data-file="code/simulasi_antrean.py" data-verif="dijalankan">
+<script type="text/plain">
+"""Simulasi antrean jalur vs rumus (kode pendamping M33).  [dijalankan]
+
+Jalankan dari folder ini:  python simulasi_antrean.py
+Mengimpor project/llm_mini/harness.py (pemilik: M33). Hanya stdlib + llm_mini.rng (numpy).
+"""
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "project"))
+from llm_mini.harness import Stage, UsageLimit, run_lanes, make_fake_agent  # noqa: E402
+
+
+def rumus_T(N, L, d, d2):                      # deterministik, tanpa limit
+    return math.ceil(N / L) * (d + d2)
+
+
+def rumus_T_limit(N, L, d, d2, rho, B, W):      # kebijakan "tunggu reset"; berlaku bila B/(L*rho) < W
+    U = N * (d + d2) * rho                      # total pemakaian seluruh kerja
+    if B / (L * rho) >= W:                      # limit tidak pernah mengikat
+        return None
+    n_w = math.floor(U / B) if U % B else U // B - 1   # jumlah jendela yang habis
+    return n_w * W + (U - n_w * B) / (L * rho)
+
+
+R = [Stage("riset", 30), Stage("verifikasi", 25)]
+print(f"{'N':>3} {'L':>3} {'rumus':>7} {'simulasi':>9} {'idle':>6}")
+for N, L in [(8, 1), (8, 2), (8, 4), (8, 8), (6, 4), (47, 4)]:
+    rep = run_lanes([f"M{i:02d}" for i in range(N)], L, R, make_fake_agent(R))
+    print(f"{N:>3} {L:>3} {rumus_T(N, L, 30, 25):>7g} {rep.makespan:>9g} {rep.idle:>6g}")
+
+print("\nDengan batas pemakaian (B=400 unit per W=300 menit, rho=1, kebijakan tunggu), N=16:")
+print(f"{'L':>3} {'rumus':>7} {'simulasi':>9}  limit tercapai pada")
+for L in (1, 2, 4, 8, 16):
+    rep = run_lanes([f"M{i:02d}" for i in range(16)], L, R, make_fake_agent(R), limit=UsageLimit(400, 300, "wait"))
+    f = rumus_T_limit(16, L, 30, 25, 1.0, 400, 300)
+    f_txt = f"{f:g}" if f is not None else f"{rumus_T(16, L, 30, 25):g}*"
+    print(f"{L:>3} {f_txt:>7} {rep.makespan:>9g}  {rep.limit_hits}")
+print("* limit tidak pernah mengikat: rumus tanpa limit")
+</script>
+    <ol class="ann">
+      <li data-lines="10-11">Mengimpor penjadwal proyek <code>llm_mini.harness</code> (pemilik M33); kembar JavaScript-nya <code>SIM.lanes</code> menjalankan lab simulator antrean di bawah.</li>
+      <li data-lines="18-23">Rumus limit: \(n_w W + (U - n_w B)/(L\rho)\). Bila U kelipatan B, jendela terakhir tidak dihitung habis (<code>U // B - 1</code>).</li>
+      <li data-lines="28-30">Agent tiruan deterministik: durasi tetap, tanpa gagal; makespan simulasi harus sama persis dengan rumus.</li>
+      <li data-lines="34-38">Kebijakan <code>"wait"</code>: semua agent berhenti sementara saat limit tercapai, lalu melanjutkan setelah reset jendela.</li>
+    </ol>
+  </div>
+  <pre class="code-out">  N   L   rumus  simulasi   idle
+  8   1     440       440      0
+  8   2     220       220      0
+  8   4     110       110      0
+  8   8      55        55      0
+  6   4     110       110    110
+ 47   4     660       660     55
+
+Dengan batas pemakaian (B=400 unit per W=300 menit, rho=1, kebijakan tunggu), N=16:
+  L   rumus  simulasi  limit tercapai pada
+  1    880*       880  []
+  2     640       640  [200.0, 500.0]
+  4     620       620  [100.0, 400.0]
+  8     610       610  [50.0, 350.0]
+ 16     605       605  [25.0, 325.0]
+* limit tidak pernah mengikat: rumus tanpa limit</pre>
+  <p class="small muted">Asumsi rumus limit: semua L jalur tetap sibuk sampai kerja habis. Bila sisa kerja terkumpul di tugas yang lebih sedikit dari L, makespan nyata lebih besar dari rumus; simulasi tetap benar.</p>
+
+  <h3>Berhenti sebelum batas habis</h3>
+  <p>Ada tiga praktik bersumber. (1) Task budget Anthropic memberi model hitung mundur agar ia menutup pekerjaan dengan rapi. (2) Skrip kursus ini berhenti sendiri setelah 3 modul riset (2 modul build) gagal berturut-turut, karena kegagalan beruntun adalah tanda batas pemakaian atau lingkungan yang rusak; orchestrator lalu menjalankan ulang modul yang tertinggal. Saat build gelombang 3 menabrak batas 5 jam, pemutus ini menghentikan run dalam ±6 menit, alih-alih meluncurkan builder demi builder yang langsung gagal. (3) Dynamic workflows Claude Code menghentikan run sementara di batas pemakaian dan melanjutkannya setelah reset. Aturan praktis kursus: jalankan run besar dengan sisa jendela yang cukup untuk satu putaran penuh semua jalur, atau pastikan setiap agent menulis bertahap.</p>
+
+  <div class="lab" id="lab-antrean-jalur" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Simulator Antrean Jalur</h3></div>
+    <p class="lab-goal">Yang harus disadari: menambah jalur mempercepat sampai batas pemakaian tercapai; setelah itu semua jalur berhenti bersamaan, dan menambah jalur hampir tidak mengubah waktu total. Simulasi discrete-event <code>SIM.lanes</code>, port <code>project/llm_mini/harness.py</code> yang meniru skrip workflow kursus ini.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="gantt" aria-label="Gantt per jalur: batang riset atau build, verifikasi atau review, percobaan gagal, saat batas pemakaian tercapai, dan reset jendela"></canvas>
+        <canvas data-role="sweep" aria-label="Makespan terhadap jumlah jalur 1 sampai 16 dengan parameter saat ini"></canvas>
+        <p class="stage-cap"><b>Atas:</b> satu baris per jalur; warna = tahap, arsir merah = percobaan gagal, garis merah = batas pemakaian tercapai, area abu = menunggu reset. <b>Bawah:</b> makespan untuk L = 1…16 dengan parameter yang sama; garis putus = rumus tanpa limit.</p>
+        <div class="info-panel" data-role="log"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset</span><select data-c="preset">
+          <optgroup label="Aturan dan skenario">
+            <option value="riset" selected>Riset: 4 jalur, riset 30 + verifikasi 25</option>
+            <option value="build2">Build menurut PLAN §5: 2 jalur, 140 + 40</option>
+            <option value="build4">Build 4 jalur (aturan sejak 24 Des malam)</option>
+            <option value="limit">Limit: riset 8 modul, B 150 / W 300, gagal</option>
+            <option value="sweep">Sapuan: 16 modul, B 400 / W 300, tunggu</option>
+          </optgroup>
+          <optgroup label="Log riset kursus ini (4 jalur)">
+            <option value="r1">Gelombang 1: 6 modul (teramati 102 mnt)</option>
+            <option value="r2">Gelombang 2: 8 modul (teramati 121 mnt)</option>
+            <option value="r3">Gelombang 3: 8 modul (teramati 107 mnt)</option>
+            <option value="r4">Gelombang 4: 4 modul (teramati 69 mnt)</option>
+            <option value="r5">Gelombang 5: 8 modul (teramati 111 mnt)</option>
+            <option value="r6">Gelombang 6: 6 modul (teramati 97 mnt)</option>
+            <option value="r7">Gelombang 7: 7 modul (teramati 116 mnt)</option>
+          </optgroup>
+          <optgroup label="Log build kursus ini (4 jalur)">
+            <option value="b1">Build gelombang 1: 6 modul (teramati 173 mnt)</option>
+            <option value="b2">Build gelombang 2: 8 modul (teramati 183 mnt)</option>
+            <option value="b4">Build gelombang 4: 4 modul (teramati ±103 mnt)</option>
+          </optgroup>
+        </select></label>
+        <label class="ctrl"><span>Modul N</span><output></output><input type="range" data-c="N" min="1" max="48" step="1" value="8"></label>
+        <label class="ctrl"><span>Jalur L</span><output></output><input type="range" data-c="L" min="1" max="16" step="1" value="4"></label>
+        <div><label class="toggle"><input type="checkbox" data-c="lim"> Batas pemakaian per jendela</label></div>
+        <label class="ctrl" data-only="lim"><span>Anggaran B per jendela (unit)</span><output></output><input type="range" data-c="B" min="50" max="2000" step="50" value="400"></label>
+        <label class="ctrl" data-only="lim"><span>Saat limit tercapai</span><div class="seg" data-c="pol"><button type="button" data-value="fail" class="on">gagal (skrip kursus)</button><button type="button" data-value="wait">tunggu reset</button></div></label>
+        <details class="m33-adv"><summary>Pengaturan lanjut</summary>
+          <label class="ctrl"><span>Tahap 1 d (menit)</span><output></output><input type="range" data-c="d1" min="5" max="240" step="5" value="30"></label>
+          <label class="ctrl"><span>Tahap 2 d₂ (menit)</span><output></output><input type="range" data-c="d2" min="0" max="120" step="5" value="25"></label>
+          <label class="ctrl"><span>Gagal tahap 1 (%)</span><output></output><input type="range" data-c="f1" min="0" max="50" step="5" value="0"></label>
+          <label class="ctrl"><span>Gagal tahap 2 (%)</span><output></output><input type="range" data-c="f2" min="0" max="50" step="5" value="0"></label>
+          <label class="ctrl"><span>Berhenti setelah gagal beruntun</span><output></output><input type="range" data-c="stop" min="1" max="5" step="1" value="3"></label>
+          <label class="ctrl"><span>Panjang jendela W (menit)</span><output></output><input type="range" data-c="W" min="60" max="600" step="30" value="300"></label>
+          <label class="ctrl"><span>Pemakaian per agent ρ (unit/menit)</span><output></output><input type="range" data-c="rho" min="0.5" max="4" step="0.5" value="1"></label>
+          <label class="ctrl"><span>Seed agent tiruan</span><output></output><input type="range" data-c="seed" min="1" max="99" step="1" value="1"></label>
+          <div><label class="toggle"><input type="checkbox" data-c="retry" checked> Percobaan ulang sekali ("mode lanjutan")</label></div>
+          <div><label class="toggle"><input type="checkbox" data-c="boot"> Durasi tahap 1 diambil acak dari log (riset AI Voice n = 13; build AI Voice n = 20)</label></div>
+        </details>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="durasi riset 30 dan build 140 menit: PLAN §5 (rerata log AI Voice 29,69 dan 131,2); verifikasi 25 dan review 40: perkiraan PLAN §5; teramati: LOG.md proyek ini (aset log-swarm-kursus)" data-tanggal="24–26 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Preset Riset (N = 8, L = 4): makespan 110 menit, idle 0. Geser N ke 6: makespan tetap 110, idle 110 menit-jalur (25% kapasitas).</li>
+        <li>Preset "Limit": batas tercapai pada menit 37,5 saat keempat agent sedang memverifikasi; 0 modul selesai, antrean dihentikan setelah 3 gagal beruntun. Geser L ke 8: berhenti lebih cepat, menit 18,75.</li>
+        <li>Masih di preset Limit (L = 4), ganti ke "tunggu reset": semua 8 modul selesai pada menit 635, batas tercapai di 37,5 dan 337,5. Tidak ada kerja yang hilang, tetapi run menunggu dua jendela.</li>
+        <li>Preset "Sapuan": grafik bawah memperlihatkan dataran 880 → 640 → 620 → 610 → 605 menit untuk L = 1, 2, 4, 8, 16. Matikan batas pemakaian: kurva kembali turun mengikuti rumus.</li>
+        <li>Preset "Build gelombang 2": dengan durasi perkiraan PLAN (140 + 40) simulasi memberi 360 menit, padahal LOG mencatat 183. Buka pengaturan lanjut dan coba d = 60, d₂ = 30: 180 menit. Perkiraan dari kursus tetangga perlu dikalibrasi ulang dengan log sendiri.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout industry">
+    <p><b>Batasi konkurensi menurut sumber daya yang paling langka</b>, bukan menurut jumlah tugas: limit akun, RAM, rate limit. Kursus ini memakai riset 4 jalur, build 4 jalur (semula 2), paling banyak 2 proses torch bersamaan, dan batas memori 3 GB per proses Python. Setiap angka itu lahir dari insiden nyata di <a href="#s-studi-kasus-swarm">studi kasus</a>.</p>
+  </div>
+</section>
+
+<!-- 7 =================================================================== -->
+<section class="sec" id="s-verifikasi-mandiri" data-title="Verifikasi mandiri">
+  <h2>Verifikasi mandiri: memisahkan yang mengerjakan dari yang memeriksa</h2>
+  <p>Agent yang melaporkan "selesai" sedang membuat klaim, bukan memberi bukti. Harness yang baik memisahkan <i>yang mengerjakan</i> dari <i>yang memeriksa</i>, dan sebisa mungkin memeriksa secara mekanis. <span data-g="Verifikasi mandiri">Verifikasi mandiri</span> adalah pemeriksaan hasil oleh mekanisme yang tidak bergantung pada penilaian agent pelaksana atas dirinya sendiri: (a) pemeriksa mekanis seperti lint, tes, compiler, skema JSON, atau selftest halaman; (b) agent pemeriksa dengan konteks terpisah dan instruksi skeptis; (c) manusia pada titik kritis.</p>
+
+  <h3>Tangga verifikasi, dari murah ke mahal</h3>
+  <ol class="steps">
+    <li><b>Pemeriksa bentuk.</b> <code>tools/lint-research.mjs</code> memeriksa catatan riset: 16 heading, anchor, id lab, minimal 4.000 kata, minimal 6 URL. Skema keluaran pada setiap panggilan <code>agent()</code> memaksa laporan balik berfield.</li>
+    <li><b>Tes perilaku.</b> Tes otomatis, compiler, dan uji end-to-end di browser: Anthropic memakai Puppeteer/Playwright lewat MCP, OpenAI memakai Chrome DevTools Protocol per worktree. Kursus ini memakai <code>check-page.mjs</code> (Chrome headless) dan selftest tiap lab terhadap vektor uji riset.</li>
+    <li><b>Reviewer independen.</b> Verifikator riset dan reviewer build di swarm ini; evaluator terkalibrasi dengan rubrik (Anthropic, Mar 2026).</li>
+    <li><b>Grader terkelola.</b> Claude Managed Agents <i>outcomes</i>: "The grader uses a separate context window to avoid being influenced by the main agent's implementation choices"; <code>max_iterations</code> default 3, maksimal 20; hasil <code>satisfied</code>, <code>needs_revision</code>, <code>max_iterations_reached</code>, <code>failed</code>, atau <code>interrupted</code>. OpenAI Agents API punya <code>set_outcome</code> dengan evaluator terpisah (changelog 14 Des 2026).</li>
+    <li><b>QA manusia atau orchestrator.</b> Kursus ini mewajibkan orchestrator menjalankan tool QA dan <b>melihat screenshot sendiri</b> sebelum modul dianggap lolos.</li>
+  </ol>
+
+  <h3>Data proyek ini: lolos lint tidak sama dengan benar</h3>
+  <p>Di riset kursus ini, setiap agent riset melaporkan status "final" dan lolos lint. Lalu agent verifikasi lain membuka ulang sumber primer dan menghitung ulang angka-angkanya. Hasilnya untuk 47 modul:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Riset (24 Des 2026)</th><th>Modul</th><th>Verdict verifikator</th><th>Klaim salah per modul / klaim berisiko yang dicek</th></tr></thead>
+      <tbody>
+        <tr><td>Gelombang 1</td><td>6</td><td>6× lolos-dengan-perbaikan</td><td>2–6 dari 32–40</td></tr>
+        <tr><td>Gelombang 2</td><td>8</td><td>7× lolos-dengan-perbaikan, 1× lolos (M11)</td><td>2–5 dari 27–51</td></tr>
+        <tr><td>Gelombang 3</td><td>8</td><td>8× lolos-dengan-perbaikan</td><td>1–7 dari 27–44</td></tr>
+        <tr><td>Gelombang 4</td><td>4</td><td>4× lolos-dengan-perbaikan</td><td>1–3 dari 32–38</td></tr>
+        <tr><td>Gelombang 5</td><td>8</td><td>8× lolos-dengan-perbaikan</td><td>1–5 dari 30–40</td></tr>
+        <tr><td>Gelombang 6</td><td>6</td><td>6× lolos-dengan-perbaikan</td><td>1–7 dari 25–43</td></tr>
+        <tr><td>Gelombang 7</td><td>7</td><td>7× lolos-dengan-perbaikan</td><td>1–5 dari 31–45</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="_swarm/LOG.md proyek ini (baris riset gelombang 1–7)" data-tanggal="24 Des 2026, dibaca 26 Des 2026"></p>
+  <p>Jadi 46 dari 47 modul yang dilaporkan "final" dan lolos lint masih memuat 1–7 klaim salah; hanya M11 yang lolos tanpa perbaikan. Lint memeriksa bentuk dan cakupan, bukan kebenaran. Pola yang sama berlanjut di build: reviewer build mencatat misalnya 152 fakta dicek dengan 1 salah (M26), 61 dengan 2 salah (M23), 55 dengan 3 salah (M13), dan 60 dengan 0 salah tetapi tetap ada perbaikan lain (M22). Pemeriksa pun bisa keliru: di M25, koreksi verifikator riset tentang atribusi anjuran <code>max_tokens</code> terbukti salah arah, dan reviewer build membetulkannya setelah membaca halaman dokumentasi resmi. Verifikasi bekerja karena pemeriksa diberi alat yang tidak dimiliki pelaksana, yaitu sumber primer yang dibuka ulang, bukan karena pemeriksa lebih pintar.</p>
+
+  <h3>Mengapa menilai karya sendiri lemah</h3>
+  <p>Anthropic (24 Mar 2026) melaporkan bahwa saat diminta menilai karyanya sendiri, "agents tend to respond by confidently praising the work—even when, to a human observer, the quality is obviously mediocre". Evaluator awal mereka pun bisa "identify legitimate issues, then talk itself into deciding they weren't a big deal and approve the work anyway". Kabar baiknya: "tuning a standalone evaluator to be skeptical turns out to be far more tractable than making a generator critical of its own work". LangChain menemukan model "biased towards their first plausible solution" dan menambahkan middleware berisi daftar periksa yang harus dilewati sebelum agent boleh selesai. Menilai dengan model lain sebagai juri punya biasnya sendiri; pembahasan LLM sebagai juri ada di <a href="../m40-evaluasi/index.html#s-juri-model">M40</a>.</p>
+
+  <h3>Kapan review membantu, kapan hanya menambah biaya</h3>
+  <ul>
+    <li><b>Membantu</b> bila tugas berada di tepi kemampuan model saat itu. Anthropic melihat evaluator memberi "real lift" pada Opus 4.5, tetapi pada Opus 4.6, untuk tugas di dalam batas kemampuan model, "the evaluator became unnecessary overhead".</li>
+    <li><b>Membantu</b> bila klaim mudah salah dan mahal bila salah: angka, tanggal, signature, harga, nama model.</li>
+    <li><b>Menambah biaya</b> bila reviewer memakai pengetahuan yang sama dengan pelaksana tanpa alat periksa baru (dua model menebak hal yang sama), atau bila pemeriksa mekanis sudah menangkap kelas galat itu.</li>
+    <li>Ukuran kasarnya di proyek ini (PLAN §5): verifikasi menambah ±40% dan review ±30% biaya.</li>
+  </ul>
+  <p>Keputusannya bisa ditulis sebagai pertidaksamaan: review sepadan bila</p>
+  $$n_{\text{salah}} \cdot q_{\text{tangkap}} \cdot \text{biaya per galat lolos} \;&gt;\; \text{biaya review}.$$
+  <dl class="eq-explain">
+    <dt>\(n_{\text{salah}}\)</dt><dd>banyaknya galat dalam keluaran pelaksana</dd>
+    <dt>\(q_{\text{tangkap}}\)</dt><dd>peluang reviewer menangkap satu galat</dd>
+    <dt>biaya per galat lolos</dt><dd>kerugian bila satu galat sampai ke pengguna (pembaca, produksi)</dd>
+  </dl>
+  <p>Contoh hitungan (bukan data biaya): biaya riset satu modul R, verifikasi ±0,4R (PLAN §5), dan verifikator menangkap rata-rata sekitar 3 klaim salah per modul (gelombang 1–4). Review sepadan selama satu klaim salah yang lolos ke pembaca "berharga" lebih dari \(0{,}4R/3 \approx 0{,}13R\). Untuk kursus yang mengutamakan akurasi, syarat ini mudah terpenuhi. Untuk draf internal sekali pakai, belum tentu.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Hasil agent bisa dipercaya tanpa verifikasi karena ia melaporkan sukses."</b> Data di atas membantahnya: 46 dari 47 catatan riset berstatus final masih memuat klaim salah. Anthropic juga mencatat agent yang "declare the job done" terlalu cepat, dan Carlini menulis: "it is easy to see tests pass and assume the job is done, when this is rarely the case." Klaim sukses harus diubah menjadi artefak yang bisa diperiksa: berkas, hasil tes, skor lint, screenshot. Kursus ini menegakkannya di tiga lapis: skema laporan balik, agent pemeriksa berkonteks terpisah, dan QA orchestrator yang melihat screenshot.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Pisahkan pelaksana dan pemeriksa, dan beri pemeriksa alat yang tidak dimiliki pelaksana</b>: browser, tes, sumber primer, rubrik terkalibrasi. Reviewer tanpa alat baru hanya mengulang tebakan pelaksana dengan biaya tambahan.</p>
+  </div>
+</section>
+
+<!-- 8 =================================================================== -->
+<section class="sec" id="s-platform-terkelola" data-title="Platform terkelola">
+  <h2>Platform agent terkelola: harness sebagai layanan</h2>
+  <p><span data-g="Platform agent terkelola">Platform agent terkelola</span> adalah layanan vendor yang menjalankan harness, sandbox, dan sesi agent di infrastruktur vendor (atau di infrastruktur sendiri dengan antarmuka vendor), sehingga aplikasi cukup mengirim tugas dan menerima peristiwa. Sampai 2025 sebagian besar tim menulis harness sendiri. Pada 2026 tiga vendor besar menjual harness sebagai layanan dengan model objek yang hampir sama.</p>
+
+  <h3>Apa yang diambil alih (dokumentasi resmi, 24 Des 2026)</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Fungsi harness</th><th>Claude Managed Agents</th><th>OpenAI Agents API</th><th>Gemini Managed Agents</th></tr></thead>
+      <tbody>
+        <tr><td>Loop + tool bawaan</td><td>"Pre-built, configurable agent harness"; Bash, operasi berkas, web search/fetch, MCP</td><td>"managed Codex harness"; perintah di sandbox, skills, tool/MCP</td><td>agent Antigravity: kode, berkas, web di sandbox Linux Google</td></tr>
+        <tr><td>Sesi tahan lama</td><td>session + events; riwayat disimpan server; "resume cleanly after pauses"</td><td>"durable instance of an agent"; "Resuming a session where it left off"</td><td>Interactions API; berkas <code>/workspace</code> persisten</td></tr>
+        <tr><td>Pengelolaan konteks</td><td>prompt caching, compaction bawaan</td><td>compaction (latar belakang default sejak 30 Okt 2026)</td><td>tidak dicek rinci</td></tr>
+        <tr><td>Multi-agent</td><td><code>multiagent_20261001</code>: subagents, dynamic workflows, advisor</td><td><code>multi_agent.enabled</code>, <code>max_concurrent_subagents</code> (default 6)</td><td>Gemini Helium disebut untuk "parallel subagents"</td></tr>
+        <tr><td>Anggaran</td><td>session budget dolar keras</td><td>tidak ditemukan padanan</td><td>—</td></tr>
+        <tr><td>Verifikasi</td><td>outcomes + grader</td><td><code>set_outcome</code> + evaluator</td><td>—</td></tr>
+        <tr><td>Harga di luar token</td><td>$0,08 per jam sesi berstatus <code>running</code>; web search $10 per 1.000</td><td>tool; sandbox OpenAI dengan tarif container; "no additional fees"</td><td>lihat halaman agent</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="platform.claude.com/docs (managed-agents/*, about-claude/pricing); developers.openai.com (agents-api, changelog); ai.google.dev/gemini-api/docs/agents — riset R33 §2.8" data-tanggal="24 Des 2026"></p>
+
+  <h3>Model objek yang sama</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Konsep</th><th>Claude Managed Agents</th><th>OpenAI Agents API</th></tr></thead>
+      <tbody>
+        <tr><td>Definisi agent</td><td><b>Agent</b>: model, system prompt, tools, MCP servers, skills (<code>/v1/agents</code>)</td><td><b>Agent</b>: model, instructions, tools, MCP servers</td></tr>
+        <tr><td>Tempat jalan</td><td><b>Environment</b>: sandbox cloud Anthropic atau self-hosted (<code>/v1/environments</code>)</td><td><b>Environment</b>: opsional; sandbox OpenAI-hosted, partner, atau self-hosted</td></tr>
+        <tr><td>Instans kerja</td><td><b>Session</b> (<code>/v1/sessions</code>), id <code>sesn_…</code></td><td><b>Session</b>: "durable instance" (<code>/v1/agents/sessions</code>)</td></tr>
+        <tr><td>Pesan</td><td><b>Events</b>: <code>user.message</code>, <code>user.interrupt</code>, <code>user.define_outcome</code>, peristiwa status (SSE)</td><td><b>Events dan items</b>: <code>agent.session.input.message</code>, <code>agent.session.input.set_outcome</code>, item turn</td></tr>
+        <tr><td>Thread anak</td><td>session thread per subagent, maksimal 25 thread anak (thread workflow tidak dihitung)</td><td>subagent berbagi filesystem environment; peristiwa <code>agent.session.subagent.created</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Batas resmi yang perlu diketahui</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Batas (24 Des 2026)</th><th>Nilai</th><th>Saat tercapai</th></tr></thead>
+      <tbody>
+        <tr><td>Managed Agents: thread bekerja bersamaan per workflow run</td><td>64 (tidak dijamin)</td><td>thread baru menunggu</td></tr>
+        <tr><td>Managed Agents: agent per run sepanjang hidup</td><td>1.000</td><td><code>thread_limit_error</code></td></tr>
+        <tr><td>Managed Agents: umur run</td><td>24 jam (default, bisa diatur agent)</td><td><code>timeout_error</code></td></tr>
+        <tr><td>Managed Agents: run terbuka per sesi</td><td>10 (default)</td><td><code>max_workflow_runs_error</code></td></tr>
+        <tr><td>Managed Agents: thread anak (subagent) per sesi</td><td>25, termasuk yang idle</td><td>—</td></tr>
+        <tr><td>Managed Agents: kedalaman delegasi</td><td>1 tingkat; run tidak bersarang</td><td>400 bila agent yang dirujuk punya <code>multiagent</code></td></tr>
+        <tr><td>OpenAI Agents API: subagent bersamaan</td><td>default 6 di luar koordinator</td><td>—</td></tr>
+        <tr><td>Claude Code workflows: agent bersamaan / <code>agent()</code> per run</td><td>16 (default) / 1.000</td><td>antre / run dihentikan</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p><b>Multi-agent dalam satu permintaan.</b> OpenAI menambahkan Multi-agent ke Responses API sebagai beta bersama GPT-5.6 (changelog 9 Jul 2026) dan menyebutnya lagi untuk GPT-6.1 Sol (29 Sep 2026): "Let the model delegate work to subagents in a Responses API request." Di sisi Anthropic, satu sesi Managed Agents dapat menjalankan subagent dan workflow run; satu workflow run bisa memuat sampai 1.000 agent sepanjang hidupnya dan 64 thread bersamaan. Dengan kata lain, pola orchestrator–subagent dan fan-out dari bagian sebelumnya kini tersedia sebagai parameter API.</p>
+  <p>Dua contoh permintaan berikut memakai nama parameter dari dokumentasi resmi. Keduanya tidak dijalankan karena API berbayar.</p>
+  <div class="code" data-lang="json" data-file="managed_agents_sesi.json" data-verif="tidak-dijalankan" data-verif-note="API berbayar; nama field disalin dari dokumentasi resmi 24 Des 2026">
+<script type="text/plain">
+// [tidak dijalankan: API berbayar] POST /v1/sessions · header beta managed-agents-2026-04-01
+{
+  "agent": "<id agent dari /v1/agents>",
+  "environment_id": "<id environment>",
+  "budget": { "type": "limit", "max_list_cost": { "amount": "125", "currency": "USD" } }
+}
+// definisi agent (dibuat sebelumnya) memuat blok multiagent:
+// "multiagent": { "type": "multiagent_20261001",
+//                 "subagents": { "predefined_agents": [{ "type": "self" }] },
+//                 "workflows": { "type": "enabled" } }
+</script>
+    <ol class="ann">
+      <li data-lines="5">Session budget: <code>amount</code> adalah sen bulat sebagai string, jadi "125" = $1,25. Keras, diperiksa di antara permintaan model.</li>
+      <li data-lines="8-10">Mengaktifkan subagent (di sini salinan dirinya sendiri) dan workflow dinamis. Delegasi hanya satu tingkat.</li>
+    </ol>
+  </div>
+  <div class="code" data-lang="python" data-file="openai_agents_sesi.py" data-verif="tidak-dijalankan" data-verif-note="API berbayar; parameter dari dokumentasi resmi 24 Des 2026">
+<script type="text/plain">
+# [tidak dijalankan: API berbayar] OpenAI Agents API, beta publik sejak 10 Sep 2026
+session = client.beta.agents.sessions.create(
+    agent={
+        "model": "gpt-6-astra",                       # contoh dokumentasi
+        "instructions": "Riset tiga sumber, tulis ringkasan ke /workspace/hasil.md.",
+        "multi_agent": {"enabled": True, "max_concurrent_subagents": 4},
+    },
+    environment={"type": "self_hosted", "workspace_directory": "/workspace"},
+    input=[{"role": "user", "content": "Mulai."}],
+)
+# ulang kirim pesan ke sesi yang SUDAH ada aman dengan header Idempotency-Key (jendela 24 jam);
+# pembuatan sesi TIDAK dijamin tunggal: jangan bungkus create() dengan retry buta.
+</script>
+    <ol class="ann">
+      <li data-lines="6">Konkurensi subagent; tanpa field ini defaultnya 6 di luar koordinator. Subagent tidak mendukung function tools.</li>
+      <li data-lines="8">Koordinator dan subagent berbagi filesystem environment: kepemilikan berkas tetap tugasmu.</li>
+      <li data-lines="11-12">Idempotensi berlaku untuk pesan, bukan pembuatan sesi (dokumentasi sessions).</li>
+    </ol>
+  </div>
+
+  <h3>Yang tidak diambil alih</h3>
+  <p>Platform mengambil alih infrastruktur, tetapi bukan desainnya. Tetap tugasmu: dekomposisi tugas yang benar, brief dan rubrik, kepemilikan berkas di filesystem bersama ("Agents that edit the same files must coordinate their changes", dokumentasi OpenAI), anggaran yang sepadan dengan nilai tugas, dan keputusan kapan multi-agent tidak perlu. Platform juga membawa batasan: Managed Agents tidak memenuhi syarat Zero Data Retention karena sesinya stateful (kecuali self-hosted), dan diskon Batch tidak berlaku untuk sesi.</p>
+  <p>Empat tren layak dicatat (sintesis riset R33, bukan klaim vendor): (1) harness bergeser dari kode buatan sendiri ke layanan vendor dengan antarmuka stabil; (2) verifikasi mandiri dan anggaran menjadi parameter API; (3) papan benchmark mulai melaporkan harness dan biaya bersama skor (pembahasan evaluasinya di <a href="../m40-evaluasi/index.html#s-skor-biaya-harness">M40</a>); (4) komponen harness cepat basi karena model baru menyerap kemampuan yang dulu ditambal harness.</p>
+
+  <h3>Referensi fungsi: API platform</h3>
+  <p class="small muted">Kartu task budget Anthropic (<code>anthropic.task_budget</code>) sudah ada di <a href="../m27-prompting-konteks/index.html#s-compaction">M27</a> dan tidak diulang di sini.</p>
+  <div class="fn-ref" data-fns="anthropic.managed_agents.sessions,anthropic.managed_agents.multiagent,anthropic.managed_agents.workflow_runs,anthropic.managed_agents.outcomes,openai.agents.sessions.create,openai.agents.set_outcome,claude_code.workflows,gemini.managed_agents"></div>
+</section>
+
+<!-- 9 =================================================================== -->
+<section class="sec" id="s-studi-kasus-swarm" data-title="Studi kasus: swarm kursus ini">
+  <h2>Studi kasus: swarm yang membangun kursus ini</h2>
+  <p>Halaman yang sedang kamu baca ditulis oleh agent builder di build gelombang 5 (run <code>wf_3e0723c2-eaf</code>, 4 jalur, dimulai 25 Des 2026 pukul 23:37). Catatan risetnya ditulis agent riset gelombang 5 (run <code>wf_5f27e7b4-7b9</code>), lalu diperiksa agent verifikasi yang lain. Setelah builder selesai, agent reviewer independen memeriksa halaman ini, dan orchestrator menjalankan tool QA serta melihat screenshot-nya sendiri. Semua konsep di bagian sebelumnya dipakai di sini, dan log pekerjaannya menjadi data.</p>
+
+  <figure class="fig wide" id="g5-pipeline-swarm">
+    <svg class="dg" viewBox="0 0 960 384" role="img" aria-label="Pipeline swarm kursus ini: rencana, riset empat jalur dengan verifikasi, koreksi orchestrator, fondasi dan aset, build empat jalur dengan review dan perbaikan, QA orchestrator, dan gelombang berikutnya, dengan enam titik insiden">
+      <defs><marker id="ah-g5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Rencana</b><br>47 spesifikasi di _swarm/curriculum/ (sumber kebenaran); berkas turunan dibangkitkan plan.mjs sync."><rect class="box yellow" x="10" y="40" width="120" height="110" rx="12"/><text class="t" x="70" y="76" text-anchor="middle">Rencana</text><text class="s" x="70" y="98" text-anchor="middle">spesifikasi ×47</text><text class="s m" x="70" y="116" text-anchor="middle">curriculum/</text></g>
+      <path class="ln" d="M132 95H148" marker-end="url(#ah-g5)"/>
+      <g data-tip="<b>Riset gelombang N</b><br>4 jalur; tiap modul: agent riset (±30 menit) lalu agent verifikasi lain (±25 menit) di jalur yang sama. Antrean berhenti setelah 3 modul gagal beruntun.">
+        <rect class="box" x="150" y="20" width="340" height="150" rx="12"/><text class="t" x="186" y="40">Riset gelombang N · 4 jalur</text>
+        <g class="s"><text x="162" y="64">A</text><text x="162" y="92">B</text><text x="162" y="120">C</text><text x="162" y="148">D</text></g>
+        <rect class="box cyan" x="178" y="50" width="160" height="22" rx="5"/><rect class="box green" x="342" y="50" width="136" height="22" rx="5"/>
+        <rect class="box cyan" x="178" y="78" width="160" height="22" rx="5"/><rect class="box green" x="342" y="78" width="136" height="22" rx="5"/>
+        <rect class="box cyan" x="178" y="106" width="160" height="22" rx="5"/><rect class="box green" x="342" y="106" width="136" height="22" rx="5"/>
+        <rect class="box cyan" x="178" y="134" width="160" height="22" rx="5"/><rect class="box green" x="342" y="134" width="136" height="22" rx="5"/>
+        <g class="s"><text x="258" y="65" text-anchor="middle">riset ±30</text><text x="410" y="65" text-anchor="middle">verifikasi ±25</text></g>
+      </g>
+      <path class="ln" d="M492 95H508" marker-end="url(#ah-g5)"/>
+      <g data-tip="<b>Orchestrator</b><br>Membaca laporan balik terstruktur; menerapkan koreksi ke spesifikasi, fakta ke FACTS.md, kejadian ke LOG.md."><rect class="box acc" x="510" y="40" width="170" height="110" rx="12"/><text class="t" x="595" y="68" text-anchor="middle">Orchestrator</text><text class="s" x="595" y="90" text-anchor="middle">koreksi → spesifikasi</text><text class="s" x="595" y="108" text-anchor="middle">fakta → FACTS.md</text><text class="s" x="595" y="126" text-anchor="middle">kejadian → LOG.md</text></g>
+      <path class="ln" d="M682 95H698" marker-end="url(#ah-g5)"/>
+      <g data-tip="<b>Fondasi dan aset</b><br>Fase 0B: library lab, template, runtime halaman, kerangka project/. Aset yang dipakai beberapa modul dibuat orchestrator sebelum gelombangnya (pra-gelombang)."><rect class="box" x="700" y="40" width="250" height="110" rx="12"/><text class="t" x="825" y="68" text-anchor="middle">Fondasi + aset</text><text class="s" x="825" y="90" text-anchor="middle">Fase 0B: library, template</text><text class="s" x="825" y="108" text-anchor="middle">aset pra-gelombang</text><text class="s" x="825" y="126" text-anchor="middle">test-workflows: 217 cek</text></g>
+      <path class="ln" d="M825 152V198H360V208" marker-end="url(#ah-g5)"/>
+      <text class="s" x="150" y="188">gelombang 2: 8 modul dalam 121 menit · berhenti setelah 3 gagal beruntun</text>
+      <g data-tip="<b>Build gelombang N</b><br>4 jalur sejak 24 Des 21:48 (semula 2, garis putus = jalur tambahan). Tiap modul: builder → reviewer independen → perbaikan sekali bila ada pemblokir. Antrean berhenti setelah 2 modul gagal beruntun.">
+        <rect class="box" x="150" y="210" width="420" height="142" rx="12"/><text class="t" x="186" y="230">Build gelombang N · 4 jalur (semula 2)</text>
+        <g class="s"><text x="162" y="254">A</text><text x="162" y="282">B</text><text x="162" y="310">C</text><text x="162" y="338">D</text></g>
+        <rect class="box acc" x="178" y="240" width="176" height="22" rx="5"/><rect class="box violet" x="358" y="240" width="110" height="22" rx="5"/><rect class="box red dash" x="472" y="240" width="88" height="22" rx="5"/>
+        <rect class="box acc" x="178" y="268" width="176" height="22" rx="5"/><rect class="box violet" x="358" y="268" width="110" height="22" rx="5"/>
+        <rect class="box acc dash" x="178" y="296" width="176" height="22" rx="5"/><rect class="box violet dash" x="358" y="296" width="110" height="22" rx="5"/>
+        <rect class="box acc dash" x="178" y="324" width="176" height="22" rx="5"/><rect class="box violet dash" x="358" y="324" width="110" height="22" rx="5"/>
+        <g class="s"><text x="266" y="255" text-anchor="middle">build</text><text x="413" y="255" text-anchor="middle">review</text><text x="516" y="255" text-anchor="middle">perbaikan</text></g>
+      </g>
+      <path class="ln" d="M572 280H588" marker-end="url(#ah-g5)"/>
+      <g data-tip="<b>QA orchestrator</b><br>check-page (0 error, 0 overflow), probe VAI.missing dan selftest, lalu melihat sendiri screenshot setiap lab sebelum modul dianggap lolos."><rect class="box green" x="590" y="226" width="170" height="108" rx="12"/><text class="t" x="675" y="256" text-anchor="middle">QA orchestrator</text><text class="s" x="675" y="278" text-anchor="middle">check-page + selftest</text><text class="s" x="675" y="296" text-anchor="middle">lihat screenshot</text></g>
+      <path class="ln" d="M762 280H778" marker-end="url(#ah-g5)"/>
+      <g data-tip="<b>Gelombang berikutnya</b><br>Pelajaran QA masuk ke AUTHORING-GUIDE §12 dan FACTS.md, sehingga berlaku untuk builder gelombang sesudahnya."><rect class="box dash" x="780" y="226" width="170" height="108" rx="12"/><text class="t" x="865" y="256" text-anchor="middle">Gelombang N+1</text><text class="s" x="865" y="278" text-anchor="middle">pelajaran → guide §12</text><text class="s" x="865" y="296" text-anchor="middle">lalu riset/build lagi</text></g>
+      <text class="s" x="150" y="372">build ±140 + review ±40 mnt menurut PLAN §5; teramati ±90 mnt per modul (build gel. 2: 8 modul, 183 mnt) · berhenti setelah 2 gagal beruntun</text>
+      <g data-tip="<b>① Limit habis</b> (AI Voice, 19 Des): 20 agent riset paralel (16 jalan, 4 antre) menghabiskan limit 5 jam akun dalam ±46 menit; 11 berkas tertulis (6 lengkap, 5 parsial). Perbaikan: batas jalur, tulis per bagian, mode lanjutan."><circle cx="478" cy="24" r="11" class="f-red"/><text class="t" x="478" y="29" text-anchor="middle" style="fill:var(--bg)">1</text></g>
+      <g data-tip="<b>② Scratch saling timpa</b> (AI Image, riset R06): agent R06 menimpa parts/0.md milik R03 dan sempat ditandai final. Perbaikan: subfolder scratch per agent."><circle cx="168" cy="24" r="11" class="f-red"/><text class="t" x="168" y="29" text-anchor="middle" style="fill:var(--bg)">2</text></g>
+      <g data-tip="<b>③ Venv turun versi</b> (AI Voice, 22 Des): satu paket menurunkan librosa 1.0.1 → 0.11.0 diam-diam. Perbaikan: uv pip install --dry-run dulu; paket bentrok ke venv terpisah."><circle cx="938" cy="44" r="11" class="f-red"/><text class="t" x="938" y="49" text-anchor="middle" style="fill:var(--bg)">3</text></g>
+      <g data-tip="<b>④ Glosarium ganda</b> (AI Voice, 23 Des): istilah yang sama didefinisikan beberapa modul paralel. Perbaikan: OWNERSHIP.md ditetapkan sebelum build."><circle cx="168" cy="214" r="11" class="f-red"/><text class="t" x="168" y="219" text-anchor="middle" style="fill:var(--bg)">4</text></g>
+      <g data-tip="<b>⑤ RAM habis</b> (AI Image, 23 Des 23:28): 8 agent + pemakaian biasa menghabiskan RAM 16 GB. Perbaikan: antrean proses torch, prioritas CPU rendah; di kursus ini juga batas 3 GB per proses."><circle cx="558" cy="214" r="11" class="f-red"/><text class="t" x="558" y="219" text-anchor="middle" style="fill:var(--bg)">5</text></g>
+      <g data-tip="<b>⑥ Limit 5 jam dan mingguan saat build gelombang 3</b> (kursus ini, 25 Des): 10 panggilan builder gagal, skrip berhenti sendiri ±6 menit; kemudian limit mingguan. Perbaikan yang sudah ada bekerja: resume dengan args sama, 9 hasil dari cache, 0 panggilan selesai diulang."><circle cx="590" cy="220" r="11" class="f-red"/><text class="t" x="590" y="225" text-anchor="middle" style="fill:var(--bg)">6</text></g>
+    </svg>
+    <figcaption><b>Gambar 33.7.</b> Pipeline swarm kursus ini. Lingkaran merah = titik insiden nyata di kursus ini atau dua kursus tetangga; arahkan kursor untuk melihat kejadian dan perbaikannya. Data: PLAN dan LOG ketiga kursus (aset <code>log-swarm-kursus</code>).</figcaption>
+  </figure>
+
+  <h3>Aturan dan logika skrip</h3>
+  <p>Pipeline-nya: rencana (spesifikasi per modul) → riset gelombang N (4 jalur; tiap modul agent riset lalu agent verifikasi) → orchestrator menerapkan koreksi ke spesifikasi dan <code>FACTS.md</code> → fondasi dan aset → build gelombang N (tiap modul builder → reviewer → perbaikan sekali bila ada temuan pemblokir) → QA orchestrator → gelombang berikutnya. Build semula dibatasi 2 jalur; pada 24 Des 2026 pukul 21:48 user meminta "4 by 4", dan build sejak itu berjalan dengan 4 jalur. Total token tidak berubah, karena jumlah agent per modul sama; yang berubah adalah laju pemakaian per menit. Semua skrip workflow dibangkitkan dari templat dan diuji dengan agent tiruan sebelum dipakai (217 pemeriksaan: batas jalur, urutan tahap, percobaan ulang, penghentian, status terblokir).</p>
+  <p>Logika setiap modul di skrip riset bisa ditulis sebagai mesin keadaan:</p>
+<pre class="code-out">ANTRE --(jalur bebas, next++)--> RISET#1
+RISET#1 --final--> VERIFIKASI ;  RISET#1 --belum final/error--> RISET#2 (mode lanjutan)
+RISET#2 --final--> VERIFIKASI ;  RISET#2 --gagal--> GAGAL
+VERIFIKASI --lolos | lolos-dengan-perbaikan--> SELESAI ; --gagal/error--> GAGAL
+SELESAI: streak = 0 ;  GAGAL: streak += 1 ;  streak >= 3 --> HALT (antrean berhenti)</pre>
+  <p>Build sama, dengan tiga tambahan: status terblokir dikenali (<code>fondasi-belum-siap</code> menghentikan seluruh build; <code>riset-belum-final</code> dan <code>aset-belum-ada</code> melewati modul itu), satu putaran perbaikan bila reviewer menemukan pemblokir, dan penghentian setelah 2 gagal beruntun. Keluaran setiap agent dibatasi skema JSON. Proyek benang merah <code>project/llm_mini/harness.py</code> meniru logika ini dalam Python dengan waktu simulasi, sehingga perilaku skrip bisa diuji tanpa satu pun agent sungguhan:</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/harness.py (cuplikan lane_proc)" data-verif="dijalankan">
+<script type="text/plain">
+def lane_proc(name: str):
+    """Generator per jalur; ``r = yield (tahap, kode, percobaan)`` = jalankan satu agent."""
+    while st["next"] < len(tasks) and not st["halted"]:
+        code = tasks[st["next"]]
+        st["next"] += 1
+        work = stages[0].name
+        r = yield (work, code, 1)
+        if not r.ok and retry_once:
+            say(f"{code}: {work} belum final ({r.status}); dilanjutkan sekali lagi")
+            r = yield (work, code, 2)
+        ok, notes = r.ok, []
+        for s in stages[1:]:
+            if not ok:
+                break
+            v = yield (s.name, code, 1)
+            notes.append(f"{s.name}: {v.status}")
+            ok = v.ok
+        done[code] = ok
+        if ok:
+            finished.append(code)
+        st["streak"] = 0 if ok else st["streak"] + 1
+        say(f"{code}: {'selesai' if ok else 'BELUM SELESAI'} di jalur {name} ({len(done)}/{len(tasks)})"
+            + (" · " + ", ".join(notes) if notes else ""))
+        if st["streak"] >= stop_after_fails and not st["halted"]:
+            st["halted"] = True
+            say(f"{stop_after_fails} tugas berturut-turut gagal (kemungkinan limit pemakaian). Antrean dihentikan.")
+</script>
+    <ol class="ann">
+      <li data-lines="3-5">Antrean bergulir: indeks bersama <code>next</code>, persis seperti <code>const i = next++</code> di skrip JavaScript.</li>
+      <li data-lines="7-10">Tahap kerja; bila belum final, satu kali "mode lanjutan".</li>
+      <li data-lines="12-17">Tahap pemeriksa oleh agent lain, hanya bila tahap sebelumnya berhasil.</li>
+      <li data-lines="21">Pemutus: <code>streak</code> global gagal beruntun direset oleh satu keberhasilan.</li>
+      <li data-lines="24-26">Penghentian. Jalur lain yang sedang bebas masih sempat mengambil satu tugas, seperti <code>Promise.all</code>.</li>
+    </ol>
+  </div>
+  <p>Keluaran nyata <code>python -m llm_mini.harness</code> dari folder <code>project/</code> (enam uji rumus, dua preset, lalu skenario batas pemakaian dengan kebijakan "gagal"):</p>
+  <pre class="code-out">LOLOS N=8 L=4 d=[30, 25] -> sim 110 vs rumus 110
+LOLOS N=6 L=4 d=[30, 25] -> sim 110 vs rumus 110
+LOLOS N=4 L=4 d=[30, 25] -> sim 55 vs rumus 55
+LOLOS N=8 L=2 d=[140, 40] -> sim 720 vs rumus 720
+LOLOS N=47 L=2 d=[140, 40] -> sim 4320 vs rumus 4320
+LOLOS N=5 L=1 d=[10] -> sim 50 vs rumus 50
+riset: makespan 110 mnt, idle 0 menit-jalur, selesai 8/8
+build: makespan 720 mnt, idle 0 menit-jalur, selesai 8/8
+riset + limit 150 unit/300 mnt (fail): berhenti 37.5 mnt, halted=True, selesai 0/8
+[   37.5 mnt] BATAS PEMAKAIAN tercapai; jendela reset pada 300.0 mnt
+[   37.5 mnt] M06: BELUM SELESAI di jalur A (1/8) · verifikasi: error: usage limit
+[   37.5 mnt] M07: BELUM SELESAI di jalur B (2/8) · verifikasi: error: usage limit
+[   37.5 mnt] M08: BELUM SELESAI di jalur C (3/8) · verifikasi: error: usage limit
+[   37.5 mnt] 3 tugas berturut-turut gagal (kemungkinan limit pemakaian). Antrean dihentikan.
+[   37.5 mnt] M09: BELUM SELESAI di jalur D (4/8) · verifikasi: error: usage limit
+[   37.5 mnt] M10: riset belum final (error: usage limit); dilanjutkan sekali lagi
+[   37.5 mnt] M11: riset belum final (error: usage limit); dilanjutkan sekali lagi
+[   37.5 mnt] M10: BELUM SELESAI di jalur A (5/8)
+[   37.5 mnt] M11: BELUM SELESAI di jalur B (6/8)
+[   37.5 mnt] Berhenti: 0 selesai, 8 belum (M06, M07, M08, M09, M10, M11, M12, M13)</pre>
+  <p>Baca log ini pelan-pelan. Batas tercapai pada menit 37,5, di tengah verifikasi: riset 30 menit keempat modul pertama sudah selesai, dan kerja itu tidak hilang <b>asalkan</b> agent riset menulis berkasnya. Tiga kegagalan beruntun menghentikan antrean, tetapi jalur A dan B yang baru bebas sudah sempat mengambil M10 dan M11 sebelum <code>halted</code> aktif; keduanya langsung gagal, persis seperti yang terjadi pada <code>Promise.all</code> di skrip JavaScript. M12 dan M13 tidak pernah dimulai. Pola yang sama terlihat di log nyata build gelombang 3: sepuluh panggilan builder gagal sebelum skrip berhenti. Kembar JavaScript-nya, <code>SIM.lanes</code>, menjalankan simulator antrean di bagian anggaran dengan aturan seri yang sama (jalur A sebelum B), sehingga vektor ujinya cocok angka demi angka.</p>
+
+  <h3>Angka nyata</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Data</th><th>Nilai</th><th>Sumber</th></tr></thead>
+      <tbody>
+        <tr><td>Riset AI Voice, 13 modul</td><td>25–39 menit (rata-rata 29,69, median 30); 45–92 tool call (median 55); ±289–363 ribu token dilaporkan per agent</td><td>PLAN AI Voice §5</td></tr>
+        <tr><td>Build AI Voice, 20 modul</td><td>91–210 menit (rata-rata 131,2, median 125,5); 304–849 tool call (median 465)</td><td>idem</td></tr>
+        <tr><td>Build AI Image, 22 modul</td><td>31–106 menit (rata-rata 63,91, median 57)</td><td>PLAN AI Image §6</td></tr>
+        <tr><td>Riset kursus ini, 7 gelombang</td><td>102 / 121 / 107 / 69 / 111 / 97 / 116 menit; 94 agent, 0 error, ±31,8 juta token dilaporkan; 07:02–20:13 dalam satu hari</td><td>LOG kursus ini, 24 Des</td></tr>
+        <tr><td>Build kursus ini, gelombang 1, 2, 4</td><td>6 modul 173 menit (12 agent); 8 modul 183 menit (16 agent); 4 modul ±103 menit (8 agent); semua 4 jalur</td><td>LOG kursus ini, 24–25 Des</td></tr>
+        <tr><td>Build kursus ini, gelombang 3</td><td>terbagi tiga oleh limit 5 jam dan limit mingguan; bagian terakhir 7 agent baru, ±62 menit</td><td>LOG kursus ini, 25 Des</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="aset log-swarm-kursus: PLAN AI Voice §5, PLAN AI Image §6 (lewat sidecar R33), LOG.md kursus ini; angka token = yang dilaporkan tool, bukan token tertagih" data-tanggal="dibaca 24–26 Des 2026"></p>
+  <p>Satu pelajaran kalibrasi langsung terlihat. PLAN §5 kursus ini memperkirakan build + review 140 + 40 menit per modul, diambil dari log AI Voice. Build gelombang 2 kursus ini menyelesaikan 8 modul di 4 jalur, yaitu dua putaran, dalam 183 menit: kira-kira 90 menit per putaran build + review, separuh dari perkiraan. Perkiraan dari proyek lain berguna sebagai titik awal, tetapi harus dikalibrasi ulang dengan log sendiri (coba preset "Build gelombang 2" di simulator antrean). Angka token di tabel adalah angka yang dilaporkan tool; definisinya tidak dirinci di log dan kemungkinan bukan token tertagih kumulatif, jadi jangan diubah menjadi dolar.</p>
+
+  <h3>Insiden dan perbaikannya</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Insiden</th><th>Angka</th><th>Komponen harness yang gagal</th><th>Perbaikan yang menjadi aturan</th></tr></thead>
+      <tbody>
+        <tr><td>20 agent riset paralel (AI Voice, 19 Des)</td><td>16 berjalan, 4 antre; limit 5 jam akun habis dalam ±46 menit; 11 berkas tertulis (6 lengkap, 5 parsial)</td><td>anggaran</td><td>batas jalur (riset 4, build 2 lalu 4); tulis per bagian; mode lanjutan</td></tr>
+        <tr><td>8 agent + pemakaian biasa (AI Image, 23 Des 23:28)</td><td>RAM 16 GB habis</td><td>anggaran</td><td>antrean maksimal proses torch; prioritas CPU rendah</td></tr>
+        <tr><td>Limit 5 jam (AI Image, 24 Des 01:55)</td><td>semua agent berhenti; lanjut 03:25</td><td>anggaran</td><td>run dilanjutkan; agent memeriksa berkas yang ada</td></tr>
+        <tr><td>Venv turun versi (AI Voice, 22 Des 20:26)</td><td>librosa 1.0.1 → 0.11.0 diam-diam</td><td>lingkungan bersama</td><td><code>uv pip install --dry-run</code> dulu; paket bentrok ke venv terpisah</td></tr>
+        <tr><td>Glosarium ganda (AI Voice, 23 Des)</td><td>Shard/Lhotse Shar/Idempotensi di 3 modul; Formant; LSGAN</td><td>kepemilikan</td><td><code>OWNERSHIP.md</code> sebelum build</td></tr>
+        <tr><td>Scratch saling timpa (AI Image, riset R06)</td><td>R06 dirakit dengan teks R03 dan ditandai final</td><td>kepemilikan</td><td>subfolder scratch per agent</td></tr>
+        <tr><td>Kerja ganda (AI Image, 24 Des 12:44)</td><td>jalur A akan membangun M22 yang sudah dikerjakan jalur B</td><td>kepemilikan</td><td>orchestrator menghentikan jalur A</td></tr>
+        <tr><td>Regresi lintas modul (AI Voice, 23 Des 17:57)</td><td>selector CSS dari QA M14 merusak ikon M01</td><td>verifikasi</td><td>QA ulang semua modul; selector <code>:where()</code></td></tr>
+        <tr><td>Angka riset ≠ angka skrip (AI Voice M19)</td><td>latensi di catatan riset salah karena bug probe</td><td>verifikasi</td><td>angka skrip dipakai; selisih dicatat</td></tr>
+        <tr><td>Proses raksasa (kursus ini, 24 Des 10:02)</td><td>4,8 GB; RAM bebas tinggal 403 MB</td><td>anggaran</td><td>batas memori 3 GB per proses (Windows Job Object)</td></tr>
+        <tr><td>Limit 5 jam saat build gelombang 3 (kursus ini, 25 Des)</td><td>10 panggilan builder gagal; skrip berhenti sendiri ±6 menit; 0 berkas modul setengah jadi</td><td>anggaran</td><td>pemutus 2 gagal beruntun bekerja; resume dengan args sama setelah reset</td></tr>
+        <tr><td>Editan library bersama saat build paralel (kursus ini, 25 Des 05:24)</td><td>komentar <code>//</code> di tengah baris merusak <code>viz3d.js</code> ±1 menit; dua agent melihat error sementara</td><td>lingkungan bersama</td><td>sintaks dicek di berkas sementara sebelum menimpa library bersama</td></tr>
+        <tr><td>Limit mingguan (kursus ini, 25 Des 06:50 → 20:40)</td><td>build M19–M21 dan review M18 gagal; berkas parsial dibiarkan</td><td>anggaran</td><td>resume: 9 hasil dari cache, 0 panggilan selesai diulang; CONTINUE MODE</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="aset log-swarm-kursus (insiden: sidecar R33 insiden_swarm + LOG.md kursus ini baris 56, 62, 71–73)" data-tanggal="19–25 Des 2026"></p>
+  <p>Pola besarnya: hampir semua insiden adalah kegagalan <b>harness</b> (anggaran, kepemilikan, lingkungan bersama, verifikasi), bukan kegagalan model. Tidak ada satu pun yang diselesaikan dengan "model yang lebih pintar". Setiap perbaikan dikodifikasi di berkas kendali (<code>CLAUDE.md</code>, PLAN, RESEARCH-BRIEF, <code>sitecustomize.py</code>, AUTHORING-GUIDE §12), sehingga berlaku untuk agent berikutnya. Brief yang membangun halaman ini, misalnya, mewajibkan builder menulis bertahap, memakai folder scratch sendiri, dan menjaga proses Python di bawah ±2 GB: tiga aturan yang masing-masing lahir dari insiden di tabel di atas.</p>
+
+  <div class="callout industry">
+    <p><b>Uji skrip orkestrasi dengan agent tiruan sebelum menjalankannya dengan agent sungguhan.</b> Kursus ini memakai <code>node tools/test-workflows.mjs</code> (217 pemeriksaan) dan <code>harness.py</code> sebagai padanan Python. Lalu mulai dengan potongan kecil: dokumentasi Claude Code menyarankan "run the workflow on a small slice first", dan PLAN kursus ini menyarankan run pertama satu gelombang kecil dengan 2 jalur.</p>
+  </div>
+  <h3>Referensi fungsi: proyek dan pustaka standar</h3>
+  <div class="fn-ref" data-fns="llm_mini.harness.run_lanes,llm_mini.harness.make_fake_agent,llm_mini.harness.Stage,llm_mini.harness.makespan_formula,llm_mini.rng.Rng,dataclasses.dataclass,dataclasses.field,math.ceil,math.exp,math.log"></div>
+</section>
+
+<!-- 10 ================================================================== -->
+<section class="sec" id="s-biaya-harness" data-title="Biaya per tugas">
+  <h2>Biaya per tugas: tier model, cache, dan runtime</h2>
+  <p>Bagian terakhir menjawab pertanyaan yang selalu datang dari manajer: berapa harga satu tugas? Komponen harga per token (masuk, keluar, cache, batch) dibahas di <a href="../m45-ekonomi-model/index.html#s-biaya-per-tugas">M45</a> dan mekanisme <span data-g="Prompt caching">prompt caching</span> di <a href="../m27-prompting-konteks/index.html#s-caching">M27</a>. Di sini kita menjumlahkannya per agent dan per peran.</p>
+
+  <h3>Rumus biaya per tugas</h3>
+  <p>Untuk setiap agent a dengan model \(m_a\): token masuk total \(I_a\), dengan porsi baca cache \(h_a\) dan porsi tulis cache \(\omega_a\), dan token keluar \(O_a\). Token masuk dibagi tiga: yang tidak ter-cache dibayar penuh, yang dibaca dari cache dibayar dengan pengali c, dan yang ditulis ke cache dengan pengali w. Jumlahkan semua agent, lalu tambahkan biaya di luar token:</p>
+  $$C = \sum_a \Big[\,p_{in}(m_a)\, I_a\big((1 - h_a - \omega_a) + c(m_a)\,h_a + w\,\omega_a\big) + p_{out}(m_a)\,O_a\Big] + 0{,}08 \cdot \text{jam}_{\text{running}} + 0{,}01 \cdot n_{\text{search}}.$$
+  <dl class="eq-explain">
+    <dt>\(p_{in}, p_{out}\)</dt><dd>harga daftar per token masuk dan keluar (tabel di bawah, per 1 juta token)</dd>
+    <dt>\(h_a, \omega_a\)</dt><dd>porsi token masuk yang dibaca dari cache dan yang ditulis ke cache; \(h_a + \omega_a \le 1\)</dd>
+    <dt>\(c, w\)</dt><dd>pengali baca cache: 0,025× (Fable/Mythos 5.1–5.2), 0,05× (Opus/Sonnet 5.5–5.6), 0,1× (lainnya); pengali tulis 1,25× (cache 5 menit) atau 2× (1 jam)</dd>
+    <dt>jam, search</dt><dd>khusus Claude Managed Agents: $0,08 per jam sesi berstatus <code>running</code>; web search $10 per 1.000</dd>
+  </dl>
+  <p><b>Mengapa token masuk agent besar.</b> Setiap giliran mengirim ulang seluruh konteks. Dengan awalan S token, pertumbuhan g token per giliran, dan n giliran, total token masuk \(I = nS + g\,n(n-1)/2\) (rumus dari M27). Untuk n = 50, S = 20.000, g = 3.000: \(50 \cdot 20.000 + 3.000 \cdot 1.225 = 4.675.000\) token masuk, hampir semuanya awalan yang sama berulang. Tanpa cache, biaya agent didominasi suku ini; dengan cache, suku yang sama dibayar 5% atau 10% harganya.</p>
+  <p><b>Contoh resmi, dihitung ulang.</b> Dokumentasi harga Anthropic memberi contoh sesi Managed Agents 1 jam dengan Claude Opus 5.6 ($4 masuk, $20 keluar per 1 juta token), 50.000 token masuk, 15.000 token keluar: \(0{,}05 \times 4 + 0{,}015 \times 20 + 0{,}08 = 0{,}20 + 0{,}30 + 0{,}08 = \$0{,}58\). Bila 40.000 token masuk adalah baca cache (\(0{,}05 \times 4 = \$0{,}20\) per 1 juta): \(0{,}01 \times 4 + 0{,}04 \times 0{,}20 + 0{,}30 + 0{,}08 = 0{,}04 + 0{,}008 + 0{,}30 + 0{,}08 = \$0{,}428\). Skrip <code>code/rumus_harness.py</code> mereproduksi keduanya.</p>
+
+  <h3>Campuran tier model</h3>
+  <p>Tabel berikut memakai asumsi token ilustratif (bukan data nyata): satu agent tunggal 3 juta masuk / 60 ribu keluar; orchestrator 600 ribu / 20 ribu; tiap subagent 900 ribu / 25 ribu; baca cache 80–85%, tulis cache 5–8%. Harga daftar 24 Des 2026.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Konfigurasi</th><th>Biaya per tugas</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>Satu Claude Fable 5.2</td><td>$6,81</td><td>tier paling mahal ($8 / $40)</td></tr>
+        <tr><td>Satu Claude Opus 5.6</td><td>$3,66</td><td>($4 / $20)</td></tr>
+        <tr><td>Opus 5.6 + 4 Opus 5.6</td><td>$6,64</td><td>multi-agent dengan tier sama</td></tr>
+        <tr><td>Opus 5.6 + 4 Sonnet 5.6</td><td>$3,76</td><td>subagent $2 / $10</td></tr>
+        <tr><td>Opus 5.6 + 4 Haiku 5.5 (prompt ≤ 100K)</td><td>$1,05</td><td>subagent $0,10 / $0,50</td></tr>
+        <tr><td>Opus 5.6 + 4 Haiku 5.5 (prompt &gt; 100K)</td><td>$1,68</td><td>tarif $0,50 / $2,50 di atas 100.000 token per permintaan</td></tr>
+        <tr><td>Opus 5.6 + 4 Opus 5.6 <b>tanpa cache</b></td><td>$19,20</td><td>semua token masuk dibayar penuh</td></tr>
+        <tr><td>GPT-6.3 Astra + 4 GPT-6 Luna</td><td>$1,94</td><td>OpenAI, harga dari sidecar R27</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="platform.claude.com/docs/en/about-claude/pricing (Anthropic); developers.openai.com/api/docs/pricing lewat sidecar R27 (OpenAI); asumsi token ilustratif R33 §2.10" data-tanggal="24 Des 2026"></p>
+  <p>Tiga pelajaran. (1) Cache memotong biaya multi-agent hampir 3× pada contoh ini ($19,20 → $6,64), karena sebagian besar token masuk adalah awalan yang berulang. (2) Subagent bertier murah bisa membuat multi-agent lebih murah daripada satu agent mahal, walaupun total tokennya lebih banyak ($1,05 vs $3,66). (3) Tarif Haiku 5.5 bergantung panjang prompt per permintaan: konteks subagent yang membengkak melewati 100.000 token menggeser harganya ($1,05 → $1,68). Untuk Managed Agents tambahkan runtime: Opus 5.6 + 4 Sonnet dengan 2 jam sesi dan 200 web search menjadi \(3{,}764 + 0{,}16 + 2{,}00 = \$5{,}924\).</p>
+
+  <h3>Biaya nyata yang dilaporkan</h3>
+  <p>Harness DAW (aplikasi audio di browser) Anthropic dengan Opus 4.6 berjalan 3 jam 50 menit dengan biaya $124,70; putaran build pertama saja $71,08, dan setiap putaran QA $3–4 <span class="claim" data-claim="resmi"></span>. Proyek C compiler: 16 agent, sekitar 2.000 sesi selama dua minggu, 2 miliar token masuk, 140 juta token keluar, "just under $20,000", menghasilkan 100.000 baris yang bisa membangun Linux 6.9 <span class="claim" data-claim="resmi"></span>. Hitungan naif dengan harga daftar Opus 4.6 ($5 / $25 per 1 juta token, tanpa cache) memberi \(2.000 \times 5 + 140 \times 25 = 10.000 + 3.500 = \$13.500\). Artikel tidak merinci campuran baca dan tulis cache, jadi selisihnya dengan angka resmi tidak bisa direkonstruksi; yang jelas, besarnya orde biaya ditentukan token masuk.</p>
+  <p><b>Aturan praktis memilih tier per peran</b> (aturan praktis, bukan hasil pengukuran): orchestrator dan evaluator di tier yang cukup kuat untuk menilai; pekerja paralel yang mengerjakan subtugas sempit di tier murah; dan ukur <b>biaya per tugas selesai</b>, bukan per token. Halaman harga Anthropic sendiri menulis "Compare the cost per completed task": model murah yang butuh tiga kali percobaan bisa lebih mahal daripada model mahal yang berhasil sekali.</p>
+
+  <div class="lab" id="lab-biaya-per-tugas" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Biaya per Tugas</h3></div>
+    <p class="lab-goal">Yang harus disadari: biaya multi-agent ditentukan token masuk yang berulang; cache dan tier murah untuk subagent bisa membuat orchestrator mahal + subagent murah lebih hemat daripada satu model mahal. Harga daftar bertanggal 24 Des 2026; jumlah token adalah asumsi ilustratif kecuali dua contoh resmi.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Batang biaya bertumpuk untuk dua konfigurasi: masuk tanpa cache, tulis cache, baca cache, keluar, runtime, dan web search"></canvas>
+        <p class="stage-cap">Batang bertumpuk per konfigurasi. Arahkan kursor ke segmen untuk melihat dolarnya. Konfigurasi B bisa disetel bebas dengan memilih "Kustom".</p>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Konfigurasi A</span><select data-c="A"></select></label>
+        <label class="ctrl"><span>Konfigurasi B</span><select data-c="B"></select></label>
+        <label class="ctrl" data-only="kustom"><span>Model orchestrator</span><select data-c="mo"></select></label>
+        <label class="ctrl" data-only="kustom"><span>Model subagent</span><select data-c="ms"></select></label>
+        <label class="ctrl" data-only="kustom"><span>Jumlah subagent n</span><output></output><input type="range" data-c="n" min="0" max="16" step="1" value="4"></label>
+        <label class="ctrl" data-only="kustom"><span>Token masuk per subagent (ribu)</span><output></output><input type="range" data-c="I" min="100" max="5000" step="100" value="900"></label>
+        <label class="ctrl" data-only="kustom"><span>Porsi baca cache subagent h</span><output></output><input type="range" data-c="h" min="0" max="0.9" step="0.05" value="0.8"></label>
+        <label class="ctrl" data-only="kustom"><span>Jam runtime Managed Agents</span><output></output><input type="range" data-c="jam" min="0" max="10" step="0.5" value="0"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="platform.claude.com pricing (Anthropic, termasuk Managed Agents $0,08/jam dan web search $10/1.000); OpenAI dari sidecar R27; pengali tulis cache 5 menit 1,25×" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default A = satu Opus 5.6 ($3,66), B = Opus 5.6 + 4 Sonnet 5.6 ($3,764): lima agent hampir sama mahalnya dengan satu.</li>
+        <li>Ganti B ke "Opus + 4 Haiku 5.5 (≤ 100K)": $1,05, sekitar 0,29× biaya A. Lalu "Opus + 4 Opus tanpa cache": $19,20, lebih dari 5× A. Bandingkan dengan "Opus + 4 Opus" yang ber-cache ($6,636).</li>
+        <li>Pilih A = contoh resmi ($0,58), B = contoh resmi dengan cache ($0,428): segmen ungu (baca cache) hampir tak terlihat, karena 40.000 token dibayar hanya $0,008.</li>
+        <li>Pilih B = Kustom (mulai dari Opus + 4 Sonnet, $3,764): geser porsi baca cache subagent ke 0 dan biaya naik ke $9,236, hampir 2,5 kali lipat. Kembalikan h ke 0,8 lalu naikkan token masuk per subagent ke 3.000 ribu: konteks subagent membengkak, biaya $8,132.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout key">
+    <p>Biaya harness bukan "harga model × token". Ia ditentukan berapa kali konteks dikirim ulang, berapa porsinya yang ter-cache, tier model untuk tiap peran, runtime sandbox, dan berapa percobaan yang dibutuhkan sampai tugas benar-benar selesai.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 33.1 — Prediksi lalu jalankan</h3>
+    <div class="meta">±25 menit · Python di venv kursus · <code>project/llm_mini/harness.py</code></div>
+    <p>Dari folder <code>project/</code>, jalankan <code>python -m llm_mini.harness</code>. Lalu ubah skenario limit di fungsi <code>demo()</code> menjadi 8 jalur. Sebelum menjalankan, hitung \(t^* = 150/(8 \cdot 1) = 18{,}75\) menit dan tebak berapa modul selesai (petunjuk: riset 30 menit belum selesai saat limit tercapai). Kemudian ubah kebijakan ke <code>"wait"</code> dengan 4 jalur dan bandingkan makespan simulasi dengan rumus \(n_w W + (U - n_w B)/(L\rho)\). Cocokkan hasilmu dengan preset "Limit" di simulator antrean.</p>
+    <p>Refleksi: mengapa kebijakan "wait" lebih baik untuk run tanpa pengawasan, sedangkan "gagal + berhenti otomatis" lebih aman ketika lingkungan mungkin rusak (venv rusak, disk penuh)? Petunjuk: kegagalan beruntun karena lingkungan rusak tidak akan sembuh dengan menunggu reset.</p>
+    <div class="accept"><b>Kriteria selesai:</b> 8 jalur memberi 0 modul selesai dan berhenti di menit 18,75; kebijakan "wait" dengan 4 jalur memberi 635 menit dengan limit di 37,5 dan 337,5, sama dengan rumus: \(U = 8 \cdot 55 = 440\), \(n_w = \lfloor 440/150\rfloor = 2\), \(T = 2 \cdot 300 + (440 - 300)/4 = 635\).</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 33.2 — Tulis brief yang berdiri sendiri</h3>
+    <div class="meta">±20 menit · teks · Lab "Siapa Melihat Apa"</div>
+    <p>Untuk tugas "verifikasi 10 klaim harga di catatan riset R45", tulis brief yang memuat enam unsur (tujuan, masukan persis, batas, aturan keras, format keluaran, kriteria selesai). Uji di lab "Siapa Melihat Apa" dengan peran Verifikasi: centang fakta yang benar-benar ada di brief-mu sampai skor risiko 0. Lalu hapus satu fakta dan tulis satu kalimat tentang akibat yang paling mungkin.</p>
+    <div class="accept"><b>Kriteria selesai:</b> brief memuat tanggal hari ini, path berkas yang diperiksa, satu-satunya berkas yang boleh ditulis, larangan spawn agent, dan skema laporan dengan field <code>uncertain</code>; skor lab 0 untuk peran Verifikasi.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 33.3 — Hitung biaya sebelum menjalankan</h3>
+    <div class="meta">±25 menit · kertas, Python, atau Lab "Biaya per Tugas"</div>
+    <p>Rencanamu: 1 orchestrator Opus 5.6 + 6 subagent. Perkirakan token masuk per agent dengan \(I = nS + g\,n(n-1)/2\) (pilih sendiri n giliran, awalan S, dan pertumbuhan g; tulis asumsinya). Hitung biaya dengan dan tanpa cache, lalu bandingkan dengan menjalankan semuanya di satu agent Opus 5.6. Pada kondisi apa konfigurasi multi-agent menjadi lebih mahal? Ulangi dengan subagent Haiku 5.5, dan periksa apakah konteks subagent melewati 100.000 token per permintaan.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel kecil berisi I per agent, biaya dengan cache, biaya tanpa cache, dan rasio terhadap satu agent; satu kalimat yang menyebut faktor penentu (porsi cache, tier, panjang konteks per permintaan).</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li><b>Harness</b> adalah semua yang mengelilingi model: loop, tool, isi konteks, memori berkas, izin dan sandbox, sesi dan checkpoint, anggaran, orkestrasi, verifikasi. Model yang sama bisa mendapat 86,6% atau 100,0% di ARC-AGI-3, dan 57,0–74,8% di SWE-bench Verified, hanya karena harness berbeda.</li>
+      <li><b>Pola orkestrasi</b> dipilih menurut struktur tugas. Paralelisme hanya membantu bila subtugas benar-benar terpisah; pada subtugas berantai, orchestrator–subagent lebih lambat dari satu agent (104 vs 85 menit di model ilustratif; Kim dkk.: −70,0% pada perencanaan sekuensial).</li>
+      <li><b>Subagent hanya tahu brief-nya.</b> Brief yang berdiri sendiri memuat tujuan, masukan persis, batas, aturan keras, format keluaran, dan kriteria selesai; laporan balik berfield, termasuk <code>uncertain</code>; artefak besar ditulis ke berkas.</li>
+      <li><b>Berkas adalah bidang kendali:</b> rencana di satu sumber, status dihitung dari artefak, log hanya-tambah, kepemilikan ditetapkan sebelum kerja paralel.</li>
+      <li><b>Tahan terputus</b> = tulis bertahap + langkah idempoten. Kerja hilang turun dari \(LD/2\) ke \(LD/(2k)\); waktu harapan dengan gangguan Poisson turun dari \((e^{\lambda D}-1)/\lambda\) ke \(k(e^{\lambda D/k}-1)/\lambda\); interval simpan optimum \(\approx\sqrt{2CM}\).</li>
+      <li><b>Anggaran:</b> \(T = \lceil N/L\rceil (d + d_2)\) sampai batas pemakaian mengikat; sesudahnya semua jalur berhenti bersamaan dan menambah jalur nyaris tidak membantu (640 → 605 menit dari L = 2 ke 16). Pasang pemutus "berhenti setelah gagal beruntun".</li>
+      <li><b>Verifikasi mandiri wajib:</b> 46 dari 47 catatan riset berstatus final dan lolos lint di kursus ini masih memuat klaim salah. Pisahkan pelaksana dan pemeriksa, dan beri pemeriksa alat baru.</li>
+      <li><b>Platform terkelola</b> (Claude Managed Agents, OpenAI Agents API, Gemini Managed Agents) mengambil alih sesi, sandbox, compaction, multi-agent, anggaran, dan grader, tetapi tidak dekomposisi, brief, kepemilikan berkas, dan keputusan kapan multi-agent tidak perlu.</li>
+      <li><b>Biaya per tugas</b> ditentukan token masuk yang berulang, porsi cache, tier per peran, dan runtime. Ukur biaya per tugas selesai, bukan per token.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Tujuh soal pertama adalah hitungan; skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Empat video dari kanal AI Engineer. Judul, kanal, durasi, dan izin embed dicek ulang dengan <code>tools/yt-verify.mjs</code> pada 26 Des 2026. Transkrip otomatis tidak tersedia, jadi kecocokan dinilai dari judul, deskripsi, dan chapter.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Lima sumber pertama diberi catatan cara membaca. Dokumentasi platform berubah cepat: semua tautan dibuka riset pada 24 Des 2026.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="../../assets/models/log-swarm-kursus.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

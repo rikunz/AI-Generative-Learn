@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<!-- v-perjalanan-token (M12): perjalanan satu token menembus stories260K. 150 detik, tanpa suara.
+     Storyboard: research/R12-blok-transformer.md §8 (±2:50, diringkas ke 2:30). Semua angka dihitung di halaman ini
+     dengan library LM dan aset stories260k (sama dengan hero-dla dan lab-residual-stream M12), lalu dicocokkan dengan
+     angka storyboard (lihat CEK). Llama-3.1-8B: 8.030.261.248 parameter, 32 lapis, d 4.096 (R12 §4 tabel parameter). -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Perjalanan satu token menembus model</title>
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-perjalanan-token" data-width="1920" data-height="1080" data-duration="150">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="150"></canvas>
+  <div class="kick clip" data-start="0" data-duration="150"><b>M12</b><span>Blok Transformer: Residual Stream, Normalisasi &amp; FFN</span></div>
+  <div class="foot clip" data-start="0" data-duration="150">stories260K dijalankan di halaman ini · LM</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/js/lib/lm.js"></script>
+<script src="../../../assets/models/stories260k.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, ribu, seg } = K;
+
+/* ---------- hitungan stories260K (jalur sama dengan lab M12) ---------- */
+const m = LM.load(VAI.weights['stories260k']), d = m.cfg.dim, H = m.cfg.H, TT = m.cfg.T, LN = m.cfg.L;
+const TEXT = 'Once upon a time', ids = m.tok.encode(TEXT), P = ids.length - 1, pieces = m.tok.tokens(ids).map((t) => t.text);
+const res = m.run(ids, { capture: ['embed', 'attn_out', 'mlp_out', 'resid_post', 'final_scale', 'attn_pattern', 'mlp_act'] });
+const vecAt = (arr) => Array.from(arr.subarray(P * d, (P + 1) * d)), nrm = (v) => Math.sqrt(v.reduce((s, x) => s + x * x, 0));
+const EMB = vecAt(res.acts.embed), MID0 = EMB.map((x, i) => x + res.acts.attn_out[0][P * d + i]), POST = res.acts.resid_post.map(vecAt);
+const ROWS = [EMB, ...POST], NORMS = ROWS.map(nrm), NORM_MID0 = nrm(MID0);
+const ATT0 = Array.from({ length: H }, (_, h) => Array.from(res.acts.attn_pattern[0][h].subarray(P * TT, P * TT + ids.length)));
+const ATTAVG = ids.map((_, j) => ATT0.reduce((s, r) => s + r[j], 0) / H);
+const HID = res.acts.mlp_act[0].length / ids.length, ACT0 = Array.from(res.acts.mlp_act[0].subarray(P * HID, (P + 1) * HID));
+const TOPN = ACT0.reduce((b, v, j) => (Math.abs(v) > Math.abs(ACT0[b]) ? j : b), 0);
+const softmax = (z) => { let mx = -Infinity; for (const v of z) mx = Math.max(mx, v); const e = Array.from(z, (v) => Math.exp(v - mx)), s = e.reduce((a, b) => a + b, 0); return e.map((v) => v / s); };
+const piece = (t) => m.tok.tokens([t])[0].text;
+const LENS = ROWS.map((v) => { const pr = softmax(m.lens(Float32Array.from(v))); const t = pr.indexOf(Math.max(...pr)); return { t, p: pr[t], tok: piece(t) }; });
+const LOGITS = res.at(P), PR = softmax(LOGITS), TOP = PR.map((v, i) => [i, v]).sort((a, b) => b[1] - a[1]).slice(0, 5), TGT = TOP[0][0];
+const COMP = ['emb', 'attn0', 'mlp0', 'attn1', 'mlp1', 'attn2', 'mlp2', 'attn3', 'mlp3', 'attn4', 'mlp4'];
+const comps = [res.acts.embed]; for (let l = 0; l < LN; l++) comps.push(res.acts.attn_out[l], res.acts.mlp_out[l]);
+const E = m.W.cls, GF = m.W.rmsFinal, INV = res.acts.final_scale[P];
+const DLA = comps.map((cv) => { let s = 0; for (let i = 0; i < d; i++) s += GF[i] * cv[P * d + i] * INV * E[TGT * d + i]; return s; }), DLASUM = DLA.reduce((a, b) => a + b, 0);
+const NP = m.cfg.nParams, LLAMA = 8030261248, RATIO = LLAMA / NP;
+const CEK = ids.join(',') === '1,403,407,261,378' && Math.abs(NORMS[0] - 2.736) < 5e-4 && Math.abs(NORMS[5] - 12.686) < 5e-4 && Math.abs(PR[TGT] - 0.9688) < 5e-5 && Math.abs(DLASUM - LOGITS[TGT]) < 1e-3 && Math.abs(DLASUM - 17.799) < 1e-3 && NP === 260032;
+if (!CEK) throw new Error('angka tidak cocok dengan storyboard R12');
+const show = (s) => JSON.stringify(s).replace(/ /g, '·');
+
+/* ---------- teks layar ---------- */
+Kit.title('Satu kalimat, lima token', 0.2, 13.6);
+Kit.sub(`Tokenizer stories260K memotong "${TEXT}" menjadi ${ids.length} token (termasuk &lt;s&gt; di depan). Kita ikuti token terakhir, "·time".`, 0.9, 13.6);
+Kit.title('Token menjadi 64 angka', 14.1, 29.6);
+Kit.sub(`Baris ${ids[P]} matriks embedding E diambil apa adanya. Inilah titik awal residual stream; normanya ${fx(NORMS[0], 3)}.`, 14.6, 29.6);
+Kit.title('Membaca, menghitung, lalu menambahkan', 30.1, 57.6);
+Kit.sub(`Blok 0: attention membaca semua token sebelumnya, FFN memproses posisi ini sendiri. Keduanya hanya menambah ke stream: ${fx(NORMS[0], 3)} → ${fx(NORM_MID0, 3)} → ${fx(NORMS[1], 3)}.`, 30.6, 57.6);
+Kit.title('Tebakan terbentuk bertahap', 58.1, 85.6);
+Kit.sub(`Stream dibaca dengan unembedding di setiap lapis (logit lens): "·time" bertahan sampai lapis 1, lalu "," menang ${fx(LENS[3].p, 2)} → ${fx(LENS[4].p, 2)} → ${fx(LENS[5].p, 2)}.`, 58.6, 85.6);
+Kit.title('Logit adalah jumlah 11 sumbangan', 86.1, 103.6);
+Kit.sub(`Stream akhir = embedding + 10 keluaran sublayer. Logit "," = ${fx(DLASUM, 3)}; sumbangan terbesar dari FFN lapis 4 (${fx(DLA[10], 2)}) dan lapis 3 (${fx(DLA[8], 2)}).`, 86.6, 103.6);
+Kit.title('Unembedding memakai matriks yang sama', 104.1, 119.6);
+Kit.sub(`Sesudah RMSNorm akhir, stream dikalikan dengan E yang sama (weight tying). Softmax: "," ${fx(PR[TGT], 4)}, "·there" ${fx(TOP[1][1], 4)}.`, 104.6, 119.6);
+Kit.title('Lalu diulang untuk token berikutnya', 120.1, 131.6);
+Kit.sub('Token terpilih ditempel ke teks dan menjadi input langkah berikutnya. Tidak ada memori lain selain teks itu (dan KV cache, M13).', 120.6, 131.6);
+Kit.title('Kerangka yang sama, jauh lebih besar', 132.1, 150);
+Kit.sub(`stories260K: ${LN} lapis, d ${d}, ${ribu(NP)} parameter. Llama-3.1-8B: 32 lapis, d 4.096, ${ribu(LLAMA)} parameter, ±${ribu(Math.round(RATIO))}× lebih besar.`, 132.6, 150);
+
+/* ---------- strip token di atas ---------- */
+function tokenStrip(t) {
+  const A0 = seg(t, 0.6, 1.2); if (A0 <= 0 || t > 131.8) return;
+  alpha(A0 * (1 - seg(t, 131.6, 131.9)), () => {
+    const split = seg(t, 3.0, 5.0), y = 262;
+    if (split < 1) alpha(1 - split, () => T(TEXT, 130, y, { mono: true, size: 34, w: 800, color: C.ink }));
+    let x = 130; const extra = t >= 121.5 ? 1 : 0;
+    [...pieces, ...(extra ? [piece(TGT)] : [])].forEach((pc, i) => {
+      const lbl = show(pc).slice(1, -1), w = Math.max(64, lbl.length * 17 + 28), now = i === P && t < 121.5, isNew = i === ids.length;
+      const a = isNew ? seg(t, 121.5, 122.3) : split;
+      alpha(a, () => { box(x, y - 24, w, 48, 10, isNew ? 'rgba(63,208,147,.2)' : now ? 'rgba(242,95,180,.2)' : C.panel2, isNew ? C.gre : now ? C.acc : C.line2, now || isNew ? 3 : 2); T(lbl, x + w / 2, y + 1, { mono: true, size: 22, w: 800, color: C.ink, align: 'center' }); if (!isNew) T(String(ids[i]), x + w / 2, y + 38, { mono: true, size: 14, w: 600, color: C.mut, align: 'center' }); });
+      x += w + 12;
+    });
+  });
+}
+
+/* ---------- kolom residual stream di kiri ---------- */
+const SX = 210, SY0 = 820, SDY = 86, CW = 8, CH = 24, LAB = ['emb', 'L0', 'L1', 'L2', 'L3', 'L4'];
+const rowY = (r) => SY0 - r * SDY;
+const cellCol = (v, mx) => { const u = clamp(v / mx, -1, 1); return u >= 0 ? `rgba(255,107,107,${0.12 + 0.85 * u})` : `rgba(62,199,233,${0.12 - 0.85 * u})`; };
+function strip(x, y, v, a = 1) { const mx = Math.max(...v.map(Math.abs)); alpha(a, () => { v.forEach((val, i) => { g.fillStyle = cellCol(val, mx); g.fillRect(x + i * CW, y - CH / 2, CW - 1, CH); }); g.strokeStyle = C.line2; g.lineWidth = 1; g.strokeRect(x - 1, y - CH / 2 - 1, d * CW + 1, CH + 2); }); }
+// waktu munculnya tiap baris
+const ROWT = [22.0, 54.0, 64.0, 69.0, 74.0, 79.0];
+function stream(t) {
+  const A0 = Math.min(seg(t, 18.0, 19.0), 1 - seg(t, 131.6, 132.2)); if (A0 <= 0) return;
+  alpha(A0, () => {
+    T('residual stream di posisi "·time"', SX, rowY(5) - 64, { size: 20, w: 700, color: C.mut });
+    line(SX + d * CW / 2, rowY(0) + 30, SX + d * CW / 2, rowY(5) - 30, 'rgba(62,199,233,.10)', 4);
+    ROWS.forEach((v, r) => {
+      const a = seg(t, ROWT[r], ROWT[r] + 0.8); const y = rowY(r);
+      T(LAB[r], SX - 20, y, { mono: true, size: 18, w: 800, color: a > 0 ? C.ink2 : C.line2, align: 'right' });
+      if (a <= 0) { g.strokeStyle = C.line; g.setLineDash([4, 4]); g.strokeRect(SX - 1, y - CH / 2 - 1, d * CW + 1, CH + 2); g.setLineDash([]); return; }
+      // blok 0: tampilkan keadaan sesudah attention dulu
+      const v0 = r === 1 && t < 51.0 ? MID0 : v;
+      strip(SX, y, v0, a);
+      alpha(a, () => {
+        const nv = r === 1 && t < 51.0 ? NORM_MID0 : NORMS[r]; box(SX + d * CW + 18, y - 9, 110 * (nv / NORMS[5]), 18, 4, C.yel, null);
+        T(fx(nv, 3), SX + d * CW + 26 + 110 * (nv / NORMS[5]), y, { mono: true, size: 17, w: 800, color: C.yel });
+      });
+      const la = t > 60 && t < 104.5 ? a * seg(t, Math.max(60, ROWT[r] + 0.8), Math.max(60.6, ROWT[r] + 1.4)) * (1 - seg(t, 104.0, 104.5)) : 0;
+      if (la > 0) alpha(la, () => { const L = LENS[r]; T(`→ ${show(L.tok)} ${fx(L.p, 4)}`, SX + d * CW + 208, y, { mono: true, size: 17, w: 750, color: L.t === TGT ? C.gre : C.ink2 }); });
+    });
+    if (t > 60) alpha(seg(t, 60.0, 60.6) * (1 - seg(t, 104.0, 104.5)), () => T('tebakan logit lens', SX + d * CW + 208, rowY(5) - 64, { size: 18, w: 700, color: C.mut }));
+  });
+}
+
+/* ---------- panel kanan per adegan ---------- */
+const RX = 1100, RY = 330, RW = 720, RH = 500;
+function panel(t, a0, a1, title) { const a = fade(t, a0, a1, 0.5, 0.5); if (a <= 0) return 0; alpha(a, () => { box(RX, RY, RW, RH, 18, 'rgba(20,24,33,.94)', C.line2, 2); T(title, RX + 28, RY + 38, { size: 21, w: 750, color: C.ink2 }); }); return a; }
+function scene2(t) {
+  const a = panel(t, 14.4, 29.8, 'matriks embedding E · 512 × 64'); if (a <= 0) return;
+  alpha(a, () => {
+    const mx0 = RX + 60, my0 = RY + 70, mw = 256, mh = 384, rh = mh / m.cfg.V;
+    // E digambar sebagai peta panas sampel (setiap baris dirata-rata tidak perlu: gambar per piksel baris)
+    for (let r = 0; r < m.cfg.V; r += 1) { const y = my0 + r * rh; for (let c = 0; c < d; c += 2) { const v = E[r * d + c]; g.fillStyle = cellCol(v, 0.25); g.fillRect(mx0 + (c * mw) / d, y, (2 * mw) / d, Math.max(1, rh)); } }
+    const yr = my0 + ids[P] * rh, hl = seg(t, 16.0, 17.0);
+    alpha(hl, () => { box(mx0 - 6, yr - 5, mw + 12, 10, 3, null, C.acc, 2.5); T(`baris ${ids[P]} = "·time"`, mx0 + mw + 20, yr, { mono: true, size: 18, w: 800, color: C.acc }); });
+    T('512 token × 64 dimensi', mx0, my0 + mh + 26, { size: 17, w: 650, color: C.mut });
+    // baris terpilih diperbesar lalu terbang ke kolom stream
+    const fly = seg(t, 19.0, 22.0), bx = lerp(mx0 + mw + 20, SX, fly), by = lerp(yr + 70, rowY(0), fly), sc = lerp(0.62, 1, fly);
+    alpha(seg(t, 17.6, 18.4) * (1 - seg(t, 21.6, 22.0)), () => { g.save(); g.translate(bx, by); g.scale(sc, 1); strip(0, 0, EMB); g.restore(); });
+    alpha(seg(t, 23.0, 23.6), () => { T(`‖x‖ = ${fx(NORMS[0], 3)}`, mx0 + mw + 20, my0 + 150, { mono: true, size: 24, w: 800, color: C.yel }); T('lookup, bukan perkalian:', mx0 + mw + 20, my0 + 190, { size: 18, w: 650, color: C.ink2 }); T('satu baris diambil apa adanya', mx0 + mw + 20, my0 + 216, { size: 18, w: 650, color: C.ink2 }); });
+  });
+}
+function scene3(t) {
+  const a = panel(t, 30.4, 57.8, 'blok 0 · posisi "·time"'); if (a <= 0) return;
+  alpha(a, () => {
+    // attention: busur ke 5 posisi (rata-rata 8 head)
+    const att = seg(t, 32.0, 33.0); const y0 = RY + 212, xs = ids.map((_, j) => RX + 80 + j * 140);
+    T('1 · RMSNorm membaca, attention melihat ke belakang (rata-rata 8 head)', RX + 28, RY + 74, { size: 17, w: 650, color: C.mut });
+    pieces.forEach((pc, j) => { box(xs[j] - 52, y0 - 20, 104, 40, 9, j === P ? 'rgba(242,95,180,.2)' : C.panel2, j === P ? C.acc : C.line2, 2); T(show(pc).slice(1, -1), xs[j], y0 + 1, { mono: true, size: 17, w: 800, color: C.ink, align: 'center' }); });
+    alpha(att, () => ATTAVG.forEach((w, j) => { if (j === P) { T(`diri sendiri ${fx(w, 3)}`, xs[j], y0 + 44, { mono: true, size: 15, w: 750, color: C.vio, align: 'center' }); return; } const x0 = xs[P], x1 = xs[j], mxp = (x0 + x1) / 2, hgt = 26 + 0.1 * (x0 - x1); g.save(); g.strokeStyle = C.vio; g.globalAlpha *= 0.35 + 0.65 * (w / 0.373); g.lineWidth = 2 + 14 * w; g.beginPath(); g.moveTo(x0, y0 - 22); g.quadraticCurveTo(mxp, y0 - 22 - hgt, x1, y0 - 22); g.stroke(); g.restore(); T(fx(w, 3), mxp, y0 - 30 - hgt * 0.52, { mono: true, size: 15, w: 800, color: C.vio, align: 'center' }); }));
+    alpha(seg(t, 38.0, 38.6), () => { T(`⊕ tambahkan ke stream: ‖x‖ ${fx(NORMS[0], 3)} → ${fx(NORM_MID0, 3)}`, RX + 28, RY + 296, { mono: true, size: 18, w: 800, color: C.yel }); });
+    // FFN: 172 neuron
+    alpha(seg(t, 42.0, 42.8), () => {
+      T(`2 · RMSNorm membaca, FFN (SwiGLU, ${HID} neuron) memproses posisi ini saja`, RX + 28, RY + 342, { size: 17, w: 650, color: C.mut });
+      const fx0 = RX + 40, fy0 = RY + 368, cw = 7.4, ch = 22, mxa = Math.max(...ACT0.map(Math.abs));
+      ACT0.forEach((v, j) => { const r = Math.floor(j / 86), c = j % 86; g.fillStyle = cellCol(v, mxa); g.fillRect(fx0 + c * cw, fy0 + r * (ch + 6), cw - 1, ch); });
+      const r = Math.floor(TOPN / 86), c = TOPN % 86; box(fx0 + c * cw - 3, fy0 + r * (ch + 6) - 3, cw + 5, ch + 6, 3, null, C.gre, 2.5);
+      T(`neuron ${TOPN}: ${fx(ACT0[TOPN], 2)} (paling aktif)`, fx0 + c * cw + 14, fy0 + 2 * (ch + 6) + 18, { mono: true, size: 16, w: 800, color: C.gre });
+    });
+    alpha(seg(t, 50.0, 50.6), () => { T(`⊕ tambahkan lagi: ‖x‖ ${fx(NORM_MID0, 3)} → ${fx(NORMS[1], 3)}`, RX + 28, RY + 476, { mono: true, size: 18, w: 800, color: C.yel }); });
+  });
+}
+function scene4(t) {
+  const a = panel(t, 58.4, 85.8, 'lapis 1–4 dipercepat'); if (a <= 0) return;
+  alpha(a, () => {
+    T('Setiap lapis menambah ke stream; tidak ada yang dihapus.', RX + 28, RY + 84, { size: 18, w: 650, color: C.ink2 });
+    T('Normanya terus membesar:', RX + 28, RY + 116, { size: 18, w: 650, color: C.ink2 });
+    NORMS.forEach((nv, r) => { const aa = r === 0 ? 1 : seg(t, ROWT[r] - 0.2, ROWT[r] + 0.6), y = RY + 170 + r * 46; alpha(aa, () => { T(LAB[r], RX + 40, y, { mono: true, size: 18, w: 800, color: C.ink2 }); box(RX + 100, y - 12, 420 * (nv / NORMS[5]), 24, 5, C.yel, null); T(fx(nv, 3), RX + 112 + 420 * (nv / NORMS[5]), y, { mono: true, size: 18, w: 800, color: C.yel }); }); });
+    alpha(seg(t, 81.0, 81.6), () => T(`tebakan akhir: ${show(LENS[5].tok)} ${fx(LENS[5].p, 4)}`, RX + 28, RY + 460, { mono: true, size: 20, w: 800, color: C.gre }));
+  });
+}
+function scene5(t) {
+  const a = panel(t, 86.4, 103.8, `logit ${show(piece(TGT))} = jumlah 11 sumbangan`); if (a <= 0) return;
+  alpha(a, () => {
+    const x0 = RX + 40, W = RW - 80, y = RY + 110, sc = W / Math.max(...[DLA.filter((v) => v > 0).reduce((s, v) => s + v, 0)]), CC = (k) => (k === 0 ? C.cyan : k % 2 ? C.vio : C.gre);
+    let acc = 0; const grow = seg(t, 87.5, 93.5);
+    DLA.forEach((v, k) => { const show_ = clamp(grow * 11 - k, 0, 1); if (show_ <= 0 || v <= 0) return; box(x0 + acc * sc, y, v * sc * show_ - 2, 44, 4, CC(k), null); if (v > 1.2 && show_ > 0.9) T(COMP[k], x0 + acc * sc + (v * sc) / 2, y + 22, { mono: true, size: 14, w: 800, color: '#0b0d12', align: 'center' }); acc += v * show_; });
+    const negs = DLA.map((v, k) => [k, v]).filter(([, v]) => v < 0); alpha(seg(t, 93.6, 94.2), () => negs.forEach(([k, v]) => T(`${COMP[k]} ${fx(v, 2)} (mengurangi)`, x0, y + 70, { mono: true, size: 16, w: 700, color: C.red })));
+    alpha(seg(t, 94.0, 94.6), () => T(`Σ = ${fx(DLASUM, 3)} = logit`, x0 + W, y + 70, { mono: true, size: 18, w: 800, color: C.yel, align: 'right' }));
+    alpha(seg(t, 95.0, 95.6), () => { T('peringkat sumbangan', x0, y + 120, { size: 17, w: 700, color: C.mut }); DLA.map((v, k) => [k, v]).sort((p, q) => q[1] - p[1]).slice(0, 5).forEach(([k, v], i) => { const yy = y + 156 + i * 38; box(x0, yy - 11, 240 * (v / DLA[10]), 22, 4, CC(k), null); T(`${COMP[k]}  ${fx(v, 3)}`, x0 + 250 * (v / DLA[10]) + 10, yy, { mono: true, size: 17, w: 800, color: C.ink }); }); });
+    T('cyan = embedding · ungu = attention · hijau = FFN', x0, RY + RH - 24, { size: 15, w: 600, color: C.mut });
+  });
+}
+function scene6(t) {
+  const a = panel(t, 104.4, 119.8, 'RMSNorm akhir → E (sama) → softmax'); if (a <= 0) return;
+  alpha(a, () => {
+    T(`E dipakai dua kali: lookup di awal (baris ${ids[P]}) dan unembedding di akhir`, RX + 28, RY + 84, { size: 17, w: 650, color: C.ink2 });
+    T(`512 logit = E · norm(x); weight tying menghemat ${ribu(m.cfg.V * d)} parameter`, RX + 28, RY + 114, { size: 17, w: 650, color: C.ink2 });
+    TOP.forEach(([i, p], k) => { const aa = seg(t, 106.0 + 0.5 * k, 106.6 + 0.5 * k), y = RY + 180 + k * 52; alpha(aa, () => { T(show(piece(i)), RX + 140, y, { mono: true, size: 20, w: 800, color: k === 0 ? C.gre : C.ink2, align: 'right' }); box(RX + 160, y - 14, Math.max(2, 460 * p), 28, 5, k === 0 ? C.gre : C.vio, null); T(fx(p, 4), RX + 172 + Math.max(2, 460 * p), y, { mono: true, size: 18, w: 800, color: C.ink }); }); });
+  });
+}
+function scene7(t) {
+  const a = fade(t, 120.4, 131.8, 0.5, 0.4); if (a <= 0) return;
+  alpha(a, () => {
+    box(RX, RY, RW, 300, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('loop autoregresif', RX + 28, RY + 38, { size: 21, w: 750, color: C.ink2 });
+    T(`1. pilih token (greedy: ${show(piece(TGT))})`, RX + 28, RY + 96, { size: 20, w: 650, color: C.ink2 });
+    T('2. tempel ke teks', RX + 28, RY + 140, { size: 20, w: 650, color: C.ink2 });
+    T(`3. jalankan lagi dengan ${ids.length + 1} token`, RX + 28, RY + 184, { size: 20, w: 650, color: C.ink2 });
+    T('posisi lama tidak perlu dihitung ulang bila memakai KV cache (M13)', RX + 28, RY + 240, { size: 16, w: 600, color: C.mut });
+    alpha(seg(t, 123.0, 124.0), () => { g.save(); g.strokeStyle = C.gre; g.lineWidth = 3; g.setLineDash([10, 8]); g.beginPath(); g.moveTo(RX - 20, RY + 60); g.quadraticCurveTo(RX - 300, 200, 700, 296); g.stroke(); g.restore(); });
+  });
+}
+function scene8(t) {
+  const a = seg(t, 132.4, 133.4); if (a <= 0) return;
+  alpha(a, () => {
+    const base = 760, flH = 12;
+    // menara kecil: 5 lantai, lebar sebanding d (skala log agar terlihat)
+    const tower = (cx, floors, wpx, col, label, sub, grow) => { const n = Math.round(floors * grow); for (let f = 0; f < n; f++) box(cx - wpx / 2, base - (f + 1) * flH, wpx, flH - 3, 3, col, null); T(label, cx, base + 36, { size: 22, w: 800, color: C.ink, align: 'center' }); T(sub, cx, base + 66, { mono: true, size: 17, w: 650, color: C.mut, align: 'center' }); };
+    tower(420, LN, (640 * d) / 4096, C.cyan, 'stories260K', `${LN} lapis · d ${d} · ${ribu(NP)}`, seg(t, 133.0, 134.5));
+    tower(1300, 32, 640, C.vio, 'Llama-3.1-8B', `32 lapis · d 4.096 · ${ribu(LLAMA)}`, seg(t, 135.0, 140.0));
+    alpha(seg(t, 141.0, 141.8), () => { T(`±${ribu(Math.round(RATIO))}× parameter`, 420, 500, { size: 40, w: 900, color: C.yel, align: 'center' }); T('embedding → (attention ⊕, FFN ⊕) × L', 420, 556, { mono: true, size: 19, w: 700, color: C.ink2, align: 'center' }); T('→ norm → unembedding', 420, 586, { mono: true, size: 19, w: 700, color: C.ink2, align: 'center' }); });
+    T('lebar menara digambar sebanding d', 420, 630, { size: 16, w: 600, color: C.mut, align: 'center' });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); tokenStrip(t); stream(t); scene2(t); scene3(t); scene4(t); scene5(t); scene6(t); scene7(t); scene8(t); });
+Kit.done();
+</script>
+</body>
+</html>

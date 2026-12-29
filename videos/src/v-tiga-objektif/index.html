@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Satu kalimat, tiga cara belajar: GPT, BERT, dan T5</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-tiga-objektif" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M14</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/txt.js"></script>
+<script src="../../../assets/models/fillmask-contoh.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, kotak, garis, bulat, panah, kurung, pil, campur, penutup, seg, lerp, clamp, id, lebar } = Papan;
+/* Warna tetap: merah muda = GPT, biru muda = BERT, hijau = T5 dan token asli yang ditulisnya, ungu = tanda (penanda lubang, tanda selesai), kuning = petunjuk atau kunci yang sedang disorot, bergaris miring = ditutup. */
+const GPT = C.acc, BERT = C.cyan, T5 = C.gre, TANDA = C.vio, SOROT = C.yel, MODEL = [['GPT', GPT], ['BERT', BERT], ['T5', T5]];
+
+/* ---------- hitungan: algoritma dan undian yang sama dengan lab "Satu Kalimat, Tiga Objektif" (labs.js M14) ---------- */
+const KATA = 'Kucing hitam itu tidur di atas kursi kayu yang sudah tua .'.split(' '), N = KATA.length, SEED = 56, LAJU = 0.15, PANJANG_SPAN = 3, rnd = (x) => Math.floor(x + 0.5);
+const kocok = (a, r) => { for (let i = a.length - 1; i > 0; i--) { const j = r.int(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const undiBERT = (n, seed) => { const r = TXT.rng(seed), k = Math.max(1, rnd(n * LAJU)), o = {}; kocok(Array.from({ length: n }, (_, i) => i), r).slice(0, k).forEach((i) => { if (r.uniform() < 0.8) o[i] = 'tutup'; else if (r.uniform() < 0.5) o[i] = 'tetap'; else { r.int(0, 23); o[i] = 'acak'; } }); return o; };
+const potong = (n, k, r) => { const L = [1]; kocok(Array.from({ length: n - 1 }, (_, i) => (i < k - 1 ? 1 : 0)), r).forEach((m) => (m ? L.push(1) : L[L.length - 1]++)); return L; };
+const undiT5 = (n, seed) => { const r = TXT.rng(seed), asli = rnd(n * LAJU), span = Math.max(rnd(asli / PANJANG_SPAN), 1), cabut = potong(asli, span, r), bersih = potong(n - asli, span, r), awal = []; let i = 0; cabut.forEach((m, k) => { i += bersih[k]; awal.push([i, m]); i += m; }); return { asli, span, tulis: asli + span + 1, awal }; };
+const B12 = Object.keys(undiBERT(N, SEED)).map(Number), T12 = undiT5(N, SEED), CABUT = Array.from({ length: T12.awal[0][1] }, (_, k) => T12.awal[0][0] + k), M = 512, B512 = Object.keys(undiBERT(M, SEED)).map(Number), T512 = undiT5(M, SEED);
+const A = VAI.assets['fillmask-contoh'], tiga = (V) => V.slice(0, 3).map(([s, , q]) => [s, q]), ROTI = tiga(A.model[0].hasil.en03.top), DOKTER = tiga(A.model[0].hasil.en04.top), GPT2 = tiga(A.gpt2.hasil.en03.top), GPT2B = tiga(A.gpt2.hasil.en04.top), ARTI = { market: 'pasar', bakery: 'toko roti', store: 'toko', hospital: 'rumah sakit', bathroom: 'kamar mandi', clinic: 'klinik', police: 'polisi', doctor: 'dokter' };
+const UNDUH = 139086511, TIPE = [204, 51, 38]; // tabel unduhan (API Hugging Face, 24 Des 2026) dan jumlah tipe model di transformers 5.27.1, bagian "Mengapa decoder-only menang" di M14
+window.UJI = { token: N, soalGPT: N, tutupBERT: LAJU * N, soalBERT: B12.length, keputusanBERT: undiBERT(N, SEED), posisiBERT: B12, T5: T12, dicabut: CABUT.map((i) => KATA[i]), GPT512: M, tutup512: LAJU * M, BERT512: B512.length, kali: M / B512.length, T5_512: { asli: T512.asli, span: T512.span, tulis: T512.tulis }, tebakanRoti: ROTI, tebakanDokter: DOKTER, tebakanGPT2: GPT2, GPT2sama: JSON.stringify(GPT2) === JSON.stringify(GPT2B), unduhan: UNDUH, tipeModel: TIPE };
+
+/* ---------- alat gambar ---------- */
+const kartu = (s, x, y, w, h, { isi = C.panel, tepi = C.line, col = C.ink, sz = 32, al = 1, lw = 2.5, r = 12, putus, w: berat = 700 } = {}) => redup(al, () => { kotak(x, y, w, h, { isi, tepi, lw, r, putus }); if (s) txt(s, x + w / 2, y + h / 2 + sz * (s === '.' ? 0.2 : 0.35), { sz: s === '.' ? sz * 1.6 : sz, w: s === '.' ? 800 : berat, a: 'center', col, maks: w - 12 }); });
+/** kotak bergaris miring: token yang tidak boleh dilihat */
+const tertutup = (x, y, w, h, { al = 1, nyala = 0, r = 10 } = {}) => redup(al, () => { kotak(x, y, w, h, { isi: campur('#0f131b', '#2a2433', nyala), tepi: campur('#1d2331', '#6b5a86', nyala), lw: 2, r }); g.save(); g.beginPath(); g.roundRect(x, y, w, h, r); g.clip(); g.strokeStyle = campur('#1a202d', '#54466d', nyala); g.lineWidth = 2; g.beginPath(); for (let k = -h; k < w; k += 16) { g.moveTo(x + k, y + h); g.lineTo(x + k + h, y); } g.stroke(); g.restore(); });
+/** kotak tanya milik satu model */
+const tanya = (x, y, w, h, col, { al = 1, sz = 44, s = '?' } = {}) => kartu(s, x, y, w, h, { isi: campur('#141821', col, 0.24), tepi: col, col, sz, al, lw: 4, w: 800 });
+const cincin = (x, y, w, h, col, al, m = 6) => kotak(x - m, y - m, w + 2 * m, h + 2 * m, { tepi: col, lw: 5, r: 16, al });
+
+/* ---------- 0–17 baris token yang sama dari awal sampai T5 ---------- */
+const LEBAR = { x: 96, d: 144.2, w: 136, y: 236, h: 76, z: 32 }, KECIL = { x: 236, d: 132.4, w: 126, y: 220, h: 58, z: 27 }, TENGAH = { x: 96, d: 144.2, w: 136, y: 262, h: 84, z: 33 };
+const tata = (t) => { const [a, b, c] = [6, 7, 10].map((i) => seg(t, S(i) - 0.55, S(i) + 0.3)); return Object.fromEntries(Object.keys(LEBAR).map((k) => [k, lerp(lerp(lerp(LEBAR[k], TENGAH[k], a), KECIL[k], b), TENGAH[k], c)])); };
+const MUNCUL = KATA.map((s, i) => (s === '.' ? saat(0, 'tua') + 0.4 : saat(0, s)) - 0.08), KUNCI2 = [1440, 452], KUNCI5 = (i) => [1496 + (i - CABUT[0]) * 160, 486];
+lapis(0, 17, (t) => {
+  const R = tata(t), contoh = 3, u2 = pada(3, 'disembunyikan', 0.5) * (1 - seg(t, S(5) - 0.3, S(5) + 0.15)), u3 = seg(t, saat(6, 'tebak') - 0.1, saat(6, 'tebak') + 0.4) * (1 - seg(t, S(7) - 0.5, S(7) - 0.1)), kepala = seg(t, S(7) - 0.4, S(7)) * (1 - seg(t, S(10) - 0.5, S(10))), u4 = pada(10, 'ditutup', 0.5) * (1 - seg(t, S(14) - 0.6, S(14) - 0.1)), jawab = pada(13, 'kucing', 0.45), u5 = seg(t, saat(14, 'dicabut') - 0.1, saat(14, 'dicabut') + 0.8), ganti = pada(15, 'penanda', 0.5);
+  KATA.forEach((s, i) => { const X = R.x + i * R.d, m = seg(t, MUNCUL[i], MUNCUL[i] + 0.3), lubang = B12.includes(i) ? u4 * (i === 0 ? 1 - jawab : 1) : 0, cabut = CABUT.includes(i) ? u5 : 0;
+    const tutup = i === 6 ? u2 : 0, sasaran = i === contoh ? u3 : 0, gelap = i > contoh ? u3 : 0, sisa = 1 - Math.max(tutup, sasaran, gelap, lubang);
+    if (cabut) { const [kx, ky] = KUNCI5(i); tertutup(X, R.y, R.w, R.h, { al: cabut * (1 - ganti) }); kartu(s, lerp(X, kx, cabut), lerp(R.y, ky, cabut) - 40 * Math.sin(Math.PI * cabut), R.w, R.h, { sz: R.z, tepi: campur('#2a3142', T5, cabut), col: campur('#e9ecf3', T5, cabut) }); }
+    else kartu(s, X, R.y + 14 * (1 - m), R.w, R.h, { sz: R.z, al: m * sisa * lerp(1, 0.62, kepala) });
+    if (tutup) tanya(X, R.y, R.w, R.h, SOROT, { al: tutup }); if (sasaran) tanya(X, R.y, R.w, R.h, GPT, { al: sasaran, sz: 38 }); if (gelap) tertutup(X, R.y, R.w, R.h, { al: gelap }); if (lubang) tanya(X, R.y, R.w, R.h, BERT, { al: lubang }); });
+  // k2: kalimatnya sama; k5: nomor tiap token
+  kotak(R.x - 12, R.y - 12, 12 * R.d + 14, R.h + 24, { tepi: SOROT, lw: 5, r: 20, al: pada(2, 'sama', 0.35) * (1 - seg(t, S(3) - 0.5, S(3) - 0.1)) });
+  KATA.forEach((_, i) => { const a = saat(5, 'Kata') - 0.1, b = saat(5, 'belas'), k = a + ((b - a) * i) / 11; txt(String(i + 1), R.x + i * R.d + R.w / 2, R.y + R.h + 36, { sz: 28, mono: 1, w: 700, a: 'center', col: SOROT, al: seg(t, k, k + 0.2) * (1 - seg(t, S(6) - 0.6, S(6) - 0.3)) }); });
+  // penanda T5 menggantikan dua token yang dicabut
+  if (ganti > 0) { const X = R.x + CABUT[0] * R.d; kartu('penanda', X, R.y, R.w, R.h, { isi: campur('#141821', TANDA, 0.28), tepi: TANDA, col: TANDA, sz: 27, lw: 4, al: ganti }); }
+});
+
+/* ---------- 0–2 tiga jumlah soal ---------- */
+judul('Satu kalimat, tiga model', 0, 2);
+lapis(0, 2, (t) => {
+  const baca = seg(t, saat(0, 'dibaca') - 0.1, saat(0, 'model') + 0.5), n = [pada(1, 'dua', 0.45), pada(1, 'dua', 0.45, 3), pada(1, 'empat', 0.45)], beda = pada(2, 'Kok', 0.5);
+  MODEL.forEach(([nama, col], k) => { const X = 96 + k * 588, Y = 432, u = seg(baca, 0.22 * k, 0.55 + 0.22 * k), v = [N, B12.length, T12.tulis][k]; panah(X + 276, 330, X + 276, Y - 12, { u, col: C.mut, lw: 5 });
+    if (beda > 0) { bulat(X + 276, 372, 30 * beda, { isi: C.bg, tepi: SOROT, lw: 4 }); txt('?', X + 276, 386, { sz: 40, w: 800, a: 'center', col: SOROT, al: beda }); }
+    redup(lerp(0.32, 1, u), () => { kotak(X, Y, 552, 364, { isi: C.panel, tepi: u > 0.5 ? col : C.line, lw: 3, r: 22 }); txt(nama, X + 36, Y + 70, { sz: 50, w: 800, col }); });
+    txt('?', X + 36, Y + 236, { sz: 150, w: 800, col: C.line, al: 1 - n[k] }); redup(n[k], () => { txt(String(v), X + 36, Y + 236, { sz: 160, w: 800, col }); txt('soal', X + 36 + lebar(String(v), 160, 800) + 24, Y + 236, { sz: 48, w: 700, col: C.ink2 }); });
+    for (let i = 0; i < v; i++) kotak(X + 36 + i * 40, Y + 292, 33, 33, { isi: col, r: 8, al: seg(n[k], (0.6 * i) / v, (0.6 * i) / v + 0.4) }); });
+});
+
+/* ---------- 3–5 satu tebakan = satu soal ---------- */
+judul('Menebak bagian yang disembunyikan', 3, 5);
+lapis(3, 5, (t) => {
+  const kunci = seg(t, saat(4, 'Kunci') - 0.1, saat(4, 'Kunci') + 0.8), tua = 1 - seg(t, saat(5, 'token') - 0.3, saat(5, 'token') + 0.2), isi = pada(5, 'jumlahnya', 0.5), X6 = LEBAR.x + 6 * LEBAR.d;
+  redup(tua, () => {
+    redup(p(3, 0, 0.15), () => { kotak(300, 452, 420, 104, { isi: C.panel, tepi: C.ink2, lw: 3, r: 18 }); txt('model bahasa', 510, 517, { sz: 38, w: 750, a: 'center' }); });
+    panah(510, 326, 510, 440, { u: pada(3, 'belajar', 0.6), col: C.mut, lw: 5 }); txt('membaca yang masih terlihat', 534, 396, { sz: 27, col: C.mut, al: pada(3, 'disembunyikan', 0.6) });
+    panah(728, 504, 846, 504, { u: pada(3, 'menebak', 0.6), col: C.mut, lw: 5 }); redup(pada(3, 'menebak', 0.6), () => { tanya(860, 452, 230, 104, SOROT, { sz: 56 }); txt('tebakan', 975, 602, { sz: 30, a: 'center', col: C.ink2 }); });
+    pil('1 tebakan = 1 soal', 975, 684, { sz: 36, col: SOROT, tepi: SOROT, pad: 30, al: pada(3, 'Satu', 0.5) });
+    // kunci jawaban: kata yang disembunyikan itu sendiri
+    if (kunci > 0) { panah(1104, 504, 1426, 504, { u: seg(kunci, 0.6, 1), col: C.gre, lw: 5 }); txt('dicocokkan', 1262, 484, { sz: 27, a: 'center', col: C.gre, al: seg(kunci, 0.7, 1) }); const x = lerp(X6, KUNCI2[0], kunci), y = lerp(LEBAR.y, KUNCI2[1], kunci); kartu(KATA[6], x, y, lerp(136, 230, kunci), lerp(76, 104, kunci), { sz: lerp(32, 44, kunci), tepi: C.gre, col: C.gre, lw: 4 }); txt('kunci jawaban', 1555, 602, { sz: 30, a: 'center', col: C.ink2, al: seg(kunci, 0.6, 1) }); txt('diambil dari teksnya sendiri', 1555, 642, { sz: 27, a: 'center', col: C.gre, al: pada(4, 'teks', 0.4) }); }
+    else redup(0.35 * p(3, 0.2, 0.5), () => { kotak(...KUNCI2, 230, 104, { tepi: C.line, lw: 3, r: 12, putus: true }); txt('kunci jawaban', 1555, 602, { sz: 30, a: 'center', col: C.mut }); });
+  });
+  redup(pada(5, 'token', 0.4), () => { kotak(LEBAR.x - 5, LEBAR.y - 5, LEBAR.w + 10, LEBAR.h + 10, { tepi: SOROT, lw: 5, r: 15 }); });
+  redup(isi, () => { kotak(430, 440, 1060, 170, { isi: '#0f131b', tepi: SOROT, lw: 3, r: 24 }); txt2([[`${N - 1} kata + 1 titik = `, C.ink], [`${N} token`, SOROT]], 960, 548, { sz: 64, w: 800, a: 'center' }); });
+});
+
+/* ---------- 6–9 GPT: tangga dua belas soal ---------- */
+judul('GPT: tebak kata berikutnya', 6, 9);
+const YR = (r) => 298 + r * 42, HR = 37, MULAI = Array.from({ length: N }, (_, r) => (r === 0 ? saat(7, 'Belum') : r < 3 ? saat(7, 'Ada', r + 1) : lerp(saat(8, 'terus'), saat(8, 'ujung') + 0.3, (r - 3) / 8.5))), BUKA = MULAI.map((v, r) => (r === 0 ? saat(7, 'kucing') : r === 1 ? saat(7, 'hitam') : r === 2 ? saat(7, 'itu') : v + 0.18));
+lapis(6, 9, (t) => {
+  const R = tata(t), rangka = 0.4 * p(6, 0.1, 0.5), rahasia = pada(9, 'kanannya', 0.6), n = BUKA.filter((v) => t >= v - 0.05).length;
+  // aturannya pada satu contoh: kata ke-4 ditebak dari tiga token di kirinya
+  redup(1 - seg(t, S(7) - 0.55, S(7) - 0.2), () => { const Q = TENGAH, x = (i) => Q.x + i * Q.d, tebak = pada(6, 'tebak', 0.5), kiri = pada(6, 'melihat', 0.6); [0, 1, 2].forEach((i) => panah(x(i) + Q.w / 2, 354, x(3) + Q.w / 2 - 14 * (3 - i), 356, { u: kiri, col: GPT, lw: 5, lengkung: 24 + 17 * (3 - i) })); redup(tebak, () => { kurung(x(0), x(2) + Q.w, 488, 'boleh dilihat', { col: C.ink2, sz: 30 }); txt('ditebak', x(3) + Q.w / 2, 498, { sz: 30, a: 'center', col: GPT, w: 750 }); kurung(x(4), x(11) + Q.w, 488, 'ditutup', { col: C.mut, sz: 30 }); });
+    redup(p(6, 0.05, 0.25), () => { kotak(150, 590, 1620, 170, { isi: C.panel, tepi: GPT, lw: 3, r: 26 }); txt2([['Kucing hitam itu ', C.ink], [' → ', C.mut], ['kata berikutnya?', GPT]], 960, 696, { sz: 62, w: 800, a: 'center' }); }); });
+  for (let r = 0; r < N; r++) { const u = seg(t, MULAI[r] - 0.1, MULAI[r] + 0.2), b = seg(t, BUKA[r] - 0.08, BUKA[r] + 0.22), Y = YR(r), al = Math.max(rangka * seg(t, S(7) - 0.5, S(7)), u); if (al < 0.01) continue;
+    txt(`soal ${r + 1}`, 96, Y + 27, { sz: 25, col: b > 0.5 ? GPT : C.mut, w: 700, al });
+    for (let c = 0; c < N; c++) { const X = R.x + c * R.d; if (c < r) kartu(u > 0.02 ? KATA[c] : '', X, Y, R.w, HR, { sz: 23, r: 8, lw: 1.5, col: C.ink2, w: 600, al: al }); else if (c === r) { if (b < 0.5) tanya(X, Y, R.w, HR, GPT, { al: al * (1 - 2 * b), sz: 26 }); else kartu(KATA[c], X, Y, R.w, HR, { isi: GPT, tepi: GPT, col: '#1c0512', sz: 24, r: 8, w: 800, al: 2 * b - 1 }); } else tertutup(X, Y, R.w, HR, { al, nyala: rahasia, r: 8 }); } }
+  redup(seg(t, S(7) - 0.1, S(7) + 0.3), () => { kotak(1392, 312, 416, 150, { isi: '#12090f', tepi: GPT, lw: 4, r: 20 }); txt(String(n), 1600 - 14, 424, { sz: 116, w: 800, a: 'right', col: GPT }); txt('soal', 1600 + 14, 424, { sz: 46, w: 700, col: C.ink2 }); });
+  pil('di sini ada jawaban soal berikutnya', 1484, 560, { sz: 31, col: '#d9cbf2', tepi: '#8f7bb3', isi: '#17131f', pad: 28, al: pada(9, 'ditutup', 0.5) });
+});
+
+/* ---------- 10–13 BERT: dua lubang, petunjuk dari dua arah ---------- */
+judul('BERT: isi yang rumpang', 10, 13);
+lapis(10, 13, (t) => {
+  const R = TENGAH, x = (i) => R.x + i * R.d, tengah = (i) => x(i) + R.w / 2, bawah = R.y + R.h, hitung = 1 - seg(t, S(12) - 0.45, S(12) - 0.1), lihat = seg(t, S(12) - 0.1, S(12) + 0.3), kiri = pada(12, 'kiri', 0.6), kanan = pada(12, 'kanan', 0.6), ke0 = seg(t, S(13) - 0.35, S(13) + 0.15), ku = pada(13, 'kucing', 0.45);
+  redup(hitung, () => { B12.forEach((i) => txt('ditutup', tengah(i), bawah + 38, { sz: 28, a: 'center', col: BERT, w: 700, al: pada(10, 'ditutup', 0.5) })); txt('posisinya diundi, di sini kata ke-1 dan ke-7', 960, bawah + 38, { sz: 27, a: 'center', col: C.mut, al: 0 });
+    const L = [[`${N}`, 'token', C.ink, pada(11, 'dua', 0.4)], ['× 0,15', '15 persen', C.ink, pada(11, 'persen', 0.4)], [`= ${id(LAJU * N, 1)}`, 'hitungannya', C.ink, pada(11, 'koma', 0.4)], [`→ ${B12.length}`, 'soal', BERT, pada(11, 'jadi', 0.4)]], X = [310, 690, 1130, 1550];
+    kotak(150, 470, 1620, 250, { isi: C.panel, tepi: C.line, lw: 3, r: 26, al: p(10, 0.05, 0.3) }); txt('berapa yang ditutup?', 960, 524, { sz: 32, a: 'center', col: C.ink2, al: p(10, 0.05, 0.3) }); L.forEach(([a, b, col, u], k) => redup(Math.max(0.14 * p(10, 0.1, 0.3), u), () => { txt(a, X[k], 634, { sz: k === 3 ? 104 : 88, w: 800, a: 'center', col }); txt(b, X[k], 686, { sz: 28, a: 'center', col: C.mut }); }));
+    pil('posisinya diundi', 960, 768, { sz: 28, col: C.ink2, al: pada(11, 'jadi', 0.5) }); });
+  redup(lihat, () => { txt2([['BERT', BERT], [` melihat ${N - B12.length} token, dari dua arah`, C.ink2]], R.x, 244, { sz: 29, w: 700 });
+    // panah dari token yang terlihat ke lubang ke-7
+    redup(1 - ke0, () => KATA.forEach((_, i) => { if (B12.includes(i)) return; const u = i < 6 ? kiri : kanan, d = Math.abs(i - 6); panah(tengah(i), bawah + 8, tengah(6) + (i < 6 ? -1 : 1) * (10 + 9 * d), bawah + 10, { u, col: i < 6 ? '#8fb7c4' : BERT, lw: 4, lengkung: (i < 6 ? 1 : -1) * (26 + 15 * d), kepala: 14 }); }));
+    // lubang pertama: kiri kosong, kanan bercerita
+    redup(ke0, () => { cincin(x(0), R.y, R.w, R.h, BERT, pada(13, 'pertama', 0.4) * (1 - ku)); redup(pada(13, 'kosong', 0.4), () => { panah(tengah(0), 474, tengah(0), 366, { col: C.mut, lw: 5 }); txt('di kirinya', R.x, 508, { sz: 29, col: C.mut, w: 700 }); txt('tidak ada apa-apa', R.x, 544, { sz: 29, col: C.mut, w: 700 }); }); [[1, 'hitam', 34], [3, 'tidur', 86]].forEach(([i, w, L]) => { const u = pada(13, w, 0.5); cincin(x(i), R.y, R.w, R.h, SOROT, u); panah(tengah(i), bawah + 10, tengah(0) + 14 * i, bawah + 12, { u, col: SOROT, lw: 5, lengkung: -L }); }); });
+    // GPT di soal yang sama
+    const h = ke0 > 0.5 ? 0 : 6, Y = 628, ganti = Math.abs(ke0 - 0.5) * 2; txt2([['GPT', GPT], [` di soal yang sama hanya melihat ${h === 0 ? 'nol' : h} token`, C.ink2]], R.x, Y - 20, { sz: 29, w: 700, al: ganti }); KATA.forEach((s, i) => { if (i < h) kartu(s, x(i), Y, R.w, 72, { sz: 30, al: ganti, col: C.ink2 }); else if (i === h) tanya(x(i), Y, R.w, 72, GPT, { al: ganti, sz: 40 }); else tertutup(x(i), Y, R.w, 72, { al: ganti }); });
+    txt('garis miring = ditutup', 1822, Y + 112, { sz: 26, a: 'right', col: C.mut }); });
+});
+
+/* ---------- 14–17 T5: dicabut, lalu ditulis ulang ---------- */
+judul('T5: cabut, lalu tulis ulang', 14, 17);
+lapis(14, 17, (t) => {
+  const R = TENGAH, baca = pada(16, 'membaca', 0.6), tulis = pada(16, 'menulis', 0.6), K = [['penanda', TANDA, 'penanda', '<extra_id_0>'], ['tua', T5, 'tua', ''], ['.', T5, 'titik', ''], ['selesai', TANDA, 'selesai', '</s>']], X0 = 560, W = 178, D = 196, Y = 648, hitung = pada(17, 'empat', 0.4), asli = pada(17, 'asli', 0.4), tanda = pada(17, 'tanda', 0.4);
+  redup(pada(14, 'dicabut', 0.6), () => { txt('yang dicabut = kunci jawaban', 1644, 466, { sz: 26, a: 'center', col: T5, w: 700 }); redup(1 - pada(17, 'empat', 0.3), () => { txt(`juga 15%: ${id(LAJU * N, 1)} → ${T12.asli} token`, 1644, 626, { sz: 29, a: 'center', col: C.ink2, w: 700 }); txt('tapi harus bersambung', 1644, 664, { sz: 27, a: 'center', col: C.mut }); }); }); txt('yang harus ditulis', X0 - 24, 698, { sz: 29, a: 'right', col: C.mut, w: 650, al: p(14, 0.1, 0.3) });
+  [['pembaca', 'encoder', 250, baca, 'membaca'], ['penulis', 'decoder', 778, tulis, 'menulis']].forEach(([s, k, x, u]) => redup(Math.max(0.5 * p(14, 0.05, 0.25), u), () => { kotak(x, 462, 420, 112, { isi: C.panel, tepi: u > 0.5 ? T5 : C.line, lw: 3, r: 18 }); txt(s, x + 210, 516, { sz: 40, w: 800, a: 'center' }); txt(k, x + 210, 552, { sz: 25, a: 'center', col: C.mut }); }));
+  panah(460, 356, 460, 452, { u: baca, col: C.ink2, lw: 5 }); panah(678, 518, 768, 518, { u: tulis, col: C.ink2, lw: 5 }); panah(988, 582, 988, 638, { u: tulis, col: C.ink2, lw: 5 });
+  K.forEach(([s, col, kata, kode], k) => { const u = pada(16, kata, 0.35), x = X0 + k * D, m = k === 1 || k === 2 ? asli : tanda; redup(Math.max(0.5 * p(14, 0.05, 0.25), u), () => kartu(u > 0.05 ? s : '?', x, Y, W, 82, { isi: campur('#141821', col, 0.28 * u), tepi: u > 0.05 ? col : C.line, col: u > 0.05 ? col : C.mut, sz: 34, lw: 4, putus: u <= 0.05 })); cincin(x, Y, W, 82, col, hitung * m); if (kode) txt(kode, x + W / 2, Y + 118, { sz: 23, mono: 1, a: 'center', col: C.mut, al: u }); });
+  redup(hitung, () => { txt('4', 1500, 726, { sz: 150, w: 800, col: T5, a: 'right' }); txt('token ditulis', 1524, 670, { sz: 34, w: 700, col: C.ink2 }); txt2([['2 asli', T5]], 1524, 716, { sz: 34, w: 800, al: asli }); txt2([['+ 1 penanda + 1 selesai', TANDA]], 1524, 760, { sz: 26, w: 700, al: tanda }); });
+});
+
+/* ---------- 18–20 512 token ---------- */
+judul('Teksnya dipanjangkan', 18, 20);
+const URUT = B512.map((i) => [i, (Math.imul(i + 1, 2654435761) >>> 0) / 4294967296]), LUB = new Map(URUT), SPN = new Map(); T512.awal.forEach(([a, m], k) => { for (let j = 0; j < m; j++) SPN.set(a + j, [k, j]); });
+lapis(18, 20, (t) => {
+  const n = Math.round(lerp(N, M, seg(t, saat(18, 'panjang') - 0.1, saat(18, 'lima') + 0.6))), sapu = seg(t, saat(19, 'lima') - 0.1, saat(19, 'belas') + 0.4), tutup = seg(t, saat(19, 'tujuh') - 0.1, saat(19, 'tujuh') + 1.1), cabut = seg(t, saat(20, 'seratus') - 0.1, saat(20, 'seratus') + 1.1), tanda = pada(20, 'tanda', 0.4), D = 17, X0 = 300, YB = [252, 438, 624], jernih = g.globalAlpha;
+  MODEL.forEach(([nama, col], k) => { const Y = YB[k], al = p(18, 0.02 + 0.08 * k, 0.25 + 0.08 * k); redup(al, () => { txt(nama, 96, Y + 58, { sz: 50, w: 800, col }); txt(k === 2 ? 'ditulis ulang' : 'jadi soal', 96, Y + 98, { sz: 26, col: C.mut }); });
+    for (let i = 0; i < n; i++) { const c = i % 64, r = Math.floor(i / 64), x = X0 + c * D, y = Y + r * D; let u = 0; if (k === 0) u = clamp(sapu * 1.06 * M - i, 0, 1); else if (k === 1) u = LUB.has(i) ? seg(tutup, 0.8 * LUB.get(i), 0.8 * LUB.get(i) + 0.2) : 0; else if (SPN.has(i)) { const q = SPN.get(i)[0] / T512.span; u = seg(cabut, 0.8 * q, 0.8 * q + 0.2); } g.globalAlpha = jernih * al; g.fillStyle = u > 0 ? campur('#222a3a', col, u) : '#222a3a'; g.fillRect(x, y, 13, 13); }
+    g.globalAlpha = jernih; });
+  T512.awal.forEach(([a]) => { if (tanda) kotak(X0 + (a % 64) * D - 5, YB[2] + Math.floor(a / 64) * D - 3, 6, 19, { isi: TANDA, r: 2, al: tanda }); });
+  const kanan = (k, u, v, s1, s2, c2 = C.mut) => redup(u, () => { txt(v, 1424, YB[k] + 74, { sz: 88, w: 800, col: MODEL[k][1] }); txt(s1, 1424 + lebar(v, 88, 800) + 18, YB[k] + 74, { sz: 32, w: 700, col: C.ink2 }); txt(s2, 1424, YB[k] + 116, { sz: 27, col: c2, mono: 1, maks: 400 }); });
+  txt(`${n} token`, 1424, YB[0] + 74, { sz: 60, w: 800, col: C.ink2, al: p(18, 0.3, 0.45) * (1 - pada(19, 'lima', 0.3)) });
+  kanan(0, pada(19, 'lima', 0.5), String(M), 'soal', 'semua token'); kanan(1, pada(19, 'tujuh', 0.5), String(B512.length), 'soal', `0,15 × ${M} = ${id(LAJU * M, 1)}`); kanan(2, pada(20, 'seratus', 0.5), String(T512.tulis), 'ditulis', `${T512.asli} + ${T512.span} + 1 = ${T512.tulis}`);
+  txt2([['asli', T5], [' + ', C.mut], ['penanda', TANDA], [' + ', C.mut], ['selesai', TANDA]], 1424, YB[2] + 152, { sz: 26, w: 700, al: tanda }); pil(`${M} ÷ ${B512.length} = ${id(M / B512.length, 2)} kali`, 1574, 407, { sz: 28, col: SOROT, tepi: SOROT, al: pada(19, 'hampir', 0.4) });
+});
+
+/* ---------- 21–24 pasangan kalimat: kanan diganti ---------- */
+judul('Sebelah kanan ikut menentukan', 21, 24);
+const KIRI = ['She', 'went', 'to', 'the'], KANAN = [['to', 'buy', 'some', 'bread', '.'], ['to', 'see', 'a', 'doctor', '.']], lk = (s) => Math.max(66, lebar(s, 36, 700) + 40);
+lapis(21, 24, (t) => {
+  const ganti = seg(t, saat(23, 'ganti') - 0.15, saat(23, 'dokter') + 0.1), v = ganti > 0.5 ? 1 : 0, al = Math.abs(ganti - 0.5) * 2, arti = pada(22, 'Artinya', 0.5), sama = pada(24, 'tidak', 0.5); let X = 330;
+  const m = (k) => p(21, 0.5 + 0.03 * k, 0.62 + 0.03 * k); KIRI.forEach((s, k) => { const w = lk(s); kartu(s, X, 232, w, 80, { sz: 36, al: Math.max(0.3 * p(21, 0, 0.2), m(k)) }); X += w + 10; }); const XL = X; tanya(X, 232, 190, 80, SOROT, { al: Math.max(0.3 * p(21, 0, 0.2), m(4)), sz: 48 }); X += 200; const XK = X; KANAN[v].forEach((s, k) => { const w = lk(s); kartu(s, X, 232, w, 80, { sz: 36, al: Math.max(0.3 * p(21, 0, 0.2), m(5 + k)) * al, tepi: v ? SOROT : C.line, col: v ? SOROT : C.ink }); X += w + 10; });
+  redup(arti, () => txt2([['artinya: dia pergi ke … ', C.mut], [v ? 'untuk menemui dokter' : 'untuk membeli roti', v ? SOROT : C.ink2]], 330, 362, { sz: 31, w: 650, al }));
+  // dua panel tebakan
+  [['BERT-base', BERT, 96, v ? DOKTER : ROTI, al], ['GPT-2 small', GPT, 984, GPT2, 1]].forEach(([nama, col, x0, V, q], k) => { redup(Math.max(0.35, k ? 1 : 1) * p(21, 0.05, 0.3), () => { kotak(x0, 396, 840, 404, { isi: C.panel, tepi: col, lw: 3, r: 22 }); txt(nama, x0 + 32, 452, { sz: 40, w: 800, col });
+      // yang terlihat oleh model: kiri, lubang, kanan
+      const y = 424, xs = x0 + 330; kartu('She went to the', xs, y, 206, 42, { sz: 23, r: 8, col: C.ink2, w: 600 }); tanya(xs + 214, y, 48, 42, SOROT, { sz: 28 }); if (k) tertutup(xs + 270, y, 206, 42, { r: 8, nyala: sama }); else kartu(KANAN[v].slice(0, 4).join(' '), xs + 270, y, 206, 42, { sz: 23, r: 8, col: v ? SOROT : C.ink2, w: 600, al }); });
+    V.forEach(([s, pr], i) => { const Y = 498 + i * 84, u = k ? 0.55 * seg(t, saat(22, 'dua') - 0.1 + 0.12 * i, saat(22, 'dua') + 0.6 + 0.12 * i) + 0.45 * pada(24, 'Tebakan', 0.5) : v ? seg(t, saat(23, 'pindah') - 0.1 + 0.12 * i, saat(23, 'pindah') + 0.6 + 0.12 * i) : seg(t, saat(22, 'pasar') - 0.1 + 0.12 * i, saat(22, 'pasar') + 0.6 + 0.12 * i); redup(Math.max(0.2 * p(21, 0.1, 0.4), u) * q, () => { kotak(x0 + 300, Y, 400, 56, { isi: '#1b2130', r: 10 }); redup(u, () => { kotak(x0 + 300, Y, Math.max(4, (400 * pr * (k ? Math.min(1, u / 0.55) : u)) / 0.8), 56, { isi: col, r: 10, al: i ? 0.55 : 1 }); txt(ARTI[s], x0 + 284, Y + 27, { sz: 32, w: 700, a: 'right', col: i ? C.ink2 : C.ink }); txt(s, x0 + 284, Y + 55, { sz: 23, a: 'right', col: C.mut }); txt(`${id(100 * pr, 0)}%`, x0 + 716, Y + 40, { sz: i ? 34 : 42, w: 800, mono: 1, col: i ? C.ink2 : col }); }); }); }); });
+  pil('sama persis untuk kedua kalimat', 1404, 766, { sz: 27, col: GPT, tepi: GPT, isi: '#170b13', al: sama });
+});
+
+/* ---------- 25–28 keahlian tiap model ---------- */
+judul('Cara belajar menentukan keahlian', 25, 28);
+lapis(25, 28, (t) => {
+  const nyala = [pada(27, 'GPT', 0.5), pada(25, 'BERT', 0.5), pada(26, 'T5', 0.5)], pakai = pada(28, 'hampir', 0.6), Y = 226, H = 578;
+  MODEL.forEach(([nama, col], k) => { const X = 96 + k * 588, u = nyala[k]; redup(Math.max(0.26 * p(25, 0, 0.12), u) * (k ? lerp(1, 0.45, pakai) : 1), () => { kotak(X, Y, 552, H, { isi: C.panel, tepi: u > 0.3 ? col : C.line, lw: k === 0 && pakai > 0.5 ? 6 : 3, r: 22 }); txt(nama, X + 34, Y + 62, { sz: 46, w: 800, col }); txt(['menulis', 'memahami', 'mengubah teks'][k], X + 518, Y + 60, { sz: 36, w: 700, a: 'right', col: C.ink }); garis(X + 34, Y + 86, X + 518, Y + 86, { col: C.line, lw: 2 });
+      txt('tipe model di transformers 5.27.1', X + 34, Y + H - 82, { sz: 23, col: C.mut }); kotak(X + 34, Y + H - 62, 380, 34, { isi: '#1b2130', r: 8 }); kotak(X + 34, Y + H - 62, (380 * TIPE[k]) / TIPE[0] * (k ? 1 : Math.max(pakai, 0.02)) , 34, { isi: col, r: 8, al: k ? 1 : pakai }); txt(String(TIPE[k]), X + 432, Y + H - 32, { sz: 36, w: 800, mono: 1, col, al: k ? 1 : Math.max(pakai, 0.001) }); }); });
+  // GPT: kalimatnya ditulis satu token demi satu token
+  redup(Math.max(0.2 * p(25, 0, 0.12), nyala[0]), () => { const X = 130, n = Math.floor(clamp((t - saat(27, 'menulis')) / 0.55, 0, N)); let x = X, y = Y + 120; KATA.forEach((s, i) => { const w = Math.max(44, lebar(s, 30, 700) + 26); if (x + w > X + 484) { x = X; y += 66; } const akhir = i === n - 1; if (i < n) kartu(s, x, y, w, 54, { sz: 30, isi: akhir ? GPT : '#1b2130', tepi: akhir ? GPT : C.line, col: akhir ? '#1c0512' : C.ink, r: 10 }); else if (i === n) tanya(x, y, 50, 54, GPT, { sz: 32, al: nyala[0] }); x += w + 8; }); txt('tebak satu, tempel, ulangi', X, Y + 432, { sz: 28, w: 650, col: GPT, al: pada(27, 'berulang', 0.4) }); });
+  // BERT: teks lengkap dibaca dua arah
+  redup(Math.max(0.2 * p(25, 0, 0.12), nyala[1]) * lerp(1, 0.45, pakai), () => { const X = 718; [440, 484, 400, 460].forEach((w, i) => kotak(X, Y + 126 + i * 36, w, 18, { isi: '#33405a', r: 9 })); const u = pada(25, 'lengkap', 0.8); panah(X, Y + 292, X + 226, Y + 292, { u, col: BERT, lw: 7 }); panah(X + 484, Y + 292, X + 258, Y + 292, { u, col: BERT, lw: 7 }); redup(pada(25, 'pencarian', 0.5), () => { txt(`${id(UNDUH / 1e6, 1)} juta unduhan`, X, Y + 362, { sz: 42, w: 800, col: BERT }); txt('all-MiniLM-L6-v2, pencari teks dua arah', X, Y + 400, { sz: 24, col: C.ink2, maks: 484 }); txt('30 hari, Hugging Face, 24 Des 2026', X, Y + 432, { sz: 24, col: C.mut, maks: 484 }); }); });
+  // T5: contoh paper
+  redup(Math.max(0.2 * p(25, 0, 0.12), nyala[2]) * lerp(1, 0.45, pakai), () => { const X = 1306; kotak(X, Y + 116, 484, 112, { isi: '#1b2130', r: 14 }); txt('translate English to German:', X + 22, Y + 162, { sz: 28, col: C.ink2 }); txt('That is good.', X + 22, Y + 204, { sz: 32, w: 750 }); const u = pada(26, 'lain', 0.6); panah(X + 242, Y + 236, X + 242, Y + 296, { u, col: T5, lw: 7 }); redup(u, () => { kotak(X, Y + 306, 484, 76, { isi: campur('#141821', T5, 0.2), tepi: T5, lw: 3, r: 14 }); txt('Das ist gut.', X + 22, Y + 356, { sz: 34, w: 800, col: T5 }); txt('contoh dari paper T5', X, Y + 432, { sz: 24, col: C.mut }); }); });
+});
+
+/* ---------- 29–31 penutup ---------- */
+penutup(29, [[29, 'GPT: semua token jadi soal, tapi hanya melihat ke kiri', 'Semua'], [29, 'BERT: hanya 15% token jadi soal, tapi melihat dua arah', 'BERT'], [29, 'T5: potongan dicabut, lalu ditulis ulang', 'T5']], 'Coba di M14: Satu Kalimat, Tiga Objektif');
+lapis(30, 31, (t) => {
+  const mulai = saat(30, 'Seed') - 0.1, u = seg(t, mulai, mulai + 0.4), s = SEED + Math.max(0, Math.floor((t - mulai) / 0.9)), P = undiBERT(N, s), baris = (x, nama, col, isi, al) => redup(al, () => { txt(nama, x, 795, { sz: 28, w: 800, col }); for (let i = 0; i < N; i++) kotak(x + 100 + i * 40, 768, 34, 34, { isi: isi(i) ? col : '#222a3a', r: 7 }); });
+  baris(236, 'BERT', BERT, (i) => i in P, u); txt(`seed ${s}`, 830, 795, { sz: 28, mono: 1, col: C.mut, al: u }); redup(pada(31, 'T5', 0.4), () => { txt('T5', 1080, 795, { sz: 28, w: 800, col: T5 }); for (let i = 0; i < N; i++) kotak(1140 + i * 40, 768, 34, 34, { tepi: T5, lw: 2, r: 7, al: 0.6 }); txt('?', 1642, 797, { sz: 38, w: 800, col: T5 }); });
+});
+Kit.done();
+</script>
+</body>
+</html>

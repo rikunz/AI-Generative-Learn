@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<!-- v-dot-product (M02): dot product dari aritmetika sampai attention, 90 detik, tanpa suara.
+     Storyboard: research/R02-vektor-ruang.md §8. Semua angka dihitung di halaman ini. Adegan 7 menghitung ulang
+     cosine semua pasangan 2.000 vektor acak d = 768 dengan RNG kursus (VEC.rng), jadi angkanya sedikit berbeda
+     dari simulasi NumPy di R02 (sd 0,036102; maks 0,1802) dan yang ditampilkan adalah hasil hitungan halaman ini. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Dot product: dari aritmetika sampai attention</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-dot-product" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M02</b><span>Matematika Vektor: Dot Product, Matriks &amp; Ruang Berdimensi Tinggi</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/vec.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, seg, ribu } = K;
+const dotp = (a, b) => a[0] * b[0] + a[1] * b[1], len = (a) => Math.hypot(a[0], a[1]), deg = (r) => (r * 180) / PI;
+
+/* ---------- data ---------- */
+const A1 = [2, 1], B1 = [1, 3], D1 = dotp(A1, B1), PROJ = D1 / len(B1), FOOT = [(D1 / dotp(B1, B1)) * B1[0], (D1 / dotp(B1, B1)) * B1[1]], ANG1 = Math.acos(D1 / (len(A1) * len(B1)));
+const A4 = [1, 2], B4 = [2, 1], COS4 = dotp(A4, B4) / (len(A4) * len(B4));
+const Q = [2, 1], KEYS = [[1, 3], [3, 0], [-1, 2], [1.5, 1.5]], SC = KEYS.map((k) => dotp(Q, k)), SCS = SC.map((s) => s / Math.sqrt(2));
+const EX = SCS.map((s) => Math.exp(s - Math.max(...SCS))), SM = EX.map((e) => e / EX.reduce((a, b) => a + b, 0));
+const H = [1, 2], UNEMB = [['kucing', [2, 1]], ['anjing', [1, 1]], ['meja', [2, -1]], ['lari', [0, -1]]], LOGIT = UNEMB.map(([, w]) => dotp(H, w)); // ilustratif
+// adegan 7: cosine semua pasangan 2.000 vektor Gaussian acak, d = 768
+const NV = 2000, DV = 768, HB = { lo: -0.2, hi: 0.2, n: 80 }, HIST = new Float64Array(HB.n);
+let NP = 0, SS = 0, MX = 0, LT = 0;
+(() => {
+  const r = VEC.rng(DV), X = new Float32Array(NV * DV);
+  for (let i = 0; i < NV * DV; i++) X[i] = r.normal();
+  for (let i = 0; i < NV; i++) { let n = 0; for (let k = 0; k < DV; k++) n += X[i * DV + k] ** 2; n = Math.sqrt(n); for (let k = 0; k < DV; k++) X[i * DV + k] /= n; }
+  for (let i = 0; i < NV; i++) for (let j = i + 1; j < NV; j++) {
+    let d = 0; const a = i * DV, b = j * DV; for (let k = 0; k < DV; k++) d += X[a + k] * X[b + k];
+    NP++; SS += d * d; const ad = Math.abs(d); if (ad > MX) MX = ad; if (ad < 0.1) LT++;
+    const bi = Math.floor(((d - HB.lo) / (HB.hi - HB.lo)) * HB.n); if (bi >= 0 && bi < HB.n) HIST[bi]++;
+  }
+})();
+const SD = Math.sqrt(SS / NP), TEORI = 1 / Math.sqrt(DV), HMAX = Math.max(...HIST);
+
+/* ---------- teks di layar ---------- */
+const tex = (s) => s.replace(/−/g, '-').replace(/,/g, '{,}');
+Kit.title('Dot product: kalikan per komponen, lalu jumlahkan', 0.2, 9.6);
+Kit.sub(`Dua vektor dua komponen: 2·1 + 1·3 = ${nf(D1)}. Untuk vektor 768 dimensi caranya sama: 768 perkalian, lalu semuanya dijumlah.`, 0.9, 9.6);
+Kit.title('Geometrinya: bayangan × panjang', 10.1, 24.6);
+Kit.eq('\\mathbf a\\cdot\\mathbf b = \\lVert\\mathbf a\\rVert\\,\\lVert\\mathbf b\\rVert\\cos\\theta', 10.8, 24.6, { left: '1180px', top: '206px', fontSize: '40px' });
+Kit.sub(`${nf(D1)} = bayangan a pada b (${nf(PROJ, 3)}) × panjang b (${nf(len(B1), 3)}). Sudut antara keduanya ${nf(deg(ANG1), 1)}°.`, 10.6, 24.6);
+Kit.title('Tandanya bercerita tentang arah', 25.1, 37.6);
+Kit.sub('Searah: positif. Tegak lurus: nol. Berlawanan: negatif. Dengan panjang tetap, dot product mengikuti cos θ.', 25.6, 37.6);
+Kit.title('Dot mencampur panjang dan arah', 38.1, 49.6);
+Kit.sub(`Saat a dipanjangkan dua kali, dot naik dari ${nf(dotp(A4, B4))} ke ${nf(2 * dotp(A4, B4))}, tetapi cosine tetap ${nf(COS4, 2)}. Dot = panjang × panjang × keselarasan; cosine hanya keselarasan.`, 38.6, 49.6);
+Kit.title('Skor attention = dot product berskala', 50.1, 64.6);
+Kit.eq('w_i = \\operatorname{softmax}_i\\!\\left(\\frac{\\mathbf q\\cdot\\mathbf k_i}{\\sqrt d}\\right)', 50.8, 64.6, { left: '1180px', top: '196px', fontSize: '38px' });
+Kit.sub('Query q dibandingkan dengan setiap key lewat dot product, dibagi √d (di sini √2), lalu softmax menjadi bobot. Key dengan dot product terbesar mendapat bobot terbesar (M10).', 50.6, 64.6);
+Kit.title('Logit = dot product dengan baris unembedding', 65.1, 79.6);
+Kit.sub('Vektor terakhir h dikalikan dengan baris setiap token di matriks unembedding. Hasil dot product itulah logit setiap token. Vektor di adegan ini ilustratif.', 65.6, 79.6);
+Kit.title('Di 768 dimensi, arah acak hampir tegak lurus', 80.1, 90);
+Kit.sub(`Cosine ${ribu(NP)} pasangan dari ${ribu(NV)} vektor acak menumpuk di sekitar 0 (simpangan baku ≈ 1/√768). Jadi dot product yang besar berarti sinyal, bukan kebetulan.`, 80.6, 90);
+
+/* ---------- bidang koordinat ---------- */
+const O = [600, 700], U = 95, R = { x0: 230, x1: 1090, y0: 290, y1: 870 }, X = (x) => O[0] + U * x, Y = (y) => O[1] - U * y;
+function grid(a) {
+  alpha(a, () => {
+    box(R.x0, R.y0, R.x1 - R.x0, R.y1 - R.y0, 18, 'rgba(20,24,33,.72)', C.line);
+    g.save(); g.beginPath(); g.roundRect(R.x0, R.y0, R.x1 - R.x0, R.y1 - R.y0, 18); g.clip();
+    for (let k = Math.ceil((R.x0 - O[0]) / U); k <= (R.x1 - O[0]) / U; k++) line(X(k), R.y0, X(k), R.y1, '#1e2432', 1.5);
+    for (let k = Math.ceil((O[1] - R.y1) / U); k <= (O[1] - R.y0) / U; k++) line(R.x0, Y(k), R.x1, Y(k), '#1e2432', 1.5);
+    line(R.x0, O[1], R.x1, O[1], C.mut, 2.5); line(O[0], R.y0, O[0], R.y1, C.mut, 2.5);
+    g.restore();
+  });
+}
+const vec = (v, col, label, o = {}) => { const s = o.s ?? 1; if (s <= 0.001) return; const x1 = X(v[0] * s), y1 = Y(v[1] * s); alpha(o.a ?? 1, () => { arrow(O[0], O[1], x1, y1, col, o.lw || 6, 24); if (label) { const n = len(v) || 1, ox = (v[0] / n) * 34, oy = (-v[1] / n) * 34; T(label, x1 + ox, y1 + oy, { size: o.ls || 34, w: 800, color: col, align: 'center' }); } }); };
+const panel = (x, y, w, h) => box(x, y, w, h, 22, 'rgba(20,24,33,.92)', C.line);
+
+/* ---------- adegan 1 ---------- */
+function scene1(t) {
+  const A = fade(t, 0.4, 10.0, 0.6, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    const cols = [[640, A1, 'a', C.cyan], [860, B1, 'b', C.yel]], rows = [470, 580], p = [seg(t, 2.4, 3.2), seg(t, 4.0, 4.8)], s = seg(t, 6.0, 6.8);
+    cols.forEach(([x, v, nm, col]) => {
+      g.strokeStyle = C.ink2; g.lineWidth = 3; [[x - 60, 1], [x + 60, -1]].forEach(([bx, sg]) => { g.beginPath(); g.moveTo(bx + 14 * sg, 412); g.lineTo(bx, 412); g.lineTo(bx, 638); g.lineTo(bx + 14 * sg, 638); g.stroke(); });
+      T(nm, x, 370, { size: 40, w: 800, color: col, align: 'center' });
+      v.forEach((c, i) => T(nf(c), x, rows[i], { mono: true, size: 56, w: 800, color: p[i] > 0 && p[i] < 1.2 ? col : C.ink, align: 'center' }));
+    });
+    T('·', 750, 525, { size: 60, w: 800, color: C.ink2, align: 'center' });
+    rows.forEach((y, i) => {
+      alpha(p[i], () => { box(560, y - 44, 380, 88, 14, null, i ? C.yel : C.cyan, 2.5); arrow(950, y, 1060, y, C.mut, 3, 16); seq([[nf(A1[i]), C.cyan], [' × ', C.mut], [nf(B1[i]), C.yel], [' = ', C.mut], [nf(A1[i] * B1[i]), C.ink]], 1080, y, { size: 46 }); });
+    });
+    alpha(s, () => { line(1080, 640, 1420, 640, C.ink2, 3); seq([['jumlah: ', C.mut], [`${nf(A1[0] * B1[0])} + ${nf(A1[1] * B1[1])} = `, C.ink], [nf(D1), C.acc]], 1080, 700, { size: 46 }); });
+    alpha(seg(t, 7.4, 8.0), () => seq([['a · b = ', C.ink], [nf(D1), C.acc]], 960, 800, { size: 64, align: 'center' }));
+  });
+}
+
+/* ---------- adegan 2–4: bidang + panel ---------- */
+function scene24(t) {
+  const A = Math.min(seg(t, 10.0, 10.8), 1 - seg(t, 49.6, 50.2)); if (A <= 0) return;
+  alpha(A, () => {
+    grid(1);
+    const PX = 1180, PY = 300;
+    if (t < 25.0) { const PY = 330; // adegan 2
+      const ga = seg(t, 11.0, 12.4), arcA = seg(t, 13.0, 13.8), pr = seg(t, 14.4, 15.8), sh = seg(t, 15.8, 16.8), oa = 1 - seg(t, 24.4, 25.0);
+      alpha(oa, () => {
+        alpha(arcA, () => { g.strokeStyle = C.ink2; g.lineWidth = 3; g.beginPath(); g.arc(O[0], O[1], 70, -Math.atan2(B1[1], B1[0]), -Math.atan2(A1[1], A1[0])); g.stroke(); T(`${nf(deg(ANG1), 0)}°`, O[0] + 92 * Math.cos((Math.atan2(A1[1], A1[0]) + Math.atan2(B1[1], B1[0])) / 2), O[1] - 92 * Math.sin((Math.atan2(A1[1], A1[0]) + Math.atan2(B1[1], B1[0])) / 2), { size: 28, w: 750, color: C.ink2, align: 'center' }); });
+        alpha(pr, () => line(X(A1[0]), Y(A1[1]), X(lerp(A1[0], FOOT[0], pr)), Y(lerp(A1[1], FOOT[1], pr)), C.ink2, 2.5, [10, 8]));
+        alpha(sh, () => { line(O[0], O[1], X(FOOT[0]), Y(FOOT[1]), C.gre, 12); dot(X(FOOT[0]), Y(FOOT[1]), 7, C.gre); T(`bayangan ${nf(PROJ, 3)}`, X(FOOT[0]) - 22, Y(FOOT[1]) + 6, { size: 28, w: 750, color: C.gre, align: 'right' }); });
+        vec(B1, C.yel, 'b', { s: ga }); vec(A1, C.cyan, 'a', { s: ga });
+        alpha(seg(t, 16.8, 17.6), () => {
+          panel(PX, PY, 640, 440);
+          seq([['a = ', C.mut], ['(2, 1)', C.cyan], ['   ‖a‖ = ', C.mut], [nf(len(A1), 3), C.ink]], PX + 32, PY + 50, { size: 30 });
+          seq([['b = ', C.mut], ['(1, 3)', C.yel], ['   ‖b‖ = ', C.mut], [nf(len(B1), 3), C.ink]], PX + 32, PY + 110, { size: 30 });
+          seq([['cos θ = ', C.mut], [`${nf(D1)} / (${nf(len(A1), 3)}·${nf(len(B1), 3)}) = `, C.ink2], [nf(Math.cos(ANG1), 3), C.ink]], PX + 32, PY + 180, { size: 26 });
+          seq([['bayangan a pada b = a·b / ‖b‖ = ', C.mut], [nf(PROJ, 3), C.gre]], PX + 32, PY + 250, { size: 26 });
+          alpha(seg(t, 18.6, 19.4), () => seq([[nf(PROJ, 3), C.gre], [' × ', C.mut], [nf(len(B1), 3), C.yel], [' = ', C.mut], [nf(PROJ * len(B1), 3), C.acc]], PX + 32, PY + 340, { size: 40 }));
+        });
+      });
+    } else if (t < 38.0) { // adegan 3: b berputar mengelilingi asal
+      const th0 = Math.atan2(A1[1], A1[0]), phi = t < 27.4 ? lerp(ANG1, 0, seg(t, 25.4, 27.2)) : lerp(0, PI, seg(t, 27.6, 36.8)), lb = len(B1);
+      const bv = [lb * Math.cos(th0 + phi), lb * Math.sin(th0 + phi)], d = dotp(A1, bv), c = Math.cos(phi), col = d > 0.05 ? C.gre : d < -0.05 ? C.red : C.ink2, oa = 1 - seg(t, 37.4, 38.0);
+      alpha(oa, () => {
+        g.save(); g.beginPath(); g.roundRect(R.x0, R.y0, R.x1 - R.x0, R.y1 - R.y0, 18); g.clip(); g.strokeStyle = 'rgba(166,140,255,.45)'; g.lineWidth = 2; g.setLineDash([6, 8]); g.beginPath(); g.arc(O[0], O[1], lb * U, 0, 2 * PI); g.stroke(); g.restore();
+        vec(bv, C.yel, 'b'); vec(A1, C.cyan, 'a');
+        panel(PX, PY, 640, 360);
+        seq([['sudut θ = ', C.mut], [`${nf(deg(phi), 0)}°`, C.ink]], PX + 32, PY + 60, { size: 36 });
+        seq([['cos θ = ', C.mut], [fx(c, 2), col]], PX + 32, PY + 130, { size: 36 });
+        seq([['a · b = ', C.mut], [fx(d, 2), col]], PX + 32, PY + 200, { size: 44 });
+        const lab = Math.abs(deg(phi)) < 2 ? 'searah: positif' : Math.abs(deg(phi) - 90) < 3 ? 'tegak lurus: nol' : deg(phi) > 178 ? 'berlawanan: negatif' : '';
+        if (lab) T(lab, PX + 32, PY + 290, { size: 34, w: 800, color: col });
+      });
+    } else { // adegan 4: a dipanjangkan
+      const s = 1 + seg(t, 41.0, 45.0), av = [A4[0] * s, A4[1] * s], d = dotp(av, B4), c = d / (len(av) * len(B4)), ia = seg(t, 38.2, 39.4);
+      alpha(ia, () => {
+        vec(B4, C.yel, 'b'); vec(av, C.cyan, 'a');
+        panel(PX, PY, 640, 400);
+        seq([['a = ', C.mut], [`(${fx(av[0], 1)}; ${fx(av[1], 1)})`, C.cyan], ['   b = ', C.mut], ['(2; 1)', C.yel]], PX + 32, PY + 56, { size: 30 });
+        T(`a dipanjangkan ×${fx(s, 1)}`, PX + 32, PY + 350, { size: 26, w: 650, color: C.mut });
+        seq([['‖a‖ = ', C.mut], [fx(len(av), 3), C.ink], ['   ‖b‖ = ', C.mut], [fx(len(B4), 3), C.ink]], PX + 32, PY + 116, { size: 30 });
+        seq([['a · b = ', C.mut], [fx(d, 2), C.acc]], PX + 32, PY + 200, { size: 46 });
+        seq([['cos θ = ', C.mut], [fx(c, 2), C.gre], ['  (tetap)', C.mut]], PX + 32, PY + 280, { size: 40 });
+      });
+    }
+  });
+}
+
+/* ---------- adegan 5: attention ---------- */
+function scene5(t) {
+  const A = fade(t, 50.0, 65.0, 0.6, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    grid(1);
+    const ka = seg(t, 51.0, 52.4), best = SM.indexOf(Math.max(...SM));
+    KEYS.forEach((k, i) => vec(k, i === best && t > 59 ? C.acc : C.vio, `k${'₁₂₃₄'[i]}`, { s: ka, lw: 5, ls: 30 }));
+    vec(Q, C.cyan, 'q', { s: seg(t, 50.6, 51.6) });
+    const PX = 1160, PY = 360, c1 = seg(t, 52.6, 53.6), c2 = seg(t, 55.0, 56.0), c3 = seg(t, 57.6, 58.6);
+    panel(PX, PY, 670, 400);
+    T('key', PX + 32, PY + 40, { size: 24, w: 700, color: C.mut }); T('q·k', PX + 290, PY + 40, { size: 24, w: 700, color: C.mut, align: 'right', a: c1 }); T('÷ √2', PX + 410, PY + 40, { size: 24, w: 700, color: C.mut, align: 'right', a: c2 }); T('softmax', PX + 440, PY + 40, { size: 24, w: 700, color: C.mut, a: c3 });
+    KEYS.forEach((k, i) => {
+      const y = PY + 100 + i * 76, hl = i === best && t > 59;
+      T(`k${'₁₂₃₄'[i]} = (${nf(k[0], 1)}; ${nf(k[1], 1)})`, PX + 32, y, { mono: true, size: 22, w: 700, color: hl ? C.acc : C.vio });
+      T(nf(SC[i], 2), PX + 290, y, { mono: true, size: 28, w: 700, color: C.ink, align: 'right', a: c1 });
+      T(nf(SCS[i], 3), PX + 410, y, { mono: true, size: 28, w: 700, color: C.ink, align: 'right', a: c2 });
+      alpha(c3, () => { box(PX + 440, y - 16, 110 * SM[i] / Math.max(...SM) * c3 + 2, 32, 6, hl ? C.acc : 'rgba(62,199,233,.75)'); T(nf(SM[i], 4), PX + 440 + 110 * SM[i] / Math.max(...SM) + 12, y, { mono: true, size: 22, w: 700, color: hl ? C.acc : C.ink }); });
+    });
+  });
+}
+
+/* ---------- adegan 6: logit ---------- */
+function scene6(t) {
+  const A = fade(t, 65.0, 80.0, 0.6, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    grid(1);
+    const wa = seg(t, 66.0, 67.4), best = LOGIT.indexOf(Math.max(...LOGIT));
+    UNEMB.forEach(([tok, w], i) => vec(w, i === best && t > 71 ? C.acc : C.vio, tok, { s: wa, lw: 5, ls: 26 }));
+    vec(H, C.cyan, 'h', { s: seg(t, 65.6, 66.6) });
+    const PX = 1180, PY = 330, ba = seg(t, 68.6, 70.6), z0 = PX + 400, sc = 44;
+    panel(PX, PY, 640, 420);
+    T('logit = h · w_token', PX + 32, PY + 42, { size: 26, w: 700, color: C.ink2 });
+    line(z0, PY + 80, z0, PY + 360, C.line2, 2);
+    UNEMB.forEach(([tok, w], i) => {
+      const y = PY + 120 + i * 72, L = LOGIT[i], hl = i === best && t > 71;
+      T(`${tok} (${nf(w[0])}, ${nf(w[1])})`, PX + 32, y, { mono: true, size: 22, w: 700, color: hl ? C.acc : C.vio });
+      const wpx = L * sc * ba; if (Math.abs(wpx) > 1) box(L >= 0 ? z0 : z0 + wpx, y - 16, Math.abs(wpx), 32, 6, L >= 0 ? (hl ? C.acc : 'rgba(62,199,233,.75)') : 'rgba(255,107,107,.7)');
+      T(nf(L), L >= 0 ? z0 + wpx + 12 : z0 + wpx - 12, y, { mono: true, size: 26, w: 700, color: hl ? C.acc : C.ink, align: L >= 0 ? 'left' : 'right', a: ba });
+    });
+    T('vektor ilustratif, bukan bobot model nyata', PX + 32, PY + 392, { size: 20, w: 600, color: C.mut });
+  });
+}
+
+/* ---------- adegan 7: histogram cosine ---------- */
+function scene7(t) {
+  const A = seg(t, 80.0, 80.8); if (A <= 0) return;
+  alpha(A, () => {
+    const X0 = 280, X1 = 1460, base = 800, Ht = 400, sx = (v) => X0 + ((v - HB.lo) / (HB.hi - HB.lo)) * (X1 - X0), gr = seg(t, 80.6, 82.6), bw = (X1 - X0) / HB.n;
+    line(X0, base, X1, base, C.line2, 2);
+    HIST.forEach((c, i) => { const h = (c / HMAX) * Ht * gr; if (h > 0.5) box(X0 + i * bw + 1, base - h, bw - 2, h, 2, 'rgba(62,199,233,.8)'); });
+    [-0.2, -0.1, 0, 0.1, 0.2].forEach((v) => { line(sx(v), base, sx(v), base + 8, C.line2, 2); T(nf(v, 1), sx(v), base + 30, { mono: true, size: 22, w: 600, color: C.mut, align: 'center' }); });
+    alpha(seg(t, 82.6, 83.4), () => { [-0.1, 0.1].forEach((v) => line(sx(v), base - Ht - 10, sx(v), base, C.yel, 2.5, [10, 8])); T(`${nf((100 * LT) / NP, 2)}% pasangan: |cos| < 0,1`, sx(0), base - Ht - 30, { size: 26, w: 750, color: C.yel, align: 'center' }); });
+    T('cosine antar pasangan', X0, base - Ht - 30, { size: 26, w: 700, color: C.ink2 });
+    alpha(seg(t, 83.6, 84.4), () => {
+      const PX = 1510; box(PX, 380, 320, 300, 20, 'rgba(20,24,33,.94)', C.line2, 2);
+      T(`${ribu(NP)} pasangan`, PX + 24, 420, { size: 24, w: 650, color: C.mut });
+      seq([['sd = ', C.mut], [nf(SD, 4), C.cyan]], PX + 24, 476, { size: 30 });
+      seq([['1/√768 = ', C.mut], [nf(TEORI, 4), C.ink]], PX + 24, 526, { size: 26 });
+      seq([['maks |cos| = ', C.mut], [nf(MX, 3), C.ink]], PX + 24, 590, { size: 26 });
+      T('d = 768, vektor Gaussian', PX + 24, 640, { size: 20, w: 600, color: C.mut });
+    });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); scene1(t); scene24(t); scene5(t); scene6(t); scene7(t); });
+Kit.done();
+</script>
+</body>
+</html>

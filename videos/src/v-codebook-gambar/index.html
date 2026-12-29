@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>64 angka yang ternyata gambar: codebook, token, dan bit</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-codebook-gambar" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M36</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/img.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, kotak, garis, panah, pil, campur, penutup, seg, lerp, clamp, id, lebar } = Papan;
+/* Warna tetap: merah muda = token (nomor), kuning = codebook, ungu = bit, hijau = cocok atau utuh, merah = rusak atau hilang. Warna di dalam gambar bukan kode warna. */
+const TOKEN = C.acc, BUKU = C.yel, BIT = C.vio, PAS = C.gre, RUSAK = C.red;
+const rb = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'), { floor, abs, min, max, round, log2 } = Math;
+
+/* ---------- mainan: gambar 32 × 32, petak 4 × 4, codebook k-means; sama persis dengan lab Gambar menjadi Token Diskret (vq_gambar_mainan.py) ---------- */
+const N = 32, P = 4, NB = N / P;
+const ASLI = (() => { const o = new Float64Array(N * N * 3), r = IMG.rng(36); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const t = y / 31, u = x / 31; let c = [0.35 + 0.25 * t, 0.55 + 0.20 * t - 0.10 * u, 0.95 - 0.15 * t]; if ((x - 23) ** 2 + (y - 8) ** 2 <= 25) c = [1.00, 0.85, 0.25]; if (y >= 22 + floor(abs(x - 16) / 8)) c = [0.30, 0.62, 0.28]; if (y >= 10 && y <= 14 && abs(2 * x - 19) <= 2 * y - 19) c = [0.45, 0.20, 0.18]; if (x >= 6 && x <= 13 && y >= 15 && y <= 23) c = [0.80, 0.35, 0.30]; if (x >= 9 && x <= 10 && y >= 19 && y <= 23) c = [0.35, 0.22, 0.15]; for (let k = 0; k < 3; k++) o[(y * N + x) * 3 + k] = min(1, max(0, c[k] + 0.06 * (r.uniform() - 0.5))); } return o; })();
+const potong = (img, W, H) => { const X = []; for (let b = 0; b < H / P; b++) for (let a = 0; a < W / P; a++) { const v = []; for (let y = 0; y < P; y++) for (let x = 0; x < P; x++) for (let k = 0; k < 3; k++) v.push(img[((b * P + y) * W + a * P + x) * 3 + k]); X.push(v); } return X; };
+const d2 = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2; return s; }, dekat = (x, B) => { let j = 0; for (let k = 1; k < B.length; k++) if (d2(x, B[k]) < d2(x, B[j])) j = k; return j; };
+const kmeans = (X, K) => { let B = [X[0].slice()]; const D = X.map((x) => d2(x, B[0])); while (B.length < K) { let j = 0; D.forEach((v, i) => { if (v > D[j]) j = i; }); B.push(X[j].slice()); X.forEach((x, i) => { D[i] = min(D[i], d2(x, X[j])); }); }
+  for (let a = null; ;) { const b = X.map((x) => dekat(x, B)); if (a && a.every((v, i) => v === b[i])) return { B, a: b }; a = b; B = B.map((c, k) => { const m = X.filter((_, i) => a[i] === k); return m.length ? c.map((_, i) => m.reduce((s, v) => s + v[i], 0) / m.length) : c; }); } };
+const X = potong(ASLI, N, N), K16 = kmeans(X, 16), K32 = kmeans(X, 32), mse = ({ B, a }) => X.reduce((s, x, i) => s + d2(x, B[a[i]]), 0) / (N * N * 3);
+const TOK = K16.a, PINTU = 42, PINTU2 = 34; // petak pintu: baris ke-6 dan ke-5, kolom ke-3
+const JARAK = K16.B.map((b) => d2(X[PINTU], b)), URUT = JARAK.map((v, k) => [v, k]).sort((a, b) => a[0] - b[0]), JUARA = URUT[0][1], KEDUA = URUT[1][1];
+// satu titik untuk contoh hitungan: yang hasilnya tetap cocok bila dihitung ulang dari angka dua desimal di layar
+const dua2 = (v) => round(v * 100) / 100, suku = (q, e) => [0, 1, 2].map((k) => [X[PINTU][3 * q + k], K16.B[e][3 * q + k]]), TITIK = Array.from({ length: 16 }, (_, q) => q).filter((q) => { const s = suku(q, KEDUA); return abs(dua2(s.reduce((a, [u, v]) => a + (dua2(u) - dua2(v)) ** 2, 0)) - dua2(s.reduce((a, [u, v]) => a + (u - v) ** 2, 0))) < 1e-9; }).sort((a, b) => abs(a - 8) - abs(b - 8))[0], NILAI = suku(TITIK, KEDUA).reduce((a, [u, v]) => a + (u - v) ** 2, 0);
+// papan bertulisan 32 × 16, dikuantisasi dengan codebook mainan 32 isi yang sama
+const HURUF = { B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'], U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'], K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'], A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'] };
+const PAPAN = (() => { const o = new Float64Array(32 * 16 * 3); for (let y = 0; y < 16; y++) for (let x = 0; x < 32; x++) { const tepi = x < 1 || x > 30 || y < 1 || y > 14, h = floor((x - 4) / 6), a = (x - 4) - 6 * h, b = y - 4, on = h >= 0 && h < 4 && a < 5 && b >= 0 && b < 7 && HURUF['BUKA'[h]][b][a] === '1', c = on ? [0.16, 0.12, 0.12] : tepi ? [0.45, 0.20, 0.18] : [0.97, 0.94, 0.86]; c.forEach((v, k) => { o[(y * 32 + x) * 3 + k] = v; }); } return o; })(), XP = potong(PAPAN, 32, 16), AP = XP.map((x) => dekat(x, K32.B));
+
+/* ---------- Chameleon, dari tabel "Hitungan: berapa token, berapa bit" M36: 512 × 512, f = 16, K = 8.192 ---------- */
+const H = 512, F = 16, KC = 8192, sisi = H / F, TC = sisi * sisi, BC = log2(KC), BG = TC * BC, MENTAH = H * H * 3 * 8, RASIO = MENTAH / BG, T4 = (2 * sisi) ** 2;
+window.UJI = { tokenMainan: Array.from({ length: 8 }, (_, r) => TOK.slice(8 * r, 8 * r + 8).join(' ')), mseK16: mse(K16), bitK16: 64 * log2(16), mseK32: mse(K32), bitK32: 64 * log2(32), jarakPintu: URUT.slice(0, 4).map(([v, k]) => [k, +v.toFixed(3)]), nomorPintuAtas: TOK[PINTU2], nomorPintuK32: [K32.a[PINTU2], K32.a[PINTU]], titikContoh: { titik: TITIK, suku: suku(TITIK, KEDUA).map((v) => v.map((u) => +u.toFixed(3))), jumlah: NILAI }, chameleon: { petakPerSisi: sisi, token: TC, bitPerToken: BC, bitPerGambar: BG, bitMentah: MENTAH, rasio: RASIO }, codebookGanda: { bitPerToken: BC + 1, bitPerGambar: TC * (BC + 1) }, sisiGanda: { token: T4, bitPerGambar: T4 * BC }, kodeUnikPapan: new Set(AP).size };
+
+/* ---------- gambar siap tempel ---------- */
+const kanvas = (w, h, f) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const k = c.getContext('2d'), d = k.createImageData(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = f(x, y), i = 4 * (y * w + x); for (let q = 0; q < 3; q++) d.data[i + q] = round(clamp(v[q]) * 255); d.data[i + 3] = v.length > 3 ? round(clamp(v[3]) * 255) : 255; } k.putImageData(d, 0, 0); return c; };
+const dari = (img, W, H) => kanvas(W, H, (x, y) => [0, 1, 2].map((k) => img[(y * W + x) * 3 + k])), susun = (B, a, W, H) => kanvas(W, H, (x, y) => { const v = B[a[floor(y / P) * (W / P) + floor(x / P)]], i = 3 * ((y % P) * P + (x % P)); return [v[i], v[i + 1], v[i + 2]]; }), keping = (v) => kanvas(P, P, (x, y) => v.slice(3 * (y * P + x), 3 * (y * P + x) + 3));
+const G0 = dari(ASLI, N, N), G16 = susun(K16.B, K16.a, N, N), G32 = susun(K32.B, K32.a, N, N), E16 = K16.B.map(keping), E32 = K32.B.map(keping), GP = dari(PAPAN, 32, 16), GP2 = susun(K32.B, AP, 32, 16);
+const HILANG = kanvas(N, N, (x, y) => { const i = floor(y / P) * NB + floor(x / P), q = 3 * ((y % P) * P + (x % P)); let s = 0; for (let k = 0; k < 3; k++) s += (X[i][q + k] - K16.B[TOK[i]][q + k]) ** 2; return [1, 0.2, 0.3, clamp((Math.sqrt(s) - 0.12) * 2.6)]; });
+const BEDA = (e) => kanvas(P, P, (x, y) => { const q = 3 * (y * P + x); let s = 0; for (let k = 0; k < 3; k++) s += (X[PINTU][q + k] - K16.B[e][q + k]) ** 2; const u = clamp(Math.sqrt(s / 0.32)); return [lerp(0.08, 1, u), lerp(0.1, 0.42, u), lerp(0.14, 0.5, u)]; }), BEDA2 = { [JUARA]: BEDA(JUARA), [KEDUA]: BEDA(KEDUA) };
+/** adegan yang sama pada 512 × 512, untuk bagian Chameleon */
+const BESAR = kanvas(512, 512, (X0, Y0) => { const x = X0 / 16 - 0.5, y = Y0 / 16 - 0.5, t = y / 31, u = x / 31; let c = [0.35 + 0.25 * t, 0.55 + 0.20 * t - 0.10 * u, 0.95 - 0.15 * t]; if ((x - 23) ** 2 + (y - 8) ** 2 <= 27) c = [1, 0.85, 0.25]; if (y >= 21.5 + (x - 16) ** 2 / 180) c = [0.3, 0.62, 0.28]; if (y >= 9.5 && y <= 14.5 && abs(x - 9.5) <= (y - 9.5) * 1.05) c = [0.45, 0.2, 0.18]; if (x >= 5.5 && x <= 13.5 && y >= 14.5 && y <= 23.5) c = [0.8, 0.35, 0.3]; if (x >= 8.5 && x <= 10.5 && y >= 18.5 && y <= 23.5) c = [0.35, 0.22, 0.15]; return c; });
+const RAPAT = (() => { const r = IMG.rng(7), w = K16.B.map((v) => [0, 1, 2].map((k) => v[k])); return kanvas(128, 64, () => { const a = w[floor(16 * r.uniform())], q = 0.55 + 0.45 * r.uniform(); return a.map((v) => v * q); }); })();
+
+/* ---------- alat gambar ---------- */
+const tempel = (cv, x, y, w, h = w, { al = 1, halus = 0, dariX = 0, dariY = 0, lebarX = cv.width, tinggiY = cv.height } = {}) => redup(al, () => { g.imageSmoothingEnabled = !!halus; g.drawImage(cv, dariX, dariY, lebarX, tinggiY, x, y, w, h); });
+const petak = (cv, i, x, y, s, al = 1) => tempel(cv, x, y, s, s, { al, dariX: (i % NB) * P, dariY: floor(i / NB) * P, lebarX: P, tinggiY: P });
+const kisi = (x, y, w, n, { col = '#0b0d12', lw = 2, al = 1, u = 1 } = {}) => redup(al, () => { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); for (let k = 0; k <= n * u + 1e-6; k++) { const a = (k * w) / n; g.moveTo(x + a, y); g.lineTo(x + a, y + w); g.moveTo(x, y + a); g.lineTo(x + w, y + a); } g.stroke(); });
+const cincin = (x, y, w, h, col, { al = 1, lw = 5 } = {}) => redup(al, () => { kotak(x - 3, y - 3, w + 6, h + 6, { tepi: '#0b0d12', lw: lw + 5, r: 6 }); kotak(x - 3, y - 3, w + 6, h + 6, { tepi: col, lw, r: 6 }); });
+const hitung = (V, x, y, sz, o = {}) => txt2(V.map(([s, c = C.ink]) => [s, c]), x, y, { sz, w: 800, ...o });
+const GX = 110, GY = 238, L = 560, c8 = L / NB; // kisi 8 × 8 di kiri
+
+/* ---------- 0–6 deretan angka digambar lagi ---------- */
+judul('64 angka ini gambar apa?', 0, 2);
+judul('Codebook: tabel potongan gambar', 3, 6);
+const RX = 790, RY = 238, rak = (k) => [RX + (k % 4) * 258, RY + floor(k / 4) * 142]; // letak isi codebook di kanan
+const MULAI = TOK.map((_, i) => (i === 0 ? saat(5, 'tempel') - 0.15 : i < 8 ? lerp(saat(5, 'tempel') + 0.55, E(5) - 0.1, (i - 1) / 6) : lerp(S(6) - 0.1, saat(6, 'ternyata') - 0.25, (i - 8) / 55))), lamaTerbang = (i) => (i < 8 ? 0.5 : 0.35);
+lapis(0, 6, (t) => {
+  const muncul = 64 * p(0, 0, 0.4), rapi = seg(t, saat(2, 'gambar') - 0.15, saat(2, 'gambar') + 1.1), tulis = 64 * p(1, 0.42, 1), menulis = seg(t, saat(1, 'menulis') - 0.3, saat(1, 'menulis')) * (1 - seg(t, S(2) - 0.3, S(2)));
+  TOK.forEach((k, i) => { const a = clamp(muncul - i); if (a <= 0) return; const e = clamp(rapi * 1.4 - (i / 64) * 0.4), x = lerp(120 + (i % 16) * 105, GX + (i % 8) * c8 + 2, e), y = lerp(290 + floor(i / 16) * 116, GY + floor(i / 8) * c8 + 2, e), w = lerp(97, c8 - 4, e), h = lerp(104, c8 - 4, e), sudah = i < tulis ? 1 : 0.18, al = a * lerp(1, sudah, menulis), tiba = t > MULAI[i] + lamaTerbang(i); if (tiba) return; const baca = i === 0 ? pada(5, 'Baca', 0.3) : seg(t, MULAI[i] - 0.25, MULAI[i] - 0.05); redup(al, () => { kotak(x, y, w, h, { isi: C.panel, tepi: menulis > 0.5 && i < tulis ? TOKEN : campur(C.line, TOKEN, baca), lw: baca > 0.5 ? 5 : 2.5, r: 10 }); txt(String(k), x + w / 2, y + h / 2 + 15, { sz: lerp(46, 34, e), mono: 1, w: 700, a: 'center', col: TOKEN }); }); });
+  redup(menulis, () => { const i = min(63, floor(tulis)), x = 120 + (i % 16) * 105, y = 290 + floor(i / 16) * 116; cincin(x, y, 97, 104, C.ink, { lw: 4 }); });
+  redup(menulis, () => txt('ditulis model bahasa, satu per satu', 120, 254, { sz: 30, col: C.mut }));
+  TOK.forEach((k, i) => { const u = seg(t, MULAI[i], MULAI[i] + lamaTerbang(i)); if (u <= 0) return; const [a, b] = rak(k), x = lerp(a, GX + (i % 8) * c8, u), y = lerp(b, GY + floor(i / 8) * c8, u) - 40 * Math.sin(Math.PI * u), s = lerp(116, c8, u); tempel(E16[k], x, y, s + 0.5); });
+  redup(pada(6, 'rumah', 0.5), () => { kotak(GX - 4, GY - 4, L + 8, L + 8, { tepi: PAS, lw: 6, r: 8 }); });
+});
+lapis(2, 6, (t) => {
+  const kartu = seg(t, saat(2, 'butuh') - 0.5, saat(2, 'tabel') + 0.5), buka = 16 * seg(t, saat(3, 'Isinya') - 0.3, saat(3, 'nomor') + 0.3), NAMA = { 0: 'langit', 1: 'matahari', 7: 'rumput' }, kini = TOK.findIndex((_, i) => i < 8 && t < MULAI[i] + lamaTerbang(i) && t > MULAI[i] - 0.25);
+  E16.forEach((e, k) => { const [x, y] = rak(k), a = clamp(kartu * 3 - (k / 16) * 2), b = clamp(buka - k), nama = NAMA[k] && pada(4, NAMA[k], 0.4); redup(a, () => { kotak(x, y, 116, 116, { isi: '#1c1a10', tepi: BUKU, lw: 3, r: 8, al: 1 - b }); txt('?', x + 58, y + 76, { sz: 54, w: 800, a: 'center', col: BUKU, al: 1 - b }); if (b > 0) tempel(e, x, y, 116, 116, { al: b }); txt(String(k), x + 134, y + 62, { sz: 48, mono: 1, w: 700, col: TOKEN, al: b }); if (nama) { txt(NAMA[k], x + 134, y + 102, { sz: 25, w: 700, al: nama }); cincin(x, y, 116, 116, BUKU, { al: nama * (1 - seg(t, S(5) - 0.3, S(5))) }); } });
+    if (kini >= 0 && TOK[kini] === k) cincin(x, y, 116, 116, TOKEN); });
+  redup(pada(4, 'mainan', 0.4), () => txt('codebook mainan, 16 isi', 1822, 222, { sz: 26, col: C.mut, a: 'right' }));
+});
+
+/* ---------- 7–11 dari gambar ke angka: cari potongan terdekat ---------- */
+judul('Mencari potongan yang paling mirip', 7, 11);
+const QX = 740, QY = 232, lemari = (k) => [QX + (k % 8) * 136, QY + floor(k / 8) * 184];
+lapis(7, 11, (t) => {
+  const iris = pada(7, 'dipotong', 1) , sela = 7 * iris, pintu = pada(8, 'pintu', 0.4), isi = 64 * seg(t, saat(11, 'lain') - 0.1, saat(11, 'tadi') + 0.3), tua = seg(t, S(11), S(11) + 0.5), [px, py] = [GX + (PINTU % 8) * c8, GY + floor(PINTU / 8) * c8];
+  for (let i = 0; i < 64; i++) petak(G0, i, GX + (i % 8) * c8 + sela / 2, GY + floor(i / 8) * c8 + sela / 2, c8 - sela, lerp(1, 0.3, tua)); if (iris < 0.02) kisi(GX, GY, L, 8, { al: 0 });
+  pil('gambar aslinya', GX + L - 130, GY + 34, { sz: 28, al: pada(7, 'aslinya', 0.4) * (1 - tua) }); const datang = pada(11, 'sepuluh', 0.6);
+  for (let i = 0; i < 64; i++) { const a = i === PINTU ? (datang >= 1 ? 1 : 0) : clamp(isi - i); if (a <= 0) continue; const x = GX + (i % 8) * c8 + c8 / 2, y = GY + floor(i / 8) * c8 + c8 / 2 + 13; kotak(x - 30, y - 42, 60, 58, { isi: '#0b0d12', r: 8, al: 0.62 * a }); txt(String(TOK[i]), x, y, { sz: 34, mono: 1, w: 700, a: 'center', col: TOKEN, al: a }); }
+  cincin(px, py, c8, c8, C.ink, { al: pintu, lw: 6 });
+  // codebook dan jaraknya
+  const rakAl = seg(t, saat(8, 'cari') - 0.2, saat(8, 'cari') + 0.4), semua = 16 * seg(t, saat(9, 'kecil') - 0.4, E(9)), menang = pada(10, 'Menang', 0.4), e = t < saat(10, 'sepuluh') - 0.1 ? KEDUA : JUARA, pilih = seg(t, saat(9, 'Bandingkan') - 0.1, saat(9, 'Bandingkan') + 0.4);
+  redup(Math.max(0.16 * p(7, 0.3, 0.6), rakAl), () => E16.forEach((q, k) => { const [x, y] = lemari(k), a = clamp(semua - k); tempel(q, x, y, 98, 98, { al: menang && k !== JUARA ? lerp(1, 0.4, menang) : 1 }); txt(String(k), x + 49, y + 128, { sz: 30, mono: 1, w: 700, a: 'center', col: TOKEN }); txt(id(JARAK[k], 2), x + 49, y + 161, { sz: 28, w: 700, a: 'center', col: k === JUARA && menang > 0.5 ? PAS : C.ink2, al: a }); if (k === e) cincin(x, y, 98, 98, k === JUARA && menang > 0.5 ? PAS : C.ink, { al: pilih * (k === KEDUA ? 1 : pada(10, 'sepuluh', 0.3)) }); }));
+  // petak − kandidat → selisih kuadrat, dihitung sungguhan
+  const Y = 622, s = 176, bx = QX, ex = QX + 246, dx = QX + 492, satu = seg(t, saat(9, 'kuadratkan') - 0.2, saat(9, 'kuadratkan') + 0.3) * (1 - seg(t, saat(9, 'jumlahkan') - 0.15, saat(9, 'jumlahkan') + 0.1)), jumlah = pada(9, 'jumlahkan', 0.4), tukar = t < saat(10, 'nol') - 0.1 && e === JUARA ? 0 : 1, qx = (TITIK % 4) * (s / 4), qy = floor(TITIK / 4) * (s / 4);
+  redup(pada(8, 'petak', 0.5), () => { petak(G0, PINTU, bx, Y, s); kotak(bx, Y, s, s, { tepi: C.ink, lw: 3, r: 2 }); txt('petak pintu', bx + s / 2, Y - 12, { sz: 26, a: 'center', col: C.ink2 }); });
+  redup(pilih, () => { txt('−', bx + s + 35, Y + 106, { sz: 60, w: 800, a: 'center', col: C.mut }); tempel(E16[e], ex, Y, s); kotak(ex, Y, s, s, { tepi: BUKU, lw: 3, r: 2 }); txt(`nomor ${e}`, ex + s / 2, Y - 12, { sz: 26, a: 'center', col: BUKU }); });
+  redup(pada(9, 'kuadratkan', 0.4), () => { panah(ex + s + 12, Y + s / 2, dx - 12, Y + s / 2, { lw: 5 }); tempel(BEDA2[e], dx, Y, s); kotak(dx, Y, s, s, { tepi: C.line, lw: 3, r: 2 }); txt('selisih kuadrat', dx + s / 2, Y - 12, { sz: 26, a: 'center', col: C.ink2 }); });
+  redup(satu, () => { [bx, ex, dx].forEach((x) => cincin(x + qx, Y + qy, s / 4, s / 4, C.ink, { lw: 4 })); txt('satu titik:', dx + s + 34, Y - 12, { sz: 26, col: C.mut }); suku(TITIK, KEDUA).forEach(([u, v], k) => txt(`(${id(u, 2)} − ${id(v, 2)})²`, dx + s + 34, Y + 32 + k * 40, { sz: 32, mono: 1, w: 600, col: ['#ff8a93', '#6fe0ab', '#7db8ff'][k] })); txt(`= ${id(NILAI, 2)}`, dx + s + 34, Y + 164, { sz: 40, mono: 1, w: 700 }); });
+  redup(jumlah * tukar, () => { txt('16 titik dijumlah', dx + s + 34, Y + 34, { sz: 30, col: C.mut }); txt(`= ${id(JARAK[e], 2)}`, dx + s + 34, Y + 128, { sz: 86, w: 800, col: e === JUARA ? PAS : C.ink }); });
+  if (datang > 0 && datang < 1) { const [a, b] = lemari(JUARA); txt(String(JUARA), lerp(a + 49, px + c8 / 2, datang), lerp(b + 128, py + c8 / 2 + 13, datang), { sz: lerp(30, 34, datang) + 26 * Math.sin(Math.PI * datang), mono: 1, w: 700, a: 'center', col: TOKEN }); }
+});
+
+/* ---------- 12–14 detail yang hilang ---------- */
+judul('Dua petak berbeda, satu nomor', 12, 14);
+lapis(12, 14, (t) => {
+  const A = 110, B = 1290, Y = 266, w = 520, c = w / 8, s = 150, lihat = pada(12, 'pintunya', 0.5), pisah = pada(13, 'dua', 0.6), tabel = pada(13, 'tabel', 0.5), sepuluh = pada(13, 'sepuluh', 0.4), hilang = pada(14, 'Detail', 0.7), IA = 690, IB = 1080, IY = 350, sela = 26 * pisah;
+  tempel(G0, A, Y, w); kotak(B, Y, w, w, { isi: '#0e1119', r: 0 }); tempel(G16, B, Y, w, w, { al: Math.max(0.2, pada(12, 'digambar', 0.5)) * (1 - 0.72 * hilang) }); tempel(HILANG, B, Y, w, w, { al: hilang }); txt('aslinya', A + w / 2, 248, { sz: 32, w: 700, a: 'center' }); txt('digambar lagi dari 64 angka', B + w / 2, 248, { sz: 32, w: 700, a: 'center' });
+  [A, B].forEach((x) => cincin(x + 2 * c, Y + 4 * c, c, 2 * c, x === A ? C.ink : RUSAK, { al: lihat * (1 - hilang) }));
+  redup(lihat, () => { [[A + 3 * c, Y + 4 * c, IA, IY - sela], [A + 3 * c, Y + 6 * c, IA, IY + 2 * s + sela]].forEach(([a, b, d, e]) => garis(A + w, lerp(b, e, (A + w - a) / (d - a)), d, e, { col: C.mut, lw: 2.5, putus: true, al: 0.8 })); [[B + 2 * c, Y + 4 * c, IB + s, IY], [B + 2 * c, Y + 6 * c, IB + s, IY + 2 * s]].forEach(([a, b, d, e]) => garis(B, lerp(b, e, (a - B) / (a - d)), d, e, { col: RUSAK, lw: 2.5, putus: true, al: 0.8 }));
+    petak(G0, PINTU2, IA, IY - sela, s); petak(G0, PINTU, IA, IY + s + sela, s); [0, 1].forEach((k) => kotak(IA, IY + k * s + (k ? sela : -sela), s, s, { tepi: C.ink, lw: 4, r: 2 })); [0, 1].forEach((k) => { tempel(E16[JUARA], IB, IY + k * s, s); }); kotak(IB, IY, s, 2 * s, { tepi: RUSAK, lw: 4, r: 2 }); });
+  redup(tabel, () => { const X0 = 898, Y0 = IY + s - 62; [IY - sela + s / 2, IY + s + sela + s / 2].forEach((y) => panah(IA + s + 8, y, X0 - 10, Y0 + 62 + (y < Y0 + 62 ? -22 : 22), { lw: 5, col: BUKU })); tempel(E16[JUARA], X0, Y0, 124); cincin(X0, Y0, 124, 124, BUKU); panah(X0 + 134, Y0 + 62, IB - 8, Y0 + 62, { lw: 5, col: RUSAK }); txt(`nomor ${JUARA}`, X0 + 62, Y0 + 164, { sz: 32, w: 800, a: 'center', col: BUKU, al: Math.max(0.0, sepuluh) }); });
+  redup(hilang, () => pil('merah = detail yang hilang', B + w / 2, Y + w - 40, { sz: 30, tepi: RUSAK, col: '#ffc4cb', isi: '#2a1218' }));
+});
+
+/* ---------- 15–17 codebook dua kali lipat, dan biayanya dalam bit ---------- */
+judul('Codebook dua kali lipat', 15, 17);
+lapis(15, 17, (t) => {
+  const A = 110, Y = 266, w = 520, c = w / 8, ganda = pada(15, 'digandakan', 0.6), tambah = 16 * seg(t, saat(15, 'digandakan') + 0.2, E(15) + 0.2), utuh = pada(16, 'Pintunya', 0.5), bit = seg(t, saat(16, 'hitung') - 0.2, saat(16, 'hitung') + 0.3), a = K32.a[PINTU2], b = K32.a[PINTU];
+  tempel(G16, A, Y, w); tempel(G32, A, Y, w, w, { al: utuh }); txt(`digambar lagi, codebook ${utuh > 0.5 ? 32 : 16} isi`, A + w / 2, 248, { sz: 32, w: 700, a: 'center' }); cincin(A + 2 * c, Y + 4 * c, c, 2 * c, utuh > 0.5 ? PAS : RUSAK, { al: 0.95 });
+  redup(1 - seg(bit, 0, 0.5), () => { for (let k = 0; k < 32; k++) { const x = 730 + (k % 8) * 138, y = 262 + floor(k / 8) * 136, baru = k > 15, al = baru ? clamp(tambah - (k - 16)) : 1; if (al <= 0) { kotak(x, y, 98, 98, { tepi: C.line, lw: 2, r: 6, putus: true }); continue; } if (!baru) tempel(E16[k], x, y, 98, 98, { al: 1 - ganda }); tempel(E32[k], x, y, 98, 98, { al: baru ? al : ganda }); txt(String(k), x + 49, y + 125, { sz: 26, mono: 1, w: 700, a: 'center', col: TOKEN, al }); if (k === a || k === b) cincin(x, y, 98, 98, PAS, { al: utuh }); } });
+  // bit: tiap pertanyaan ya atau tidak membuang separuh pilihan
+  redup(seg(bit, 0.5, 1), () => { const baris = [32, 16, 8, 4, 2, 1], tiga = pada(17, 'tiga', 0.5), mulai = saat(16, 'pilihan') - 0.1; baris.forEach((n, r) => { const y = 262 + r * 66, u = r === 0 ? tiga : r === 1 ? 1 : seg(t, lerp(mulai, saat(17, 'bit') - 0.2, (r - 2) / 4), lerp(mulai, saat(17, 'bit') - 0.2, (r - 2) / 4) + 0.35); redup(u, () => { for (let k = 0; k < n; k++) kotak(1210 - (n * 31) / 2 + k * 31, y, 26, 40, { isi: r === 5 ? PAS : BUKU, r: 5, al: r === 0 ? 1 : 0.92 }); txt(String(n), 1764, y + 32, { sz: 34, w: 800, a: 'right', col: r === 0 ? C.ink : C.ink2 }); if (r > 1 || (r === 1 && tiga > 0.5)) { txt(r === 1 ? '+ 1 bit' : '1 bit', 1822, y - 6, { sz: 25, w: 700, a: 'right', col: r === 1 ? C.ink : BIT, al: r === 1 ? tiga : 1 }); } }); });
+    redup(pada(16, 'pilihan', 0.4) * (1 - seg(t, saat(17, 'empat') - 0.5, saat(17, 'empat') - 0.1)), () => { txt('1 bit = 1 pertanyaan ya atau tidak', 760, 724, { sz: 46, w: 800, col: BIT }); txt('tiap jawaban membuang separuh pilihan', 760, 780, { sz: 34, col: C.ink2 }); });
+    redup(pada(17, 'empat', 0.4), () => hitung([['16 isi', BUKU], [' → ', C.mut], [`${log2(16)} bit`, BIT]], 760, 724, 58)); redup(pada(17, 'lima', 0.4), () => hitung([['32 isi', BUKU], [' → ', C.mut], [`${log2(32)} bit`, BIT]], 760, 796, 58)); txt('per token', 1230, 796, { sz: 34, col: C.mut, al: pada(17, 'lima', 0.4) }); });
+  pil('pintunya utuh', A + w / 2, Y + w - 40, { sz: 30, tepi: PAS, col: PAS, al: utuh });
+});
+
+/* ---------- 18–22 ukuran sungguhan: Chameleon ---------- */
+judul('Ukuran sungguhan: Chameleon', 18, 22);
+lapis(18, 18, (t) => {
+  const u = pada(18, 'codebook', 1.6); txt('codebook mainan', 110, 300, { sz: 32, col: C.mut }); hitung([['16', C.ink2], [' isi', C.mut]], 110, 372, 76); kotak(110, 398, 32, 32, { tepi: C.line, lw: 1, r: 0 }); for (let k = 0; k < 16; k++) tempel(E16[k], 110 + (k % 4) * 8, 398 + floor(k / 4) * 8, 7.4); txt('codebook Chameleon', 110, 560, { sz: 32, col: BUKU }); redup(Math.max(0.2, pada(18, 'delapan', 0.4)), () => hitung([[rb(KC), BUKU], [' isi', C.ink2]], 110, 656, 104)); txt('kotak-kotaknya skema, jumlahnya tepat', 110, 712, { sz: 26, col: C.mut });
+  kotak(790, 260, 1028, 516, { isi: '#0e1119', tepi: C.line, r: 4 }); const n = max(1, round(64 * u)); if (u > 0) { g.imageSmoothingEnabled = false; g.drawImage(RAPAT, 0, 0, 128, n, 792, 262, 1024, n * 8); g.fillStyle = '#0b0d12'; for (let k = 1; k < 128; k++) g.fillRect(792 + k * 8 - 0.6, 262, 1.2, n * 8); for (let k = 1; k < n; k++) g.fillRect(792, 262 + k * 8 - 0.6, 1024, 1.2); }
+});
+lapis(19, 19, (t) => {
+  const Y = 420, u = [p(19, 0, 0.15), pada(19, 'diringkas', 0.5), pada(19, 'saraf', 0.5), pada(19, 'dicocokkan', 0.4), pada(19, 'dicocokkan', 0.7)], tengah = Y + 100, sx = 146, sy = 176; // petak di tepi atap
+  redup(u[0], () => { tempel(BESAR, 110, Y, 200, 200, { dariX: sx, dariY: sy, lebarX: 16, tinggiY: 16 }); kisi(110, Y, 200, 16, { al: 0.35, lw: 1 }); kotak(110, Y, 200, 200, { tepi: C.ink, lw: 4, r: 2 }); txt('satu petak', 210, Y - 26, { sz: 32, w: 700, a: 'center' }); txt('16 × 16 piksel', 210, Y + 244, { sz: 30, a: 'center', col: C.ink2 }); });
+  redup(max(0.18, u[1]), () => { panah(326, tengah, 416, tengah, { lw: 6 }); kotak(430, Y - 10, 330, 220, { isi: C.panel, tepi: C.ink2, lw: 4, r: 22 }); for (let k = 0; k < 4; k++) { const x = 480 + k * 76, n = 5 - k; for (let j = 0; j < n; j++) { const y = tengah + (j - (n - 1) / 2) * 36; if (k < 3) for (let q = 0; q < n - 1; q++) garis(x, y, x + 76, tengah + (q - (n - 2) / 2) * 36, { col: C.mut, lw: 1.5, al: 0.5 }); Papan.bulat(x, y, 10, { isi: C.ink2 }); } } txt('jaringan saraf', 595, Y - 26, { sz: 32, w: 700, a: 'center' }); });
+  redup(max(0.18, u[2]), () => { panah(776, tengah, 866, tengah, { lw: 6 }); const r = IMG.rng(3); for (let j = 0; j < 8; j++) kotak(884, Y - 6 + j * 27, 60, 23, { isi: campur('#1d1a33', '#d5c8ff', r.uniform()), r: 4 }); txt('ringkasan', 914, Y - 26, { sz: 32, w: 700, a: 'center' }); });
+  redup(max(0.18, u[3]), () => { panah(960, tengah, 1050, tengah, { lw: 6 }); tempel(RAPAT, 1064, Y, 300, 200, { lebarX: 60, tinggiY: 40 }); kisi(1064, Y, 200, 40, { al: 0.6, lw: 1 }); kotak(1064, Y, 300, 200, { tepi: BUKU, lw: 4, r: 4 }); txt('paling mirip di codebook', 1214, Y - 26, { sz: 30, w: 700, a: 'center', col: BUKU }); });
+  redup(max(0.18, u[4]), () => { panah(1380, tengah, 1470, tengah, { lw: 6 }); kotak(1484, Y + 30, 338, 140, { isi: C.panel, tepi: TOKEN, lw: 5, r: 20 }); txt('1 nomor', 1653, Y + 104, { sz: 58, w: 800, a: 'center', col: TOKEN }); txt(`dari 0 sampai ${rb(KC - 1)}`, 1653, Y + 150, { sz: 28, a: 'center', col: C.ink2 }); }); txt('skema: isi jaringan dan ringkasannya tidak dihitung di sini', 110, 780, { sz: 26, col: C.mut });
+});
+lapis(20, 22, (t) => {
+  const A = 110, Y = 262, garis32 = seg(t, S(20), saat(20, 'jadinya') + 0.6), X0 = 690, mentah = pada(22, 'mentahnya', 0.5), r = 512 / Math.sqrt(RASIO), baris = (y, u, label, V, sz) => redup(u, () => { txt(label, X0, y - 62, { sz: 28, col: C.mut }); hitung(V, X0, y, sz); });
+  tempel(BESAR, A, Y, 512, 512, { halus: 1 }); kisi(A, Y, 512, 32, { u: garis32, al: 0.6 * (1 - 0.6 * mentah), lw: 1.4 }); txt('512 × 512 piksel', A + 256, 246, { sz: 28, a: 'center', col: C.ink2 });
+  baris(330, p(20, 0, 0.12), 'token per gambar', [['512 ÷ 16 = 32', C.ink2], ['     32 × 32 = ', C.ink]], 48); redup(pada(20, 'seribu', 0.4), () => hitung([[rb(TC), TOKEN]], X0 + lebar('512 ÷ 16 = 32     32 × 32 = ', 48, 800), 330, 48));
+  baris(468, Math.max(0.16, p(21, 0, 0.12)), 'bit per token', [['2¹³ = 8.192', C.ink2], [' → ', C.mut], [`${BC} bit`, BIT]], 48); redup(Math.max(0.16, pada(21, 'Kalikan', 0.4)), () => { txt('bit per gambar', X0, 536, { sz: 28, col: C.mut }); const n = hitung([[rb(TC), TOKEN], [' × ', C.mut], [String(BC), BIT]], X0, 598, 56); redup(pada(21, 'ribu', 0.4), () => hitung([['= ', C.mut], [rb(BG), C.ink], [' bit', C.ink2]], X0 + n + 16, 598, 56)); });
+  baris(712, Math.max(0.16, mentah), 'gambar mentah: 3 warna, masing-masing 8 bit', [['512 × 512 × 3 × 8 = ', C.ink2], [rb(MENTAH), C.ink], [' bit', C.ink2]], 48); redup(pada(22, 'empat', 0.4), () => hitung([[rb(MENTAH), C.ink2], [' ÷ ', C.mut], [rb(BG), C.ink], [' = ', C.mut], [id(RASIO, 1), PAS], [' kali', C.ink2]], X0, 796, 52));
+  redup(pada(22, 'Jadi', 0.6), () => { kotak(A, Y, 512, 512, { isi: '#0b0d12', r: 0, al: 0.62 }); kotak(A + 256 - r / 2, Y + 256 - r / 2, r, r, { isi: PAS, r: 2 }); txt('sekecil ini', A + 256, Y + 256 - 34, { sz: 32, w: 700, a: 'center', col: PAS }); txt('luasnya sebanding dengan banyaknya bit', A + 256, Y + 480, { sz: 25, a: 'center', col: C.ink2 }); });
+});
+
+/* ---------- 23–25 satu hal digandakan ---------- */
+judul('Apa yang membesar kalau digandakan?', 23, 25);
+lapis(23, 25, (t) => {
+  const panel = (X0, judulnya, col, al, V, langkah) => redup(al, () => { kotak(X0, 226, 848, 584, { isi: C.panel, tepi: col, lw: 4, r: 24 }); txt(judulnya, X0 + 36, 288, { sz: 42, w: 800, col }); V.forEach(([n, a, b, u, w], i) => { const y = 366 + i * 74; txt(n, X0 + 36, y, { sz: 34, col: C.ink2 }); txt(a, X0 + 530, y, { sz: 38, w: 700, a: 'right', col: C.mut }); redup(u, () => { panah(X0 + 552, y - 13, X0 + 612, y - 13, { lw: 4 }); txt(b, X0 + 812, y, { sz: 46, w: 800, a: 'right', col: w }); }); });
+    redup(Math.max(0.22, pada(25, 'satu', 0.4)), () => { txt('langkah menulis angkanya', X0 + 36, 672, { sz: 28, col: C.mut }); const W = (langkah / T4) * 776, u = clamp((t - saat(25, 'satu')) / (E(25) + 0.1 - saat(25, 'satu'))) * 776; kotak(X0 + 36, 692, W, 44, { isi: '#0e131c', tepi: C.line, r: 8 }); kotak(X0 + 36, 692, min(W, u), 44, { isi: col, r: 8 }); if (u >= W - 1) txt(`${rb(langkah)} langkah`, X0 + 36, 788, { sz: 36, w: 800, col }); }); });
+  const u1 = pada(23, 'digandakan', 0.4), u2 = pada(24, 'digandakan', 0.4);
+  panel(96, 'codebook 2 kali lipat', BUKU, 1, [['isi codebook', rb(KC), rb(2 * KC), u1, BUKU], ['bit per token', String(BC), String(BC + 1), pada(23, 'tambah', 0.4), BIT], ['banyaknya token', rb(TC), rb(TC), pada(23, 'tetap', 0.4), C.ink2], ['bit per gambar', rb(BG), rb(TC * (BC + 1)), pada(23, 'tetap', 0.7), C.ink]], TC);
+  panel(976, 'sisi gambar 2 kali lipat', TOKEN, Math.max(0.25, p(24, 0, 0.12)), [['sisi gambar', '512', '1024', u2, TOKEN], ['bit per token', String(BC), String(BC), pada(24, 'digandakan', 0.7), C.ink2], ['banyaknya token', rb(TC), rb(T4), pada(24, 'empat', 0.4), TOKEN], ['bit per gambar', rb(BG), rb(T4 * BC), pada(24, 'empat', 0.8), C.ink]], T4);
+});
+
+/* ---------- 26 gambar yang banyak tulisannya ---------- */
+judul('Yang paling mudah hilang: tulisan', 26, 26);
+lapis(26, 26, (t) => {
+  const u = pada(26, 'tulisannya', 0.6), Y = 296, w = 768; [[110, GP, 'gambar bertulisan', 1], [1042, GP2, 'digambar lagi', u]].forEach(([x, cv, s, al], i) => redup(max(0.18, al), () => { tempel(cv, x, Y, w, w / 2); kotak(x - 3, Y - 3, w + 6, w / 2 + 6, { tepi: i ? RUSAK : C.ink2, lw: 4, r: 4 }); txt(s, x + w / 2, Y - 24, { sz: 34, w: 700, a: 'center' }); })); panah(898, Y + w / 4, 1022, Y + w / 4, { u, lw: 7 });
+  txt('contoh dengan codebook mainan 32 isi: potongan huruf tidak ada di dalamnya', 110, 728, { sz: 30, col: C.ink2 }); redup(pada(26, 'Kata', 0.5), () => txt('laporan Chameleon: tokenizer gambarnya lemah untuk gambar yang memuat banyak teks', 110, 782, { sz: 30, w: 700, col: BUKU }));
+});
+
+penutup(27, [[27, 'Gambar bisa ditulis sebagai deretan angka', 'Gambar'], [27, 'Tabel lebih besar menambah bit di tiap token', 'Tabel'], [27, 'Gambar lebih besar menambah banyaknya token', 'tambah']], 'Coba di M36: Gambar menjadi Token Diskret');
+lapis(29, 29, () => redup(p(29, 0, 0.2), () => txt2([['K = 16: 64 × 4 = 256 bit', C.mut], ['     K = 4: 64 × 2 = 128 bit, rumahnya masih ada?', BUKU]], 960, 798, { sz: 32, w: 700, a: 'center' })));
+Kit.done();
+</script>
+</body>
+</html>

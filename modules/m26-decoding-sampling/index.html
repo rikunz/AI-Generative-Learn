@@ -1,0 +1,1308 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M26 · Decoding, Sampling &amp; Structured Output — Generative AI Engineering</title>
+<meta name="description" content="Dari logit ke teks: greedy dan beam, temperature, top-k, top-p, min-p, penalti pengulangan, constrained decoding untuk keluaran terstruktur, logprobs, speculative decoding, determinisme, dan tombol yang hilang di API frontier per Desember 2026. Semua lab berjalan pada model 260 ribu parameter di browser.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .box.gray { fill: var(--panel-3); stroke: var(--line-2); }
+  .dg .box.ghost { fill: none; stroke: var(--line-2); stroke-dasharray: 4 3; }
+  .dg .grp { fill: none; stroke: var(--accent); stroke-width: 1.3; stroke-dasharray: 6 4; }
+  .dg .ln.red { stroke: var(--red); } .dg .ln.orange { stroke: var(--orange); } .dg .ln.thick { stroke-width: 2.4; }
+  .dg .ah.cyan { fill: var(--cyan); } .dg .ah.green { fill: var(--green); } .dg .ah.red { fill: var(--red); } .dg .ah.orange { fill: var(--orange); }
+  .dg .f-orange { fill: var(--orange); } .dg .f-panel { fill: var(--panel-2); } .dg .f-line { fill: var(--line-2); }
+  .dg .bar0 { fill: none; stroke: var(--muted); stroke-dasharray: 3 2; }
+  .dg .barx { fill: var(--panel-3); stroke: var(--line-2); stroke-dasharray: 2 2; }
+  .dg .st { fill: var(--panel-2); stroke: var(--line-2); stroke-width: 1.2; }
+  .dg .st.on { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.4; }
+  .dg .st.path { stroke: var(--cyan); }
+  .dg .st.fin { stroke-width: 3; }
+  .dg .cell { fill: var(--panel-2); stroke: var(--line); stroke-width: .6; }
+  .dg .cell.on { fill: var(--accent); stroke: var(--accent); }
+  .dg .t.sm { font-size: 12px; } .dg .s.ink { fill: var(--ink-2); } .dg .s.xs { font-size: 10px; }
+  .dg .sym { font-size: 16px; font-weight: 750; }
+  .dg .c-ok { fill: var(--green-soft); } .dg .c-no { fill: var(--red-soft); } .dg .c-ign { fill: var(--yellow-soft); } .dg .c-na { fill: var(--panel-2); } .dg .c-q { fill: var(--panel); }
+  .gen-text { font: 14.5px/1.85 var(--font-mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 10px; min-height: 64px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .gen-text span[data-k] { border-radius: 4px; cursor: pointer; padding: 1px 0; }
+  .gen-text span.pr { color: var(--muted); }
+  .gen-text span.sel { outline: 2px solid var(--orange); outline-offset: 1px; }
+  .gen-text span.loop { background: var(--red-soft); color: var(--ink); box-shadow: inset 0 -2px 0 var(--red); }
+  .gen-text span.end { color: var(--cyan); font-weight: 650; }
+  .gen-text span.chip { box-shadow: inset 0 0 0 1px var(--line-2); margin: 0 2px 0 0; padding: 1px 1px; }
+  .five { margin-top: 10px; display: grid; gap: 6px; }
+  .five:empty { display: none; }
+  .five div { font: 13px/1.5 var(--font-mono); color: var(--ink-2); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; overflow-wrap: anywhere; }
+  .five div b { color: var(--accent); font-weight: 650; margin-right: 6px; }
+  .ctrl-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ctrl-2 label { display: grid; gap: 2px; font-size: 13px; color: var(--ink-2); }
+  .ctrl-2 input { min-height: 36px; }
+  .warn-card { margin-top: 8px; border: 1px solid var(--red); background: var(--red-soft); color: var(--ink); border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+  .warn-card:empty { display: none; }
+  .prefill-box { border-left: 3px solid var(--yellow); background: var(--yellow-soft); padding: 10px 14px; border-radius: 8px; margin: 1em 0; }
+  .knob-note { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .tok-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); margin: 6px 2px 0; }
+  .tok-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+</style>
+</head>
+<body class="course" data-module="m26" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M26</span><span data-mod-part></span></div>
+      <h1>Decoding, Sampling &amp; Structured Output</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> model hanya mengeluarkan daftar peluang. Siapa yang memutuskan token mana yang benar-benar ditulis, dan dengan aturan apa? Jawabannya sepotong kode kecil di luar model, yaitu <i>decoder</i>. Modul ini membongkar aturan itu satu per satu pada model 260 ribu parameter yang berjalan di browser: greedy dan beam, temperature, top-k, top-p, min-p, penalti, automaton untuk keluaran terstruktur, logprobs, dan speculative decoding. Di akhir kita melihat kenyataan per 24 Desember 2026: API frontier menyembunyikan hampir semua tombol ini.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-dari-logit">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-sampling-playground">Langsung ke playground</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m26"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>9 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan bahwa decoding adalah algoritma di luar model yang mengubah distribusi menjadi teks.</li>
+            <li>Menghitung efek temperature, top-k, top-p, dan min-p pada distribusi nyata, dan menjelaskan urutan penerapannya.</li>
+            <li>Menjelaskan greedy dan beam search untuk LLM, dan mengapa sampling biasanya lebih disukai untuk teks terbuka.</li>
+            <li>Menjelaskan penalti pengulangan, frequency, dan presence, serta logit bias dan stop sequence.</li>
+            <li>Menjelaskan constrained decoding: JSON Schema atau grammar diubah menjadi automaton yang menutup token tidak sah di tiap langkah.</li>
+            <li>Membaca logprobs dan memakainya untuk mengukur keyakinan dan perplexity.</li>
+            <li>Menjelaskan speculative decoding dan mengapa keluarannya setara dengan sampling dari model besar.</li>
+            <li>Menjelaskan tombol apa yang masih bisa diatur lewat API frontier per 24 Desember 2026, dan konsekuensinya.</li>
+            <li>Menjelaskan sumber ketidakdeterministikan dan cara mengendalikannya pada model lokal.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-logit seg-sampling seg-token ring-inferensi"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- ===================================================================== s-dari-logit -->
+<section class="sec" id="s-dari-logit" data-title="Dari logit ke pilihan">
+  <h2>Dari logit ke pilihan: decoding adalah kebijakan</h2>
+  <p>Di setiap langkah, model menulis "lembar skor" untuk semua token di <span data-g="Vocabulary">vocabulary</span>: 512 token untuk model 260 ribu parameter kursus ini, sekitar 200 ribu token untuk model frontier. Skor itu disebut <span data-g="Logit">logit</span>. Model tidak memilih apa pun. Sepotong kode kecil di luar model, yaitu <b>decoder</b>, membaca lembar skor itu dan memutuskan token mana yang ditulis. Token terpilih ditempel ke konteks, lalu model dipanggil lagi untuk langkah berikutnya.</p>
+  <p>Pembagian kerja ini punya akibat praktis. Satu set bobot yang sama bisa terdengar membosankan, wajar, atau kacau, bergantung pada aturan yang dipakai decoder. Lab pertama di bagian ini memperlihatkannya langsung: model, prompt, dan seed sama, hanya aturan pilihnya yang diganti.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan juri lomba yang memberi nilai kepada 512 peserta. Juri tidak mengumumkan pemenang. Panitia yang memutuskan: selalu ambil nilai tertinggi, mengundi dengan peluang sebanding nilai, atau mengundi hanya di antara lima besar. Model adalah juri, decoder adalah panitia. Mengganti panitia mengubah pemenang tanpa mengubah satu pun nilai juri.</p>
+  </div>
+
+  <h3>Definisi formal</h3>
+  <p>Pada langkah \(t\), model memberi vektor logit \(\mathbf z_t = f_\theta(x_{&lt;t}) \in \mathbb{R}^V\). Distribusi model adalah <span data-g="Softmax">softmax</span> dari vektor itu: \(p_\theta(x \mid x_{&lt;t}) = \mathrm{softmax}(\mathbf z_t)_x\). <b>Kebijakan decoding</b> \(\pi\) adalah fungsi, boleh acak, yang memetakan logit, riwayat, dan keadaan generator acak ke satu token. Kebijakan modern disusun dari rantai <b>prosesor logit</b> \(g_1, \dots, g_m\), lalu satu <b>pemilih</b>:</p>
+  $$\tilde{\mathbf z}_t = g_m\big(\cdots g_1(\mathbf z_t;\, x_{&lt;t})\cdots\big), \qquad x_t \sim \mathrm{softmax}(\tilde{\mathbf z}_t) \quad\text{atau}\quad x_t = \arg\max_x \tilde z_{t,x}$$
+  <dl class="eq-explain">
+    <dt>\(\mathbf z_t\)</dt><dd>vektor logit pada langkah \(t\), satu skor per token; panjangnya \(V\) (512 untuk model 260K)</dd>
+    <dt>\(f_\theta\)</dt><dd>model dengan bobot \(\theta\); di modul ini bobotnya tidak pernah berubah</dd>
+    <dt>\(x_{&lt;t}\)</dt><dd>semua token sebelum langkah \(t\): prompt ditambah token yang sudah dihasilkan</dd>
+    <dt>\(g_i\)</dt><dd>prosesor logit: fungsi \(\mathbb{R}^V \to (\mathbb{R}\cup\{-\infty\})^V\). Token yang dibuang diberi \(-\infty\), sehingga peluangnya tepat 0 sesudah softmax</dd>
+    <dt>pemilih</dt><dd>sampling (mengundi sesuai peluang) atau argmax (selalu yang tertinggi)</dd>
+  </dl>
+  <p>Softmax dan temperature dasar sudah diturunkan di <a href="../m03-probabilitas-ngram/index.html#s-softmax">M03</a>, dan loop generasi dengan <span data-g="KV cache">KV cache</span> sudah dibangun di <a href="../m13-gpt-dari-nol/index.html#s-generasi">M13</a>. Di modul ini temperature hanyalah salah satu prosesor di dalam rantai.</p>
+
+  <h3>Dua distribusi nyata: tajam dan datar</h3>
+  <p>Tabel berikut adalah distribusi token berikutnya dari model 260K untuk tiga prompt. Peluangnya dihitung atas seluruh 512 token. Entropi diukur dalam nat (logaritma natural).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Prompt</th><th>Token teratas (peluang)</th><th>Entropi</th></tr></thead>
+      <tbody>
+        <tr><td>"Once upon a time"</td><td><code>","</code> 0,9688 · <code>" there"</code> 0,0287 · <code>" in"</code> 0,0003 · <code>" on"</code> 0,0003</td><td>0,156 nat</td></tr>
+        <tr><td>"Lily and Ben were"</td><td><code>" play"</code> 0,3593 · <code>" t"</code> 0,2007 · <code>" friend"</code> 0,0770 · <code>" g"</code> 0,0689</td><td>2,406 nat</td></tr>
+        <tr><td>"Tom had a red ball"</td><td><code>"."</code> 0,6127 · <code>" named"</code> 0,0799 · <code>" in"</code> 0,0525 · <code>" with"</code> 0,0480</td><td>1,712 nat</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="inferensi stories260K (R26 §2.1; diulang di lab ini dan selftest)" data-tanggal="24–25 Des 2026"></p>
+  <p>Angka "Once upon a time" sama dengan yang dipakai M13. Pada distribusi tajam seperti ini, hampir semua kebijakan wajar memilih token yang sama, yaitu koma dengan peluang 0,9688. Perbedaan kebijakan baru terasa pada distribusi datar seperti "Lily and Ben were": empat token teratas di sana hanya menguasai 0,3593 + 0,2007 + 0,0770 + 0,0689 = 0,7059 dari seluruh massa peluang. Sisanya, hampir 30%, tersebar di ratusan token lain.</p>
+  <p>Perhatikan juga bentuk tokennya. <code>" t"</code> adalah awal kata (" twins", " tired", …) karena vocabulary 512 token memecah banyak kata menjadi beberapa <span data-g="Token">token</span>. Decoder hanya melihat potongan-potongan ini. Ia tidak tahu kata apa yang sedang dibentuk.</p>
+
+  <h3>Rantai prosesor dan urutannya</h3>
+  <p>Gambar 26.1 menunjukkan rantai prosesor yang dipakai kursus ini, baik di browser (<code>LM.sample</code>) maupun di proyek Python (<code>llm_mini/generate.py</code>). Urutannya mengikuti transformers 5.27.1 untuk prosesor yang sama: logit bias dan penalti lebih dulu, lalu mask kekangan, temperature, dan tiga pemotong, baru softmax dan pemilih. Angka di bawah kotak memakai contoh 8 token yang diurai di bagian sampling.</p>
+
+  <figure class="fig wide" id="fig-pipeline">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Pipeline dari logit ke token: model, logit, logit bias, repetition penalty, mask kekangan, temperature, top-k, top-p, min-p, softmax, pick, token, lalu kembali ke model">
+      <defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah acc"/></marker></defs>
+      <path class="grp" d="M797 30H945V266H485V170H797Z"/>
+      <g data-tip="<b>Model</b><br>Forward satu posisi dengan KV cache. Bobot tidak berubah selama decoding."><rect class="box green" x="25" y="40" width="130" height="56" rx="10"/><text class="t" x="90" y="64" text-anchor="middle">model</text><text class="s" x="90" y="82" text-anchor="middle">260.032 param.</text></g>
+      <g data-tip="<b>Logit z</b><br>Satu skor per token, bentuk (B, V) = (1, 512)."><rect class="box acc" x="181" y="40" width="130" height="56" rx="10"/><text class="t" x="246" y="64" text-anchor="middle">logit z</text><text class="s m" x="246" y="82" text-anchor="middle">512 skor</text></g>
+      <g data-tip="<b>Logit bias</b><br>z<sub>x</sub> ← z<sub>x</sub> + b<sub>x</sub> untuk token tertentu. Di transformers: <code>sequence_bias</code>."><rect class="box" x="337" y="40" width="130" height="56" rx="10"/><text class="t" x="402" y="64" text-anchor="middle">logit bias</text><text class="s m" x="402" y="82" text-anchor="middle">z + b</text></g>
+      <g data-tip="<b>Penalti pengulangan</b><br>Token yang sudah muncul: dibagi θ (logit positif) atau dikali θ (negatif); atau dikurangi frequency/presence."><rect class="box" x="493" y="40" width="130" height="56" rx="10"/><text class="t" x="558" y="64" text-anchor="middle">penalti</text><text class="s m" x="558" y="82" text-anchor="middle">z/θ · z−c·α</text></g>
+      <g data-tip="<b>Mask kekangan</b><br>Token yang membuat automaton mati diberi −∞ (keluaran terstruktur)."><rect class="box yellow" x="649" y="40" width="130" height="56" rx="10"/><text class="t" x="714" y="64" text-anchor="middle">mask kekangan</text><text class="s m" x="714" y="82" text-anchor="middle">−∞ di luar DFA</text></g>
+      <g data-tip="<b>Temperature</b><br>z/T. T = 0 ditangani sebagai cabang argmax, bukan pembagian dengan nol."><rect class="box acc" x="805" y="40" width="130" height="56" rx="10"/><text class="t" x="870" y="64" text-anchor="middle">temperature</text><text class="s m" x="870" y="82" text-anchor="middle">z / T</text></g>
+      <g data-tip="<b>Top-k</b><br>Simpan k logit terbesar (seri ikut disimpan)."><rect class="box acc" x="805" y="180" width="130" height="56" rx="10"/><text class="t" x="870" y="204" text-anchor="middle">top-k</text><text class="s m" x="870" y="222" text-anchor="middle">k terbesar</text></g>
+      <g data-tip="<b>Top-p</b><br>Himpunan terkecil bermassa ≥ p (kumulatif menaik, simpan ≥ 1 token)."><rect class="box acc" x="649" y="180" width="130" height="56" rx="10"/><text class="t" x="714" y="204" text-anchor="middle">top-p</text><text class="s m" x="714" y="222" text-anchor="middle">massa ≥ p</text></g>
+      <g data-tip="<b>Min-p</b><br>Buang p &lt; p<sub>base</sub>·max p (argmax selalu disimpan)."><rect class="box acc" x="493" y="180" width="130" height="56" rx="10"/><text class="t" x="558" y="204" text-anchor="middle">min-p</text><text class="s m" x="558" y="222" text-anchor="middle">p ≥ p_b·max p</text></g>
+      <g data-tip="<b>Softmax</b><br>Kurangi logit hingga terbesar, exp(−∞) = 0, normalkan: Σ p = 1."><rect class="box" x="337" y="180" width="130" height="56" rx="10"/><text class="t" x="402" y="204" text-anchor="middle">softmax</text><text class="s m" x="402" y="222" text-anchor="middle">Σ p = 1</text></g>
+      <g data-tip="<b>Pick</b><br>Satu u ~ U[0, 1) per token; pilih indeks pertama dengan kumulatif &gt; u·Σp."><rect class="box acc" x="181" y="180" width="130" height="56" rx="10"/><text class="t" x="246" y="204" text-anchor="middle">pick (RNG, u)</text><text class="s m" x="246" y="222" text-anchor="middle">c &gt; u·S</text></g>
+      <g data-tip="<b>Token</b><br>Ditempel ke konteks; model dipanggil lagi."><rect class="box yellow" x="25" y="180" width="130" height="56" rx="10"/><text class="t" x="90" y="204" text-anchor="middle">token</text><text class="s m" x="90" y="222" text-anchor="middle">" play"</text></g>
+      <path class="ln" d="M155 68H179" marker-end="url(#ah-g1)"/><path class="ln" d="M311 68H335" marker-end="url(#ah-g1)"/><path class="ln" d="M467 68H491" marker-end="url(#ah-g1)"/><path class="ln" d="M623 68H647" marker-end="url(#ah-g1)"/><path class="ln" d="M779 68H803" marker-end="url(#ah-g1)"/>
+      <path class="ln" d="M912 96V178" marker-end="url(#ah-g1)"/>
+      <path class="ln" d="M805 208H781" marker-end="url(#ah-g1)"/><path class="ln" d="M649 208H625" marker-end="url(#ah-g1)"/><path class="ln" d="M493 208H469" marker-end="url(#ah-g1)"/><path class="ln" d="M337 208H313" marker-end="url(#ah-g1)"/><path class="ln" d="M181 208H157" marker-end="url(#ah-g1)"/>
+      <path class="ln acc" d="M25 208H12V68H23" marker-end="url(#ah-g1a)"/>
+      <text class="s" x="8" y="150" transform="rotate(-90 8 150)" text-anchor="middle">tempel ke konteks, ulangi</text>
+      <text class="s m" x="852" y="114" text-anchor="middle">0,5719 (T 0,7)</text>
+      <text class="s m" x="870" y="254" text-anchor="middle">0,5903 (k 5)</text>
+      <text class="s m" x="714" y="254" text-anchor="middle">0,6961 (p 0,8)</text>
+      <text class="s m" x="558" y="254" text-anchor="middle">mati di contoh</text>
+      <text class="s m" x="246" y="114" text-anchor="middle">" play" 0,4401 (T 1)</text>
+      <text class="s" x="490" y="288">Garis putus merah muda: warper. transformers memasangnya hanya bila <tspan class="m">do_sample=True</tspan>.</text>
+      <text class="s" x="25" y="310">llama.cpp memakai urutan bawaan <tspan class="m">penalties;dry;top_n_sigma;top_k;typ_p;top_p;min_p;xtc;temperature</tspan>: temperature paling akhir.</text>
+    </svg>
+    <figcaption><b>Gambar 26.1.</b> Pipeline dari logit ke token. Setiap kotak adalah satu prosesor; urutannya urutan normatif kursus, sama dengan transformers 5.27.1 untuk prosesor yang sama. Arahkan kursor ke kotak untuk rumusnya. Diadaptasi dari <code>_get_logits_processor</code> transformers 5.27.1 dan README llama.cpp (dibaca 24 Des 2026).</figcaption>
+  </figure>
+
+  <p>Urutan ini bukan satu-satunya yang dipakai di dunia nyata. transformers menjalankan warper (temperature, top-k, top-p, min-p) hanya bila <code>do_sample=True</code>; sesudahnya, tanpa syarat itu, menyusul watermark bila dikonfigurasi dan log-softmax ulang bila <code>renormalize_logits=True</code>. llama.cpp menaruh temperature di paling akhir. Konfigurasi "T = 0,7, top-p 0,8" yang sama bisa memberi distribusi berbeda di dua mesin itu. Bagian sampling menghitung contohnya.</p>
+
+  <h3>Lab: model yang sama, aturan berbeda</h3>
+  <p>Lab berikut menjalankan model 260K di browser dengan KV cache. Setiap langkah: hitung logit, lewatkan ke rantai Gambar 26.1, ambil satu bilangan acak dari generator mulberry32, pilih token, ulangi. Diagram batang kiri menunjukkan distribusi asli model; diagram kanan menunjukkan distribusi sesudah prosesor. Klik token di teks untuk melihat distribusi pada langkah itu.</p>
+
+  <div class="lab" id="lab-sampling-playground" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Sampling Playground pada Logit Nyata</h3></div>
+    <p class="lab-goal">Yang harus disadari: model yang sama menghasilkan teks membosankan, wajar, atau kacau hanya karena aturan pemilihan berubah. Coba kelima preset, lalu geser satu slider dan lihat batang kanan berubah sementara batang kiri tetap.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Dua diagram batang: 20 token teratas sebelum dan sesudah prosesor pada langkah terpilih"></canvas>
+        <div class="tok-legend"><span><i style="background:var(--muted)"></i>sebelum prosesor (model asli)</span><span><i style="background:var(--accent)"></i>sesudah prosesor</span><span><i style="background:var(--orange)"></i>token terpilih</span><span><i style="border:1px dashed var(--muted)"></i>token terbuang</span></div>
+        <div class="gen-text" data-role="text" aria-live="polite"></div>
+        <p class="stage-cap"><b>Teks:</b> abu = prompt; latar merah muda makin pekat = peluang asli token itu makin tinggi. <b>Klik token</b> untuk melihat distribusinya di atas.</p>
+        <div class="five" data-role="five"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Prompt</span><input type="text" data-c="prompt" value="Once upon a time" maxlength="200" aria-label="Prompt"></label>
+        <div class="ctrl"><span>Preset</span><div class="seg" data-c="preset"><button type="button" data-value="murni" class="on">T 1 murni</button><button type="button" data-value="greedy">Greedy</button><button type="button" data-value="kreatif">Kreatif</button><button type="button" data-value="minp">min-p</button><button type="button" data-value="kacau">Kacau</button></div></div>
+        <label class="ctrl"><span>Temperature T</span><output></output><input type="range" data-c="T" min="0" max="2" step="0.05" value="1"></label>
+        <label class="ctrl"><span>top-k (0 = mati)</span><output></output><input type="range" data-c="k" min="0" max="512" step="1" value="0"></label>
+        <label class="ctrl"><span>top-p (1 = mati)</span><output></output><input type="range" data-c="p" min="0.05" max="1" step="0.01" value="1"></label>
+        <label class="ctrl"><span>min-p (0 = mati)</span><output></output><input type="range" data-c="mp" min="0" max="0.5" step="0.01" value="0"></label>
+        <div class="ctrl"><div class="ctrl-2"><label>seed<input type="number" data-c="seed" value="1948" min="0" max="99999" step="1"></label><label>maks token<input type="number" data-c="n" value="120" min="16" max="200" step="1"></label></div></div>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Jalankan</button><button class="btn sm" type="button" data-c="step">Langkah</button><button class="btn sm" type="button" data-c="five">Jalankan lima kali</button><button class="btn sm" type="button" data-c="reset">Reset</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="stories260K (karpathy/tinyllamas, MIT) dijalankan dengan LM di browser; sampler normatif R26 §7.0, paritas dengan Python di selftest" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul data-role="notice">
+        <li>Setelan awal (T = 1, seed 1948) menulis ", there was a brown cat named Tiny. Tiny loved to eat golf. …" persis seperti vektor uji Python. Klik preset <b>Greedy</b>: teks berganti ke ", there was a little girl named Lily. She loved to play outside in the park. …" dan PPL teks turun dari 3,68 ke 1,66.</li>
+        <li>Klik <b>Kacau</b> (T = 2): entropi langkah 1 naik dari 0,156 ke 2,003 nat, PPL teks melonjak ke 54,16, dan teksnya mulai " there we we plou, Lily went it day …". Bobotnya tidak berubah sedikit pun.</li>
+        <li>Klik token pertama (<code>","</code>) pada setelan awal: kedua diagram identik, 0,9688. Lalu set top-k 5: batang kanan naik ke 0,9705 karena empat token sisanya dinormalkan ulang.</li>
+        <li>Seed 1948, T 0,8, top-k 20: delapan token pertama sama dengan setelan T = 1 (", there was a brown"), baru berbeda di token kesembilan. Seed mengunci barisan bilangan acak, bukan teks. "Jalankan lima kali" pada T = 0,3 memberi lima teks hampir identik; pada T = 1 lima cerita berbeda.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Lima jalannya prompt "Once upon a time" (seed 1–5, 30 langkah) pada tiga temperature merangkum isi lab. Semua dihitung dengan model dan aturan yang sama; hanya \(T\) yang berbeda.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>T</th><th>Lima lanjutan (awal teks)</th></tr></thead>
+      <tbody>
+        <tr><td>0,3</td><td>empat dari lima: ", there was a little girl named Lily. She loved to play outside in the…"; seed 3: "…She loved to play with her toys…"</td></tr>
+        <tr><td>1,0</td><td>", a little dog named Max, Lucy…" · ", there was a little girl named Lily. She loved to draw amazing track,…" · ", in a small house, there was a big dog named Max…" · ", there was a unique little field…" · ", there was a boy named Timmy…"</td></tr>
+        <tr><td>2,0</td><td>", a big, kord had the, giga other none…" · ", rou one every day. This mh roul wasn alre…" · ", amy took man that She drew pictures…" · …</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="R26 sidecar lima_kali; diulang di lab: seed 1, lalu Jalankan lima kali" data-tanggal="24–25 Des 2026"></p>
+  <p>Tombol yang sama ada di <a href="https://poloclub.github.io/transformer-explainer/" target="_blank" rel="noopener">Transformer Explainer</a> (Polo Club), yang menjalankan GPT-2 small di browser dengan kontrol temperature, top-k, dan top-p atas vocabulary 50.257 token. Lab di atas menambahkan yang tidak ada di sana: min-p, distribusi sebelum dan sesudah tiap pemotongan, seed yang bisa diulang, dan paritas angka dengan Python.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "model memilih kata".</b> Model memberi skor; decoder memilih. Inilah sebabnya satu model bisa terdengar hambar di satu aplikasi dan kacau di aplikasi lain tanpa bobotnya berubah. Saat keluaran model terasa aneh, periksa setelan decoding sebelum menyalahkan modelnya.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-greedy-beam -->
+<section class="sec" id="s-greedy-beam" data-title="Greedy dan beam">
+  <h2>Greedy, beam, dan ukuran pohon kemungkinan</h2>
+  <p><span data-g="Greedy decoding">Greedy decoding</span> selalu mengambil token berpeluang tertinggi: \(x_t = \arg\max_x p_\theta(x \mid x_{&lt;t})\). Hasilnya deterministik pada logit yang sama, murah, dan mudah diuji. Yang dimaksimalkan adalah peluang <i>tiap langkah</i>, bukan peluang kalimat utuh. Dua hal itu tidak sama, dan contoh di bawah menunjukkan selisihnya.</p>
+  <p><span data-g="Beam search">Beam search</span> menyimpan \(b\) prefiks dengan skor \(\sum_t \log p\) tertinggi. Tiap langkah, setiap prefiks diperluas ke semua \(V\) token; dari \(b \cdot V\) kandidat dipilih \(b\) terbaik. Dasar algoritmanya sudah dibahas di <a href="../m09-seq2seq-attention/index.html#s-beam-search">M09</a> untuk terjemahan. Di transformers, skor akhir dibagi \(\text{panjang}^{\alpha}\) (<code>length_penalty</code>, default 1,0) supaya kalimat panjang tidak selalu kalah oleh kalimat pendek. Di sini fokusnya dua pertanyaan khas LLM: seberapa besar ruang yang tidak pernah dilihat decoder, dan apakah peluang tinggi memang yang kita mau.</p>
+
+  <h3>Berapa banyak jalur yang ada?</h3>
+  <p>Pencarian menyeluruh untuk \(n\) token berikutnya harus menilai semua barisan. Beam hanya menilai kandidat dari \(b\) prefiks per langkah:</p>
+  $$N_{\text{menyeluruh}} = V^{\,n}, \qquad N_{\text{beam}}^{\text{dinilai}} \le n \cdot b \cdot V, \qquad N_{\text{beam}}^{\text{disimpan}} = b .$$
+  <dl class="eq-explain">
+    <dt>\(V\)</dt><dd>ukuran vocabulary: 512 untuk model 260K, ±200 ribu untuk model frontier</dd>
+    <dt>\(n\)</dt><dd>jumlah token yang akan dihasilkan</dd>
+    <dt>\(b\)</dt><dd>lebar beam; greedy adalah beam dengan \(b = 1\)</dd>
+  </dl>
+  <p>Hitungan untuk \(V = 512\) dan \(n = 10\): \(512^{10} = 2^{90} \approx 1{,}24 \cdot 10^{27}\) barisan. Beam \(b = 3\) menilai paling banyak \(10 \cdot 3 \cdot 512 = 15.360\) kandidat dan menyimpan 3 jalur. Angka persisnya 14.336, karena langkah pertama hanya punya satu prefiks: \(512 + 9 \cdot 3 \cdot 512\). Untuk vocabulary 200 ribu token, \(V^{10} = (2 \cdot 10^5)^{10} \approx 1{,}02 \cdot 10^{53}\). Pencarian menyeluruh mustahil, jadi semua decoder adalah heuristik. Greedy menilai \(V\) kandidat per langkah dan menyimpan satu; beam menilai \(b\) kali lebih banyak dan menyimpan \(b\).</p>
+
+  <h3>Contoh nyata: greedy terkunci oleh pilihan pertama</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Prompt (10 langkah)</th><th>Greedy (Σ log p)</th><th>Beam b = 3 teratas</th><th>Beam b = 5 teratas</th></tr></thead>
+      <tbody>
+        <tr><td>"Once upon a time"</td><td>", there was a little girl named Lily" (−1,158)</td><td>sama (−1,158)</td><td>sama</td></tr>
+        <tr><td>"Lily and Ben were"</td><td>" playing in the park. They li" (−3,796)</td><td>" twins who liked to" (−3,275)</td><td>sama dengan b = 3</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="stories260K, R26 §2.2; dihitung ulang oleh beam ber-cache di Lab 26.2 dan selftest (cocok dengan LM.beam)" data-tanggal="24–25 Des 2026"></p>
+  <p>Pada prompt tajam, beam dan greedy sepakat. Pada prompt datar, beam menemukan barisan yang lebih mungkin: \(e^{-3{,}2745}/e^{-3{,}7964} = e^{0{,}5219} \approx 1{,}69\), jadi barisan beam sekitar 1,7 kali lebih mungkin daripada barisan greedy. Perhatikan jalannya. Token pertama beam adalah <code>" t"</code> (peluang 0,2007, awal kata " twins"), bukan <code>" play"</code> (0,3593). Greedy mengambil pilihan pertama yang paling menggoda dan tidak bisa mundur.</p>
+  <p>Ada detail kedua yang mudah terlewat. Bila beam yang sama hanya diberi horizon 3 langkah, hasil terbaiknya " playing in" dengan Σ log p −1,524, persis sama dengan greedy. Keunggulan " twins who liked to" baru terlihat setelah beberapa langkah. Beam bukan "greedy yang lebih pintar" di tiap langkah; keunggulannya datang dari menunda keputusan.</p>
+
+  <h3>Degenerasi teks: peluang tinggi belum tentu teks yang baik</h3>
+  <p>Holtzman dkk. (2019) menunjukkan bahwa decoding yang memaksimalkan peluang, yaitu greedy dan beam, cenderung menghasilkan teks yang hambar dan berulang. Mereka juga menunjukkan bahwa teks manusia tidak berada di puncak peluang model: manusia sering memilih kata yang tidak paling mungkin. Model 260K memperlihatkan gejala yang sama. Greedy 120 token dari prompt <code>Lily said, "I like it. I like it. I like it.</code> jatuh ke lingkaran "They did not know what to do." tiga kali berturut-turut; Lab 26.3 di bagian penalti membongkarnya. Di Lab 26.1, teks greedy 120 token punya perplexity 1,66 terhadap model itu sendiri, sedangkan teks sampling T = 1 (seed 1948) punya perplexity 3,68. Teks greedy "lebih mungkin" menurut model, dan justru itu masalahnya.</p>
+  <p>Kapan beam masih dipakai? Pada tugas dengan jawaban yang sempit dan keluaran pendek: terjemahan, pengenalan suara, ringkasan pendek, pemilihan kandidat, dan pencarian dengan kekangan. Untuk teks terbuka dan chat, sampling lebih disukai. Varian <i>diverse beam search</i> (Vijayakumar dkk.) menambahkan penalti keragaman supaya \(b\) jalur tidak hampir identik. Seperti dicatat M09, API frontier 2026 umumnya tidak menyediakan beam sama sekali.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "beam selalu lebih baik karena mencari lebih banyak".</b> Beam memang menemukan barisan berpeluang lebih tinggi, seperti contoh " twins who liked to". Tetapi untuk tugas terbuka, peluang tinggi bukan ukuran kualitas: barisan paling mungkin cenderung pendek, hambar, atau berulang. Beam juga memakan \(b\) kali komputasi dan memori KV cache per langkah.</p>
+  </div>
+
+  <h3>Lab: satu jawaban adalah satu jalur di pohon yang sangat besar</h3>
+  <p>Lab berikut menggambar pohon lanjutan dengan peluang nyata dari model 260K. Setiap simpul adalah satu token; anak-anaknya adalah \(b\) token teratas sesudahnya. Pohon dihitung dengan satu KV cache yang dipakai ulang: sebelum melangkah ke anak di kedalaman \(d\), posisi cache dikembalikan ke panjang prefiks. Ini aman karena attention hanya membaca posisi ≤ posisi sekarang, jadi jumlah forward sama dengan jumlah simpul dalam (12 forward untuk pohon 3 × 3 × 3).</p>
+
+  <div class="lab" id="lab-pohon-generasi-3d" data-tags="3D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Pohon Kemungkinan Lanjutan</h3></div>
+    <p class="lab-goal">Yang harus disadari: tiap jawaban hanyalah satu jalur dari pohon yang sangat besar. Pohon 3 × 3 × 3 dari "Lily and Ben were" hanya mencakup 55% massa peluang tiga token ke depan, padahal ia sudah memuat jalur greedy dan awal jalur beam. Klik simpul untuk melanjutkan dari sana.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <div class="tok-legend"><span><i style="background:var(--orange)"></i>jalur greedy</span><span><i style="background:var(--cyan)"></i>jalur beam (horizon 10 langkah)</span><span><i style="background:var(--green)"></i>satu jalur sampling (seed, T)</span><span><i style="background:var(--muted)"></i>cabang lain; bola dan sisi makin besar = peluang makin tinggi</span></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Prompt</span><input type="text" data-c="prompt" value="Lily and Ben were" maxlength="120" aria-label="Prompt pohon"></label>
+        <label class="ctrl"><span>Kedalaman</span><output></output><input type="range" data-c="d" min="1" max="4" step="1" value="3"></label>
+        <label class="ctrl"><span>Cabang per simpul</span><output></output><input type="range" data-c="b" min="2" max="5" step="1" value="3"></label>
+        <label class="ctrl"><span>Lebar beam</span><output></output><input type="range" data-c="w" min="2" max="5" step="1" value="3"></label>
+        <label class="ctrl"><span>T jalur sampling</span><output></output><input type="range" data-c="T" min="0.5" max="2" step="0.1" value="1"></label>
+        <div class="ctrl"><div class="ctrl-2"><label>seed sampling<input type="number" data-c="seed" value="1948" min="0" max="99999" step="1"></label><label>&nbsp;<button class="btn sm" type="button" data-c="root">Kembali ke akar</button></label></div></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="stories260K (karpathy/tinyllamas, MIT) dijalankan dengan LM di browser; pohon, greedy, dan beam dihitung langsung, dicek selftest terhadap LM.beam dan R26 §2.2" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pada setelan awal, tingkat 1 berisi <code>" play"</code> 0,3593, <code>" t"</code> 0,2007, <code>" friend"</code> 0,0770. Di bawah <code>" play"</code> hampir pasti <code>"ing"</code> (0,9964). Massa 27 daun = 0,5531.</li>
+        <li>Jalur greedy (oranye) mengikuti " play" → "ing" → " in". Jalur beam (biru) berbelok ke " t" → "w" → "in", awal " twins": readout menunjukkan Σ log p 10 langkah greedy −3,796 vs beam −3,275.</li>
+        <li>Jalur sampling (hijau, seed 1948, T 1) memilih " h" → "o" → "p" (" hop"). " h" berpeluang 0,0093 dan tidak termasuk 3 cabang teratas, jadi ia tampil sebagai simpul tambahan di luar pohon.</li>
+        <li>Naikkan kedalaman ke 4 dan cabang ke 5: 625 daun, massa naik ke 0,6704 saja. Bandingkan dengan hitungan \(V^n\) di readout.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ===================================================================== s-sampling -->
+<section class="sec" id="s-sampling" data-title="Temperature, top-k, top-p, min-p">
+  <h2>Temperature, top-k, top-p, dan min-p</h2>
+  <p>Empat prosesor di bagian ini adalah tombol sampling yang paling sering disebut. Semuanya bekerja pada logit dan menandai token yang dibuang dengan \(-\infty\). Softmax di akhir rantai otomatis menormalkan ulang sisanya, jadi "memotong lalu menormalkan ulang" cukup ditulis sebagai satu langkah. Kita bahas satu per satu, lalu menelusuri satu contoh 8 token melewati tiga di antaranya.</p>
+
+  <h3>Temperature: membentuk ulang, tidak memotong</h3>
+  <p><span data-g="Temperature">Temperature</span> membagi logit dengan \(T\): \(z \mapsto z/T\). Penurunannya di <a href="../m03-probabilitas-ngram/index.html#s-softmax">M03</a>: rasio peluang dua token adalah \(e^{(z_a - z_b)/T}\), jadi \(T &lt; 1\) memperbesar selisih (menajam) dan \(T &gt; 1\) mengecilkannya (meratakan). Temperature tidak membuang token apa pun: semua token tetap berpeluang positif. Pada "Lily and Ben were", peluang <code>" play"</code> adalah 0,5434 pada T = 0,7, 0,3593 pada T = 1, dan 0,1171 pada T = 2; entropinya 1,541, 2,406, dan 3,847 nat.</p>
+  <p>Saat \(T \to 0\), distribusi mendekati argmax. Tetapi \(T = 0\) sendiri tidak boleh dihitung sebagai pembagian: \(z/0\) memberi tak hingga dan softmax-nya NaN. transformers 5.27.1 menolaknya: <code>TemperatureLogitsWarper(0.0)</code> melempar <code>ValueError</code> ("`temperature` (=0.0) has to be a strictly positive float…"). Kode kursus, di browser maupun Python, menangani \(T = 0\) sebagai cabang greedy terpisah.</p>
+
+  <h3>Top-k: jumlah tetap</h3>
+  <p><span data-g="Top-k sampling">Top-k sampling</span> (Fan, Lewis &amp; Dauphin, 2018, untuk generasi cerita) menyimpan \(k\) logit terbesar:</p>
+  $$\mathcal{V}^{(k)} = \{x : z_x \ge z_{(k)}\}, \qquad z_{(k)} = \text{logit terbesar ke-}k .$$
+  <p>Implementasi transformers (<code>TopKLogitsWarper</code>) membuang token dengan <code>scores &lt; topk(scores, k)[..., -1]</code>. Akibatnya, token yang seri dengan logit ke-\(k\) ikut disimpan, sehingga bisa tersisa lebih dari \(k\) token. Kelemahan top-k adalah jumlahnya tetap. Pada distribusi tajam seperti "Once upon a time", top-k 50 tetap menyimpan 49 token yang massanya hampir nol. Pada distribusi datar, top-k 5 membuang pilihan yang masih wajar.</p>
+
+  <h3>Top-p: massa tetap</h3>
+  <p><span data-g="Top-p sampling">Top-p sampling</span> atau nucleus sampling (Holtzman dkk., 2019) menyimpan himpunan terkecil yang massanya mencapai \(p\):</p>
+  $$\mathcal{V}^{(p)} = \text{himpunan terkecil dengan}\ \sum_{x \in \mathcal{V}^{(p)}} p(x) \ge p .$$
+  <p>Jumlah token yang tersisa kini mengikuti bentuk distribusi. Implementasi transformers sedikit berbeda dari cara orang biasanya membayangkannya: logit diurutkan <b>menaik</b>, kumulatif softmax dihitung, token dengan kumulatif ≤ 1 − p dibuang, lalu \(\geq 1\) token terbesar selalu disimpan (<code>min_tokens_to_keep=1</code>). Apakah itu sama dengan definisi di atas? Urutkan token secara menurun, \(p_{(1)} \ge p_{(2)} \ge \dots\). Kumulatif menaik di token ke-\(j\) mencakup token itu sendiri dan semua token yang lebih kecil:</p>
+  $$C_j = \sum_{i \ge j} p_{(i)} = 1 - \sum_{i < j} p_{(i)}, \qquad \text{dibuang} \iff C_j \le 1 - p \iff \sum_{i&lt;j} p_{(i)} \ge p .$$
+  <p>Jadi token ke-\(j\) disimpan tepat ketika massa token-token di atasnya <i>belum</i> mencapai \(p\). Token yang "melewati" ambang ikut disimpan, dan itulah himpunan terkecil bermassa ≥ \(p\). Kesalahan umum adalah membuang token itu (kumulatif menurun dengan aturan "buang bila &gt; p"), yang menghasilkan himpunan bermassa kurang dari \(p\).</p>
+
+  <h3>Min-p: ambang relatif</h3>
+  <p><span data-g="Min-p sampling">Min-p sampling</span> (Nguyen dkk., "Turning Up the Heat", arXiv 2407.01082) membuang token yang peluangnya kurang dari pecahan tertentu dari peluang tertinggi:</p>
+  $$\mathcal{V}^{(\min p)} = \Big\{x : p(x) \ge p_{\text{base}} \cdot \max_y p(y)\Big\}$$
+  <dl class="eq-explain">
+    <dt>\(p_{\text{base}}\)</dt><dd>parameter min-p, misalnya 0,05 atau 0,1</dd>
+    <dt>\(\max_y p(y)\)</dt><dd>peluang token teratas, diukur pada distribusi yang <b>sudah</b> lewat prosesor sebelumnya (termasuk temperature)</dd>
+  </dl>
+  <p>Ambangnya ikut bergerak dengan bentuk distribusi. Saat model yakin, ambang tinggi dan hanya sedikit token yang lolos; saat model ragu, ambang turun. Di transformers, <code>MinPLogitsWarper</code> menghitung softmax dari skor sesudah temperature dan pemotong sebelumnya; komentar kodenya menyebut urutan ini sengaja dipilih, merujuk diskusi llama.cpp PR 3841.</p>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-sampling.png" src="../../videos/v-sampling.mp4" aria-label="Video: satu distribusi melewati temperature, top-k, dan top-p"></video>
+    <figcaption><b>Video 83 detik, bernarasi.</b> Delapan logit teratas stories260K sesudah "Lily and Ben were" (14,06 sampai 10,97, diperlakukan sebagai vocabulary 8 token) melewati rantai prosesor. Softmax: " play" 0,440 dan " very" 0,020, rasio 22×. Temperature 0,7 menaikkan " play" ke 0,572. Top-k 5 membuang tiga token lalu menormalkan ulang (0,590). Top-p 0,8 berhenti di token kedua (kumulatif 0,848) dan menyisakan 0,696 serta 0,304. Seed 1948 memberi u = 0,278, jadi yang ditulis " play" (uniform pertama yang sama dengan Lab 26.1). Terakhir, urutan: top-p 0,8 sebelum temperature menyisakan 4 token (0,609 / 0,266 / 0,067 / 0,058), bukan 2. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <h3>Hitungan wajib: 8 token melewati temperature, top-k, lalu top-p</h3>
+  <p>Data: logit 8 token teratas nyata dari model 260K sesudah "Lily and Ben were", dibulatkan dua desimal dan diperlakukan sebagai vocabulary 8 token. Rantainya: T = 0,7, lalu top-k 5, lalu top-p 0,8.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Token</th><th><code>" play"</code></th><th><code>" t"</code></th><th><code>" friend"</code></th><th><code>" g"</code></th><th><code>" wa"</code></th><th><code>" be"</code></th><th><code>" a"</code></th><th><code>" very"</code></th></tr></thead>
+      <tbody>
+        <tr><td>logit z</td><td>14,06</td><td>13,48</td><td>12,52</td><td>12,41</td><td>11,99</td><td>11,38</td><td>11,34</td><td>10,97</td></tr>
+        <tr><td>p (T = 1)</td><td>0,4401</td><td>0,2464</td><td>0,0943</td><td>0,0845</td><td>0,0555</td><td>0,0302</td><td>0,0290</td><td>0,0200</td></tr>
+        <tr><td>z / 0,7</td><td>20,0857</td><td>19,2571</td><td>17,8857</td><td>17,7286</td><td>17,1286</td><td>16,2571</td><td>16,2000</td><td>15,6714</td></tr>
+        <tr><td>p sesudah T</td><td>0,5719</td><td>0,2497</td><td>0,0634</td><td>0,0542</td><td>0,0297</td><td>0,0124</td><td>0,0117</td><td>0,0069</td></tr>
+        <tr><td>sesudah top-k 5</td><td>0,5903</td><td>0,2578</td><td>0,0654</td><td>0,0559</td><td>0,0307</td><td>0</td><td>0</td><td>0</td></tr>
+        <tr><td>sesudah top-p 0,8</td><td><b>0,6961</b></td><td><b>0,3039</b></td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ol class="steps">
+    <li><b>Softmax (T = 1).</b> Kurangi logit terbesar supaya stabil: \(e^{0}, e^{-0{,}58}, e^{-1{,}54}, \dots\) = 1; 0,5599; 0,2144; 0,1920; 0,1262; 0,0686; 0,0659; 0,0455. Jumlahnya 2,2725, jadi p(<code>" play"</code>) = 1 / 2,2725 = 0,4401.</li>
+    <li><b>Temperature 0,7.</b> Setiap selisih logit dikali 1/0,7 ≈ 1,4286. Misalnya \(e^{-0{,}58/0{,}7} = e^{-0{,}8286} = 0{,}4367\): rasio <code>" t"</code>/<code>" play"</code> turun dari 0,560 ke 0,437. Peluang <code>" play"</code> naik ke 0,5719.</li>
+    <li><b>Top-k 5.</b> Lima peluang teratas berjumlah 0,5719 + 0,2497 + 0,0634 + 0,0542 + 0,0297 = 0,9689. Renormalisasi: 0,5719 / 0,9689 = 0,5903.</li>
+    <li><b>Top-p 0,8.</b> Kumulatif menurun: 0,5903, lalu 0,5903 + 0,2578 = 0,8481. Massa di atas token kedua (0,5903) belum mencapai 0,8, jadi token kedua disimpan; massa di atas token ketiga (0,8481) sudah, jadi token ketiga dibuang. Tersisa 2 token: 0,5903 / 0,8481 = 0,6961 dan 0,2578 / 0,8481 = 0,3039.</li>
+    <li><b>Pemeriksaan.</b> Rantai <code>[TemperatureLogitsWarper(0.7), TopKLogitsWarper(5), TopPLogitsWarper(0.8)]</code> pada tensor yang sama memberi [0,6961; 0,3039; 0; …]. Selisih maksimum dengan implementasi numpy 5,1·10⁻⁸ (float32 vs float64). Selftest lab ini juga mengecek angka yang sama di browser.</li>
+  </ol>
+
+  <h3>Urutan mengubah hasil</h3>
+  <p>Jalankan prosesor yang sama dengan urutan dibalik: top-p 0,8 dulu pada distribusi T = 1, baru temperature 0,7. Kumulatif menurun sekarang 0,4401 → 0,6864 → 0,7808 → 0,8653, jadi empat token tersisa. Temperature sesudahnya memberi [0,6090; 0,2659; 0,0675; 0,0577]. Hasilnya empat token, bukan dua. Temperature yang dijalankan lebih dulu menajamkan distribusi sehingga nucleus menyempit; yang dijalankan belakangan hanya membentuk ulang token yang sudah lolos. Inilah sebabnya Gambar 26.1 menggambar urutan, dan sebabnya llama.cpp (temperature paling akhir) dan transformers (temperature sebelum pemotong) bisa memberi distribusi berbeda untuk setelan yang sama.</p>
+
+  <figure class="fig wide" id="fig-pemotongan">
+    <svg class="dg" viewBox="0 0 960 316" role="img" aria-label="Empat panel batang pada delapan token yang sama: temperature 0,7, top-k 5, top-p 0,8, dan min-p 0,1">
+<g data-tip="<b>(a) temperature 0,7</b><br>0,5719 / 0,2497 / 0,0634 / 0,0542 / 0,0297 / 0,0124 / 0,0117 / 0,0069"><rect class="box" x="12" y="8" width="224" height="300" rx="10"/><text class="t sm" x="22" y="28">(a) temperature 0,7</text><text class="s" x="22" y="44">bayangan: T = 1</text><line x1="20" y1="250" x2="228" y2="250" stroke="var(--line-2)"/><rect class="bar0" x="24" y="162.0" width="20" height="88.0"/><rect class="f-acc" x="24" y="135.6" width="20" height="114.4" rx="2"/><text class="s m" x="34" y="130.6" text-anchor="middle">0,57</text><text class="s m xs" x="38" y="260" transform="rotate(-55 38 260)" text-anchor="end">" play"</text><rect class="bar0" x="50" y="200.7" width="20" height="49.3"/><rect class="f-acc" x="50" y="200.1" width="20" height="49.9" rx="2"/><text class="s m" x="60" y="195.1" text-anchor="middle">0,25</text><text class="s m xs" x="64" y="260" transform="rotate(-55 64 260)" text-anchor="end">" t"</text><rect class="bar0" x="76" y="231.1" width="20" height="18.9"/><rect class="f-acc" x="76" y="237.3" width="20" height="12.7" rx="2"/><text class="s m" x="86" y="232.3" text-anchor="middle">0,06</text><text class="s m xs" x="90" y="260" transform="rotate(-55 90 260)" text-anchor="end">" friend"</text><rect class="bar0" x="102" y="233.1" width="20" height="16.9"/><rect class="f-acc" x="102" y="239.2" width="20" height="10.8" rx="2"/><text class="s m xs" x="116" y="260" transform="rotate(-55 116 260)" text-anchor="end">" g"</text><rect class="bar0" x="128" y="238.9" width="20" height="11.1"/><rect class="f-acc" x="128" y="244.1" width="20" height="5.9" rx="2"/><text class="s m xs" x="142" y="260" transform="rotate(-55 142 260)" text-anchor="end">" wa"</text><rect class="bar0" x="154" y="244.0" width="20" height="6.0"/><rect class="f-acc" x="154" y="247.5" width="20" height="2.5" rx="2"/><text class="s m xs" x="168" y="260" transform="rotate(-55 168 260)" text-anchor="end">" be"</text><rect class="bar0" x="180" y="244.2" width="20" height="5.8"/><rect class="f-acc" x="180" y="247.7" width="20" height="2.3" rx="2"/><text class="s m xs" x="194" y="260" transform="rotate(-55 194 260)" text-anchor="end">" a"</text><rect class="bar0" x="206" y="246.0" width="20" height="4.0"/><rect class="f-acc" x="206" y="248.6" width="20" height="1.4" rx="2"/><text class="s m xs" x="220" y="260" transform="rotate(-55 220 260)" text-anchor="end">" very"</text></g><g data-tip="<b>(b) + top-k 5</b><br>0,5903 / 0,2578 / 0,0654 / 0,0559 / 0,0307"><rect class="box" x="248" y="8" width="224" height="300" rx="10"/><text class="t sm" x="258" y="28">(b) + top-k 5</text><text class="s" x="258" y="44">5 terbesar, dinormalkan ulang</text><line x1="256" y1="250" x2="464" y2="250" stroke="var(--line-2)"/><rect class="f-acc" x="260" y="131.9" width="20" height="118.1" rx="2"/><text class="s m" x="270" y="126.9" text-anchor="middle">0,59</text><text class="s m xs" x="274" y="260" transform="rotate(-55 274 260)" text-anchor="end">" play"</text><rect class="f-acc" x="286" y="198.4" width="20" height="51.6" rx="2"/><text class="s m" x="296" y="193.4" text-anchor="middle">0,26</text><text class="s m xs" x="300" y="260" transform="rotate(-55 300 260)" text-anchor="end">" t"</text><rect class="f-acc" x="312" y="236.9" width="20" height="13.1" rx="2"/><text class="s m" x="322" y="231.9" text-anchor="middle">0,07</text><text class="s m xs" x="326" y="260" transform="rotate(-55 326 260)" text-anchor="end">" friend"</text><rect class="f-acc" x="338" y="238.8" width="20" height="11.2" rx="2"/><text class="s m xs" x="352" y="260" transform="rotate(-55 352 260)" text-anchor="end">" g"</text><rect class="f-acc" x="364" y="243.9" width="20" height="6.1" rx="2"/><text class="s m xs" x="378" y="260" transform="rotate(-55 378 260)" text-anchor="end">" wa"</text><rect class="barx" x="390" y="247.5" width="20" height="2.5"/><text class="s m xs" x="404" y="260" transform="rotate(-55 404 260)" text-anchor="end">" be"</text><rect class="barx" x="416" y="247.7" width="20" height="2.3"/><text class="s m xs" x="430" y="260" transform="rotate(-55 430 260)" text-anchor="end">" a"</text><rect class="barx" x="442" y="248.0" width="20" height="2.0"/><text class="s m xs" x="456" y="260" transform="rotate(-55 456 260)" text-anchor="end">" very"</text></g><g data-tip="<b>(c) + top-p 0,8</b><br>0,6961 / 0,3039"><rect class="box" x="484" y="8" width="224" height="300" rx="10"/><text class="t sm" x="494" y="28">(c) + top-p 0,8</text><text class="s" x="494" y="44">kumulatif ≥ 0,8 di token ke-2</text><line x1="492" y1="250" x2="700" y2="250" stroke="var(--line-2)"/><rect class="f-acc" x="496" y="110.8" width="20" height="139.2" rx="2"/><text class="s m" x="506" y="105.8" text-anchor="middle">0,70</text><text class="s m xs" x="510" y="260" transform="rotate(-55 510 260)" text-anchor="end">" play"</text><rect class="f-acc" x="522" y="189.2" width="20" height="60.8" rx="2"/><text class="s m" x="532" y="184.2" text-anchor="middle">0,30</text><text class="s m xs" x="536" y="260" transform="rotate(-55 536 260)" text-anchor="end">" t"</text><rect class="barx" x="548" y="236.9" width="20" height="13.1"/><text class="s m xs" x="562" y="260" transform="rotate(-55 562 260)" text-anchor="end">" friend"</text><rect class="barx" x="574" y="238.8" width="20" height="11.2"/><text class="s m xs" x="588" y="260" transform="rotate(-55 588 260)" text-anchor="end">" g"</text><rect class="barx" x="600" y="243.9" width="20" height="6.1"/><text class="s m xs" x="614" y="260" transform="rotate(-55 614 260)" text-anchor="end">" wa"</text><text class="s m xs" x="640" y="260" transform="rotate(-55 640 260)" text-anchor="end">" be"</text><text class="s m xs" x="666" y="260" transform="rotate(-55 666 260)" text-anchor="end">" a"</text><text class="s m xs" x="692" y="260" transform="rotate(-55 692 260)" text-anchor="end">" very"</text><polyline points="506,131.9 532,80.4 558,67.3 584,56.1 610,50.0" fill="none" stroke="var(--cyan)" stroke-width="1.6"/><circle cx="506" cy="131.9" r="2.6" class="f-cyan"/><circle cx="532" cy="80.4" r="2.6" class="f-cyan"/><circle cx="558" cy="67.3" r="2.6" class="f-cyan"/><circle cx="584" cy="56.1" r="2.6" class="f-cyan"/><circle cx="610" cy="50.0" r="2.6" class="f-cyan"/><line x1="492" y1="90" x2="700" y2="90" stroke="var(--cyan)" stroke-dasharray="4 3"/><text class="s m" x="698" y="85" text-anchor="end">p = 0,8</text></g><g data-tip="<b>(d) min-p 0,1 (pada T 0,7)</b><br>0,6462 / 0,2822 / 0,0716"><rect class="box" x="720" y="8" width="224" height="300" rx="10"/><text class="t sm" x="730" y="28">(d) min-p 0,1 (pada T 0,7)</text><text class="s" x="730" y="44">ambang 0,1 × 0,5719 = 0,0572</text><line x1="728" y1="250" x2="936" y2="250" stroke="var(--line-2)"/><rect class="f-acc" x="732" y="120.8" width="20" height="129.2" rx="2"/><text class="s m" x="742" y="115.8" text-anchor="middle">0,65</text><text class="s m xs" x="746" y="260" transform="rotate(-55 746 260)" text-anchor="end">" play"</text><rect class="f-acc" x="758" y="193.6" width="20" height="56.4" rx="2"/><text class="s m" x="768" y="188.6" text-anchor="middle">0,28</text><text class="s m xs" x="772" y="260" transform="rotate(-55 772 260)" text-anchor="end">" t"</text><rect class="f-acc" x="784" y="235.7" width="20" height="14.3" rx="2"/><text class="s m" x="794" y="230.7" text-anchor="middle">0,07</text><text class="s m xs" x="798" y="260" transform="rotate(-55 798 260)" text-anchor="end">" friend"</text><rect class="barx" x="810" y="239.2" width="20" height="10.8"/><text class="s m xs" x="824" y="260" transform="rotate(-55 824 260)" text-anchor="end">" g"</text><rect class="barx" x="836" y="244.1" width="20" height="5.9"/><text class="s m xs" x="850" y="260" transform="rotate(-55 850 260)" text-anchor="end">" wa"</text><rect class="barx" x="862" y="247.5" width="20" height="2.5"/><text class="s m xs" x="876" y="260" transform="rotate(-55 876 260)" text-anchor="end">" be"</text><rect class="barx" x="888" y="247.7" width="20" height="2.3"/><text class="s m xs" x="902" y="260" transform="rotate(-55 902 260)" text-anchor="end">" a"</text><rect class="barx" x="914" y="248.0" width="20" height="2.0"/><text class="s m xs" x="928" y="260" transform="rotate(-55 928 260)" text-anchor="end">" very"</text><line x1="728" y1="238.6" x2="936" y2="238.6" stroke="var(--red)" stroke-dasharray="4 3"/><text class="s m" x="934" y="233.6" text-anchor="end">0,0572</text></g>
+    </svg>
+    <figcaption><b>Gambar 26.2.</b> Empat pemotongan pada 8 token yang sama ("Lily and Ben were", logit nyata 260K). Temperature membentuk ulang; tiga lainnya memotong lalu menormalkan ulang. Panel (b) dan (c) adalah rantai T 0,7 → top-k 5 → top-p 0,8; panel (d) memakai min-p langsung pada distribusi T 0,7. Kotak putus-putus: token yang dibuang.</figcaption>
+  </figure>
+
+  <h3>Min-p pada distribusi tajam dan datar</h3>
+  <p>Contoh 8 token di atas hanya punya delapan kandidat. Pada distribusi penuh 512 token, perbedaan pemotong lebih jelas:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>"Once upon a time" (tajam)</th><th>"Lily and Ben were" (datar)</th></tr></thead>
+      <tbody>
+        <tr><td>\(p_{\max}\)</td><td>0,9688</td><td>0,3593</td></tr>
+        <tr><td>min-p 0,05 → ambang / tersisa</td><td>0,0484 / 1 token</td><td>0,0180 / 7 token</td></tr>
+        <tr><td>min-p 0,1 → ambang / tersisa</td><td>0,0969 / 1 token</td><td>0,0359 / 5 token</td></tr>
+        <tr><td>min-p 0,2 → ambang / tersisa</td><td>0,1938 / 1 token</td><td>0,0719 / 3 token</td></tr>
+        <tr><td>top-p 0,9 / 0,95 → tersisa</td><td>1 / 1</td><td>16 / 23</td></tr>
+        <tr><td>pada T = 1,5: min-p 0,1 vs top-p 0,9</td><td>1 vs 2</td><td><b>10 vs 32</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="distribusi penuh stories260K (R26 §2.3); baris T = 1,5 dicek selftest Lab 26.1" data-tanggal="24–25 Des 2026"></p>
+  <p>Sesudah min-p 0,1 pada prompt datar, lima token tersisa dengan peluang renormal <code>" play"</code> 0,4784, <code>" t"</code> 0,2673, <code>" friend"</code> 0,1026, <code>" g"</code> 0,0917, dan <code>" wa"</code> 0,0600. Baris terakhir adalah alasan min-p populer untuk temperature tinggi. Pada T = 1,5 distribusi menjadi rata, dan top-p 0,9 harus menelan 32 token untuk mengumpulkan massa 0,9, termasuk ekor panjang token yang aneh. Min-p menurunkan ambangnya karena \(p_{\max}\) turun, tetapi tetap memotong token yang jauh di bawah puncak: hanya 10 yang lolos. Latihan 26.1 menunjukkan kebalikannya pada vocabulary kecil yang hampir datar, tempat min-p justru lebih longgar daripada top-p.</p>
+
+  <h3>Default yang perlu kamu tahu</h3>
+  <ul>
+    <li><b>transformers 5.27.1.</b> <code>GenerationConfig()</code> yang kosong berisi <code>None</code> untuk semua field, termasuk <code>temperature</code> dan <code>top_k</code>. Nilai efektif baru diisi saat <code>generate</code> berjalan, dari <code>_get_default_generation_params()</code>: <code>do_sample=False</code>, <code>max_length=20</code>, <code>temperature=1.0</code>, <b><code>top_k=50</code></b>, <code>top_p=1.0</code>. Akibatnya <code>do_sample=True</code> tanpa <code>top_k</code> diam-diam memotong ke 50 token; riset modul ini mengukurnya sebagai 50 entri hingga di <code>scores[0]</code>. Tanpa <code>max_new_tokens</code>, panjang dibatasi prompt + 20 token baru ("model-agnostic default <code>max_length</code>") disertai UserWarning.</li>
+    <li><b>llama.cpp</b> (<code>llama-cli</code>): temp 0,80; top-k 40; top-p 0,95; min-p 0,05; repeat-penalty 1,00 (<code>repeat-last-n</code> 64); seed −1 (acak); urutan <code>penalties;dry;top_n_sigma;top_k;typ_p;top_p;min_p;xtc;temperature</code>.</li>
+    <li><b>Saran kartu model.</b> Kartu Qwen4-35B-A3B menyarankan T 1,0, top-p 0,95, top-k 20 untuk mode thinking, dan T 0,7, top-p 0,80, top-k 20, presence penalty 1,5 untuk mode non-thinking (dikutip lewat riset M25 yang membaca kartunya).</li>
+    <li><b>Aturan praktis</b> (bukan fakta bersumber): T 0–0,3 untuk ekstraksi dan kode, T 0,7–1,0 untuk chat; satu pemotong (top-p 0,9–0,95 <i>atau</i> min-p 0,05–0,1) biasanya cukup.</li>
+  </ul>
+  <p class="src-date" data-sumber="introspeksi transformers 5.27.1; llama.cpp tools/cli/README.md (master); README huggingface.co/Qwen/Qwen4-35B-A3B via R25" data-tanggal="24 Des 2026"></p>
+
+  <div class="callout industry">
+    <p>Saat memindahkan setelan antar mesin, tulis eksplisit semua tombol: <code>do_sample</code>, <code>temperature</code>, <code>top_k</code> (termasuk <code>top_k=0</code> untuk mematikan default 50 di transformers), <code>top_p</code>, <code>min_p</code>, dan <code>max_new_tokens</code>. Lalu ingat bahwa urutan prosesor ikut menentukan hasil: "T 0,7 + top-p 0,8" di transformers dan di llama.cpp adalah dua distribusi berbeda.</p>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "temperature 0 membuat model selalu benar".</b> T = 0 hanya berarti selalu mengambil token berpeluang tertinggi. Bila model salah, ia salah secara konsisten. Greedy 260K mengarang cerita yang sama setiap kali dan masuk lingkaran "They did not know what to do." pada prompt pengulangan. Di API frontier per 24 Des 2026, T = 0 bahkan tidak bisa dikirim lagi ke model terbaru (bagian <a href="#s-api-2026">tombol yang hilang</a>), dan keluaran T = 0 tetap bisa berbeda antarpanggilan karena batch variance (bagian <a href="#s-determinisme">determinisme</a>).</p>
+  </div>
+
+  <h3>Kode: sampler dari nol, setara transformers</h3>
+  <p>Script berikut menulis rantai prosesor dengan numpy murni, lalu membandingkannya dengan warper transformers pada logit model 260K yang sama: tiga prompt × empat setelan.</p>
+  <div class="code" data-lang="python" data-file="code/sampling_dari_nol.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+def top_p(z, p):                                    # semantik TopPLogitsWarper
+    order = np.argsort(z, kind="stable")            # urut MENAIK
+    cum = np.cumsum(softmax(z[order]))
+    buang = cum <= (1 - p)
+    buang[-1] = False                               # token terbesar selalu disimpan
+    out = z.copy(); out[order[buang]] = -np.inf
+    return out
+
+def process(z, ctx=(), T=1.0, k=0, p=1.0, mp=0.0, rep=1.0):
+    z = np.asarray(z, np.float64).copy()
+    if rep != 1.0: z = rep_penalty(z, ctx, rep)
+    if T == 0:                                      # cabang greedy, bukan z / 0
+        out = np.zeros_like(z); out[np.argmax(z)] = 1.0; return out
+    if T != 1.0: z = z / T
+    if 0 < k < len(z): z = np.where(z < np.sort(z)[-k], -np.inf, z)   # seri ikut disimpan
+    if p < 1.0: z = top_p(z, p)
+    if mp > 0: z = min_p(z, mp)
+    return softmax(z)
+
+def pick(probs, u):                                 # satu uniform per token, aturan c > u·S
+    c = np.cumsum(probs)
+    return int(np.searchsorted(c, u * c[-1], side="right"))
+</script>
+    <ol class="ann">
+      <li data-lines="2-5">Kumulatif menaik dan "buang bila ≤ 1 − p" menyimpan token pelintas, sesuai penurunan di atas.</li>
+      <li data-lines="12-13">T = 0 menjadi one-hot argmax. Seri jatuh ke indeks terkecil, sama dengan <code>np.argmax</code> dan dengan <code>LM.sample</code> di browser.</li>
+      <li data-lines="15">Ambang = nilai terbesar ke-k; token yang sama dengan ambang tidak dibuang.</li>
+      <li data-lines="20-22"><code>searchsorted(side="right")</code> setara aturan "indeks pertama dengan kumulatif &gt; u·S". Aturan ini tidak pernah memilih token berpeluang nol, termasuk saat u = 0. Dengan mulberry32 yang sama, Python dan JavaScript memilih token yang sama.</li>
+    </ol>
+  </div>
+  <pre class="code-out" data-role="out-sampling">8 token, T 0,7 → top-k 5 → top-p 0,8 : [0.6961, 0.3039, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  transformers                         : [0.6961, 0.3039, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] | selisih maks 5.1e-08
+  urutan dibalik (top-p dulu, lalu T)  : [0.609, 0.2659, 0.0675, 0.0577] → 4 token
+
+paritas dengan transformers (512 logit 260K):
+  prompt                  T   k     p  min-p  rep  tersisa np/tf  selisih maks
+  Once upon a time      0.7  50   0.9    0.0  1.0       1/1            0.0e+00
+  Lily and Ben were     0.7  50   0.9    0.0  1.0       5/5            2.6e-07
+  Lily and Ben were     1.3   0  0.95   0.05  1.3      18/18           4.8e-08
+  Tom had a red ball    1.3   0  0.95   0.05  1.3       9/9            7.5e-08
+  …                     (12 baris; lengkap di code/README.md)
+  selisih maks seluruhnya 2.6e-07 (float64 numpy vs float32 transformers)
+
+vektor paritas R26 §7.1 (sama persis dengan LM.generate di browser):
+  'Once upon a time'     seed 1948  {'T': 1.0}  u0 0.2781669179  ids [432, 383, 286, 261, 268, 420, 327, 416, 280, 294]
+      ', there was a brown cat named Tiny. Tiny loved to eat golf. One day, they saw a small bo'
+  'Lily and Ben were'    seed 42    {'T': 1.2, 'mp': 0.1}  u0 0.6011037519  ids [337, 299, 335, 265, 315, 267, 422, 419, 426, 342]
+      ' playing with their toys. They were running and marching a big trees. Ben and Lily wante'
+  …                     (6 vektor; lengkap di code/README.md)</pre>
+  <div class="fn-ref" data-fns="transformers.TemperatureLogitsWarper,transformers.TopKLogitsWarper,transformers.TopPLogitsWarper,transformers.MinPLogitsWarper"></div>
+  <p class="small muted">Fungsi lain di kode modul ini dijelaskan di modul pemiliknya: <a href="../m03-probabilitas-ngram/index.html#fn-torch-multinomial"><code>torch.multinomial</code></a> dan <a href="../m03-probabilitas-ngram/index.html#fn-torch-softmax"><code>torch.softmax</code></a> (M03), <a href="../m19-mixture-of-experts/index.html#fn-numpy-argsort"><code>numpy.argsort</code></a> (M19), <a href="../m17-efisiensi-attention/index.html#fn-transformers-llamaforcausallm"><code>transformers.LlamaForCausalLM</code></a> dan <a href="../m17-efisiensi-attention/index.html#fn-transformers-llamaconfig"><code>transformers.LlamaConfig</code></a> (M17), <a href="../m20-bedah-model-terbuka/index.html#fn-huggingface-hub-hf-hub-download"><code>huggingface_hub.hf_hub_download</code></a> (M20), <a href="../m22-instruction-tuning/index.html#fn-torch-generator"><code>torch.Generator</code></a> (M22), <a href="../m00-orientasi/index.html#fn-torch-set-num-threads"><code>torch.set_num_threads</code></a> (M00).</p>
+</section>
+
+<!-- ===================================================================== s-penalti -->
+<section class="sec" id="s-penalti" data-title="Penalti, logit bias, stop">
+  <h2>Penalti pengulangan, logit bias, dan stop sequence</h2>
+  <p>Bagian sebelumnya memotong distribusi tanpa melihat isi konteks. Kelompok prosesor berikut justru membaca konteks: token yang sudah muncul diberi hukuman supaya model tidak berputar di tempat. Lalu ada dua alat kontrol langsung: logit bias untuk mendorong atau melarang token tertentu, dan stop sequence untuk menghentikan generasi.</p>
+
+  <h3>Repetition penalty: multiplikatif dan buta hitungan</h3>
+  <p><span data-g="Penalti pengulangan">Repetition penalty</span> dikenalkan bersama model CTRL (Keskar dkk., 2019). Bentuk di transformers (<code>RepetitionPenaltyLogitsProcessor</code>) berlaku untuk setiap token yang <b>pernah muncul di konteks</b>, termasuk prompt:</p>
+  $$z_x \leftarrow \begin{cases} z_x / \theta & \text{bila } z_x > 0 \\ z_x \cdot \theta & \text{bila } z_x < 0 \end{cases} \qquad (\theta > 1 \text{ menekan})$$
+  <dl class="eq-explain">
+    <dt>\(z_x\)</dt><dd>logit token \(x\) yang sudah ada di konteks (prompt + token yang dihasilkan)</dd>
+    <dt>\(\theta\)</dt><dd>kekuatan penalti; 1,0 = mati. Dua cabang menjamin logit selalu turun: logit positif mengecil, logit negatif makin negatif</dd>
+  </dl>
+  <p>Cek tanda dengan angka: \(z = 3\), \(\theta = 2\) memberi 1,5; \(z = -3\) memberi −6. Membagi logit negatif dengan θ justru akan <i>menaikkannya</i> (−1,5), jadi cabang kedua wajib. Penalti ini juga tidak menghitung frekuensi: token yang muncul sekali atau sepuluh kali mendapat hukuman yang sama. Bila prompt tidak boleh ikut dihukum, transformers menyediakan argumen <code>prompt_ignore_length</code>.</p>
+
+  <h3>Frequency dan presence penalty: aditif dan menghitung</h3>
+  <p>API gaya OpenAI dan mesin seperti vLLM atau llama.cpp memakai bentuk aditif:</p>
+  $$z_x \leftarrow z_x - c_x\,\alpha_{\text{freq}} - \mathbb{1}[c_x > 0]\,\alpha_{\text{pres}}$$
+  <dl class="eq-explain">
+    <dt>\(c_x\)</dt><dd>berapa kali token \(x\) sudah muncul di konteks</dd>
+    <dt>\(\alpha_{\text{freq}}\)</dt><dd>frequency penalty: hukuman naik linear dengan jumlah kemunculan</dd>
+    <dt>\(\alpha_{\text{pres}}\)</dt><dd>presence penalty: hukuman tetap begitu token pernah muncul</dd>
+  </dl>
+  <p>transformers 5.27.1 <b>tidak</b> punya prosesor bawaan untuk keduanya (daftar 33 prosesor sudah diintrospeksi riset modul ini), jadi kode kursus menulisnya sendiri dan latihan 26.2 memintamu menulis versi <code>LogitsProcessor</code>-nya. Kerabat lain: <code>no_repeat_ngram_size</code> melarang n-gram berulang secara keras (logit −∞), DRY di llama.cpp (<code>--dry-multiplier</code>, default 0 = mati), dan <code>repeat_last_n</code> di llama.cpp, yang membatasi konteks penalti ke 64 token terakhir secara default.</p>
+
+  <h3>Contoh nyata: memutus lingkaran</h3>
+  <p>Prompt <code>Lily said, "I like it. I like it. I like it.</code> (20 token) membuat greedy 260K masuk lingkaran. Tabel berikut adalah greedy 120 token dengan berbagai penalti. <b>distinct-4</b> adalah jumlah 4-gram unik dibagi jumlah 4-gram; 1,000 berarti tidak ada 4-gram yang terulang.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Penalti</th><th>distinct-4</th><th>Token dalam 4-gram berulang</th><th>Awal teks (sesudah <code>"</code> dan baris baru)</th></tr></thead>
+      <tbody>
+        <tr><td>tanpa (θ = 1,0)</td><td>0,752</td><td>61</td><td>"Lily was very excited to see the sun. She wanted to show her friends the sun…", berakhir dengan "They did not know what to do." tiga kali</td></tr>
+        <tr><td>θ = 1,1</td><td>0,974</td><td>18</td><td>"…see the birds and put on her favorite bird. She wanted to help her mommy…"</td></tr>
+        <tr><td>θ = 1,2</td><td>0,991</td><td>8</td><td>"…put on her favorite colorful lights. She went outside…"</td></tr>
+        <tr><td>θ = 1,3</td><td>1,000</td><td>0</td><td>"…put on her favorite collection. She went outside to play with her friends in the garden…"</td></tr>
+        <tr><td>θ = 1,5</td><td>1,000</td><td>0</td><td>"…separate the boy's house and put her arm into many candles…"</td></tr>
+        <tr><td>θ = 2,0</td><td>1,000</td><td>0</td><td>"…separat all the pretending than her mommy and daddy went outsides instand…"</td></tr>
+        <tr><td>frequency 0,5</td><td>1,000</td><td>0</td><td>"…see the birds and sing all day long. She had a big branch…"</td></tr>
+        <tr><td>presence 1,0</td><td>0,966</td><td>23</td><td>"…see the birds. She wanted to go on an adventure…"</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="greedy stories260K, 120 token, dihitung di Lab 26.3 (R26 §2.4 memakai 80 token untuk θ ≥ 1,1: distinct-4 0,987 / 1,000 / 1,000; selftest mengecek keduanya)" data-tanggal="25–26 Des 2026"></p>
+  <p>θ 1,3 sudah cukup untuk memutus lingkaran. θ 1,5 dan 2,0 juga memberi distinct-4 sempurna, tetapi teksnya rusak: "separat", "outsides instand". distinct-4 hanya mengukur keragaman, bukan kualitas.</p>
+  <p>Apa yang terjadi pada logit di langkah pertama sesudah prompt? Token <code>" I"</code> sudah dua kali muncul di prompt. Logitnya 14,706 dengan peluang 0,2410. Dengan θ = 1,3 logitnya menjadi \(14{,}706/1{,}3 = 11{,}312\), peluangnya jatuh ke 0,0106, dan <code>" I"</code> turun dari peringkat 2 ke peringkat 8. Massa yang dilepas berpindah terutama ke tanda kutip <code>'"'</code>, dari 0,3731 ke 0,4879. Model menutup kutipan dan berhenti mengulang "I like it".</p>
+
+  <h3>Kata yang memang harus berulang</h3>
+  <p>Penalti tidak bisa membedakan pengulangan yang buruk dari nama tokoh yang wajib disebut lagi. Untuk prompt "Lily and Ben were friends. One day, Lily and", token berikutnya yang wajar adalah <code>" B"</code> (awal "Ben"):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Penalti</th><th>tanpa</th><th>θ 1,1</th><th>θ 1,3</th><th>θ 1,5</th><th>θ 2,0</th><th>frequency 0,5</th><th>presence 1,0</th></tr></thead>
+      <tbody><tr><td>p(<code>" B"</code>)</td><td>0,8386</td><td>0,5291</td><td>0,0897</td><td>0,0161</td><td>0,0009</td><td>0,7697</td><td>0,6697</td></tr></tbody>
+    </table>
+  </div>
+  <p>Ada pola yang menarik di dua prompt ini. Frequency 0,5 memutus lingkaran sama baiknya dengan θ 1,3 (distinct-4 1,000), tetapi menekan <code>" B"</code> jauh lebih ringan: 0,77 lawan 0,09. Penyebabnya bentuk rumus. Logit <code>" B"</code> adalah 17,570. Penalti multiplikatif θ = 1,3 memotongnya menjadi 13,516, turun 4,05. Penalti aditif frequency 0,5 hanya mengurangi 0,5 karena "Ben" baru muncul sekali. Penalti multiplikatif memukul paling keras justru token yang paling yakin. Ini pengamatan pada dua prompt, bukan hukum umum, tetapi menjelaskan mengapa banyak mesin inferensi lebih suka bentuk aditif.</p>
+
+  <h3>Logit bias</h3>
+  <p><span data-g="Logit bias">Logit bias</span> menambahkan konstanta ke logit token tertentu: \(z_x \leftarrow z_x + b_x\). Bias positif mendorong, bias sangat negatif melarang. Dokumentasi lama OpenAI memakai rentang −100 sampai 100, dengan −100 praktis melarang; rentang itu tidak dicek ulang untuk model 2026, jadi statusnya di API frontier ditandai "?" di Gambar 26.5. Di transformers padanannya <code>sequence_bias</code> (<code>SequenceBiasLogitsProcessor</code>), yang bisa memberi bias pada barisan multi-token: bias hanya ditambahkan bila prefiks barisan itu cocok dengan akhir konteks. Larangan keras memakai <code>bad_words_ids</code> atau <code>suppress_tokens</code>.</p>
+
+  <h3>Stop sequence</h3>
+  <p><span data-g="Stop sequence">Stop sequence</span> menghentikan generasi saat teks berakhir dengan string tertentu. Di transformers ada dua jalur: <code>stop_strings</code> (butuh <code>tokenizer=</code> diberikan ke <code>generate</code>; tanpa itu muncul <code>ValueError</code>) dan <code>eos_token_id</code>. Jebakannya, string stop bisa terbelah lintas token, misalnya <code>"\n\n"</code> yang dikodekan sebagai dua token. Pencocokan harus dilakukan pada teks hasil decode, bukan pada ID. Untuk model 260K, akhir cerita ditandai BOS (id 1), bukan EOS (id 2): <code>run.c</code> llama2.c berhenti saat token berikutnya bernilai 1. Karena itu semua kode modul ini memakai <code>eos_token_id=1</code>, dan Lab 26.1 menampilkan "akhir cerita" saat BOS terpilih.</p>
+
+  <h3>Prosesor kustom di transformers</h3>
+  <p>Semua prosesor di atas bisa ditulis sendiri sebagai subclass <code>LogitsProcessor</code>. Contoh berikut melarang token <code>" there"</code> (id 383) pada model 260K yang dimuat sebagai <code>LlamaForCausalLM</code>. Greedy biasa menulis ", there was a little girl…"; dengan larangan, model mencari jalan lain.</p>
+  <div class="code" data-lang="python" data-file="code/hf_generate.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+from transformers import LogitsProcessor, LogitsProcessorList
+
+class Larang(LogitsProcessor):
+    def __init__(self, ids):
+        self.ids = ids
+    def __call__(self, input_ids, scores):         # input_ids (B, T) int64, scores (B, V) float32
+        scores[:, self.ids] = -float("inf")       # token terlarang → peluang 0
+        return scores
+
+out = m.generate(x, max_new_tokens=20, do_sample=False, eos_token_id=1, pad_token_id=0,
+                 logits_processor=LogitsProcessorList([Larang([383])]))
+print(repr(decode(out[0, x.shape[1]:].tolist())))
+</script>
+    <ol class="ann">
+      <li data-lines="6">Prosesor menerima seluruh konteks dan skor langkah ini, lalu mengembalikan skor baru. Mengubah di tempat lalu mengembalikan tensor yang sama itu sah.</li>
+      <li data-lines="7">Selalu sisakan minimal satu token: baris yang seluruhnya −∞ menghasilkan NaN sesudah softmax.</li>
+      <li data-lines="10-11">Prosesor kustom digabung dengan prosesor bawaan dan ikut berjalan pada greedy. Prosesor bawaan bertipe sama hanya memicu peringatan, jadi jangan memasang penalti yang sama dua kali.</li>
+    </ol>
+  </div>
+  <pre class="code-out" data-role="out-larang">', in a small house, a little girl named Lily went to'</pre>
+  <div class="fn-ref" data-fns="transformers.LogitsProcessor,transformers.RepetitionPenaltyLogitsProcessor,transformers.LogitsProcessorList"></div>
+
+  <h3>Lab: memutus lingkaran tanpa merusak nama</h3>
+  <div class="lab" id="lab-penalti" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Memutus Lingkaran Pengulangan</h3></div>
+    <p class="lab-goal">Yang harus disadari: penalti menolong, tetapi berlebihan merusak kata yang memang harus berulang. Geser θ dari 1,0 ke 1,3: sorotan merah (4-gram berulang) hilang. Terus ke 2,0: teks rusak, dan kartu "nama tokoh" menunjukkan " Ben" hampir mustahil.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="gen-text" data-role="text" aria-live="polite"></div>
+        <p class="stage-cap"><b>Merah:</b> token yang termasuk 4-gram yang muncul ≥ 2 kali. <b>Abu:</b> prompt.</p>
+        <div class="stage-grid">
+          <canvas data-role="bars" aria-label="Sepuluh logit teratas pada langkah pertama sebelum dan sesudah penalti"></canvas>
+          <canvas data-role="curve" aria-label="Kurva distinct-4 dan peluang token B terhadap kekuatan penalti"></canvas>
+        </div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Prompt</span><input type="text" data-c="prompt" value='Lily said, "I like it. I like it. I like it.' maxlength="200" aria-label="Prompt penalti"></label>
+        <div class="ctrl"><span>Jenis penalti</span><div class="seg" data-c="kind"><button type="button" data-value="rep" class="on">repetition θ</button><button type="button" data-value="freq">frequency</button><button type="button" data-value="pres">presence</button></div></div>
+        <label class="ctrl" data-role="w-rep"><span>θ (1 = mati)</span><output></output><input type="range" data-c="rep" min="1" max="2" step="0.05" value="1"></label>
+        <label class="ctrl" data-role="w-add" style="display:none"><span>α (0 = mati)</span><output></output><input type="range" data-c="add" min="0" max="2" step="0.05" value="0.5"></label>
+        <label class="ctrl"><span>Jendela konteks penalti</span><select data-c="win"><option value="0">seluruh konteks (transformers)</option><option value="64">64 token terakhir (llama.cpp)</option></select></label>
+        <label class="ctrl"><span>Mode</span><select data-c="mode"><option value="greedy">greedy</option><option value="sample">sampling T 1,0, seed 1948</option></select></label>
+        <label class="ctrl"><span>Langkah</span><output></output><input type="range" data-c="n" min="40" max="160" step="20" value="120"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="sweep">Sapu 6 nilai</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="stories260K (karpathy/tinyllamas, MIT) dijalankan dengan LM di browser; penalti θ seperti RepetitionPenaltyLogitsProcessor transformers 5.27.1, frequency/presence bentuk aditif (R26 §2.4)" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>θ = 1,0 (awal): distinct-4 0,752, 61 token tersorot merah, dan teks ditutup "They did not know what to do." tiga kali. Diagram kiri: <code>" I"</code> berlogit 14,706.</li>
+        <li>θ = 1,3: distinct-4 1,000, tidak ada sorotan. Batang <code>" I"</code> (bergaris miring karena ada di konteks) turun ke 11,312, sedangkan p(" B") di kartu nama tokoh jatuh dari 0,8386 ke 0,0897.</li>
+        <li>θ = 2,0: distinct-4 tetap 1,000 tetapi muncul "separat all the pretending"; p(" B") = 0,0009. Klik "Sapu 6 nilai" untuk kurva distinct-4 terhadap θ.</li>
+        <li>Ganti ke frequency, α = 0,5: distinct-4 1,000 dan p(" B") masih 0,7697. Penalti aditif memutus lingkaran ini sambil membiarkan nama tokoh.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ===================================================================== s-structured -->
+<section class="sec" id="s-structured" data-title="Keluaran terstruktur">
+  <h2>Keluaran terstruktur: automaton di tingkat token</h2>
+  <p>Aplikasi sering butuh keluaran yang bisa dibaca program: JSON untuk API, tanggal berformat tetap, satu label dari daftar tertutup. Ada tiga tingkat jaminan:</p>
+  <ol class="steps">
+    <li><b>Prompting</b> ("balas dalam JSON"). Format hanya dibuat lebih mungkin. Model kecil atau prompt panjang tetap bisa melenceng.</li>
+    <li><b>Mode JSON.</b> Keluaran dijamin JSON yang sah, tetapi tanpa skema: kunci dan tipe bisa apa saja.</li>
+    <li><b><span data-g="JSON Schema">JSON Schema</span> atau <span data-g="Grammar">grammar</span>.</b> Keluaran dijamin cocok dengan skema (kunci wajib, tipe, batas) atau tata bahasa formal tertentu.</li>
+  </ol>
+  <p>Tingkat 2 dan 3 dikerjakan dengan <span data-g="Constrained decoding">constrained decoding</span>: decoder menolak token yang melanggar aturan sebelum token itu sempat dipilih. Hasilnya disebut <span data-g="Structured output">structured output</span>, nama fitur yang sama di API vendor dan mesin inferensi.</p>
+
+  <h3>Mekanisme: dari aturan ke mask</h3>
+  <p>Willard dan Louf (2023) merumuskan cara yang kini menjadi dasar banyak library:</p>
+  <ol class="steps">
+    <li>Ubah regex atau skema menjadi automaton hingga deterministik (DFA). Untuk tata bahasa bebas konteks, misalnya JSON bersarang tanpa batas kedalaman, pakai <i>pushdown automaton</i>.</li>
+    <li>Untuk tiap keadaan \(q\) dan tiap token \(x\), cek apakah seluruh string token itu bisa dibaca dari \(q\) tanpa automaton mati.</li>
+    <li>Saat decoding, beri \(-\infty\) pada token yang tidak sah, lalu normalkan ulang sisanya.</li>
+  </ol>
+  $$\tilde z_{t,x} = \begin{cases} z_{t,x} & \text{bila } \delta^*\big(q_t, s(x)\big) \ne \bot \\ -\infty & \text{lainnya} \end{cases}, \qquad q_{t+1} = \delta^*\big(q_t, s(x_t)\big)$$
+  <dl class="eq-explain">
+    <dt>\(q_t\)</dt><dd>keadaan automaton sesudah membaca semua karakter yang sudah ditulis</dd>
+    <dt>\(s(x)\)</dt><dd>string token \(x\) apa adanya, termasuk spasi di depan; token byte <code>&lt;0xNN&gt;</code> dipetakan ke karakternya</dd>
+    <dt>\(\delta^*\)</dt><dd>fungsi transisi yang membaca string karakter demi karakter</dd>
+    <dt>\(\bot\)</dt><dd>keadaan mati: ada karakter yang tidak punya transisi</dd>
+  </dl>
+  <p>Gagasan utama paper itu adalah <b>indeks</b>: himpunan token sah untuk tiap keadaan bisa dihitung sekali di muka, kira-kira \(|Q| \cdot V\) pengecekan. Untuk automaton tanggal di bawah, itu \(14 \times 512 = 7.168\) pengecekan, seketika di browser. Pada vocabulary 200 ribu token dan automaton ribuan keadaan, indeks inilah yang membuat structured output cukup cepat untuk produksi.</p>
+
+  <figure class="fig wide" id="fig-automaton">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="DFA tanggal 14 keadaan dengan keadaan 5 menyala, grid 512 token dengan 4 sel sah, dan diagram batang peluang sebelum dan sesudah mask">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g3c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah cyan"/></marker></defs>
+      <text class="t" x="24" y="24">DFA tanggal DD-MM-20YY (14 keadaan)</text>
+      <text class="s" x="24" y="42">sudah ditulis: <tspan class="m f-ink">30-</tspan> → automaton di keadaan 5</text>
+      <g class="s m">
+        <path class="ln cyan" d="M43 120 L91 168" marker-end="url(#ah-g3c)"/><path class="ln" d="M43 112 L91 70" marker-end="url(#ah-g3)"/><path class="ln" d="M44 116 H90" marker-end="url(#ah-g3)"/>
+        <text x="58" y="88">0</text><text x="56" y="110">1–2</text><text x="52" y="160" class="f-ink">3</text>
+        <path class="ln" d="M117 70 L145 110" marker-end="url(#ah-g3)"/><path class="ln" d="M118 116 H143" marker-end="url(#ah-g3)"/><path class="ln cyan" d="M117 162 L145 122" marker-end="url(#ah-g3c)"/>
+        <text x="122" y="80">1–9</text><text x="117" y="108">0–9</text><text x="122" y="160" class="f-ink">0–1</text>
+        <path class="ln cyan" d="M170 116 H195" marker-end="url(#ah-g3c)"/><text x="178" y="108" class="f-ink">-</text>
+        <path class="ln" d="M221 112 L249 90" marker-end="url(#ah-g3)"/><path class="ln" d="M221 120 L249 142" marker-end="url(#ah-g3)"/>
+        <text x="228" y="92">0</text><text x="230" y="146">1</text>
+        <path class="ln" d="M274 90 L301 110" marker-end="url(#ah-g3)"/><path class="ln" d="M274 142 L301 122" marker-end="url(#ah-g3)"/>
+        <text x="280" y="92">1–9</text><text x="280" y="148">0–2</text>
+        <path class="ln" d="M326 116 H351" marker-end="url(#ah-g3)"/><text x="334" y="108">-</text>
+        <path class="ln" d="M378 116 H403" marker-end="url(#ah-g3)"/><text x="386" y="108">2</text>
+        <path class="ln" d="M430 116 H455" marker-end="url(#ah-g3)"/><text x="438" y="108">0</text>
+        <path class="ln" d="M482 116 H507" marker-end="url(#ah-g3)"/><text x="484" y="108">0–9</text>
+        <path class="ln" d="M534 116 H559" marker-end="url(#ah-g3)"/><text x="536" y="108">0–9</text>
+      </g>
+      <g class="s m" text-anchor="middle">
+        <circle class="st path" cx="30" cy="116" r="13"/><text x="30" y="120">0</text>
+        <circle class="st" cx="104" cy="64" r="13"/><text x="104" y="68">1</text>
+        <circle class="st" cx="104" cy="116" r="13"/><text x="104" y="120">2</text>
+        <circle class="st path" cx="104" cy="168" r="13"/><text x="104" y="172">3</text>
+        <circle class="st path" cx="157" cy="116" r="13"/><text x="157" y="120">4</text>
+        <circle class="st on" cx="208" cy="116" r="14"/><text x="208" y="120" class="f-ink">5</text>
+        <circle class="st" cx="261" cy="86" r="13"/><text x="261" y="90">6</text>
+        <circle class="st" cx="261" cy="146" r="13"/><text x="261" y="150">7</text>
+        <circle class="st" cx="313" cy="116" r="13"/><text x="313" y="120">8</text>
+        <circle class="st" cx="365" cy="116" r="13"/><text x="365" y="120">9</text>
+        <circle class="st" cx="417" cy="116" r="13"/><text x="417" y="120">10</text>
+        <circle class="st" cx="469" cy="116" r="13"/><text x="469" y="120">11</text>
+        <circle class="st" cx="521" cy="116" r="13"/><text x="521" y="120">12</text>
+        <circle class="st fin" cx="573" cy="116" r="13"/><circle class="st" cx="573" cy="116" r="9"/><text x="573" y="120">13</text>
+      </g>
+      <text class="s" x="24" y="208">Biru: jalur 0 → 3 → 4 → 5. Dari keadaan 5 hanya <tspan class="m f-ink">0</tspan> atau <tspan class="m f-ink">1</tspan> yang boleh (bulan 01–12).</text>
+      <text class="t sm" x="640" y="24">512 token (16 × 32), sah di keadaan 5</text>
+      <defs><pattern id="pat-g3" width="9" height="9" patternUnits="userSpaceOnUse" x="640" y="34"><rect class="cell" width="9" height="9"/></pattern></defs>
+      <rect x="640" y="34" width="288" height="144" fill="url(#pat-g3)" stroke="var(--line-2)"/>
+      <g data-tip="<b>Sel menyala</b><br>id = baris × 32 + kolom. 51 dan 52 adalah token byte &lt;0x30&gt; dan &lt;0x31&gt;; 475 dan 477 adalah karakter '1' dan '0'."><rect class="cell on" x="811" y="43" width="9" height="9"/><rect class="cell on" x="820" y="43" width="9" height="9"/><rect class="cell on" x="883" y="160" width="9" height="9"/><rect class="cell on" x="901" y="160" width="9" height="9"/></g>
+      <text class="s" x="640" y="196">4 sel: <tspan class="m">"0"</tspan> 477 · <tspan class="m">"1"</tspan> 475 · <tspan class="m">&lt;0x30&gt;</tspan> 51 · <tspan class="m">&lt;0x31&gt;</tspan> 52</text>
+      <line x1="24" y1="222" x2="936" y2="222" stroke="var(--line)"/>
+      <text class="t sm" x="24" y="246">Peluang asli model di keadaan 5</text>
+      <text class="s" x="24" y="264">massa sah = 4,5·10⁻⁵; model ingin menulis <tspan class="m f-ink">"b"</tspan> (0,30)</text>
+      <g class="s m">
+        <text x="110" y="292" text-anchor="end">"b" (tidak sah)</text><rect class="barx" x="118" y="282" width="270" height="13" rx="2"/><text x="394" y="293">0,3000</text>
+        <text x="110" y="314" text-anchor="end">"0"</text><rect class="f-acc" x="118" y="304" width="1.5" height="13"/><text x="126" y="315">4,5·10⁻⁵</text>
+        <text x="110" y="336" text-anchor="end">"1"</text><rect class="f-acc" x="118" y="326" width="1" height="13"/><text x="126" y="337">5,9·10⁻⁷</text>
+        <text x="110" y="358" text-anchor="end">&lt;0x30&gt; · &lt;0x31&gt;</text><rect class="f-acc" x="118" y="348" width="1" height="13"/><text x="126" y="359">7,2·10⁻¹² · 7,2·10⁻¹²</text>
+      </g>
+      <text class="t sm" x="500" y="246">Sesudah mask dan renormalisasi</text>
+      <text class="s" x="500" y="264">dibagi massa sah: 4,4775·10⁻⁵ / 4,5368·10⁻⁵ = 0,9869</text>
+      <g class="s m">
+        <text x="590" y="314" text-anchor="end">"0"</text><rect class="f-acc" x="598" y="304" width="270" height="13" rx="2"/><text x="874" y="315">0,9869</text>
+        <text x="590" y="336" text-anchor="end">"1"</text><rect class="f-acc" x="598" y="326" width="3.6" height="13" rx="1"/><text x="608" y="337">0,0131</text>
+        <text x="590" y="358" text-anchor="end">&lt;0x30&gt; · &lt;0x31&gt;</text><rect class="f-acc" x="598" y="348" width="1" height="13"/><text x="606" y="359">1,6·10⁻⁷ masing-masing</text>
+      </g>
+      <text class="s" x="24" y="388">Mask dihitung dari automaton, bukan dari model. Model hanya menentukan urutan di antara token yang sah.</text>
+    </svg>
+    <figcaption><b>Gambar 26.3.</b> Automaton kekangan dan mask token, angka nyata dari model 260K pada prompt "The party was on" (langkah keempat, sesudah <code>30-</code>). Kiri: DFA; kanan: grid seluruh vocabulary dengan token sah menyala; bawah: peluang sebelum dan sesudah renormalisasi. Diadaptasi dari gagasan indeks Willard &amp; Louf (2023).</figcaption>
+  </figure>
+
+  <p>Ikuti angkanya. Sesudah <code>30-</code> automaton berada di keadaan 5, dan hanya empat token yang sah: karakter <code>"0"</code> dan <code>"1"</code>, ditambah kembaran byte-nya <code>&lt;0x30&gt;</code> dan <code>&lt;0x31&gt;</code>. Massa peluang keempatnya hanya 4,5·10⁻⁵: model sebenarnya ingin menulis <code>"b"</code> dengan peluang 0,30. Sesudah renormalisasi, <code>"0"</code> mendapat 0,9869 dan dipilih. Formatnya benar karena algoritma memaksanya, bukan karena model mau.</p>
+
+  <h3>Batas dan jebakan</h3>
+  <ul>
+    <li><b>Lokal tidak sama dengan global.</b> Renormalisasi per langkah sama dengan sampling dari \(p\) yang dipotong lokal. Hasilnya bukan sampel dari \(p(y \mid y \in L)\), yaitu distribusi model yang dikondisikan pada seluruh string sah. Model bisa terdorong ke jalur yang massanya kecil dan tidak bisa mundur.</li>
+    <li><b>Massa sah adalah sinyal.</b> Pada kekangan tanggal, massa sah per langkah berkisar dari 9,3·10⁻⁷ sampai 0,099: model hampir tidak pernah ingin menulis angka di sini. Mencatat massa sah per langkah adalah cara murah untuk mendeteksi format yang dipaksakan.</li>
+    <li><b>Tokenisasi non-kanonik.</b> Kekangan pilihan tertutup (" red", " blue", " green", " pink", lalu titik) menghasilkan <code>' g' 'r' 'e' 'e' 'n' '.'</code>, padahal encoder memecah " green" menjadi <code>' g' 're' 'en'</code>. Di langkah kedua, <code>"r"</code> (0,1889) sedikit mengungguli <code>"re"</code> (0,1681), jadi greedy memilih <code>"r"</code>. Sesudahnya model terjebak: massa token sah di langkah ketiga hanya 2·10⁻⁵, karena model tidak pernah melihat "gr" diikuti "e" sebagai token terpisah. Beurer-Kellner dkk. (2024) membahas masalah keselarasan token ini.</li>
+    <li><b>Token byte.</b> Karakter <code>{</code> tidak ada di antara potongan teks tok512, sehingga hanya bisa ditulis sebagai token byte <code>&lt;0x7B&gt;</code> (id 126). Setiap karakter ASCII juga punya kembaran byte (<code>"r"</code> = 420 dan <code>&lt;0x72&gt;</code>). Di langkah pertama kekangan warna, 6 token sah termasuk dua "spasi": token <code>" "</code> dan <code>&lt;0x20&gt;</code>. Mask yang lupa token byte membuat kekangan JSON macet di langkah pertama.</li>
+    <li><b>Kualitas penalaran.</b> Tam dkk. (2024) meneliti dampak pembatasan format pada performa; riset modul ini hanya membaca metadata paper itu, jadi tidak ada angka yang dikutip. Pola praktis yang lazim: biarkan model bernalar bebas dulu, lalu kekang hanya bagian jawaban.</li>
+  </ul>
+
+  <h3>Contoh nyata pada 260K</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kekangan</th><th>Prompt</th><th>Hasil (greedy)</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>K1 pilihan tertutup (19 keadaan)</td><td>"Lily's favorite color was"</td><td><code>" green."</code></td><td>langkah 0: 6 token sah, massa 0,132; tanpa kekangan model menulis " a big, red colorful"</td></tr>
+        <tr><td>K2 tanggal DD-MM-20YY (14 keadaan)</td><td>"The party was on"</td><td><code>30-05-2000</code></td><td>sama persis dengan xgrammar <code>compile_regex</code>; tanpa kekangan: " a big park. It was a big,"</td></tr>
+        <tr><td>K3 struktur (33 keadaan)</td><td>"Lily was five years old. Her data:"</td><td><code>{"nama": "Yes", "umur": 30}</code></td><td>token pertama wajib <code>&lt;0x7B&gt;</code>, satu-satunya yang sah; JSON sah, isinya salah dua-duanya</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="stories260K + DFA tulis tangan (Lab 26.4, selftest); xgrammar 0.2.9 lewat code/constrained_json.py" data-tanggal="24–26 Des 2026"></p>
+  <p>K3 layak dibaca langkah demi langkah. Delapan token pertama dipaksa: massa sahnya di bawah 0,015. Sesudah <code>{"nama":</code> sesuatu berubah: massa token sah naik ke 0,961 tanpa paksaan, hampir seluruhnya di <code>' "'</code> (0,9943 sesudah renormalisasi). Model meniru pola yang sudah ada di konteksnya sendiri. Lalu ia mengisi nama dengan "Yes" dan umur dengan 30, padahal prompt menyebut Lily berumur lima tahun.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "keluaran JSON yang sah berarti isinya benar".</b> Constrained decoding menjamin sintaks, bukan fakta. <code>{"nama": "Yes", "umur": 30}</code> lolos validasi skema mana pun yang meminta string dan bilangan bulat 1–99. Validasi isi (apakah umur cocok dengan teks sumber) tetap tugas aplikasi. Massa sah yang kecil justru tanda model "tidak setuju" dengan isi yang dipaksakan.</p>
+  </div>
+
+  <h3>Library dan API per 24 Desember 2026</h3>
+  <ul>
+    <li><b>xgrammar 0.2.9</b> (rilis PyPI 9 Nov 2026; terpasang di venv kursus bersama <code>apache-tvm-ffi</code> 0.1.16) dan <b>llguidance 1.11.0</b> (17 Des 2026). Keduanya punya wheel Windows untuk Python 3.12.</li>
+    <li><b>outlines 1.3.3</b> (6 Agu 2026, Python &lt; 3.14) dengan <b>outlines-core 0.2.14</b>; <b>guidance 0.3.1</b> (3 Feb 2026). <b>lm-format-enforcer 0.11.3</b> (24 Agu 2025) sebaiknya dianggap legacy: dokumentasi vLLM memuat bagian "Migrating from LM Format Enforcer".</li>
+    <li><b>vLLM</b> menyebut tiga backend, "xgrammar, guidance, and outlines", dengan pilihan bawaan <code>auto</code>. Field lama <code>guided_json</code> dan kawan-kawannya dihapus di v0.12.0 dan diganti <code>structured_outputs</code>.</li>
+    <li><b>Anthropic</b>: structured outputs beta sejak 14 Nov 2025 dan keluar dari beta 29 Jan 2026. Sejak 21 Des 2026, model sesudah Claude 5.5 punya stop reason baru <code>schema_enforcement_failed</code>, yang menurut catatan rilis terjadi "in rare cases" <span class="claim" data-claim="resmi"></span>.</li>
+    <li><b>Google</b> menyarankan structured outputs sebagai pengganti prefill (panduan Gemini 3.6) <span class="claim" data-claim="resmi"></span>. <b>OpenAI</b> menyediakan Structured Outputs <span class="claim" data-claim="resmi"></span>.</li>
+  </ul>
+  <p class="src-date" data-sumber="PyPI JSON, docs.vllm.ai, platform.claude.com release notes, aistudio.google.com, developers.openai.com (R26 §2.5, log verifikasi)" data-tanggal="24 Des 2026"></p>
+
+  <p>Script <code>constrained_json.py</code> menjalankan xgrammar pada model 260K yang dimuat sebagai <code>LlamaForCausalLM</code>. Bobot Q dan K dipermutasi dari konvensi RoPE pasangan bertetangga (llama2.c, dipakai kursus) ke <code>rotate_half</code> (Hugging Face); detail permutasinya ada di kode.</p>
+  <div class="code" data-lang="python" data-file="code/constrained_json.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+import xgrammar as xgr
+enc = ["<unk>", "<s>", "</s>"] + [s.replace(" ", "\u2581") for s in vocab[3:]]   # spasi gaya SentencePiece
+ti = xgr.TokenizerInfo(enc, vocab_type=xgr.VocabType.BYTE_FALLBACK, vocab_size=512,
+                       stop_token_ids=[1], add_prefix_space=True)
+comp = xgr.GrammarCompiler(ti)
+schema = {"type": "object", "properties": {"nama": {"type": "string", "maxLength": 8},
+          "umur": {"type": "integer", "minimum": 1, "maximum": 99}},
+          "required": ["nama", "umur"], "additionalProperties": False}
+cg = comp.compile_json_schema(json.dumps(schema), any_whitespace=False)
+cr = comp.compile_regex(r"(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-20[0-9]{2}")
+for g, prompt in [(cg, "Lily was five years old. Her data:"), (cr, "The party was on")]:
+    out = m.generate(ids_of(prompt), max_new_tokens=40, do_sample=False, eos_token_id=1, pad_token_id=0,
+                     logits_processor=[xgr.contrib.hf.LogitsProcessor(g)])     # objek baru tiap panggilan
+</script>
+    <ol class="ann">
+      <li data-lines="2-4">xgrammar perlu tahu string tiap token. tok512 menyimpan spasi biasa; xgrammar mengharapkan ▁ (U+2581) untuk tokenizer gaya SentencePiece, dan <code>BYTE_FALLBACK</code> untuk token <code>&lt;0xNN&gt;</code>.</li>
+      <li data-lines="9">Skema dikompilasi menjadi automaton; <code>any_whitespace=False</code> melarang spasi bebas di antara token JSON.</li>
+      <li data-lines="12-13">Prosesor ini mengisi bitmask token sah berbentuk (1, 16) int32 untuk V = 512 dan memberi −∞ pada token lain. Ia menyimpan keadaan automaton, jadi buat baru untuk tiap panggilan.</li>
+    </ol>
+  </div>
+  <pre class="code-out" data-role="out-xgr">json   : {"nama": "Yes, it'", "umur": 30}
+tanggal: 30-05-2000</pre>
+  <p>Hasil JSON xgrammar sedikit berbeda dari K3 tulis tangan karena skemanya berbeda: <code>maxLength 8</code> mengizinkan koma dan apostrof sebagai isi string, sedangkan K3 hanya huruf. Tanggalnya sama persis.</p>
+  <div class="fn-ref" data-fns="xgrammar.TokenizerInfo,xgrammar.GrammarCompiler,xgrammar.contrib.hf.LogitsProcessor"></div>
+
+  <div class="callout industry">
+    <p>Untuk JSON di produksi, pakai structured output dari mesin inferensi atau API alih-alih mengandalkan prompt. Lalu tangani tiga kasus yang tetap mungkin: stop reason seperti <code>schema_enforcement_failed</code>, keluaran terpotong karena <code>max_new_tokens</code> habis di tengah objek, dan isi yang sah secara skema tetapi salah. Catat massa sah atau logprob bila mesinnya menyediakan.</p>
+  </div>
+
+  <h3>Lab: format dijamin, isi tidak</h3>
+  <div class="lab" id="lab-constrained" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Decoding Terkekang oleh Automaton</h3></div>
+    <p class="lab-goal">Yang harus disadari: format dijamin oleh algoritma, bukan oleh kepatuhan model; isinya tetap bisa salah. Jalankan langkah demi langkah dan perhatikan "massa sah": seberapa besar peluang model yang jatuh di token yang diizinkan.</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <canvas data-role="dfa" aria-label="Graf automaton dengan keadaan aktif menyala"></canvas>
+        <div class="gen-text" data-role="text" aria-live="polite"></div>
+        <div class="stage-grid">
+          <canvas data-role="grid" aria-label="Grid seluruh token; token yang sah di keadaan aktif menyala"></canvas>
+          <canvas data-role="bars" aria-label="Peluang asli dan sesudah mask untuk token sah teratas"></canvas>
+        </div>
+        <div class="warn-card" data-role="warn"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Kekangan</span><select data-c="k"><option value="K1">K1 pilihan tertutup (warna)</option><option value="K2">K2 tanggal DD-MM-20YY</option><option value="K3">K3 struktur {"nama", "umur"}</option><option value="MINI">Bahasa Mini (distribusi eksak)</option></select></label>
+        <label class="ctrl"><span>Prompt</span><input type="text" data-c="prompt" value="Lily's favorite color was" maxlength="120" aria-label="Prompt kekangan"></label>
+        <label class="ctrl" data-role="w-mini" style="display:none"><span>Pilihan hewan</span><select data-c="set"><option value="all">semua HEWAN (6 kata)</option><option value="ka">{kucing, ayam}</option></select></label>
+        <label class="ctrl"><span>Mode</span><select data-c="mode"><option value="0">greedy</option><option value="1">sampling T 1,0</option></select></label>
+        <div class="ctrl" data-role="w-seed" style="display:none"><div class="ctrl-2"><label>seed<input type="number" data-c="seed" value="7" min="0" max="99999" step="1"></label></div></div>
+        <div><label class="toggle"><input type="checkbox" data-c="off"> Matikan kekangan (pembanding)</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="all" checked> Tampilkan semua token sah di grid</label></div>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Jalankan</button><button class="btn sm" type="button" data-c="step">Langkah</button><button class="btn sm" type="button" data-c="reset">Ulang</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="stories260K (karpathy/tinyllamas, MIT) dijalankan dengan LM di browser; DFA tulis tangan K1–K3 (R26 §7.4); Bahasa Mini v1 eksak (TXT.mini)" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>K1, greedy: hasil <code>" green."</code> lewat <code>' g' 'r' 'e' 'e' 'n' '.'</code>. Langkah 1: 6 token sah, massa 0,132, renormal <code>" g"</code> 0,3612. Langkah 3: massa jatuh ke 2·10⁻⁵ (tokenisasi non-kanonik) dan kartu merah muncul.</li>
+        <li>K2: hasil <code>30-05-2000</code>. Langkah 1: 8 token sah (karakter 0–3 dan kembaran byte-nya), massa 9,3·10⁻⁷. Langkah 4 (keadaan 5): 4 token sah, <code>"0"</code> 0,9869 sesudah renormalisasi, sama dengan Gambar 26.3.</li>
+        <li>K3: token pertama hanya <code>&lt;0x7B&gt;</code> (grid: satu sel). Sesudah <code>{"nama":</code> massa sah naik ke 0,961. Hasil akhir <code>{"nama": "Yes", "umur": 30}</code>. Mode sampling seed 7: <code>{"nama": "Yesouldm", "umur": 30}</code>.</li>
+        <li>Bahasa Mini, pilihan {kucing, ayam}: model eksak memberi "anjing" peluang 1 sesudah "hewan budi adalah", jadi massa sah = 0. Lab memakai distribusi seragam atas token sah dan menulis "kucing": format benar, fakta salah. Nyalakan "Matikan kekangan" pada K1–K3 untuk melihat apa yang sebenarnya ingin ditulis model.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ===================================================================== s-logprobs -->
+<section class="sec" id="s-logprobs" data-title="Logprobs">
+  <h2>Logprobs: membaca keyakinan model</h2>
+  <p>Sejauh ini peluang dipakai untuk memilih. Peluang yang sama juga bisa dipakai untuk <i>mengukur</i>: seberapa terkejut model oleh sebuah token, seberapa mungkin sebuah kalimat menurut model, di bagian mana model ragu. Alatnya disebut <span data-g="Logprobs">logprobs</span>.</p>
+
+  <h3>Definisi</h3>
+  <p>Logprob token adalah \(\log p_\theta(x_t \mid x_{&lt;t}) \le 0\). Nilai 0 berarti model yakin penuh; makin negatif, makin mengejutkan. Logprob barisan adalah jumlah logprob tokennya, karena <span data-g="Chain rule probabilitas">chain rule</span> peluang mengubah perkalian menjadi penjumlahan (<a href="../m03-probabilitas-ngram/index.html#s-chain-rule">M03</a>). <span data-g="Perplexity">Perplexity</span> adalah eksponensial dari rata-rata logprob negatif:</p>
+  $$\log p(x_{1:N}) = \sum_{t=1}^{N} \log p(x_t \mid x_{&lt;t}), \qquad \mathrm{PPL} = \exp\!\Big(-\frac{1}{N}\sum_{t=1}^{N} \log p(x_t \mid x_{&lt;t})\Big)$$
+  <dl class="eq-explain">
+    <dt>\(N\)</dt><dd>jumlah token yang diprediksi (BOS tidak dihitung sebagai target)</dd>
+    <dt>PPL</dt><dd>"berapa banyak pilihan setara" yang dirasakan model per token; 1 berarti model selalu yakin penuh</dd>
+    <dt>top logprobs</dt><dd>\(k\) token alternatif teratas di tiap posisi beserta logprob-nya, berguna untuk melihat apa yang hampir ditulis model</dd>
+  </dl>
+
+  <h3>Contoh nyata: kalimat yang wajar dan yang aneh</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kalimat</th><th>N token</th><th>Σ logprob</th><th>PPL</th><th>Token paling mengejutkan</th></tr></thead>
+      <tbody>
+        <tr><td>"Once upon a time, there was a little girl named Lily."</td><td>15</td><td>−1,5021</td><td>1,105</td><td><code>" little"</code> −0,494; <code>" g"</code> −0,446</td></tr>
+        <tr><td>"… a little <b>dog</b> named Lily."</td><td>14</td><td>−8,8128</td><td>1,877</td><td><code>" do"</code> −3,842; <code>" Lily"</code> −4,019</td></tr>
+        <tr><td>"… a <b>purple car</b> named Lily."</td><td>18</td><td>−16,4577</td><td>2,495</td><td><code>" p"</code> −4,172; <code>"ar"</code> −3,593</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="stories260K, R26 §2.6; dihitung ulang di Node dengan LM untuk build modul ini (−16,4579 untuk baris ketiga, selisih pembulatan float32)" data-tanggal="24–26 Des 2026"></p>
+  <p>Contoh hitung: PPL kalimat pertama \(= e^{1{,}5021/15} = e^{0{,}1001} = 1{,}105\). Kalimat kedua lebih pendek satu token, tetapi Σ logprob-nya hampir enam kali lebih negatif. Dua token menyumbang hampir semuanya: <code>" do"</code> (−3,842, awal "dog") dan <code>" Lily"</code> (−4,019). Model "tahu" bahwa dalam korpus cerita anaknya, anjing jarang dinamai Lily. Membaca logprob per token menunjukkan <i>di mana</i> sebuah teks tidak cocok dengan model, bukan hanya <i>bahwa</i> ia tidak cocok.</p>
+  <p>Lab 26.1 menampilkan dua angka ini untuk teks yang dihasilkan: Σ logprob dan PPL, keduanya diukur terhadap distribusi <b>asli</b> model. Teks greedy 120 token punya PPL 1,66; teks dengan preset Kacau (T = 2) punya PPL 54,16 terhadap model yang sama.</p>
+
+  <h3>Logprobs di transformers: sesudah atau sebelum prosesor?</h3>
+  <p><code>generate(..., return_dict_in_generate=True, output_scores=True)</code> mengembalikan <code>scores</code>: logit <b>sesudah</b> prosesor. Dengan top-k 5, hanya 5 dari 512 entri di <code>scores[0]</code> yang hingga. <code>output_logits=True</code> mengembalikan <code>logits</code> mentah. <code>model.compute_transition_scores(sequences, scores, beam_indices=None, normalize_logits=False)</code> mengambil skor token yang terpilih. Perbedaan dua sumber itu terlihat jelas pada enam token sampel (T = 0,7, top-k 5):</p>
+  <div class="code" data-lang="python" data-file="code/hf_generate.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+torch.manual_seed(0)
+gd = m.generate(x, max_new_tokens=6, do_sample=True, temperature=0.7, top_k=5, return_dict_in_generate=True,
+                output_scores=True, output_logits=True, eos_token_id=1, pad_token_id=0)
+ts = m.compute_transition_scores(gd.sequences, gd.scores, normalize_logits=True)[0]   # sesudah prosesor
+tl = m.compute_transition_scores(gd.sequences, gd.logits, normalize_logits=True)[0]   # distribusi asli
+print(int(torch.isfinite(gd.scores[0]).sum()), int(torch.isfinite(gd.logits[0]).sum()))
+</script>
+    <ol class="ann">
+      <li data-lines="2-3"><code>output_scores</code> dan <code>output_logits</code> menyimpan satu tensor (B, V) per langkah; untuk teks panjang dan vocabulary besar, ini memori yang tidak kecil.</li>
+      <li data-lines="4"><code>normalize_logits=True</code> menerapkan log-softmax ulang. Dari <code>scores</code>, hasilnya logprob terhadap distribusi yang sudah dipotong dan diberi temperature.</li>
+      <li data-lines="5">Dari <code>logits</code> mentah, hasilnya logprob model yang sebenarnya; inilah yang dipakai untuk perplexity dan kalibrasi.</li>
+    </ol>
+  </div>
+  <pre class="code-out">5 512
+token sampel      : [',', ' there', ' was', ' a', ' little', ' g']
+logprob (scores)  : [-0.0066, -0.0172, -0.0017, -0.0, -0.1104, -0.2726] ← distribusi sesudah T 0,7 dan top-k 5
+logprob (logits)  : [-0.0317, -0.0684, -0.016, -0.0008, -0.494, -0.4459] ← distribusi asli model</pre>
+  <p>Token <code>" little"</code> berlogprob −0,494 menurut model, tetapi −0,1104 menurut distribusi yang sudah ditajamkan dan dipotong. Bila kamu menghitung keyakinan atau perplexity dari <code>scores</code>, angkanya tampak jauh lebih yakin daripada model sebenarnya.</p>
+  <div class="fn-ref" data-fns="transformers.GenerationMixin.compute_transition_scores"></div>
+
+  <h3>Logprobs sebagai sinyal keyakinan</h3>
+  <p>Logprob rendah atau entropi tinggi menandai bagian yang mungkin dikarang. Tetapi logprob tidak otomatis <i>terkalibrasi</i>: peluang 0,9 tidak menjamin benar 90% dari waktu, apalagi sesudah RLHF yang mendorong model terdengar yakin. Kalibrasi dan cara memperbaikinya dibahas di <a href="../m30-halusinasi/index.html#s-kalibrasi">M30</a>. Di API frontier, logprobs makin langka (bagian berikutnya), dan endpoint keputusan bertipe seperti Decisions API mengembalikan <b>probabilitas jawaban terstruktur</b> sebagai penggantinya.</p>
+
+  <div class="callout intuition">
+    <p>Logprob adalah "rasa kaget" model, diukur per token. Kalimat yang wajar terasa mulus: setiap token kira-kira sudah diduga. Kalimat aneh terasa tersendat di tempat-tempat tertentu. Perplexity merangkum rasa kaget itu menjadi satu angka; logprob per token menunjukkan tempat tersendatnya.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-speculative -->
+<section class="sec" id="s-speculative" data-title="Speculative decoding">
+  <h2>Speculative decoding: draft cepat, verifikasi teliti</h2>
+  <p>Decode LLM besar di GPU dibatasi oleh <b>bandwidth memori</b>, bukan oleh hitungan: untuk menghasilkan satu token, seluruh bobot harus dibaca dari memori. Membaca bobot sekali untuk memeriksa empat posisi hampir sama mahalnya dengan membacanya untuk satu posisi. <span data-g="Speculative decoding">Speculative decoding</span> memanfaatkan celah ini. Model murah, disebut <span data-g="Draft model">draft</span> dengan distribusi \(q\), menebak \(k\) token. Model besar (target, distribusi \(p\)) lalu memeriksa \(k\) posisi itu dalam <b>satu</b> forward paralel, seperti saat memproses prompt.</p>
+
+  <h3>Algoritma</h3>
+  <p>Leviathan, Kalman, dan Matias (arXiv 30 Nov 2022; ICML 2023), dan secara independen Chen dkk. (Feb 2023), memakai aturan yang sama:</p>
+  <ol class="steps">
+    <li>Draft mengambil \(\tilde x_1, \dots, \tilde x_k\) dengan \(\tilde x_i \sim q(\cdot \mid x, \tilde x_{&lt;i})\).</li>
+    <li>Target menghitung \(p(\cdot \mid x, \tilde x_{&lt;i})\) untuk \(i = 1, \dots, k+1\) sekaligus, dalam satu forward.</li>
+    <li>Untuk \(i = 1, \dots, k\): terima \(\tilde x_i\) dengan peluang \(\min\!\big(1, p(\tilde x_i)/q(\tilde x_i)\big)\). Bila ditolak, ambil token pengganti dari distribusi sisa \(r(x) = \dfrac{\max(0,\, p(x) - q(x))}{\sum_y \max(0,\, p(y) - q(y))}\), lalu berhenti.</li>
+    <li>Bila semua \(k\) token diterima, ambil satu token bonus dari \(p(\cdot \mid x, \tilde x_{\le k})\).</li>
+  </ol>
+  <p>Setiap verifikasi menghasilkan paling sedikit satu token (pengganti atau bonus) dan paling banyak \(k + 1\).</p>
+
+  <h3>Bukti: keluarannya tepat \(p\)</h3>
+  <p>Ambil satu posisi. Definisikan \(\beta = \sum_x \min\big(p(x), q(x)\big)\). Token \(x\) bisa keluar lewat dua jalan: draft mengusulkan \(x\) lalu diterima, atau draft ditolak lalu \(x\) diambil dari sisa.</p>
+  $$P(\text{keluar} = x) = \underbrace{q(x)\,\min\!\Big(1, \tfrac{p(x)}{q(x)}\Big)}_{\text{diusulkan dan diterima}} + \underbrace{(1-\beta)}_{P(\text{tolak})} \cdot \frac{\max(0,\, p(x) - q(x))}{1-\beta} = \min(p,q)(x) + \max(0,\, p(x)-q(x)) = p(x).$$
+  <dl class="eq-explain">
+    <dt>\(q(x)\min(1, p/q)\)</dt><dd>sama dengan \(\min(q(x), p(x))\): bila \(p \ge q\) diterima pasti, bila \(p &lt; q\) diterima dengan peluang \(p/q\)</dd>
+    <dt>\(1 - \beta\)</dt><dd>peluang tolak total: \(\sum_x q(x)\big(1 - \min(1, p/q)\big) = \sum_x (q - \min(p,q)) = 1 - \beta\)</dd>
+    <dt>penyebut \(r\)</dt><dd>\(\sum_x \max(0, p - q) = \sum_x (p - \min(p,q)) = 1 - \beta\), jadi faktor \((1-\beta)\) saling menghapus</dd>
+  </dl>
+  <p>Langkah terakhir memakai identitas \(\min(a, b) + \max(0, a - b) = a\). Posisi berikutnya memakai argumen yang sama, bersyarat pada prefiks yang sudah diterima.</p>
+  <p><b>Cek dengan angka.</b> \(p = (0{,}5;\ 0{,}3;\ 0{,}2)\), \(q = (0{,}2;\ 0{,}6;\ 0{,}2)\). Peluang terima \(\min(1, p/q) = (1;\ 0{,}5;\ 1)\). \(\beta = 0{,}2 + 0{,}3 + 0{,}2 = 0{,}7\). Sisa \((p-q)_+ = (0{,}3;\ 0;\ 0)\), dinormalkan menjadi \(r = (1;\ 0;\ 0)\). Keluaran: token pertama \(0{,}2 \cdot 1 + 0{,}3 \cdot 1 = 0{,}5\); token kedua \(0{,}6 \cdot 0{,}5 = 0{,}3\); token ketiga \(0{,}2 \cdot 1 = 0{,}2\). Hasilnya \((0{,}5;\ 0{,}3;\ 0{,}2) = p\). Riset modul ini juga mengecek \(V = 5\) acak (selisih maksimum 1,7·10⁻¹⁶) dan simulasi Monte Carlo 200.000 token pada rantai Markov 4 keadaan dengan \(k = 3\) (selisih transisi maksimum 0,0028); <code>speculative_sim.py</code> mengulang keduanya.</p>
+
+  <figure class="fig wide" id="fig-speculative">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Speculative decoding: draft mengusulkan empat token, target memverifikasi sekaligus, dua diterima, satu ditolak dan diganti, satu dibuang">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="24" y="26">1. Draft q (bigram) mengusulkan k = 4 token sesudah "… named Lily. She"</text>
+      <g class="m" text-anchor="middle">
+        <rect class="box gray" x="24" y="40" width="112" height="42" rx="8"/><text class="t sm" x="80" y="66">" was"</text>
+        <rect class="box gray" x="148" y="40" width="112" height="42" rx="8"/><text class="t sm" x="204" y="66">" a"</text>
+        <rect class="box gray" x="272" y="40" width="112" height="42" rx="8"/><text class="t sm" x="328" y="66">"s"</text>
+        <rect class="box gray" x="396" y="40" width="112" height="42" rx="8"/><text class="t sm" x="452" y="66">"ked"</text>
+      </g>
+      <path class="ln" d="M266 86V112" marker-end="url(#ah-g4)"/>
+      <text class="t" x="24" y="132">2. Target p: satu forward atas prefiks + 4 token draft → 5 distribusi</text>
+      <g data-tip="<b>Verifikasi paralel</b><br>Satu forward target menghasilkan logit (B, k + 1, V): p<sub>1</sub>…p<sub>4</sub> untuk menilai draft, p<sub>5</sub> untuk token bonus bila semua diterima."><rect class="box acc" x="24" y="144" width="484" height="44" rx="10"/><text class="t" x="266" y="171" text-anchor="middle">verifikasi paralel → p₁ · p₂ · p₃ · p₄ · p₅</text></g>
+      <path class="ln" d="M266 192V214" marker-end="url(#ah-g4)"/>
+      <text class="t" x="24" y="234">3. Keputusan: terima bila u &lt; min(1, p/q)</text>
+      <g class="m" text-anchor="middle">
+        <rect class="box green" x="24" y="246" width="112" height="44" rx="8"/><text class="t sm" x="80" y="266">" was" ✓</text><text class="s" x="80" y="282">0,41 · u 0,14</text>
+        <rect class="box green" x="148" y="246" width="112" height="44" rx="8"/><text class="t sm" x="204" y="266">" a" ✓</text><text class="s" x="204" y="282">0,57 · u 0,19</text>
+        <rect class="box red" x="272" y="246" width="112" height="44" rx="8"/><text class="t sm" x="328" y="266">"s" ✗</text><text class="s" x="328" y="282">0,055 · u 0,12</text>
+        <rect class="box ghost" x="396" y="246" width="112" height="44" rx="8"/><text class="s" x="452" y="266">"ked"</text><text class="s" x="452" y="282">dibuang</text>
+        <rect class="box orange" x="272" y="300" width="112" height="40" rx="8"/><text class="t sm" x="328" y="325">" very"</text>
+      </g>
+      <path class="ln orange" d="M328 290V298" marker-end="url(#ah-g4)"/>
+      <text class="s" x="392" y="318">pengganti dari (p₃ − q₃)₊</text>
+      <text class="s" x="24" y="356">Hasil verifikasi ini: 3 token (" was", " a", " very") dengan satu forward target. Angka: rasio min(1, p/q) dan u dari run nyata (seed 100, T 1).</text>
+      <g transform="translate(560 40)">
+        <rect class="box" x="0" y="0" width="376" height="270" rx="12"/>
+        <text class="t" x="16" y="26">Contoh tangan, satu posisi</text>
+        <g class="s m"><text x="16" y="52">token</text><text x="170" y="52" text-anchor="middle">x₁</text><text x="234" y="52" text-anchor="middle">x₂</text><text x="298" y="52" text-anchor="middle">x₃</text><text x="16" y="74">p (target)</text><text x="170" y="74" text-anchor="middle">0,5</text><text x="234" y="74" text-anchor="middle">0,3</text><text x="298" y="74" text-anchor="middle">0,2</text><text x="16" y="96">q (draft)</text><text x="170" y="96" text-anchor="middle">0,2</text><text x="234" y="96" text-anchor="middle">0,6</text><text x="298" y="96" text-anchor="middle">0,2</text><text x="16" y="118" class="f-ink">min(1, p/q)</text><text x="170" y="118" text-anchor="middle" class="f-ink">1</text><text x="234" y="118" text-anchor="middle" class="f-ink">0,5</text><text x="298" y="118" text-anchor="middle" class="f-ink">1</text><text x="16" y="140">(p − q)₊</text><text x="170" y="140" text-anchor="middle">0,3</text><text x="234" y="140" text-anchor="middle">0</text><text x="298" y="140" text-anchor="middle">0</text><text x="16" y="162">sisa r</text><text x="170" y="162" text-anchor="middle">1</text><text x="234" y="162" text-anchor="middle">0</text><text x="298" y="162" text-anchor="middle">0</text><text x="16" y="184">β = Σ min(p, q) = 0,7 · keluaran = p</text></g>
+        <line x1="16" y1="200" x2="360" y2="200" stroke="var(--line)"/>
+        <text class="t sm" x="16" y="224">Harapan token per verifikasi</text>
+        <text class="s m f-ink" x="16" y="248">E[#] = 1 + α + … + αᵏ = (1 − αᵏ⁺¹)/(1 − α)</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 26.4.</b> Speculative decoding: usul, verifikasi paralel, terima atau tolak. Token dan rasio diambil dari iterasi nyata Lab 26.5 (prompt "Once upon a time", draft bigram, k = 4, sampling T = 1, seed 100). Diadaptasi dari Algoritma 1 Leviathan dkk. (2022).</figcaption>
+  </figure>
+
+  <h3>Tingkat penerimaan dan percepatan harapan</h3>
+  <p><span data-g="Tingkat penerimaan">Tingkat penerimaan</span> per posisi adalah \(\beta\); rata-ratanya disebut \(\alpha = \mathbb{E}[\beta] = \mathbb{E}\big[\sum_x \min(p, q)\big] = 1 - \mathbb{E}\big[D_{TV}(p, q)\big]\), dengan \(D_{TV}(p, q) = \tfrac{1}{2}\sum_x |p(x) - q(x)|\) jarak total variation (karena \(\min(a, b) = \tfrac{1}{2}(a + b - |a - b|)\), jumlah \(\sum_x \min(p, q)\) sama dengan \(1 - D_{TV}\)). Draft yang mirip target memberi α tinggi. Bila α dianggap konstan dan saling bebas antarposisi, jumlah token yang dihasilkan per verifikasi:</p>
+  $$\mathbb{E}[\#\text{token}] = \sum_{i=0}^{k} \alpha^{i} = \frac{1 - \alpha^{k+1}}{1 - \alpha}.$$
+  <p>Penurunannya: token pertama selalu ada (diterima, atau diganti). Token ke-\(i+1\) ada hanya bila \(i\) token draft pertama diterima, dengan peluang \(\alpha^{i}\). Jumlahkan: \(1 + \alpha + \dots + \alpha^{k}\), deret geometri. Untuk α = 0,8 dan k = 4: \((1 - 0{,}8^5)/0{,}2 = (1 - 0{,}32768)/0{,}2 = 3{,}36\). Batas atasnya, untuk \(k \to \infty\), adalah \(1/(1-\alpha)\).</p>
+  <p>Draft juga punya biaya. Bila satu langkah draft memakan \(c\) kali biaya satu forward target, percepatan waktu menjadi</p>
+  $$S(\alpha, k, c) = \frac{1 - \alpha^{k+1}}{(1-\alpha)(k c + 1)}$$
+  <dl class="eq-explain">
+    <dt>\(c\)</dt><dd>biaya relatif satu langkah draft; model draft 20× lebih kecil kira-kira \(c \approx 0{,}05\)</dd>
+    <dt>\(k c + 1\)</dt><dd>biaya satu iterasi: \(k\) langkah draft ditambah satu forward target</dd>
+  </dl>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>α</th><th>E[token], k = 2</th><th>k = 4</th><th>k = 8</th><th>k terbaik pada c = 0,05 (S)</th><th>k terbaik pada c = 0,2 (S)</th></tr></thead>
+      <tbody>
+        <tr><td>0,5</td><td>1,75</td><td>1,94</td><td>2,00</td><td>3 (1,63×)</td><td>1 (1,25×)</td></tr>
+        <tr><td>0,7</td><td>2,19</td><td>2,77</td><td>3,20</td><td>6 (2,35×)</td><td>3 (1,58×)</td></tr>
+        <tr><td>0,8</td><td>2,44</td><td>3,36</td><td>4,33</td><td>8 (3,09×)</td><td>4 (1,87×)</td></tr>
+        <tr><td>0,9</td><td>2,71</td><td>4,10</td><td>6,13</td><td>13 (4,67×)</td><td>7 (2,37×)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Draft yang lebih mahal menggeser k terbaik ke bawah: dengan c = 0,2 dan α = 0,5, menebak lebih dari satu token sudah rugi. Leviathan dkk. melaporkan percepatan latensi 2X–3X pada T5-XXL "without any change to the outputs" <span class="claim" data-claim="resmi"></span>.</p>
+
+  <h3>Pengukuran pada 260K: draft bigram lemah</h3>
+  <p>Draft di lab berikut adalah tabel bigram: \(q(x \mid \text{token sebelumnya})\) dihitung dari 100 cerita buatan model 260K sendiri (mulberry32 seed 10001–10100, T = 1, 19.997 token; 212 dari 512 konteks terisi; <code>speculative_sim.py --bangun-korpus</code> membangunnya ulang persis dengan GPT kursus). Target adalah model 260K. Rata-rata lima prompt, 60 token tiap prompt, seed 100–104:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Mode</th><th>k = 1</th><th>k = 2</th><th>k = 4</th><th>α (diterima / dievaluasi)</th></tr></thead>
+      <tbody>
+        <tr><td>greedy (terima bila argmax target = draft)</td><td>1,393</td><td>1,576</td><td>1,673</td><td>0,39–0,41</td></tr>
+        <tr><td>sampling T = 1</td><td>1,277</td><td>1,416</td><td>1,502</td><td>0,28–0,34 (teori \(\mathbb{E}\sum\min(p,q)\) = 0,335)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="token per verifikasi; R26 §2.7 (Python) dan Lab 26.5 (JavaScript) memberi angka yang sama, dicek selftest" data-tanggal="24–26 Des 2026"></p>
+  <p>Angkanya mendatar dengan cepat. Dengan α sekitar 0,33, batas \(1/(1-\alpha)\) hanya sekitar 1,5: menambah k dari 4 ke 8 nyaris tidak menolong. Draft bigram hanya tahu satu token sebelumnya, jadi ia sering tidak sejalan dengan model yang membaca seluruh konteks. Greedy speculative menghasilkan teks yang identik dengan greedy biasa; varian greedy memakai aturan "terima bila argmax target sama dengan token draft", kasus khusus dari aturan umum.</p>
+  <p>Inilah sebabnya model 2026 tidak memakai draft n-gram, tetapi draft yang dilatih selaras dengan target. <b>Medusa</b> (Cai dkk., 2024) menambah beberapa kepala decoding pada model target. <b>EAGLE</b> membuat draft di tingkat fitur, dan <b>EAGLE-3</b> (arXiv Mar 2025) melatih draft head dengan "training-time test". <span data-g="Multi-token prediction">Multi-token prediction</span> (Gloeckle dkk., 2024) menjadikan prediksi beberapa token ke depan sebagai objektif training; modul MTP-nya bisa dipakai sebagai draft. DeepSeek-V3 menyimpan modul MTP 13.463.426.304 parameter di samping 671 miliar parameter utama, dan kartu Mistral Large 4 menyebut <span data-g="Draft head">draft head</span> DSpark tiga layer dengan throughput sampai 1,9× <span class="claim" data-claim="resmi"></span>. Arsitektur kepala-kepala ini dibedah di <a href="../m20-bedah-model-terbuka/index.html#s-mtp">M20</a>; penerapan speculative di sisi server ada di <a href="../m39-inference-serving/index.html#s-percepatan-server">M39</a>.</p>
+  <p>Di transformers 5.27.1, speculative decoding tersedia lewat <code>assistant_model=</code> (draft model) dan <code>prompt_lookup_num_tokens=</code> (draft n-gram yang mencari di prompt). Pada model 260K, prompt lookup memberi keluaran identik dengan greedy biasa.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "speculative decoding menurunkan kualitas".</b> Dengan aturan \(\min(1, p/q)\) dan resampling dari \((p - q)_+\), distribusi keluaran <i>tepat sama</i> dengan target; buktinya di atas, cek numeriknya 1,7·10⁻¹⁶. Kualitas draft hanya memengaruhi kecepatan. Yang dikorbankan adalah komputasi untuk tebakan yang ditolak. Pengecualian: varian <i>lossy</i> yang sengaja melonggarkan aturan, misalnya menerima token bila cocok dengan top-1 target saat sampling, memang mengubah distribusi dan harus disebut terpisah.</p>
+  </div>
+
+  <h3>Lab: berapa sering draft sejalan dengan target?</h3>
+  <div class="lab" id="lab-speculative" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Draft Cepat, Verifikasi Teliti</h3></div>
+    <p class="lab-goal">Yang harus disadari: percepatan bergantung pada seberapa sering draft sejalan dengan model besar, dan hasilnya tetap setara. Percepatan dilaporkan sebagai <b>token per forward target</b>, bukan waktu jam dinding.</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <canvas data-role="tl" aria-label="Linimasa iterasi speculative: token draft diterima, ditolak, pengganti, dan bonus"></canvas>
+        <div class="tok-legend"><span><i style="background:var(--green)"></i>draft diterima</span><span><i style="background:var(--red)"></i>draft ditolak</span><span><i style="background:var(--faint)"></i>dibuang (dicoret)</span><span><i style="background:var(--orange)"></i>pengganti dari (p − q)₊</span><span><i style="background:var(--cyan)"></i>token bonus</span><span><i style="background:var(--violet)"></i>tanpa draft</span><span>· klik kotak untuk panel p/q</span></div>
+        <div class="stage-grid">
+          <canvas data-role="pq" aria-label="Peluang target p dan draft q untuk token terpilih"></canvas>
+          <canvas data-role="curve" aria-label="Harapan token per verifikasi terhadap k untuk alpha terukur"></canvas>
+        </div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Prompt</span><select data-c="prompt"><option>Once upon a time</option><option>Lily and Ben were</option><option>Tom had a red ball</option><option>One day, a little bird</option><option>The sun was shining</option><option>Tom saw a big dog. The big dog was brown. Tom said, the big dog</option></select></label>
+        <label class="ctrl"><span>k (token draft)</span><output></output><input type="range" data-c="k" min="1" max="8" step="1" value="4"></label>
+        <label class="ctrl"><span>Mode</span><select data-c="mode"><option value="sampling">sampling</option><option value="greedy">greedy</option></select></label>
+        <label class="ctrl" data-role="w-T"><span>T target</span><output></output><input type="range" data-c="T" min="0.5" max="1.5" step="0.05" value="1"></label>
+        <label class="ctrl"><span>Draft</span><select data-c="draft"><option value="bigram">bigram korpus (19.997 token)</option><option value="lookup">prompt lookup (2 token terakhir)</option></select></label>
+        <div class="ctrl"><div class="ctrl-2"><label>seed<input type="number" data-c="seed" value="100" min="0" max="99999" step="1"></label><label>&nbsp;<button class="btn sm" type="button" data-c="avg">Rata-rata 5 prompt</button></label></div></div>
+        <div><label class="toggle"><input type="checkbox" data-c="pq" checked> Tampilkan p/q per token</label></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="target stories260K; draft bigram dari sidecar R26 (draft_bigram_penuh); urutan RNG normatif R26 §7.5. Catatan: di GPU, token per forward target ≈ percepatan waktu karena decode dibatasi bandwidth memori; di browser ini verifikasi k token butuh ±k kali komputasi" data-tanggal="24–26 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Setelan awal (sampling, k = 4, seed 100): 40 verifikasi untuk 60 token, jadi 1,50 token per forward target; α empiris 0,345. Klik kotak merah pertama: <code>" it"</code> punya rasio min(1, p/q) = 0,0078.</li>
+        <li>Mode greedy, k = 4: teks identik dengan greedy biasa (", there was a little girl named Lily…"), 1,85 token per verifikasi. Klik "Rata-rata 5 prompt": greedy k 4 → 1,673; sampling T 1 k 4 → 1,502, sama dengan pengukuran Python.</li>
+        <li>Geser k ke 8: token per verifikasi hampir tidak naik, dan titik terukur menempel di dekat garis asimtot \(1/(1-\alpha)\) pada kurva kanan.</li>
+        <li>Pilih prompt "Tom saw a big dog…" dengan draft prompt lookup (greedy): α 0,65 pada token yang bisa ditebak dari prompt; pada "Once upon a time" lookup hampir tidak menemukan apa pun (2 usulan dalam 60 verifikasi, keduanya ditolak), jadi tiap verifikasi menghasilkan 1 token.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Script pendamping <code>speculative_sim.py</code> mengulang bukti kesetaraan secara numerik dan menjalankan pengukuran yang sama di Python lewat <code>speculative_generate</code> dari proyek <code>llm_mini</code>, dengan RNG mulberry32 yang identik dengan browser. Inti verifikasinya:</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/generate.py (cuplikan speculative_generate)" data-verif="dijalankan">
+<script type="text/plain">
+for j, x in enumerate(d):                       # zs[j] = logit target di posisi j, qs[j] = q draft
+    evald += 1
+    pt = process_logits(zs[j], [], temperature=temperature).numpy()
+    if rng.uniform() < min(1.0, pt[x] / max(qs[j][x], 1e-300)):
+        n_ok += 1
+        continue
+    rr = np.maximum(pt - qs[j], 0.0)            # distribusi sisa (p − q)₊
+    y = pick(rr / rr.sum(), rng.uniform())
+    break
+if y is None:                                   # semua diterima: token bonus
+    y = pick(process_logits(zs[k], [], temperature=temperature), rng.uniform())
+cache["pos"] = base + n_ok                      # buang K/V token draft yang ditolak
+</script>
+    <ol class="ann">
+      <li data-lines="4">Satu <code>uniform</code> per token draft yang dievaluasi. Urutan RNG (k uniform untuk draft, lalu ini, lalu satu untuk pengganti atau bonus) membuat Python dan JavaScript menghasilkan teks yang sama.</li>
+      <li data-lines="7-8">Penolakan: ambil pengganti dari sisa. Penyebutnya sama dengan peluang tolak, jadi distribusi sisa selalu terdefinisi saat penolakan terjadi.</li>
+      <li data-lines="10-11">Bila tidak ada penolakan, token ke-(k + 1) diambil dari distribusi target sesudah seluruh draft: token bonus.</li>
+      <li data-lines="12">Satu forward sudah menulis K/V untuk k posisi draft. Posisi cache dimundurkan ke token terakhir yang diterima; entri basi di belakangnya ditimpa pada putaran berikutnya.</li>
+    </ol>
+  </div>
+  <pre class="code-out" data-role="out-spec">V = 5 acak: β = Σ min(p, q) = 0.6984 · selisih maks |keluaran − p| = 1.7e-16
+contoh tangan: terima [1.0, 0.5, 1.0] · β 0.7 · keluaran [0.5, 0.3, 0.2]
+Monte Carlo 200,000 token (k = 3): selisih maks transisi empiris vs P = 0.0028
+draft: 212 konteks, 3,935 entri, 19,997 token korpus
+
+260K + draft bigram, rata-rata 5 prompt (seed 100–104, 60 token):
+  mode            k  token/verifikasi   α diterima/dievaluasi
+  greedy          1             1.393                   0.393
+  greedy          2             1.576                   0.402
+  greedy          4             1.673                   0.411
+  sampling T 1    1             1.277                   0.277
+  sampling T 1    2             1.416                   0.316
+  sampling T 1    4             1.502                   0.337
+  greedy speculative (k 4) = greedy biasa untuk 60 token: True
+  sampling T 1, k 4, seed 100: 40 verifikasi, 60 token → ', in a small, there was a little girl named Lily. She was a very reind'…
+  α teoretis E[Σ min(p, q)] (T 1, 5 × 60 token): 0.335 → batas 1/(1 − α) = 1.504</pre>
+</section>
+
+<!-- ===================================================================== s-api-2026 -->
+<section class="sec" id="s-api-2026" data-title="Tombol yang hilang di API">
+  <h2>Tombol yang hilang: API frontier per 24 Desember 2026</h2>
+  <p>Semua yang dibahas sejauh ini bisa kamu lakukan pada model lokal atau model terbuka. Pada API vendor besar, keadaannya berbeda. Sepanjang 2026, satu per satu vendor menolak, menghapus, atau mengabaikan parameter sampling, logprobs, dan prefill pada model terbarunya. Tabel berikut disusun riset modul ini dari changelog dan dokumentasi resmi, semuanya dibaca 24 Desember 2026. Label <span class="claim" data-claim="resmi"></span> berarti tertulis di dokumen vendor; detail yang disimpulkan dari aturan umum diberi catatan.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Vendor / model</th><th>Status per 24 Des 2026</th><th>Tanggal</th></tr></thead>
+      <tbody>
+        <tr><td>OpenAI GPT-6 Astra <span class="claim" data-claim="resmi"></span></td><td>"does not support custom <code>temperature</code> or <code>top_p</code> values or log probabilities (<code>logprobs</code>)"</td><td>3 Sep 2026</td></tr>
+        <tr><td>OpenAI GPT-6.x, panduan migrasi <span class="claim" data-claim="resmi"></span></td><td>"When reasoning effort is not <code>none</code>, remove <code>temperature</code>, <code>top_p</code>, and <code>top_logprobs</code>. For Chat Completions, also remove <code>logprobs</code>." Effort <code>none</code> hanya didukung GPT-6.1 Terra, GPT-6 Sol, dan GPT-6 Luna; GPT-6 Astra, GPT-6.1 Sol, GPT-6.2 Astra, dan GPT-6.2 Sol menolak <code>none</code>. Status GPT-6.3 Astra disimpulkan dari aturan ini.</td><td>dibaca 24 Des 2026</td></tr>
+        <tr><td>OpenAI Decisions API <span class="claim" data-claim="resmi"></span></td><td><code>POST /v1/decisions</code>, hanya <code>gpt-6-luna</code>; tipe <code>predicate</code> (probabilitas 0–1), <code>choice</code> (probabilitas atas opsi), <code>score</code>; paling banyak 400 pertanyaan per request; "about 10x faster than the Responses API"</td><td>beta 6 Okt 2026, GA 22 Okt 2026</td></tr>
+        <tr><td>Anthropic Claude Opus 4.7 <span class="claim" data-claim="resmi"></span></td><td><code>temperature</code>, <code>top_p</code>, <code>top_k</code> bernilai non-default → error 400 (dinyatakan di catatan rilis Opus 4.8)</td><td>rilis 16 Apr 2026</td></tr>
+        <tr><td>Anthropic Opus 4.8, Sonnet 5 <span class="claim" data-claim="resmi"></span></td><td>non-default → 400</td><td>28 Mei / 30 Jun 2026</td></tr>
+        <tr><td>Anthropic Python SDK v1.0 <span class="claim" data-claim="resmi"></span></td><td>menghapus parameter <code>temperature</code>, <code>top_p</code>, <code>top_k</code> dari metode Messages</td><td>20 Agu 2026</td></tr>
+        <tr><td>Anthropic API version <code>2026-10-21</code> <span class="claim" data-claim="resmi"></span></td><td>"a request that sends temperature, top_p, or top_k returns a 400 error, even at the parameter’s default value", di semua model. SDK mayor yang dirilis hari itu (Python 2.0.0, TypeScript 1.0.0, Go 2.0.0, Java 3.0.0) mengirim versi ini secara default; request yang tetap memakai <code>2023-06-01</code> mempertahankan perilaku lama</td><td>21 Okt 2026</td></tr>
+        <tr><td>Anthropic Claude Opus 5.6, panduan migrasi <span class="claim" data-claim="resmi"></span></td><td>"Sending <code>temperature</code>, <code>top_p</code>, or <code>top_k</code> can return a 400 error, even at the default value"; prefill → 400</td><td>dibaca 24 Des 2026</td></tr>
+        <tr><td>Google Gemini 3.5 Flash/Flash-Lite, 3.6–3.8 Flash, semua Gemini 4 <span class="claim" data-claim="resmi"></span></td><td><code>temperature</code>, <code>top_p</code>, <code>top_k</code> deprecated. Interactions API "silently ignores in-range <code>temperature</code> and <code>top_p</code> values with HTTP <code>200</code>"; <code>top_k</code> atau nilai di luar rentang → 400; prefill giliran model → 400. Panduan Gemini Carbon: "If provided, they are ignored."</td><td>21 Jul 2026</td></tr>
+        <tr><td>Google Gemini Decision 1 dan 2 <span class="claim" data-claim="resmi"></span></td><td>endpoint keputusan dengan nol token keluaran dan probabilitas terkalibrasi (Decision 1: <code>noul</code> dalam 0,01–0,99; Decision 2: rentang [0, 1])</td><td>11 Nov / 15 Des 2026</td></tr>
+        <tr><td>xAI Grok <span class="claim" data-claim="resmi"></span></td><td><code>presence_penalty</code> dan <code>frequency_penalty</code> tidak didukung model saat ini; <code>stop</code> tidak didukung model reasoning. Chat Completions → 400; Responses API menerima tetapi mengabaikan</td><td>dibaca 24 Des 2026</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="developers.openai.com (changelog, guides), platform.claude.com (release notes, migration guides), aistudio.google.com/docs (changelog, Gemini 3.6, Gemini Carbon, Decisions), docs.x.ai (reasoning); R26 §2.8 dan log verifikasi" data-tanggal="24 Des 2026"></p>
+
+  <figure class="fig wide" id="fig-tombol">
+    <svg class="dg" viewBox="0 0 960 530" role="img" aria-label="Matriks tombol decoding: tersedia di model lokal, ditolak, diabaikan, atau tidak ada di API frontier per 24 Desember 2026">
+<rect x="12" y="10" width="936" height="52" rx="8" class="f-panel"/><text class="t sm" x="22" y="40">tombol</text><text class="t sm" x="260" y="32" text-anchor="middle">Lokal</text><text class="s" x="260" y="48" text-anchor="middle">transformers · llama.cpp</text><text class="t sm" x="399" y="32" text-anchor="middle">GPT-6.3 Astra</text><text class="s" x="399" y="48" text-anchor="middle">OpenAI</text><text class="t sm" x="521" y="32" text-anchor="middle">GPT-6 Luna</text><text class="s" x="521" y="48" text-anchor="middle">effort none</text><text class="t sm" x="643" y="32" text-anchor="middle">Claude Opus 5.6</text><text class="s" x="643" y="48" text-anchor="middle">Anthropic</text><text class="t sm" x="765" y="32" text-anchor="middle">Gemini 4 Carbon</text><text class="s" x="765" y="48" text-anchor="middle">Google</text><text class="t sm" x="887" y="32" text-anchor="middle">Grok</text><text class="s" x="887" y="48" text-anchor="middle">xAI</text><text class="t sm m" x="22" y="87">temperature</text><rect x="184" y="66" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="260" y="88" text-anchor="middle">✓</text><rect x="340" y="66" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="354" y="88" text-anchor="middle">✗</text><text class="s xs" x="368" y="86">disimpulkan*</text><rect x="462" y="66" width="118" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="476" y="88" text-anchor="middle">✓</text><text class="s xs" x="490" y="86">disimpulkan*</text><rect x="584" y="66" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="598" y="88" text-anchor="middle">✗</text><text class="s xs" x="612" y="86">bahkan default</text><rect x="706" y="66" width="118" height="32" rx="5" class="c-ign" stroke="var(--line)"/><text class="sym" x="720" y="88" text-anchor="middle">⊘</text><text class="s xs" x="734" y="86">HTTP 200</text><rect x="828" y="66" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="887" y="88" text-anchor="middle">?</text><text class="t sm m" x="22" y="123">top_p</text><rect x="184" y="102" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="260" y="124" text-anchor="middle">✓</text><rect x="340" y="102" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="354" y="124" text-anchor="middle">✗</text><text class="s xs" x="368" y="122">disimpulkan*</text><rect x="462" y="102" width="118" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="476" y="124" text-anchor="middle">✓</text><text class="s xs" x="490" y="122">disimpulkan*</text><rect x="584" y="102" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="643" y="124" text-anchor="middle">✗</text><rect x="706" y="102" width="118" height="32" rx="5" class="c-ign" stroke="var(--line)"/><text class="sym" x="765" y="124" text-anchor="middle">⊘</text><rect x="828" y="102" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="887" y="124" text-anchor="middle">?</text><text class="t sm m" x="22" y="159">top_k</text><rect x="184" y="138" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="260" y="160" text-anchor="middle">✓</text><rect x="340" y="138" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="399" y="160" text-anchor="middle">—</text><rect x="462" y="138" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="521" y="160" text-anchor="middle">—</text><rect x="584" y="138" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="643" y="160" text-anchor="middle">✗</text><rect x="706" y="138" width="118" height="32" rx="5" class="c-ign" stroke="var(--line)"/><text class="sym" x="720" y="160" text-anchor="middle">⊘</text><text class="s xs" x="734" y="158">⊘ atau ✗**</text><rect x="828" y="138" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="887" y="160" text-anchor="middle">?</text><text class="t sm m" x="22" y="195">min_p</text><rect x="184" y="174" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="260" y="196" text-anchor="middle">✓</text><rect x="340" y="174" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="399" y="196" text-anchor="middle">—</text><rect x="462" y="174" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="521" y="196" text-anchor="middle">—</text><rect x="584" y="174" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="643" y="196" text-anchor="middle">—</text><rect x="706" y="174" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="765" y="196" text-anchor="middle">—</text><rect x="828" y="174" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="887" y="196" text-anchor="middle">—</text><text class="t sm m" x="22" y="231">frequency / presence</text><rect x="184" y="210" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="198" y="232" text-anchor="middle">✓</text><text class="s xs" x="212" y="230">llama.cpp (tf: tidak)</text><rect x="340" y="210" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="399" y="232" text-anchor="middle">?</text><rect x="462" y="210" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="521" y="232" text-anchor="middle">?</text><rect x="584" y="210" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="643" y="232" text-anchor="middle">—</text><rect x="706" y="210" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="765" y="232" text-anchor="middle">?</text><rect x="828" y="210" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="842" y="232" text-anchor="middle">✗</text><text class="s xs" x="856" y="230">✗ / ⊘ per API</text><text class="t sm m" x="22" y="267">logit bias</text><rect x="184" y="246" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="198" y="268" text-anchor="middle">✓</text><text class="s xs" x="212" y="266">sequence_bias</text><rect x="340" y="246" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="399" y="268" text-anchor="middle">?</text><rect x="462" y="246" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="521" y="268" text-anchor="middle">?</text><rect x="584" y="246" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="643" y="268" text-anchor="middle">—</text><rect x="706" y="246" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="765" y="268" text-anchor="middle">?</text><rect x="828" y="246" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="887" y="268" text-anchor="middle">?</text><text class="t sm m" x="22" y="303">stop sequence</text><rect x="184" y="282" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="198" y="304" text-anchor="middle">✓</text><text class="s xs" x="212" y="302">stop_strings</text><rect x="340" y="282" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="399" y="304" text-anchor="middle">?</text><rect x="462" y="282" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="521" y="304" text-anchor="middle">?</text><rect x="584" y="282" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="643" y="304" text-anchor="middle">?</text><rect x="706" y="282" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="765" y="304" text-anchor="middle">?</text><rect x="828" y="282" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="842" y="304" text-anchor="middle">✗</text><text class="s xs" x="856" y="302">model reasoning</text><text class="t sm m" x="22" y="339">logprobs</text><rect x="184" y="318" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="198" y="340" text-anchor="middle">✓</text><text class="s xs" x="212" y="338">output_logits</text><rect x="340" y="318" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="399" y="340" text-anchor="middle">✗</text><rect x="462" y="318" width="118" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="476" y="340" text-anchor="middle">✓</text><text class="s xs" x="490" y="338">disimpulkan*</text><rect x="584" y="318" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="598" y="340" text-anchor="middle">?</text><text class="s xs" x="612" y="338">tidak dicek</text><rect x="706" y="318" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="765" y="340" text-anchor="middle">?</text><rect x="828" y="318" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="887" y="340" text-anchor="middle">?</text><text class="t sm m" x="22" y="375">prefill</text><rect x="184" y="354" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="198" y="376" text-anchor="middle">✓</text><text class="s xs" x="212" y="374">continue_final_message</text><rect x="340" y="354" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="399" y="376" text-anchor="middle">—</text><rect x="462" y="354" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="521" y="376" text-anchor="middle">—</text><rect x="584" y="354" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="643" y="376" text-anchor="middle">✗</text><rect x="706" y="354" width="118" height="32" rx="5" class="c-no" stroke="var(--line)"/><text class="sym" x="765" y="376" text-anchor="middle">✗</text><rect x="828" y="354" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="887" y="376" text-anchor="middle">?</text><text class="t sm m" x="22" y="411">structured output</text><rect x="184" y="390" width="152" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="198" y="412" text-anchor="middle">✓</text><text class="s xs" x="212" y="410">xgrammar, llguidance</text><rect x="340" y="390" width="118" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="399" y="412" text-anchor="middle">✓</text><rect x="462" y="390" width="118" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="521" y="412" text-anchor="middle">✓</text><rect x="584" y="390" width="118" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="643" y="412" text-anchor="middle">✓</text><rect x="706" y="390" width="118" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="765" y="412" text-anchor="middle">✓</text><rect x="828" y="390" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="887" y="412" text-anchor="middle">?</text><text class="t sm m" x="22" y="447">keputusan bertipe</text><rect x="184" y="426" width="152" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="260" y="448" text-anchor="middle">—</text><rect x="340" y="426" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="399" y="448" text-anchor="middle">—</text><rect x="462" y="426" width="118" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="476" y="448" text-anchor="middle">✓</text><text class="s xs" x="490" y="446">Decisions API</text><rect x="584" y="426" width="118" height="32" rx="5" class="c-na" stroke="var(--line)"/><text class="sym" x="643" y="448" text-anchor="middle">—</text><rect x="706" y="426" width="118" height="32" rx="5" class="c-ok" stroke="var(--line)"/><text class="sym" x="720" y="448" text-anchor="middle">✓</text><text class="s xs" x="734" y="446">Gemini Decision</text><rect x="828" y="426" width="118" height="32" rx="5" class="c-q" stroke="var(--line)"/><text class="sym" x="887" y="448" text-anchor="middle">?</text><text class="s" x="16" y="478">✓ tersedia · ✗ ditolak (HTTP 400) · ⊘ diterima tetapi diabaikan · — tidak ada parameternya · ? tidak dicek riset modul ini (sengaja tidak ditebak)</text><text class="s" x="16" y="496">* disimpulkan dari aturan migrasi GPT-6.x di dokumentasi resmi OpenAI; belum diuji pada API berbayar.</text><text class="s" x="16" y="514">** sumber resmi Google bertentangan: panduan Gemini 3.6 menyebut 400, panduan Gemini Carbon menyebut diabaikan.</text>
+    </svg>
+    <figcaption><b>Gambar 26.5.</b> Peta tombol: model lokal vs API frontier per 24 Desember 2026. Sel "?" sengaja dibiarkan karena tidak dicek; jangan diisi tebakan. Lineup model berganti cepat: periksa ulang dokumentasi vendor pada hari kamu memakainya.</figcaption>
+  </figure>
+
+  <h3>Apa artinya bagi pengembang</h3>
+  <ol class="steps">
+    <li><b>Kode lama bisa gagal dengan dua cara.</b> Request yang mengirim <code>temperature=0</code> bisa ditolak (Anthropic, OpenAI di luar effort <code>none</code>), atau, lebih berbahaya, berjalan tanpa efek (Gemini membalas HTTP 200 dan mengabaikan nilainya). Pantau keduanya: error 400 di log, dan asumsi determinisme yang diam-diam tidak berlaku.</li>
+    <li><b>Perilaku dikendalikan lewat jalur lain:</b> prompt, reasoning effort (<a href="../m25-reasoning/index.html#s-kontrol-effort">M25</a>), structured outputs, dan endpoint bertipe seperti Decisions API, yang mengembalikan probabilitas jawaban sebagai pengganti logprobs.</li>
+    <li><b>Eksperimen sampling, logprobs untuk kalibrasi, dan prefill hanya bisa dilakukan pada model lokal atau model terbuka.</b> Itulah sebabnya semua lab modul ini berjalan pada model 260K di browser.</li>
+  </ol>
+  <p>Mengapa vendor menghapusnya? Dokumen yang dibaca riset tidak menyebut alasan lengkap. Dugaan yang wajar <span class="claim" data-claim="spekulasi"></span>: model terbaru selalu bernalar sebelum menjawab, sehingga temperature pada keluaran akhir kurang bermakna; dan sampling non-default menyulitkan watermark teks. Satu-satunya kaitan yang tertulis resmi: catatan rilis Anthropic 3 dan 16 November 2026 menyebut teks dari request bersampling non-default "might not carry the watermark" <span class="claim" data-claim="resmi"></span>.</p>
+
+  <div class="prefill-box">
+    <p class="mb0"><b>Prefill punya dua arti.</b> <i>Prefill API</i> adalah awalan jawaban yang kamu tulis sendiri di pesan asisten terakhir, supaya model melanjutkannya; inilah yang ditolak Anthropic sejak Claude Opus 4.6 dan ditolak Gemini (dibahas di <a href="../m22-instruction-tuning/index.html#s-system-prompt">M22</a>). <i>Fase prefill inferensi</i> adalah forward pass pertama atas seluruh prompt untuk mengisi KV cache sebelum decode dimulai (dibahas di <a href="../m39-inference-serving/index.html#s-anatomi-latensi">M39</a>). Yang pertama hilang dari API; yang kedua tetap ada di setiap panggilan.</p>
+  </div>
+
+  <div class="callout industry">
+    <p>Saat bermigrasi ke model atau versi API baru, jadikan parameter sampling sebagai daftar periksa: hapus <code>temperature</code>, <code>top_p</code>, dan <code>top_k</code> bila model menolaknya; jangan mengandalkan <code>temperature=0</code> untuk determinisme; dan untuk keluaran yang harus bisa diparse, pindahkan kontrol ke structured outputs. Uji di staging dengan versi SDK yang sama dengan produksi, karena SDK mayor baru bisa mengganti versi API secara default.</p>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "semua API mengizinkan mengatur temperature".</b> Per 24 Desember 2026, ketiga vendor terbesar menolak atau mengabaikannya pada model terbaru: OpenAI pada GPT-6 Astra dan GPT-6.x di luar effort <code>none</code>, Anthropic sejak Claude Opus 4.7 dan di semua model pada API version <code>2026-10-21</code>, Google sejak 21 Juli 2026 (diabaikan tanpa error).</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-determinisme -->
+<section class="sec" id="s-determinisme" data-title="Determinisme">
+  <h2>Determinisme: mengapa seed yang sama tidak cukup</h2>
+  <p><span data-g="Determinisme generasi">Determinisme generasi</span> berarti masukan yang sama selalu menghasilkan keluaran yang sama. Banyak orang mengira cukup memasang seed. Seed memang perlu, tetapi hanya mengunci satu dari beberapa sumber variasi. Lima sumber berikut diurutkan dari yang paling mudah dikendalikan.</p>
+
+  <h3>Lima sumber ketidakdeterministikan</h3>
+  <ol class="steps">
+    <li><b>RNG sampling.</b> Seed menetapkan barisan bilangan acak. Dua <code>torch.Generator().manual_seed(1948)</code> menghasilkan barisan <code>multinomial</code> yang identik. Di Lab 26.1, seed yang sama dengan setelan berbeda (T 1 vs T 0,8 + top-k 20) menghasilkan delapan token pertama yang sama: seed mengunci barisan bilangan acak, bukan teks.</li>
+    <li><b>Float tidak asosiatif.</b> Dalam float32, \((10^8 + 1) - 10^8 + 1 = 1\), sedangkan \((10^8 - 10^8) + 1 + 1 = 2\). Angka 1 hilang karena \(10^8 + 1\) tidak bisa disimpan persis. Menjumlahkan 4.096 angka acak dalam urutan terbalik memberi selisih 7,6·10⁻⁶.</li>
+    <li><b>Batch variance.</b> Kernel perkalian matriks memilih strategi pembagian kerja menurut ukuran masukan, sehingga urutan penjumlahan berubah. Di mesin pembuat kursus (CPU, torch 2.16.0), baris pertama dari <code>x[:1] @ w</code> dan dari <code>x @ w</code> (64 × 4.096 dikali 4.096 × 512) berbeda sampai 9,5·10⁻⁵, padahal barisnya sama persis.</li>
+    <li><b>Perangkat, versi kernel, dan library.</b> Logit model 260K untuk "Once upon a time" dari forward numpy semantik <code>run.c</code> dan dari kelas GPT kursus (torch) berbeda sampai 8,6·10⁻⁶. Bila dua token hampir seri, perbedaan sekecil itu cukup untuk membalik argmax.</li>
+    <li><b>Di API: pembaruan diam-diam dan routing.</b> Bobot, kernel, atau konfigurasi server bisa berubah tanpa nama model berubah. Riset modul ini tidak menemukan pernyataan resmi yang menjamin seed di API vendor besar.</li>
+  </ol>
+  <p>Sumber ketiga ternyata yang terbesar untuk layanan LLM. Thinking Machines (Horace He dkk., 10 Sep 2025) menyimpulkan bahwa "the primary reason nearly all LLM inference endpoints are nondeterministic is that the load (and thus batch-size) nondeterministically varies". Beban server menentukan berapa request yang digabung dalam satu batch, dan ukuran batch mengubah urutan penjumlahan di kernel. Pada percobaan mereka dengan Qwen3-235B-A22B-Instruct-2507, 1.000 completion pada temperature 0 menghasilkan 80 completion unik; completion yang paling sering muncul 78 kali. Dengan kernel <i>batch-invariant</i>, ke-1.000 completion identik. Mereka juga mencatat bahwa sumber ini berlaku di CPU dan TPU, bukan hanya GPU <span class="claim" data-claim="terukur"></span>.</p>
+
+  <div class="callout intuition">
+    <p>Seed seperti menetapkan urutan kartu di dek. Kalau kartu-kartunya sendiri sedikit berubah di setiap meja (logit bergeser karena batch atau kernel), urutan yang sama tetap bisa menghasilkan tangan yang berbeda. Sampling memakai kartu; greedy hanya melihat kartu tertinggi, tetapi dua kartu yang hampir sama nilainya bisa bertukar tempat.</p>
+  </div>
+
+  <h3>Resep reproducible pada model lokal</h3>
+  <ul>
+    <li>Greedy atau seed tetap, dengan RNG yang kamu kendalikan.</li>
+    <li>Batch 1, atau kernel batch-invariant. vLLM punya halaman "Batch Invariance" ("output … independent of the batch size or the order of requests in a batch") untuk NVIDIA compute capability ≥ 8.0, AMD Instinct gfx90a/gfx942/gfx950, dan Intel XPU dengan Triton.</li>
+    <li>Mesin, versi library, dan versi bobot yang sama; simpan semuanya bersama hasil.</li>
+    <li><code>torch.use_deterministic_algorithms(True)</code> (tersedia di torch 2.16.0) untuk melarang kernel nondeterministik. Fungsi ini tidak membuat hasil sama lintas ukuran batch atau perangkat.</li>
+  </ul>
+  <p>Kursus ini memakai cara yang lebih sederhana untuk paritas JavaScript ↔ Python: keduanya memakai generator mulberry32 dan aturan <code>pick</code> yang sama (satu <code>uniform</code> per token, indeks pertama dengan kumulatif &gt; u·S). Logit di browser dan di Python berbeda di sekitar 10⁻⁶, tetapi margin keputusan terkecil di enam vektor uji adalah 0,0012, jauh lebih besar. Hasilnya, teks yang sama keluar di kedua tempat, dan selftest modul ini memeriksanya setiap kali halaman diuji.</p>
+
+  <div class="code" data-lang="python" data-file="code/determinisme.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+a = np.array([1e8, 1.0, -1e8, 1.0], np.float32)
+print(float(((a[0] + a[1]) + a[2]) + a[3]), float(((a[0] + a[2]) + a[1]) + a[3]))
+x = torch.randn(64, 4096, generator=torch.Generator().manual_seed(0))
+w = torch.randn(4096, 512, generator=torch.Generator().manual_seed(1))
+print(float((torch.sum(x[0]) - torch.sum(x[0].flip(0))).abs()))     # urutan penjumlahan
+r1, r64 = (x[:1] @ w)[0], (x @ w)[0]                                 # baris yang sama, batch berbeda
+print(float((r1 - r64).abs().max()), torch.equal(r1, r64))
+g1, g2 = torch.Generator().manual_seed(1948), torch.Generator().manual_seed(1948)
+pp = torch.tensor([0.5, 0.3, 0.2])
+print(torch.multinomial(pp, 10, True, generator=g1).tolist() == torch.multinomial(pp, 10, True, generator=g2).tolist())
+</script>
+    <ol class="ann">
+      <li data-lines="1-2">Penjumlahan float32 dalam dua urutan. \(10^8 + 1\) dibulatkan kembali ke \(10^8\), jadi angka 1 pertama hilang.</li>
+      <li data-lines="6-7">Baris yang sama, dihitung dalam batch 1 dan batch 64. Kernel memilih jalur berbeda, urutan penjumlahan berbeda, hasil berbeda di digit kelima.</li>
+      <li data-lines="8-10">Sumber yang benar-benar dikunci seed: dua generator dengan seed sama memberi barisan identik.</li>
+    </ol>
+  </div>
+  <pre class="code-out">1. float32 tidak asosiatif:
+   ((1e8 + 1) − 1e8) + 1 = 1.0   ·   ((1e8 − 1e8) + 1) + 1 = 2.0
+2. jumlah 4.096 angka, urutan terbalik: selisih 7.63e-06 (identik: False)
+3. batch variance: baris 0 dari x[:1] @ w vs x @ w (64 × 4.096 · 4.096 × 512): selisih maks 9.54e-05 (identik: False)
+4. logit 260K "Once upon a time": numpy run.c vs GPT kursus (torch) selisih maks 8.58e-06; argmax sama: True
+5. RNG ber-seed: dua Generator seed 1948 → [0, 1, 0, 1, 2, 2, 1, 0, 0, 0] dan [0, 1, 0, 1, 2, 2, 1, 0, 0, 0] (identik: True)
+   torch.use_deterministic_algorithms tersedia: True (torch 2.16.0+cpu)</pre>
+  <div class="fn-ref" data-fns="torch.use_deterministic_algorithms"></div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "seed yang sama menjamin keluaran identik di mana pun".</b> Seed mengunci RNG, bukan logit. Ukuran batch (9,5·10⁻⁵ di CPU ini), perangkat, versi kernel, dan library mengubah logit. Bila dua token hampir seri, pilihannya berbalik, dan sejak titik itu teksnya bercabang. Di browser, generator acak JavaScript bahkan berbeda dari <code>torch.multinomial</code>; paritas kursus ini hanya ada karena kedua sisi sengaja memakai mulberry32 dan aturan <code>pick</code> yang sama.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-kode -->
+<section class="sec" id="s-kode" data-title="Kode: generate dan llm_mini">
+  <h2>Kode: <code>generate</code> di transformers dan di <code>llm_mini</code></h2>
+  <p>Bagian ini merangkum dua jalan menjalankan decoding di Python. Jalan pertama adalah <code>model.generate</code> transformers, yang dipakai hampir semua proyek model terbuka. Jalan kedua adalah <code>llm_mini/generate.py</code>, berkas proyek benang merah milik modul ini, yang menulis seluruh rantai sendiri dan identik dengan lab di browser. Keduanya dijalankan pada model 260K: untuk transformers, bobotnya dimuat ke <code>LlamaForCausalLM</code> dengan permutasi Q/K (lihat <code>code/m26_util.py</code>).</p>
+
+  <h3>transformers: jebakan default dan streaming</h3>
+  <div class="code" data-lang="python" data-file="code/hf_generate.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+g = GenerationConfig()
+print(g.temperature, g.top_k, g.top_p)                     # None None None: objek kosong
+print(GenerationConfig._get_default_generation_params()["top_k"])   # 50: default efektif saat generate
+gd = m.generate(x, do_sample=True, return_dict_in_generate=True, output_scores=True,
+                eos_token_id=1, pad_token_id=0)            # tanpa top_k, tanpa max_new_tokens
+print(int(torch.isfinite(gd.scores[0]).sum()), gd.sequences.shape[1] - x.shape[1])
+
+out = m.generate(x, generation_config=GenerationConfig(max_new_tokens=40, do_sample=False,
+                                                       eos_token_id=1, pad_token_id=0))
+m.generate(x, max_new_tokens=20, do_sample=False, streamer=TextStreamer(Tok(vocab), skip_prompt=True),
+           eos_token_id=1, pad_token_id=0)
+</script>
+    <ol class="ann">
+      <li data-lines="1-3">Membaca default dari objek kosong memberi <code>None</code>. Nilai yang benar-benar dipakai datang dari <code>_get_default_generation_params()</code>.</li>
+      <li data-lines="4-6"><code>do_sample=True</code> saja mengaktifkan top-k 50 (50 entri hingga) dan membatasi keluaran ke 20 token baru, disertai UserWarning tentang <code>max_length</code>.</li>
+      <li data-lines="8-9">Satu objek <code>GenerationConfig</code> berisi semua tombol. Jangan mencampur objek ini dengan kwargs generasi di panggilan yang sama: transformers memberi peringatan deprecated.</li>
+      <li data-lines="10-11"><code>TextStreamer</code> hanya butuh objek dengan metode <code>decode</code>. Ia menahan teks sampai batas kata, jadi potongan terakhir tanpa spasi ("outsid") tetap tercetak di akhir.</li>
+    </ol>
+  </div>
+  <pre class="code-out">GenerationConfig(): temperature=None top_k=None top_p=None do_sample=None max_length=None
+default efektif: {'do_sample': False, 'max_length': 20, 'temperature': 1.0, 'top_k': 50, 'top_p': 1.0, 'repetition_penalty': 1.0}
+do_sample=True saja: entri hingga di scores[0] = 50 (top-k 50 aktif); panjang 25 = prompt 5 + 20; UserWarning max_length: True
+greedy 40 token: ', there was a little girl named Lily. She loved to play outside in the park. One day, she saw a big, red ball.'
+TextStreamer stdout: ', there was a little girl named Lily. She loved to play outsid\n'
+prompt lookup identik dengan greedy: True · assistant_model=m identik (20 token): True</pre>
+  <p>Baris terakhir menunjukkan dua jalur speculative bawaan transformers, <code>prompt_lookup_num_tokens=3</code> dan <code>assistant_model=</code>, memberi keluaran yang sama persis dengan greedy biasa, sesuai bukti di bagian speculative.</p>
+  <div class="fn-ref" data-fns="transformers.GenerationMixin.generate,transformers.GenerationConfig,transformers.TextStreamer"></div>
+
+  <h3><code>llm_mini/generate.py</code>: rantai yang sama dengan browser</h3>
+  <p>Berkas proyek ini mengisi antarmuka stub dari Fase 0B tanpa mengubah nama dan signature-nya: <code>process_logits(logits, context, temperature, top_k, top_p, min_p, repetition_penalty, frequency_penalty, presence_penalty, bias, mask)</code> dan <code>generate(model, idx, max_new_tokens, seed, rng, stop_ids, **opts)</code>. Tambahan modul ini: <code>pick</code>, <code>DFAConstraint</code> dengan pembangun automaton K1–K3, <code>speculative_step_distribution</code>, dan <code>speculative_generate</code>, yang memverifikasi \(k\) token draft dalam satu forward lalu memundurkan KV cache ke token terakhir yang diterima.</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/generate.py (pemakaian)" data-verif="dijalankan">
+<script type="text/plain">
+from llm_mini.generate import generate, DFAConstraint, dfa_tanggal, token_strings_llama2c
+from llm_mini.rng import Rng
+
+r = generate(m, torch.tensor([ids]), max_new_tokens=40, rng=Rng(1948), stop_ids=(1,), temperature=1.0)
+print(r["new_ids"][:10])                                   # sama dengan vektor uji browser nomor 1
+
+con = DFAConstraint(*dfa_tanggal(), token_strings_llama2c(vocab))
+r = generate(m, torch.tensor([U.encode("The party was on", vocab, scores)]), max_new_tokens=40,
+             temperature=0, stop_ids=(1,), constraint=con)
+print("".join(con.token_strings[t] for t in r["new_ids"]), [f"{s['mass']:.1e}" for s in r["steps"][:4]])
+</script>
+    <ol class="ann">
+      <li data-lines="4">Dengan <code>rng</code> (mulberry32), pemilihnya adalah <code>pick(probs, rng.uniform())</code>: identik dengan <code>LM.generate</code> di browser. Tanpa <code>rng</code>, <code>seed</code> dipakai untuk <code>torch.Generator</code> dan <code>torch.multinomial</code>.</li>
+      <li data-lines="7-9">Kekangan diberikan lewat <code>constraint=</code>; generasi berhenti saat automaton mencapai keadaan final. Setiap langkah mencatat <code>mass</code>, massa peluang asli yang jatuh di token sah.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[432, 383, 286, 261, 268, 420, 327, 416, 280, 294]
+30-05-2000 ['9.3e-07', '2.7e-03', '1.5e-04', '4.5e-05']</pre>
+  <p>Uji otomatisnya ada di <code>code/test_generate.py</code> (tujuh uji, 5–16 detik di CPU; satu mesin, beban paralel): rantai prosesor sama dengan warper transformers pada 12 setelan (selisih maksimum 2,6·10⁻⁷), contoh 8 token, enam vektor paritas browser, tiga kekangan, distribusi speculative eksak pada 200 pasangan acak (selisih maksimum 2,2·10⁻¹⁶), greedy speculative sama dengan greedy, dan kasus tepi (T = 0, logit negatif dikali θ, u = 0, semua token termask).</p>
+
+  <h3>Peta berkas kode pendamping</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Berkas</th><th>Isi</th><th>Tingkat</th></tr></thead>
+      <tbody>
+        <tr><td><code>code/sampling_dari_nol.py</code></td><td>sampler numpy murni vs warper transformers (12 setelan), contoh 8 token, enam vektor paritas</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>code/constrained_json.py</code></td><td>xgrammar 0.2.9 (JSON Schema, regex) dan DFA tulis tangan K1–K3</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>code/speculative_sim.py</code></td><td>bukti numerik kesetaraan, Monte Carlo, pengukuran 260K + draft bigram</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>code/determinisme.py</code></td><td>float tidak asosiatif, batch variance, perbedaan implementasi, RNG ber-seed</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>code/hf_generate.py</code></td><td><code>model.generate</code>: default v5, prosesor kustom, streamer, logprobs, prompt lookup</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>code/test_generate.py</code></td><td>uji <code>project/llm_mini/generate.py</code></td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Perintah dan keluaran lengkap setiap script ada di <code>code/README.md</code>. Tidak ada langkah training di modul ini: semua kode hanya inferensi CPU pada model 260 ribu parameter.</p>
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 26.1 — Min-p dan top-p pada vocabulary kecil</h3>
+    <div class="meta">±20 menit · kertas, lalu cek dengan Python atau Lab 26.1</div>
+    <p>Ambil logit 8 token di bagian sampling (14,06 … 10,97). Hitung distribusi sesudah T = 1,3. Lalu terapkan min-p 0,1 dan, terpisah, top-p 0,9 pada distribusi yang sama. Berapa token yang tersisa di masing-masing? Bandingkan dengan hasil pada 512 token di T = 1,5 (min-p 10 token, top-p 32 token) dan jelaskan mengapa arahnya terbalik.</p>
+    <details class="deep"><summary>Kunci</summary>
+      <p>Sesudah T 1,3: 0,3605 / 0,2307 / 0,1103 / 0,1013 / 0,0733 / 0,0459 / 0,0445 / 0,0335. Ambang min-p ≈ 0,036, jadi 7 token tersisa (hanya <code>" very"</code> 0,0335 yang gugur). Top-p 0,9 menyisakan 6 token: kumulatif 0,876 setelah token kelima, 0,922 setelah token keenam. Pada vocabulary 8 token yang hampir datar, min-p justru lebih longgar. Pada 512 token, top-p harus menelan ekor panjang ratusan token kecil untuk mencapai massa 0,9, sedangkan min-p memotong semua token di bawah sepersepuluh puncak.</p>
+    </details>
+    <div class="accept"><b>Kriteria selesai:</b> angka tanganmu cocok dengan <code>LM.sample.process(z, {temperature: 1.3, minP: 0.1})</code> atau fungsi <code>process</code> di <code>sampling_dari_nol.py</code> sampai 4 desimal, dan penjelasanmu menyebut peran ekor distribusi.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 26.2 — Frequency dan presence penalty untuk transformers</h3>
+    <div class="meta">±40 menit · Python, CPU</div>
+    <p>transformers 5.27.1 tidak punya prosesor bawaan untuk frequency dan presence penalty. Tulis <code>FrequencyPresencePenalty(LogitsProcessor)</code> dengan rumus \(z_x \leftarrow z_x - c_x\alpha_{\text{freq}} - \mathbb{1}[c_x &gt; 0]\alpha_{\text{pres}}\), dengan \(c_x\) dihitung dari <code>input_ids</code>. Jalankan greedy 120 token pada model 260K (<code>code/m26_util.muat_hf()</code>) dengan prompt <code>Lily said, "I like it. I like it. I like it.</code>, lalu bandingkan distinct-4 dan p(<code>" B"</code>) pada prompt nama tokoh dengan <code>repetition_penalty=1.3</code>.</p>
+    <div class="accept"><b>Kriteria selesai:</b> dengan α<sub>freq</sub> = 0,5, distinct-4 = 1,000 dan teks diawali "Lily was very excited to see the birds and sing all day long", sama dengan Lab 26.3; p(<code>" B"</code>) = 0,7697. Prosesormu tidak mengubah token yang belum pernah muncul.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 26.3 — Draft trigram</h3>
+    <div class="meta">±45 menit · Python, CPU (opsi <code>--bangun-korpus</code> di <code>speculative_sim.py</code> membangun ulang korpusnya, ±2,5 menit)</div>
+    <p>Bangun draft trigram \(q(x \mid x_{t-2}, x_{t-1})\) dari korpus 100 cerita yang sama, dengan bigram sebagai cadangan bila pasangan konteks belum pernah muncul. Ukur token per verifikasi untuk k = 1, 2, 4 (greedy dan T = 1, lima prompt, seed 100–104) dan bandingkan dengan rumus \((1-\alpha^{k+1})/(1-\alpha)\) memakai α terukur.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel 2 × 3 token per verifikasi untuk draft trigram di samping angka bigram (1,393 / 1,576 / 1,673 dan 1,277 / 1,416 / 1,502), plus satu paragraf yang menjelaskan mengapa α nyata tidak konstan antarposisi sehingga rumus hanya pendekatan.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Model memberi logit; decoder memilih. Satu set bobot bisa membosankan, wajar, atau kacau hanya karena aturan pemilihan berbeda.</li>
+      <li>Kebijakan decoding = rantai prosesor logit + pemilih. Urutan kursus: bias → penalti → mask → temperature → top-k → top-p → min-p → softmax → pick. Urutan mengubah hasil: contoh 8 token menyisakan 2 token dengan urutan ini dan 4 token bila top-p didahulukan.</li>
+      <li>Temperature membentuk ulang; top-k (jumlah tetap), top-p (massa tetap), dan min-p (ambang relatif terhadap puncak) memotong lalu menormalkan ulang. Min-p menyesuaikan diri: 1 token pada distribusi tajam, 10 lawan 32 token top-p pada distribusi datar di T 1,5.</li>
+      <li>Greedy dan beam memaksimalkan peluang, bukan kualitas. Pohon kemungkinan tumbuh \(V^n\); semua decoder adalah heuristik.</li>
+      <li>Penalti memutus lingkaran, tetapi penalti multiplikatif memukul token yang paling yakin, termasuk nama yang memang harus diulang.</li>
+      <li>Constrained decoding menjamin format lewat automaton dan mask, bukan lewat kepatuhan model. Massa sah yang kecil adalah tanda format dipaksa; isinya tetap bisa salah.</li>
+      <li>Logprobs mengukur rasa kaget model per token; hitung dari logit mentah, bukan dari skor sesudah prosesor.</li>
+      <li>Speculative decoding mempercepat tanpa mengubah distribusi. Percepatannya ditentukan tingkat penerimaan: \((1-\alpha^{k+1})/(1-\alpha)\), dibatasi \(1/(1-\alpha)\).</li>
+      <li>Per 24 Desember 2026, API frontier menolak atau mengabaikan temperature dan kawan-kawannya pada model terbaru. Eksperimen decoding sungguhan kini hanya bisa dilakukan pada model lokal atau terbuka.</li>
+      <li>Seed hanya mengunci RNG. Batch variance, kernel, perangkat, dan versi library menggeser logit; untuk reproducibility, kendalikan semuanya.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Empat soal pertama dan beberapa soal lain adalah soal hitungan.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, durasi, dan status embeddable sudah dicek dengan <code>tools/yt-verify.mjs</code> (24 Des 2026).</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/js/lib/lm.js"></script>
+<script src="../../assets/models/stories260k.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

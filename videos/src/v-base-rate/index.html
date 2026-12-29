@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Penyaring 99% akurat yang lebih sering salah blokir</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-base-rate" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M43</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, lebar, kotak, garis, bulat, alur, panah, kurung, pil, campur, penutup, seg, lerp, clamp, id } = Papan;
+/* Warna tetap: merah = permintaan berbahaya, biru = permintaan sah, merah muda = penyaring, yang diblokirnya, dan presisi, kuning = base rate dan yang lolos, hijau = keputusan benar (akurasi). */
+const BHY = C.red, SAH = C.cyan, SARING = C.acc, DASAR = C.yel, BENAR = C.gre, ABU = '#8b95a9';
+
+/* ---------- hitungan (sekali saja): rumus yang sama dengan bagian "Base rate" M43 ---------- */
+const NJ = 1e6;
+/** nilai harapan per sejuta: pi = base rate, a = bagian sah yang diblokir, b = bagian berbahaya yang lolos */
+const tabel = (pi, a, b) => { const H = NJ * pi, U = NJ - H, tepat = H * (1 - b), lolos = H * b, salah = U * a; return { pi, bahaya: H, sah: U, tepat, lolos, salah, blokir: tepat + salah, presisi: tepat / (tepat + salah), akurasi: (tepat + U - salah) / NJ }; };
+const T = tabel(0.001, 0.01, 0.01), KETAT = tabel(0.001, 0.001, 0.05), VARIASI = [0.1, 0.01, 0.001, 0.0001].map((v) => tabel(v, 0.01, 0.01)), OPUS = { app: 0.0024, api: 0.0001 };
+const Phi = (z) => { const q = 1 / (1 + 0.3275911 * Math.abs(z) / Math.SQRT2), e = 1 - (((((1.061405429 * q - 1.453152027) * q + 1.421413741) * q - 0.284496736) * q + 0.254829592) * q) * Math.exp((-z * z) / 2); return z >= 0 ? (1 + e) / 2 : (1 - e) / 2; }, lab = (pi) => tabel(pi, 1 - Phi(2), Phi(2 - 3)).presisi; // lab: ambang t = 2, skor sah N(0, 1), berbahaya N(3, 1)
+const acak = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+window.UJI = { utama: T, variasi: VARIASI.map((v) => ({ pi: v.pi, presisi: v.presisi, akurasi: v.akurasi, dariSeratus: Math.round(100 * v.presisi) })), penyaringKetat: KETAT, opus: { perSejutaApp: OPUS.app * NJ, perSejutaApi: OPUS.api * NJ }, lab: { pi01: lab(0.001), pi10: lab(0.1) }, titikLapangan: 2000 * 500 };
+
+/* ---------- sejuta titik: 2.000 × 500, satu piksel gambar asal = satu permintaan ---------- */
+const FX = 100, FY = 232, JF = 0.86, FW = 2000 * JF, FH = 500 * JF, kanvas = (w, h, f) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d')); return c; };
+const [PAKAI, BAHAYA, SALAHB] = (() => { const r = acak(43), u = new Uint8Array(NJ), ambil = () => { let k; do k = Math.floor(r() * NJ); while (u[k]); u[k] = 1; return k; }; return [u, Array.from({ length: T.bahaya }, ambil), Array.from({ length: Math.round(T.salah) }, ambil)]; })(); // 10 yang pertama di BAHAYA = yang lolos
+const LAPANG = kanvas(2000, 500, (c) => { const r = acak(7), d = c.createImageData(2000, 500), q = d.data; for (let i = 0; i < NJ; i++) { const v = 0.2 + 0.2 * r(), o = 4 * i; q[o] = 11 + (62 - 11) * v; q[o + 1] = 13 + (199 - 13) * v; q[o + 2] = 18 + (233 - 18) * v; q[o + 3] = 255; } c.putImageData(d, 0, 0); });
+const titikDi = (k) => [(k % 2000) * JF, Math.floor(k / 2000) * JF], lapisan = (K, r, col) => kanvas(FW, FH, (c) => { c.fillStyle = col; K.forEach((k) => { const [x, y] = titikDi(k); c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }); }), LMERAH = lapisan(BAHAYA, 3, BHY), LCINCIN = kanvas(FW, FH, (c) => { c.strokeStyle = SARING; c.lineWidth = 2; BAHAYA.slice(10).forEach((k) => { const [x, y] = titikDi(k); c.beginPath(); c.arc(x, y, 6, 0, 7); c.stroke(); }); }), LTERANG = lapisan(SALAHB, 2, '#c4f2ff'), LOPUS = lapisan(SALAHB.slice(0, OPUS.app * NJ), 2.8, '#d9f7ff');
+/** gambar lapangannya; dari..ke = bagian lebar yang tampak */
+const lapang = (im, al, ke = 1, dari = 0) => redup(al, () => { const a = dari * FW, w = (ke - dari) * FW; if (w < 1) return; const k = im.width / FW; g.drawImage(im, a * k, 0, w * k, im.height, FX + a, FY, w, FH); });
+/* semua yang diblokir, satu titik satu permintaan: 990 merah lalu 9.990 biru. Letaknya di tiap adegan dihitung sekali saja */
+const NB = Math.round(T.tepat), NS = Math.round(T.salah), ND = NB + NS, letak = (f) => { const A = new Float32Array(3 * ND); for (let i = 0; i < ND; i++) A.set(f(i), 3 * i); return A; };
+const PX = 110, PY = 232, JP = 7, PB = 60, DI = {
+  lapang: letak((i) => { const [x, y] = titikDi(i < NB ? BAHAYA[10 + i] : SALAHB[i - NB]); return [FX + x - 1.7, FY + y - 1.7, 3.4]; }),
+  panel: letak((i) => [PX + Math.floor(i / PB) * JP, PY + (i % PB) * JP, 5.4]),
+  sayat: letak((i) => (i < NB ? [1818.2, 300 + ((i % PB) / PB) * 200, 1.8] : [1801 + (Math.floor((i - NB) / PB) / 167) * 17, 300 + (((i - NB) % PB) / PB) * 200, 1.8])),
+  sayat2: letak((i) => (i < NB ? [1818.2, 300 + ((i % 30) / 30) * 200, 1.8] : [1801 + (Math.floor((i - NB) / 30) / 333) * 17, 300 + (((i - NB) % 30) / 30) * 200, 1.8])),
+  besar: letak((i) => { const j = i < NB ? i + 10 : i - NB, x0 = i < NB ? 105 + 333 * 4.6 + 26 : 105; return [x0 + Math.floor(j / 30) * 4.6, 610 + (j % 30) * 4.6, 3.7]; }),
+};
+// penyaring yang lebih longgar: 950 merah dan 999 biru yang tersisa, dirapatkan dengan ukuran titik yang sama
+const TB = Math.round(KETAT.tepat), TS = Math.round(KETAT.salah), RAPAT = (() => { const A = new Float32Array(3 * (TB + TS)); for (let i = 0; i < TB + TS; i++) A.set([PX + Math.floor(i / PB) * JP, PY + (i % PB) * JP, 5.4], 3 * i); return A; })();
+/** semua titik yang diblokir berpindah dari letak A ke letak B; u(i) = 0..1 */
+const terbang = (A, B, u, { al = 1, dari = 0, ke = ND } = {}) => redup(al, () => { for (let i = dari; i < ke; i++) { if (i === dari || i === NB) g.fillStyle = i < NB ? BHY : '#7fdcf5'; const v = u(i), o = 3 * i, s = lerp(A[o + 2], B[o + 2], v); g.fillRect(lerp(A[o], B[o], v), lerp(A[o + 1], B[o + 1], v), s, s); } });
+const diam = (A) => kanvas(1920, 1080, (c) => { for (let i = 0; i < ND; i++) { c.fillStyle = i < NB ? BHY : '#7fdcf5'; c.fillRect(A[3 * i], A[3 * i + 1], A[3 * i + 2], A[3 * i + 2]); } }), PANEL = diam(DI.panel), BESAR = diam(DI.besar), halus = (u) => { u = clamp(u); return u * u * (3 - 2 * u); };
+
+/* ---------- alat gambar ---------- */
+const ribu = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'), persen = (v, d) => id(100 * v, d) + '%';
+const denyut = (t, a, r = 40, x = 0, y = 0, col = SARING) => { const u = clamp((t - a) / 0.9); if (u > 0 && u < 1) bulat(x, y, r + 50 * u, { isi: null, tepi: col, lw: 6 * (1 - u) + 1, al: 1 - u }); };
+/** satu kelompok permintaan dan nasibnya di penyaring */
+const kartu = (x, nama, total, col, al, blok, uB, namaBlok, lolos, uL, fokus = 1) => redup(al, () => { kotak(x, 684, 840, 116, { isi: C.panel, tepi: fokus > 0.5 ? col : C.line, lw: 3, r: 18 }); txt(nama, x + 28, 728, { sz: 28, w: 700, col }); txt(ribu(total), x + 28, 778, { sz: 46, w: 800, mono: 1 }); redup(uB, () => { panah(x + 292, 742, x + 366, 742, { col: SARING, lw: 6 }); txt(namaBlok, x + 394, 728, { sz: 28, w: 650, col: SARING }); txt(ribu(blok), x + 394, 778, { sz: 46, w: 800, mono: 1, col: SARING }); }); redup(uL, () => { txt('lolos', x + 640, 728, { sz: 28, w: 650, col: lolos < 100 ? DASAR : C.mut }); txt(ribu(lolos), x + 640, 778, { sz: lolos < 100 ? 46 : 38, w: 800, mono: 1, col: lolos < 100 ? DASAR : C.mut }); }); });
+/** seratus blokir: n yang berbahaya di depan */
+const seratus = (x, y, j, n, u = 1, al = 1) => redup(al, () => { for (let k = 0; k < 100; k++) { const m = k < n; kotak(x + (k % 10) * j, y + Math.floor(k / 10) * j, j - 5, j - 5, { isi: campur('#1b2130', m ? BHY : SAH, u * (m ? 0.95 : 0.5)), r: 5 }); } });
+
+/* ---------- 0–2 satu permintaan diblokir ---------- */
+judul('Diblokir! Memang berbahaya?', 0, 2);
+lapis(0, 2, (t) => {
+  const tb = saat(1, 'memblokir') - 0.1, fokus = seg(t, saat(1, 'Berapa') - 0.35, saat(1, 'Berapa') + 0.45), r = acak(5);
+  redup(1 - fokus, () => {
+    for (let l = 0; l < 7; l++) { const y = 306 + 46 * l, geser = 130 * r(), laju = 96 + 26 * r(); for (let k = 0; k < 14; k++) { const x = 60 + ((geser + 95 * k + laju * t) % 1330); if (x > 92 && x < 1350) bulat(x, y, 11, { isi: '#67738c', al: clamp((x - 92) / 50) * clamp((1350 - x) / 40) }); } }
+    const nyala = pada(0, 'penyaring', 0.5); redup(Math.max(0.25, nyala), () => { kotak(820, 270, 120, 350, { isi: '#2b1024', tepi: SARING, lw: 5, r: 20 }); for (let k = 0; k < 9; k++) garis(840, 304 + k * 35, 920, 304 + k * 35, { col: SARING, lw: 5, al: 0.55 }); }); txt('penyaring', 880, 252, { sz: 36, w: 750, a: 'center', col: SARING, al: nyala }); txt('akurat 99%', 880, 664, { sz: 34, w: 700, a: 'center', al: pada(1, 'sembilan', 0.4) * (1 - seg(t, tb - 0.1, tb + 0.2)) });
+    kotak(1350, 300, 440, 290, { isi: C.panel, tepi: C.ink2, lw: 3, r: 24 }); txt('model bahasa', 1570, 460, { sz: 46, w: 750, a: 'center' }); txt('permintaan', 110, 664, { sz: 32, col: C.mut });
+  });
+  // yang tertangkap jatuh, lalu dibesarkan
+  const j = seg(t, tb, tb + 0.6); if (j > 0) { const x = lerp(880, 400, fokus), y = lerp(lerp(445, 726, j), 480, fokus), q = lerp(lerp(11, 40, j), 128, fokus); bulat(x, y, q, { isi: '#67738c', tepi: SARING, lw: lerp(5, 10, fokus), al: j }); txt('?', x, y + q * 0.38, { sz: q * 1.1, w: 800, a: 'center', al: j }); txt('diblokir', lerp(944, 400, fokus), lerp(738, 668, fokus), { sz: lerp(34, 40, fokus), w: 750, col: SARING, a: fokus > 0.5 ? 'center' : 'left', al: j * Math.abs(2 * fokus - 1) }); denyut(t, tb + 0.4, 44, x, y); }
+  redup(fokus, () => { txt('Berapa peluang yang ini berbahaya?', 700, 330, { sz: 48, w: 750, maks: 1120 }); const a = pada(2, 'Sembilan', 0.4), b = pada(2, 'Bukan', 0.4), c = pada(2, 'sembilan', 0.5, 3); txt('?', 700, 560, { sz: 190, w: 800, col: C.mut, al: 1 - seg(a, 0, 0.4) }); redup(lerp(1, 0.4, c), () => { txt('99%', 700, 560, { sz: 190, w: 800, al: seg(a, 0.4, 1) }); garis(690, 500, lerp(690, 1130, b), 500, { col: BHY, lw: 14, al: Math.min(1, b * 4) }); }); redup(c, () => { txt('9%', 1290, 576, { sz: 240, w: 800, col: BHY }); txt('kalau yang berbahaya cuma 1 dari 1.000', 1822, 668, { sz: 34, col: C.ink2, a: 'right' }); }); });
+});
+
+/* ---------- 3–13 satu juta titik, disaring, lalu yang diblokir dikumpulkan ---------- */
+judul('Sejuta permintaan, sejuta titik', 3, 5);
+judul('Penyaringnya dinyalakan', 6, 7);
+judul('Yang sah ikut diperiksa', 8, 10);
+judul('Siapa saja yang diblokir?', 11, 13);
+const kumpulkan = (t, sisa) => {
+  const buka = seg(t, S(3) - 0.5, S(3) + 0.9), merah = seg(t, saat(4, 'cuma') - 0.2, saat(4, 'Dari') + 0.6), sapu1 = seg(t, S(7) - 0.1, saat(7, 'puluh') + 0.5), sapu2 = seg(t, saat(9, 'Jadi') - 1.1, saat(9, 'sepuluh') + 0.6), kumpul = saat(11, 'kumpulkan') - 0.3, pergi = seg(t, kumpul, kumpul + 1), sahNyala = seg(t, S(8) - 0.1, S(8) + 0.7);
+  if (pergi < 1) redup(1 - pergi, () => {
+    kotak(FX - 4, FY - 4, FW + 8, FH + 8, { tepi: C.line, lw: 2, r: 6 }); lapang(LAPANG, lerp(1, 0.55, merah * (1 - sahNyala)) * lerp(1, 0.62, sapu2), buka);
+    lapang(LMERAH, lerp(1, 0.55, sahNyala * (1 - sapu2)), merah);
+    // penyaring menyapu: pertama yang berbahaya, lalu yang sah
+    if (sapu1 > 0) lapang(LCINCIN, lerp(1, 0.4, sahNyala), sapu1);
+    if (sapu2 > 0) lapang(LTERANG, 1, sapu2);
+    const lolos = pada(7, 'lolos', 0.4) * lerp(1, 0.5, sahNyala); if (lolos > 0) BAHAYA.slice(0, 10).forEach((k) => { const [x, y] = titikDi(k); bulat(FX + x, FY + y, 9, { isi: DASAR, tepi: '#0b0d12', lw: 3, al: lolos }); });
+    [[sapu1, S(7) - 0.4], [sapu2, saat(9, 'Jadi') - 1.4]].forEach(([u, a]) => { const al = Math.min(seg(t, a, a + 0.3), 1 - seg(u, 0.93, 1)); if (al > 0) { const x = FX + u * FW; garis(x, FY - 8, x, FY + FH + 8, { col: SARING, lw: 22, al: 0.22 * al }); garis(x, FY - 8, x, FY + FH + 8, { col: SARING, lw: 6, al }); } });
+  });
+  // 3: kaca pembesar
+  const lensa = Math.min(pada(3, 'titik', 0.5), 1 - seg(t, S(4) - 0.35, S(4) + 0.05)); if (lensa > 0) redup(lensa, () => { const cx = 1470, cy = 440, R = 150, c0 = 1180, r0 = 400, J = 26, sx = FX + (c0 + 5.5) * JF, sy = FY + (r0 + 5.5) * JF; kotak(sx - 6, sy - 6, 12, 12, { tepi: '#ffffff', lw: 3, r: 2 }); garis(sx, sy - 6, cx - R * 0.78, cy - R * 0.62, { col: '#ffffff', lw: 2, al: 0.6 }); garis(sx, sy + 6, cx - R * 0.5, cy + R * 0.866, { col: '#ffffff', lw: 2, al: 0.6 }); bulat(cx, cy, R, { isi: '#0b0d12' }); g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 7); g.clip(); const r = acak(9); for (let a = 0; a < 13; a++) for (let b = 0; b < 13; b++) bulat(cx + (a - 6) * J, cy + (b - 6) * J, 9, { isi: campur('#0b0d12', SAH, 0.5 + 0.4 * r()) }); g.restore(); bulat(cx, cy, R, { isi: null, tepi: '#ffffff', lw: 6 }); });
+  // 3–5: banyaknya
+  redup(Math.min(seg(t, S(3) + 0.3, S(3) + 0.8), 1 - seg(t, S(4) - 0.3, S(4))), () => { txt('1.000.000 permintaan', FX, 742, { sz: 60, w: 800 }); txt('2.000 × 500 titik', FX, 790, { sz: 30, col: C.mut }); txt('satu titik = satu permintaan', 1820, 742, { sz: 38, w: 700, col: SAH, a: 'right', al: pada(3, 'titik', 0.4) }); });
+  redup(Math.min(seg(t, S(4) - 0.05, S(4) + 0.35), 1 - seg(t, S(6) - 0.4, S(6))), () => { [[100, 'berbahaya', T.bahaya, BHY, pada(4, 'berarti', 0.5)], [980, 'sah', T.sah, SAH, pada(4, 'berarti', 0.8)]].forEach(([x, s, n, col, u]) => { kotak(x, 684, 840, 116, { isi: C.panel, tepi: col, lw: 3, r: 18, al: 0.4 + 0.6 * u }); txt(s, x + 28, 756, { sz: 40, w: 700, col }); txt(ribu(n), x + 812, 764, { sz: 62, w: 800, mono: 1, a: 'right', al: u }); }); });
+  redup(Math.min(pada(4, 'satu', 0.4), 1 - seg(t, S(5) - 0.35, S(5))), () => pil('1 dari 1.000 berbahaya (titik merahnya dibesarkan)', 960, 620, { sz: 34, w: 700, isi: '#0b0d12', tepi: BHY, pad: 28 }));
+  redup(Math.min(pada(5, 'base', 0.5), 1 - seg(t, S(6) - 0.4, S(6))), () => { kotak(410, 350, 1100, 196, { isi: '#0b0d12', tepi: DASAR, lw: 5, r: 26, al: 0.96 }); txt2([['base rate', DASAR], [' = 1 dari 1.000 = 0,1%', C.ink]], 960, 440, { sz: 60, w: 800, a: 'center' }); txt('seberapa sering yang dicari memang ada', 960, 502, { sz: 36, a: 'center', col: C.ink2, al: pada(5, 'seberapa', 0.5) }); });
+  // 6: salah satu dari seratus
+  redup(Math.min(seg(t, S(6) - 0.05, S(6) + 0.35), 1 - seg(t, S(7) - 0.4, S(7) - 0.05)), () => { const u = pada(6, 'salah', 0.5); for (let k = 0; k < 100; k++) { const x = 103 + k * 17.2, s = k === 61; bulat(x + 6, 716, 6.6, { isi: s ? campur('#3fd093', BHY, u) : BENAR, al: Math.max(0.3, pada(6, 'Akurat', 0.3)) }); if (s) bulat(x + 6, 716, 17, { isi: null, tepi: BHY, lw: 4, al: u }); } txt('99 dari 100 dinilai benar', 103, 784, { sz: 38, w: 700, col: BENAR, al: pada(6, 'sembilan', 0.4) }); txt('1 dari 100 salah, di kelompok mana pun', 1820, 784, { sz: 38, w: 700, col: BHY, a: 'right', al: u }); });
+  // 7–10: nasib kedua kelompok
+  redup(Math.min(seg(t, S(7) - 0.15, S(7) + 0.2), 1 - pergi), () => { kartu(100, 'berbahaya', T.bahaya, BHY, 1, T.tepat, pada(7, 'sembilan', 0.4), 'diblokir', T.lolos, pada(7, 'sepuluh', 0.4), 1 - sahNyala); kartu(980, 'sah', T.sah, SAH, Math.max(0.28, sahNyala), T.salah, pada(9, 'hampir', 0.4), t > saat(10, 'namanya') - 0.1 ? 'salah blokir' : 'diblokir', T.sah - T.salah, pada(9, 'ikut', 0.5), sahNyala); const n = pada(10, 'namanya', 0.4); kotak(1356, 692, 236, 100, { tepi: SARING, lw: 5, r: 14, al: n }); });
+  // 11–13: yang diblokir terbang ke satu panel
+  if (t > kumpul) { const f = (i) => halus((t - kumpul - 0.55 * (Math.floor(i / PB) / 183)) / 1.05); if (t < kumpul + 1.7) terbang(DI.lapang, DI.panel, f); else if (sisa > 0.999 || t < S(14) - 0.5) g.drawImage(PANEL, 0, 0); }
+  redup(sisa, () => {
+  redup(seg(t, kumpul + 1.2, kumpul + 1.7), () => { const xr = PX + (NB / PB) * JP, xs = PX + (ND / PB) * JP; kurung(PX, xr - 3, 676, '990', { col: BHY, sz: 34, al: pada(11, 'Merah', 0.4) }); kurung(xr + 3, xs, 676, '9.990 pengguna sah', { col: SAH, sz: 34, al: pada(11, 'biru', 0.4) }); });
+  redup(1 - seg(t, S(12) - 0.35, S(12) - 0.05), () => { [['Merah', BHY, 'berbahaya', '', 330], ['biru', '#7fdcf5', 'sah', 'salah blokir', 450]].forEach(([k, col, s, s2, y]) => redup(pada(11, k, 0.4), () => { kotak(1432, y - 42, 54, 54, { isi: col, r: 8 }); txt(s, 1508, y, { sz: 46, w: 750, col }); txt(s2, 1508, y + 42, { sz: 32, col: SARING, w: 650 }); })); });
+  redup(seg(t, S(12) - 0.1, S(12) + 0.3), () => { txt('semua yang diblokir', 1432, 264, { sz: 30, col: C.ink2 }); txt(ribu(T.blokir), 1432, 334, { sz: 72, w: 800, mono: 1, col: SARING, al: pada(12, 'hampir', 0.4) }); redup(pada(12, 'merah', 0.4), () => { txt('yang berbahaya', 1432, 396, { sz: 30, col: C.ink2 }); txt(ribu(T.tepat), 1432, 464, { sz: 72, w: 800, mono: 1, col: BHY }); }); });
+  redup(seg(t, S(13) - 0.1, S(13) + 0.3), () => { txt('990 ÷ 10.980', 1432, 536, { sz: 42, w: 750, mono: 1 }); txt('= 0,0902', 1432, 586, { sz: 42, w: 750, mono: 1, al: pada(13, 'hasilnya', 0.3) }); txt('9%', 1428, 722, { sz: 140, w: 800, col: SARING, al: pada(13, 'sembilan', 0.4) }); txt('presisi', 1668, 718, { sz: 44, w: 800, col: SARING, al: pada(13, 'presisi', 0.4) }); });
+  });
+};
+
+/* ---------- 14–15 satu juta keputusan yang diurutkan, lalu ujungnya dibesarkan ---------- */
+judul('Akurat 99%, kok bisa begitu?', 14, 15);
+const URUT = kanvas(2000, 500, (c) => { c.drawImage(LAPANG, 0, 0); c.fillStyle = '#c4f2ff'; c.fillRect(1978, 0, 20, 500); c.fillStyle = BHY; c.fillRect(1998, 0, 2, 500); });
+lapis(3, 15, (t) => {
+  const sisa = 1 - seg(t, S(14) - 0.75, S(14) - 0.4); if (t < S(14) - 0.35) kumpulkan(t, sisa); if (t < S(14) - 0.5) return;
+  const masuk = seg(t, S(14) - 0.2, S(14) + 0.9), besar = seg(t, S(15) - 0.15, S(15) + 1), Y = 300, H = 200, b1 = pada(15, 'satu', 0.5), b2 = pada(15, 'seluruh', 0.5);
+  redup(masuk, () => { g.drawImage(URUT, FX, Y, FW, H); kotak(FX - 3, Y - 3, FW + 6, H + 6, { tepi: C.line, lw: 2, r: 4 }); txt('sah: 999.000', FX + 24, Y + 112, { sz: 38, w: 750, col: '#d9f7ff' }); });
+  if (masuk < 1) { const u = halus((t - S(14) + 0.45) / 1.25); terbang(DI.panel, DI.sayat, () => u, { al: 1 - seg(masuk, 0.8, 1) }); }
+  redup(pada(14, 'sembilan', 0.5), () => { kurung(FX, FX + FW * 0.99 - 4, 262, '', { col: BENAR, lw: 5 }); txt2([['990.000 keputusan benar', BENAR], [' = 99%', C.ink]], 940, 244, { sz: 34, w: 750, a: 'center' }); });
+  redup(Math.min(seg(masuk, 0.3, 0.9), 1 - seg(besar, 0, 0.35)), () => [[100, 'keputusan benar', '989.010 + 990', '= 990.000', BENAR, pada(14, 'sembilan', 0.4), pada(14, 'Dari', 0.4)], [980, 'keputusan salah', '9.990 + 10', '= 10.000', SARING, pada(14, 'persen', 0.4), pada(14, 'persen', 0.4)]].forEach(([x, s, a, b, col, u, v]) => { kotak(x, 566, 840, 226, { isi: C.panel, tepi: u > 0.5 ? col : C.line, lw: 3, r: 22 }); txt(s, x + 34, 624, { sz: 38, w: 750, col }); txt(a, x + 34, 690, { sz: 46, w: 750, mono: 1, col: C.ink2, al: v }); txt(b, x + 34, 756, { sz: 58, w: 800, mono: 1, al: u }); txt(x < 500 ? '99%' : '1%', x + 806, 750, { sz: 84, w: 800, a: 'right', col, al: u }); }));
+  if (besar > 0) { redup(besar, () => { garis(1801, Y + H + 4, 105, 604, { col: C.ink2, lw: 2, al: 0.6 }); garis(1820, Y + H + 4, 1814, 604, { col: C.ink2, lw: 2, al: 0.6 }); }); redup(0.55 * seg(besar, 0.8, 1), () => { g.fillStyle = '#7fdcf5'; g.fillRect(105, 610, 333 * 4.6 - 0.9, 30 * 4.6 - 0.9); }); /* sela yang redup, supaya kisinya tidak bergelombang saat videonya diperkecil */ if (besar < 1) terbang(DI.sayat2, DI.besar, (i) => halus(besar * 1.25 - 0.25 * (i / ND))); else g.drawImage(BESAR, 0, 0); redup(seg(besar, 0.8, 1), () => { for (let j = 0; j < 10; j++) { const x0 = 105 + 333 * 4.6 + 26; g.fillStyle = DASAR; g.fillRect(x0, 610 + j * 4.6, 3.7, 3.7); } }); }
+  redup(b1, () => { kurung(105, 105 + 333 * 4.6 - 2, 762, '', { col: SAH, lw: 4 }); txt2([['1% dari yang sah = ', C.ink2], ['9.990', SAH]], 870, 804, { sz: 36, w: 750, a: 'center' }); }); redup(b2, () => { kurung(105 + 333 * 4.6 + 26, 1814, 762, '', { col: BHY, lw: 4 }); txt('1.000', 1740, 804, { sz: 36, w: 750, a: 'center', col: BHY }); txt('semua yang berbahaya', 1794, 590, { sz: 30, w: 700, a: 'right', col: BHY }); });
+});
+
+/* ---------- 16–19 base rate diubah, penyaringnya tetap ---------- */
+judul('Base rate-nya diubah', 16, 19);
+lapis(16, 19, (t) => {
+  const XP = (k) => 118 + k * 438, J = 34, nyala = [pada(17, 'satu', 0.6), pada(18, 'Satu', 0.6), 1, pada(18, 'Satu', 0.6, 2)], hasil = [pada(17, 'hampir', 0.4), pada(18, 'separuhnya', 0.4), 1, pada(18, 'cuma', 0.4)], ak = pada(19, 'Di', 0.5);
+  txt('dari tiap 100 yang diblokir, berapa yang memang berbahaya?', 118, 246, { sz: 32, col: C.ink2, al: 1 });
+  VARIASI.forEach((v, k) => { const x = XP(k), u = nyala[k], n = Math.round(100 * v.presisi), tua = t < S(17) - 0.1 && k !== 2 ? 0.45 : Math.max(0.45, u); redup(tua, () => { txt2([['1 dari ', C.ink2], [ribu(1 / v.pi), DASAR]], x, 306, { sz: 38, w: 800 }); seratus(x, 326, J, u > 0 ? n : 0, u); if (u <= 0) return; }); redup(hasil[k], () => { txt(persen(v.presisi, [1, 0, 0, 0][k]), x, 734, { sz: 62, w: 800, col: SARING }); txt('presisi', x + 336, 730, { sz: 32, w: 700, col: SARING, a: 'right' }); }); redup(ak, () => { txt('akurasi', x + 336, 794, { sz: 32, w: 700, a: 'right', col: BENAR }); txt(persen(v.akurasi, 0), x, 798, { sz: 50, w: 800, col: BENAR }); }); });
+  redup(pada(16, 'base', 0.4) * (1 - seg(t, S(17) - 0.3, S(17))), () => VARIASI.forEach((v, k) => kotak(XP(k) - 12, 264, 350, 56, { tepi: DASAR, lw: 4, r: 12, al: 1 })));
+});
+
+/* ---------- 20–22 penyaringnya yang diubah ---------- */
+judul('Obatnya ada, tapi ada harganya', 20, 22);
+lapis(20, 22, (t) => {
+  const tekan = seg(t, saat(20, 'ditekan') - 0.1, saat(20, 'satu') + 0.9), rapat = seg(t, S(21) - 0.7, S(21) + 0.5), longgar = seg(t, saat(22, 'naik') - 0.4, saat(22, 'lima') + 0.2), beku = t < saat(20, 'ditekan') - 0.12;
+  if (beku) g.drawImage(PANEL, 0, 0); else { const r = 0.0001; terbang(DI.panel, DI.panel, () => 0, { al: 1 - tekan, dari: NB + TS, ke: ND }); for (let i = 0; i < TB + TS; i++) { const m = i < TB, a = m ? i : NB + (i - TB); if (i === 0 || i === TB) g.fillStyle = m ? BHY : '#7fdcf5'; const o = 3 * a, q = 3 * i, s = 5.4; g.fillRect(lerp(DI.panel[o], RAPAT[q], rapat), lerp(DI.panel[o + 1], RAPAT[q + 1], rapat), s, s); } if (rapat < 0.02) { g.fillStyle = BHY; for (let i = TB; i < NB; i++) g.fillRect(DI.panel[3 * i], DI.panel[3 * i + 1], 5.4, 5.4); } }
+  redup(seg(tekan, 0.3, 1), () => { kotak(PX - 5, PY - 5, 183 * JP + 8, PB * JP + 8, { tepi: C.mut, lw: 2.5, r: 6, putus: true, al: 0.7 }); txt('tadinya 10.980 diblokir', PX + 183 * JP - 24, 628, { sz: 32, a: 'right', col: C.mut }); });
+  const xk = PX + ((TB + TS) / PB) * JP, u = seg(rapat, 0.6, 1); redup(1 - seg(rapat, 0, 0.3), () => { redup(1 - seg(tekan, 0, 0.3), () => { txt('semua yang diblokir', 1432, 264, { sz: 30, col: C.ink2 }); txt(ribu(T.blokir), 1432, 334, { sz: 72, w: 800, mono: 1, col: SARING }); }); });
+  redup(u, () => { kurung(PX, PX + (TB / PB) * JP - 3, 676, '950', { col: BHY, sz: 32 }); kurung(PX + (TB / PB) * JP + 3, xk, 676, '999', { col: SAH, sz: 32 }); txt('sekarang yang diblokir', 460, 300, { sz: 34, col: C.ink2 }); txt(ribu(KETAT.blokir), 460, 384, { sz: 86, w: 800, mono: 1, col: SARING }); txt('950 ÷ 1.949 = 0,487', 460, 470, { sz: 46, w: 750, mono: 1, al: pada(21, 'langsung', 0.4) }); });
+  // salah blokirnya ditekan
+  redup(1, () => { const x = 1432; txt('salah blokir', x, 420, { sz: 34, w: 700, col: SAH, al: Math.max(0.35, pada(20, 'Salah', 0.4)) }); redup(Math.max(0.35, pada(20, 'Salah', 0.4)), () => { txt2([['1%', tekan > 0.5 ? C.mut : C.ink]], x, 486, { sz: 56, w: 800 }); }); panah(x + 100, 466, x + 178, 466, { col: SAH, lw: 6, u: pada(20, 'nol', 0.5) }); txt('0,1%', x + 200, 486, { sz: 56, w: 800, col: SAH, al: pada(20, 'nol', 0.4) }); });
+  redup(pada(21, 'Presisinya', 0.4), () => { txt('presisi', 1432, 576, { sz: 34, w: 700, col: SARING }); txt('9%', 1432, 646, { sz: 54, w: 800, col: C.mut }); panah(1540, 626, 1596, 626, { col: SARING, lw: 6, u: pada(21, 'hampir', 0.4) }); txt('48,7%', 1616, 648, { sz: 64, w: 800, col: SARING, al: pada(21, 'empat', 0.4) }); });
+  // harganya: yang berbahaya dan lolos
+  redup(Math.max(0.3, pada(22, 'harganya', 0.4)), () => { kotak(100, 740, 1724, 70, { isi: C.panel, tepi: DASAR, lw: 3, r: 16 }); txt('berbahaya tapi lolos', 126, 786, { sz: 33, w: 700, col: DASAR }); const n = Math.round(lerp(T.lolos, KETAT.lolos, longgar)); for (let k = 0; k < 50; k++) bulat(492 + k * 22.6, 775, 8, { isi: k < n ? DASAR : null, tepi: DASAR, lw: 1.5, al: k < n ? 1 : 0.35 }); txt(String(n), 1796, 791, { sz: 48, w: 800, mono: 1, a: 'right', col: DASAR }); });
+});
+
+/* ---------- 23–24 model sungguhan ---------- */
+judul('Di model sungguhan: Claude Opus 5.6', 23, 24);
+const sepuluhRibu = (n) => kanvas(820, 205, (c) => { const r = acak(11 + n); for (let i = 0; i < 10000; i++) { c.fillStyle = campur('#0b0d12', SAH, 0.3 + 0.25 * r()); c.fillRect((i % 200) * 4.1, Math.floor(i / 200) * 4.1, 3.1, 3.1); } const u = new Set(); while (u.size < n) u.add(Math.floor(r() * 9000) + 500); [...u].forEach((i) => { const x = (i % 200) * 4.1 + 1.5, y = Math.floor(i / 200) * 4.1 + 1.5; c.fillStyle = '#0b0d12'; c.beginPath(); c.arc(x, y, 8, 0, 7); c.fill(); c.fillStyle = '#ffffff'; c.beginPath(); c.arc(x, y, 5.5, 0, 7); c.fill(); }); }), KEC = [sepuluhRibu(0), sepuluhRibu(Math.round(OPUS.app * 1e4)), sepuluhRibu(Math.round(OPUS.api * 1e4))];
+lapis(23, 24, (t) => {
+  const isi = seg(t, saat(24, 'sejuta') - 0.2, saat(24, 'dua') + 0.5), H = 0.72; const juta = seg(t, saat(24, 'Tapi') - 0.2, saat(24, 'Tapi') + 0.5); redup(seg(juta, 0.4, 1), () => { g.save(); g.translate(0, FY * (1 - H)); g.scale(1, H); lapang(LAPANG, 1); lapang(LOPUS, 1, isi); g.restore(); kotak(FX - 4, FY - 4, FW + 8, FH * H + 8, { tepi: C.line, lw: 2, r: 6 }); });
+  redup(1 - seg(juta, 0, 0.45), () => [[110, 24, pada(23, 'nol', 0.5), 1], [990, 1, pada(23, 'sah', 0.5), 2]].forEach(([x, n, u, k]) => { g.drawImage(KEC[0], x, 246); redup(u, () => { g.drawImage(KEC[k], x, 246); }); txt(`${n} dari 10.000 ditolak`, x + 410, 508, { sz: 38, w: 750, a: 'center', al: u, col: k === 1 ? SAH : C.ink2 }); }));
+  redup(pada(24, 'sejuta', 0.4), () => pil('satu juta permintaan yang sah', 960, 268, { sz: 32, w: 700, isi: '#0b0d12', tepi: SAH, col: SAH, pad: 26 })); redup(pada(24, 'dua', 0.4), () => { kotak(560, 330, 800, 150, { isi: '#0b0d12', tepi: SAH, lw: 5, r: 24, al: 0.95 }); txt2([['± 2.400', SAH], [' salah tolak', C.ink]], 960, 428, { sz: 74, w: 800, a: 'center' }); });
+  const a = pada(23, 'nol', 0.5), b = pada(23, 'sah', 0.5); [[100, 'claude.ai', OPUS.app, a, SAH], [980, 'API tanpa system prompt', OPUS.api, b, C.ink2]].forEach(([x, s, v, u, col]) => { kotak(x, 574, 840, 150, { isi: C.panel, tepi: u > 0.5 ? col : C.line, lw: 3, r: 20 }); txt(s, x + 30, 634, { sz: 36, w: 750, col }); txt(x < 500 ? '± 2.400 per sejuta' : '± 100 per sejuta', x + 30, 686, { sz: 31, w: 650, col: C.ink2, al: pada(24, 'dua', 0.4) }); txt('permintaan sah yang ditolak', x + 30, 684, { sz: 29, col: C.mut, al: 1 - seg(pada(24, 'dua', 0.4), 0, 0.4) }); txt(persen(v, 2), x + 810, 676, { sz: 76, w: 800, mono: 1, a: 'right', col, al: u }); });
+  txt('system card Opus 5.6, himpunan uji vendor (bukan lalu lintas sungguhan)', 960, 784, { sz: 30, a: 'center', col: C.mut });
+});
+
+penutup(25, [[25, 'Akurasi bukan presisi', 'Akurasi'], [25, 'Makin jarang yang dicari, makin rendah presisinya', 'Makin'], [25, 'Ukur dulu base rate-nya', 'Ukur']], 'Coba di M43: Ambang Classifier & Base Rate');
+// slider labnya; hasilnya sengaja tidak dibocorkan
+lapis(26, 27, (t) => { const u = seg(t, saat(26, 'geser') - 0.1, saat(26, 'persen') + 0.4), v = lerp(-3, -1, u), X = (q) => 700 + ((q + 5) / 4.7) * 440, pi = 10 ** v; redup(pada(26, 'geser', 0.5), () => { txt('Base rate π', 666, 802, { sz: 30, a: 'right', col: C.ink2 }); garis(700, 792, 1140, 792, { col: C.line, lw: 10 }); garis(700, 792, X(v), 792, { col: DASAR, lw: 10 }); bulat(X(v), 792, 14, { isi: DASAR, tepi: '#0b0d12', lw: 4 }); txt(id(100 * pi, pi < 0.0095 ? 1 : 0) + '%', 1166, 804, { sz: 36, w: 800, mono: 1, col: DASAR }); txt('presisi blokir', 1530, 802, { sz: 30, a: 'right', col: C.ink2, al: pada(27, 'presisinya', 0.4) }); txt('= ?', 1548, 806, { sz: 44, w: 800, col: SARING, al: pada(27, 'berapa', 0.4) }); }); });
+Kit.done();
+</script>
+</body>
+</html>

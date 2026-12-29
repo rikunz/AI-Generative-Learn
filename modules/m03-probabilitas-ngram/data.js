@@ -1,0 +1,211 @@
+/* =========================================================================
+   M03 · Probabilitas, Teori Informasi & Language Model N-gram — data modul.
+   Sumber fakta: research/R03-probabilitas-ngram.md (+ sidecar), dicek ulang dengan
+   code/entropy_tools.py, code/ngram_lm.py, code/bahasa_mini_angka.py, code/statistik_uu.py (24 Des 2026).
+   Signature kartu fungsi: inspect.signature / docstring di .work/venv (torch 2.16.0+cpu, Python 3.12.10).
+   ========================================================================= */
+VAI.registerModule('m03', {
+  /* ---------------- glosarium (meta.terms spesifikasi M03) ---------------- */
+  glossary: [
+    { term: 'Language model', aka: ['model bahasa', 'LM'], def: 'Distribusi peluang atas barisan token. Dalam praktik difaktorkan sebagai peluang token berikutnya diberi token-token sebelumnya: \\(P(w_{1..n}) = \\prod_t P(w_t \\mid w_{&lt;t})\\), dengan token akhir <code>&lt;/s&gt;</code> agar peluang semua kalimat berjumlah 1.' },
+    { term: 'Probabilitas bersyarat', aka: ['peluang bersyarat', 'conditional probability'], def: '\\(P(b \\mid a) = P(a, b)/P(a)\\) untuk \\(P(a) > 0\\): peluang b bila a sudah diketahui terjadi. Umumnya \\(P(b \\mid a) \\ne P(a \\mid b)\\).' },
+    { term: 'Chain rule probabilitas', aka: ['chain rule', 'aturan rantai'], def: '\\(P(w_1, \\dots, w_n) = \\prod_{t} P(w_t \\mid w_{&lt;t})\\). Identitas yang selalu benar (tanpa asumsi), dasar faktorisasi autoregresif language model.' },
+    { term: 'Likelihood', aka: ['fungsi likelihood'], def: 'Peluang data yang sudah teramati, dilihat sebagai fungsi parameter model: \\(\\mathcal{L}(\\theta) = \\prod_i q_\\theta(x_i)\\). Datanya tetap, parameternya yang diubah.' },
+    { term: 'Negative log-likelihood', aka: ['NLL'], def: '\\(-\\sum_i \\log q_\\theta(x_i)\\). Besaran yang diminimalkan saat training; rata-ratanya per token sama dengan cross-entropy antara distribusi data empiris dan model.' },
+    { term: 'Maximum likelihood estimation', aka: ['MLE', 'estimasi likelihood maksimum'], def: 'Memilih parameter yang membuat data paling mungkin. Untuk distribusi kategorikal hasilnya frekuensi relatif \\(\\hat\\theta_k = c_k/N\\) (diturunkan dengan pengali Lagrange).' },
+    { term: 'Entropy', aka: ['entropi'], def: '\\(H(p) = -\\sum_x p(x)\\log p(x)\\): kejutan rata-rata sebuah distribusi, sama dengan panjang kode rata-rata minimum. Satuan bit (log basis 2) atau nat (log natural).' },
+    { term: 'Cross-entropy', aka: ['cross entropy', 'entropi silang'], def: '\\(H(p, q) = -\\sum_x p(x)\\log q(x)\\): biaya rata-rata bila data berasal dari p tetapi dikodekan dengan model q. Loss standar language model; selalu \\(\\ge H(p)\\).' },
+    { term: 'KL divergence', aka: ['divergensi KL', 'Kullback–Leibler divergence'], def: '\\(D_{KL}(p\\Vert q) = \\sum_x p(x)\\log\\frac{p(x)}{q(x)} = H(p,q) - H(p) \\ge 0\\): kelebihan biaya karena memakai q. Tidak simetris dan tidak memenuhi ketaksamaan segitiga, jadi bukan jarak.' },
+    { term: 'Perplexity', aka: ['PPL'], def: '\\(2^{\\text{cross-entropy (bit)}} = e^{\\text{cross-entropy (nat)}}\\): jumlah pilihan efektif yang setara dengan keraguan model. Model seragam atas V simbol memberi V. Hanya bisa dibandingkan pada tokenizer dan data uji yang sama.' },
+    { term: 'Bits per character', aka: ['BPC', 'bits per byte', 'BPB'], def: 'Total informasi (\\(-\\log_2\\) peluang) dibagi jumlah karakter (BPC) atau byte UTF-8 (BPB). Tidak bergantung pada cara tokenizer memotong teks, jadi dipakai untuk membandingkan model dengan tokenizer berbeda.' },
+    { term: 'Logit', aka: ['logits', 'skor mentah'], def: 'Skor sebelum softmax, satu per token di vocabulary: log-peluang yang belum dinormalisasi, \\(\\log q_i = z_i - \\log\\sum_j e^{z_j}\\). Boleh negatif dan tidak harus berjumlah 1.' },
+    { term: 'Softmax', aka: ['fungsi softmax'], def: '\\(\\text{softmax}(z)_i = e^{z_i}/\\sum_j e^{z_j}\\): mengubah logit menjadi distribusi (semua positif, jumlah 1). Tidak berubah bila semua logit ditambah konstanta yang sama.' },
+    { term: 'Temperature', aka: ['temperatur'], def: 'Pembagi logit sebelum softmax: \\(\\text{softmax}(z/T)\\). T &lt; 1 menajamkan, T &gt; 1 meratakan, T → 0 menjadi argmax. Peringkat token tidak berubah, jadi temperature tidak menambah pengetahuan.' },
+    { term: 'N-gram', aka: ['n-gram', 'bigram', 'trigram'], def: 'Barisan n token berurutan. Language model n-gram memprediksi token dari n−1 token sebelumnya dengan tabel hitungan: \\(\\hat P(w \\mid h) = C(h\\,w)/\\sum_v C(h\\,v)\\).' },
+    { term: 'Markov assumption', aka: ['asumsi Markov'], def: 'Anggapan bahwa token berikutnya hanya bergantung pada sejumlah terbatas token terakhir: \\(P(w_t \\mid w_{&lt;t}) \\approx P(w_t \\mid w_{t-n+1:t-1})\\). Inilah satu-satunya asumsi yang membedakan n-gram dari chain rule.' },
+    { term: 'Smoothing', aka: ['penghalusan'], def: 'Memindahkan sebagian massa peluang ke kejadian yang belum pernah terlihat agar tidak ada peluang nol (yang membuat perplexity tak hingga). Contoh: add-k, interpolasi, backoff, Kneser–Ney.' },
+    { term: 'Kneser–Ney', aka: ['Kneser-Ney', 'KN', 'smoothing Kneser–Ney'], def: 'Smoothing berbasis absolute discounting (kurangi tiap hitungan dengan d ≈ 0,75) yang memakai continuation probability untuk orde lebih rendah: seberapa banyak konteks berbeda yang pernah diikuti kata itu, bukan seberapa sering kata itu muncul.' },
+    { term: 'Hukum Zipf', aka: ['Zipf', "Zipf's law"], def: 'Frekuensi kata berperingkat r kira-kira sebanding \\(1/r^{s}\\) dengan s ≈ 1: garis lurus pada plot log–log. Akibatnya ada ekor panjang kata jarang, dan hitungan n-gram hampir selalu kekurangan data.' },
+    { term: 'Autoregresif', aka: ['autoregressive'], def: 'Memodelkan atau membangkitkan barisan satu token demi satu token; tiap token dikondisikan pada token sebelumnya, lalu token yang terpilih dimasukkan lagi sebagai konteks.' },
+  ],
+
+  /* ---------------- kartu fungsi (meta.fns) ---------------- */
+  fns: [
+    {
+      id: 'torch.softmax', lib: 'torch', aliases: [],
+      sig: 'torch.softmax(input, dim, *, dtype=None) -> Tensor',
+      what: 'Softmax sepanjang satu dimensi: \\(e^{z_i}/\\sum_j e^{z_j}\\). Alias dari <code>torch.nn.functional.softmax</code>; dihitung stabil (logit dikurangi maksimum).',
+      params: [
+        ['input', 'Tensor', 'Logit, mis. bentuk <code>(B, T, V)</code>.'],
+        ['dim', 'int · wajib', 'Sumbu yang dinormalisasi, biasanya <code>-1</code> (sumbu vocabulary).'],
+        ['dtype', 'torch.dtype · None', 'Ubah tipe masukan sebelum dihitung (mis. float16 → float32 agar tidak kehilangan presisi).'],
+      ],
+      returns: 'Tensor dengan bentuk sama, nilai di [0, 1], berjumlah 1 sepanjang <code>dim</code>.',
+      notes: ['Signature diambil dari baris pertama docstring: fungsi bawaan C tidak punya <code>inspect.signature</code>.'],
+      pitfalls: [
+        '<code>torch.softmax(x)</code> tanpa <code>dim</code> → <code>TypeError: softmax() missing 1 required positional arguments: "dim"</code>. Versi <code>F.softmax(x)</code> tanpa <code>dim</code> hanya memberi peringatan "Implicit dimension choice for softmax has been deprecated".',
+        'Jangan menghitung loss dengan <code>torch.log(torch.softmax(x))</code>: pada logit [0, 120] float32 hasilnya <code>-inf</code>. Pakai <code>torch.log_softmax</code> atau <code>F.cross_entropy</code>.',
+        'Jangan memberi hasil softmax ke <code>F.cross_entropy</code>: fungsi itu menghitung log-softmax sendiri.',
+      ],
+      example: 'z = torch.tensor([2.0, 1.0, 0.1])\ntorch.softmax(z, dim=-1)        # tensor([0.6590, 0.2424, 0.0986])\ntorch.softmax(z / 0.5, dim=-1)  # temperature 0,5 → [0.8638, 0.1169, 0.0193]',
+      doc: 'https://docs.pytorch.org/docs/stable/generated/torch.softmax.html', version: 'torch 2.16.0+cpu (docstring; inspect.signature tidak tersedia)',
+    },
+    {
+      id: 'torch.log_softmax', lib: 'torch', aliases: [],
+      sig: 'torch.log_softmax(input, dim, dtype=None) -> Tensor',
+      what: 'Log-peluang \\(z_i - \\log\\sum_j e^{z_j}\\) dihitung langsung dan stabil, tanpa membentuk softmax lalu log.',
+      params: [
+        ['input', 'Tensor', 'Logit.'],
+        ['dim', 'int · wajib', 'Sumbu vocabulary. Tanpa <code>dim</code> → <code>TypeError: log_softmax() missing 1 required positional arguments: "dim"</code>.'],
+        ['dtype', 'torch.dtype · None', 'Ubah tipe sebelum dihitung; <code>torch.log_softmax(x, 0, dtype=torch.float64)</code> bekerja.'],
+      ],
+      returns: 'Tensor bentuk sama, semua nilai ≤ 0 (log-peluang).',
+      notes: [
+        'Di torch 2.16.0 fungsi ini tidak punya docstring sendiri (<code>__doc__</code> = None) dan halaman dok <code>generated/torch.log_softmax.html</code> tidak ada. Perilakunya sama dengan <code>torch.nn.functional.log_softmax(input, dim=None, _stacklevel=3, dtype=None)</code>; signature di atas ditulis dari perilaku yang dicek.',
+      ],
+      pitfalls: ['Hasilnya log-peluang: <code>exp</code> dulu sebelum dipakai sebagai bobot sampling.', 'Logit [0, 120] float32: <code>log_softmax</code> memberi [−120, 0], sedangkan <code>log(softmax)</code> memberi [−inf, 0].'],
+      example: 'torch.log_softmax(torch.tensor([0.0, 120.0]), -1)   # tensor([-120., 0.])',
+      doc: 'https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.log_softmax.html', version: 'torch 2.16.0+cpu (perilaku dicek; tanpa docstring)',
+    },
+    {
+      id: 'torch.logsumexp', lib: 'torch', aliases: [],
+      sig: 'torch.logsumexp(input, dim, keepdim=False, *, out=None)',
+      what: '\\(\\log\\sum_i e^{x_i}\\) yang distabilkan: \\(m + \\log\\sum_i e^{x_i - m}\\) dengan \\(m = \\max_i x_i\\). Docstring: "The computation is numerically stabilized."',
+      params: [
+        ['input', 'Tensor', 'Nilai (logit, log-peluang).'],
+        ['dim', 'int atau tuple · wajib', 'Sumbu yang dijumlah.'],
+        ['keepdim', 'bool · False', 'Pertahankan sumbu berukuran 1, berguna untuk <code>z - torch.logsumexp(z, -1, keepdim=True)</code>.'],
+        ['out', 'Tensor · None', 'Tensor keluaran.'],
+      ],
+      returns: 'Tensor tanpa sumbu <code>dim</code> (kecuali <code>keepdim=True</code>).',
+      pitfalls: ['Implementasi naif <code>torch.log(torch.exp(x).sum())</code> meluap untuk x ≥ 88,72 (float32): <code>torch.exp(torch.tensor(89.))</code> = inf.'],
+      example: 'torch.logsumexp(torch.tensor([1000., 1001., 1002.]), 0)   # tensor(1002.4076)\ntorch.logsumexp(torch.tensor([3., 3., 3., 3.]), 0)        # 3 + ln 4 = 4.3863',
+      doc: 'https://docs.pytorch.org/docs/stable/generated/torch.logsumexp.html', version: 'torch 2.16.0+cpu (docstring)',
+    },
+    {
+      id: 'torch.nn.functional.cross_entropy', lib: 'torch', aliases: ['F.cross_entropy'],
+      sig: 'torch.nn.functional.cross_entropy(input: Tensor, target: Tensor, weight: Tensor | None = None, size_average: bool | None = None, ignore_index: int = -100, reduce: bool | None = None, reduction: str = \'mean\', label_smoothing: float = 0.0) -> Tensor',
+      what: 'Cross-entropy antara target dan distribusi dari <b>logit</b>: menghitung <code>log_softmax</code> di dalam lalu negative log-likelihood token benar. Hasil dalam nat.',
+      params: [
+        ['input', 'Tensor (N, C) atau (N, C, d1, …)', '<b>Logit</b> (belum dinormalisasi), bukan probabilitas.'],
+        ['target', 'LongTensor (N) / (N, d1, …)', 'Indeks kelas (token benar); bisa juga tensor probabilitas berbentuk sama dengan input.'],
+        ['weight', 'Tensor (C) · None', 'Bobot per kelas.'],
+        ['size_average, reduce', 'bool · None', 'Argumen usang; pakai <code>reduction</code>.'],
+        ['ignore_index', 'int · −100', 'Target bernilai ini tidak dihitung dan tidak ikut pembagi rata-rata (padding, bagian prompt).'],
+        ['reduction', "str · 'mean'", "<code>'none'</code> (per elemen), <code>'mean'</code>, atau <code>'sum'</code>."],
+        ['label_smoothing', 'float · 0.0', 'Target dicampur dengan seragam: \\((1-\\varepsilon)\\)·one-hot + \\(\\varepsilon/C\\).'],
+      ],
+      returns: 'Skalar (<code>mean</code>/<code>sum</code>) atau tensor berbentuk target (<code>none</code>).',
+      notes: ['Gradien terhadap logit = softmax(z) − one-hot(y); dicek dengan autograd: logit [2, 1, 0,1], target 0 → [−0,341; 0,2424; 0,0986].'],
+      pitfalls: [
+        'Memberi <code>torch.softmax(logits)</code> tidak memicu error tetapi loss salah: 0,723 alih-alih 0,280 pada contoh di halaman.',
+        'Logit LM berbentuk <code>(B, T, V)</code> harus diubah ke <code>(B*T, V)</code> (atau di-permute ke <code>(B, V, T)</code>); target ke <code>(B*T)</code>.',
+        'Dengan <code>label_smoothing</code> &gt; 0 loss minimum tidak lagi 0.',
+        'Satuan nat: bagi dengan ln 2 untuk bit; perplexity = <code>exp(loss)</code>.',
+      ],
+      example: "logits = torch.tensor([[2.0, 1.0, 0.1], [0.5, 2.5, 0.3], [1.2, 0.2, 3.0]])\ntarget = torch.tensor([0, 1, 2])\nF.cross_entropy(logits, target)                         # 0.2803\nF.cross_entropy(logits, torch.tensor([0, -100, 2]))     # 0.3104 (baris 2 diabaikan)",
+      doc: 'https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.cross_entropy.html', version: 'torch 2.16.0+cpu (inspect.signature)',
+    },
+    {
+      id: 'torch.multinomial', lib: 'torch', aliases: [],
+      sig: 'torch.multinomial(input, num_samples, replacement=False, *, generator=None, out=None) -> LongTensor',
+      what: 'Mengambil indeks secara acak dengan peluang sebanding bobot di <code>input</code>. Untuk generasi token: satu sampel dari distribusi token berikutnya.',
+      params: [
+        ['input', 'Tensor (V) atau (B, V)', 'Bobot tak negatif, berhingga, jumlah &gt; 0; tidak harus berjumlah 1.'],
+        ['num_samples', 'int', 'Jumlah sampel per baris.'],
+        ['replacement', 'bool · False', 'Dengan atau tanpa pengembalian. Default <b>tanpa</b>.'],
+        ['generator', 'torch.Generator · None', 'RNG ber-seed agar hasil bisa diulang.'],
+        ['out', 'Tensor · None', 'Tensor keluaran.'],
+      ],
+      returns: 'LongTensor indeks berbentuk <code>(num_samples)</code> atau <code>(B, num_samples)</code>.',
+      notes: ['10.000 sampel dari [0,5; 0,25; 0,125; 0,125] dengan <code>replacement=True</code> dan generator seed 42 → frekuensi [0,4961; 0,25; 0,1267; 0,1272].'],
+      pitfalls: [
+        'Default tanpa pengembalian: untuk banyak sampel dari satu distribusi set <code>replacement=True</code>.',
+        'Dokumentasi meminta <code>num_samples</code> tidak melebihi jumlah elemen tak nol, tetapi di torch 2.16.0 CPU <code>torch.multinomial(torch.tensor([1., 1., 0.]), 3)</code> tidak error dan ikut mengembalikan indeks berbobot 0 (urutannya acak). Untuk generasi token selalu <code>num_samples=1</code>.',
+      ],
+      example: 'p = torch.tensor([0.5, 0.25, 0.125, 0.125])\nidx = torch.multinomial(p, num_samples=1)   # mis. tensor([0])',
+      doc: 'https://docs.pytorch.org/docs/stable/generated/torch.multinomial.html', version: 'torch 2.16.0+cpu (docstring; perilaku dicek)',
+    },
+    {
+      id: 'torch.distributions.Categorical', lib: 'torch', kind: 'class', aliases: ['Categorical'],
+      sig: 'torch.distributions.Categorical(probs: Tensor | None = None, logits: Tensor | None = None, validate_args: bool | None = None)',
+      what: 'Objek distribusi kategorikal atas indeks 0…V−1, dengan metode <code>sample()</code>, <code>log_prob()</code>, <code>entropy()</code> (nat), dan <code>perplexity()</code> (= exp(entropy)).',
+      params: [
+        ['probs', 'Tensor (…, V) · None', 'Bobot tak negatif; <b>dinormalisasi otomatis</b> ([2, 1, 1] → [0,5; 0,25; 0,25]).'],
+        ['logits', 'Tensor (…, V) · None', 'Log-bobot; disimpan sudah ternormalisasi (logits [2; 1; 0,1] → [−0,4170; −1,4170; −2,3170]).'],
+        ['validate_args', 'bool · None', 'Validasi argumen (aktif secara default); probs negatif → <code>ValueError</code>.'],
+      ],
+      returns: 'Objek distribusi. Isi tepat satu dari <code>probs</code> atau <code>logits</code>.',
+      notes: ['probs [0,5; 0,25; 0,125; 0,125] → entropy 1,213008 nat (= 1,75 bit), perplexity 3,363586, log_prob(0) = −0,693147.'],
+      pitfalls: ['Normalisasi diam-diam bisa menutupi bug (vektor yang seharusnya sudah berjumlah 1). Periksa sendiri dengan <code>assert</code>.'],
+      example: 'c = torch.distributions.Categorical(probs=torch.tensor([0.5, 0.25, 0.125, 0.125]))\nc.entropy(), c.perplexity()   # (1.2130, 3.3636)\nc.sample()                     # indeks acak',
+      doc: 'https://docs.pytorch.org/docs/stable/distributions.html', version: 'torch 2.16.0+cpu (inspect.signature __init__)',
+    },
+    {
+      id: 'collections.Counter', lib: 'python', kind: 'class', aliases: ['Counter'],
+      sig: 'collections.Counter(iterable=None, /, **kwds)',
+      what: 'Kamus penghitung: kunci → jumlah kemunculan. Alat paling sederhana untuk menghitung unigram, bigram, dan n-gram.',
+      params: [
+        ['iterable', 'iterable · None', 'Barisan yang dihitung (token, atau tuple n-gram dari <code>zip(t, t[1:])</code>).'],
+        ['most_common(n=None)', 'metode', 'n pasangan (kunci, hitungan) teratas; urutan stabil untuk seri.'],
+        ['update(iterable=None, /, **kwds)', 'metode', '<b>Menambah</b> hitungan (bukan mengganti).'],
+        ['total()', 'metode', 'Jumlah semua hitungan (Python ≥ 3.10).'],
+      ],
+      returns: 'Objek Counter (subkelas dict).',
+      pitfalls: [
+        '<code>c[k]</code> untuk kunci yang tidak ada memberi 0 tanpa KeyError dan tanpa menambah kunci.',
+        '<code>len(c)</code> = jumlah tipe (kunci berbeda), bukan jumlah token; pakai <code>total()</code>.',
+        '<code>+c</code> membuang hitungan ≤ 0.',
+      ],
+      example: "t = '<s> budi makan nasi . </s> <s> sari makan roti . </s>'.split()\nc = Counter(t); c.total()          # 12\nbg = Counter(zip(t, t[1:]))\nbg[('makan', 'nasi')], c['ikan']    # (1, 0)",
+      doc: 'https://docs.python.org/3/library/collections.html#collections.Counter', version: 'Python 3.12.10 (inspect.signature)',
+    },
+  ],
+
+  /* ---------------- kuis: answer = indeks 0-based ---------------- */
+  quiz: [
+    { q: 'Distribusi p = [1/2, 1/4, 1/8, 1/8]. Berapa entropy-nya?', options: ['1,5 bit', '2 bit', '1,75 bit', '2,25 bit'], answer: 2, explain: '\\(H = \\tfrac12\\cdot1 + \\tfrac14\\cdot2 + \\tfrac18\\cdot3 + \\tfrac18\\cdot3 = 1{,}75\\) bit, sama dengan panjang rata-rata kode 0, 10, 110, 111.' },
+    { q: 'Data berasal dari p = [1/2, 1/4, 1/8, 1/8], model memakai q seragam atas 4 simbol. Berapa KL(p‖q)?', options: ['0 bit', '0,25 bit', '1,75 bit', '2 bit'], answer: 1, explain: '\\(H(p,q) = \\log_2 4 = 2\\) bit, jadi \\(D_{KL} = H(p,q) - H(p) = 2 - 1{,}75 = 0{,}25\\) bit.' },
+    { q: 'Model berbobot acak memberi logit hampir sama untuk vocabulary 512 token. Loss cross-entropy awalnya (nat) kira-kira?', options: ['0,69', '6,24', '2,71', '512'], answer: 1, explain: 'Model seragam: loss = \\(\\ln V = \\ln 512 \\approx 6{,}24\\) nat dan perplexity = 512. Loss awal yang jauh di atas \\(\\ln V\\) menandakan inisialisasi bermasalah.' },
+    { q: 'Sebuah model mencapai cross-entropy 2 bit per token pada data uji. Berapa perplexity-nya?', options: ['7,39', '2', '0,25', '4'], answer: 3, explain: 'PPL = \\(2^{2} = 4\\). Angka 7,39 = \\(e^2\\) adalah jebakan bila 2 dikira nat.' },
+    { q: 'Hitungan setelah "makan": nasi 4, roti 3, sate 2, ikan 1. Berapa estimasi MLE P(sate | makan)?', options: ['0,2', '0,1', '0,25', '0,3'], answer: 0, explain: 'MLE kategorikal = frekuensi relatif: 2/10 = 0,2. Turunan Lagrange memberi \\(\\hat\\theta_k = c_k/N\\).' },
+    { q: 'Untuk logit [2; 1; 0,1], apa yang terjadi bila temperature dinaikkan dari 1 ke 2?', options: ['Argmax berpindah ke token kedua', 'Entropy turun', 'Entropy naik dari ±0,85 ke ±1,03 nat dan peringkat token tetap', 'Model mendapat informasi baru tentang token ekor'], answer: 2, explain: 'T membagi semua logit dengan satu skalar: distribusi lebih rata (H 0,847 → 1,026 nat), peringkat dan argmax tidak berubah, tidak ada pengetahuan baru.' },
+    { q: 'Berapa log-sum-exp dari [1000; 1001; 1002] (dua desimal)?', options: ['inf', '1002,41', '1002,00', '3003,00'], answer: 1, explain: '\\(1002 + \\ln(e^{-2} + e^{-1} + 1) = 1002 + 0{,}4076\\). Implementasi naif \\(\\log\\sum e^{z}\\) memberi inf karena \\(e^{1000}\\) meluap.' },
+    { q: 'Korpus mini lima kalimat (d = 0,75): "melihat" muncul sekali, diikuti "kucing", dan \\(P_{\\text{cont}}(\\text{kucing}) = 2/15\\). Berapa \\(P_{KN}(\\text{kucing} \\mid \\text{melihat})\\)?', options: ['0,10', '0,25', '1,00', '0,35'], answer: 3, explain: '\\((1 - 0{,}75)/1 + \\lambda\\,P_{\\text{cont}} = 0{,}25 + 0{,}75 \\times 2/15 = 0{,}35\\), dengan \\(\\lambda(\\text{melihat}) = 0{,}75 \\times 1/1\\).' },
+    { q: 'Mengapa Kneser–Ney memberi "ayam" peluang lanjutan lebih kecil daripada "kucing" walau "ayam" lebih sering muncul?', options: ['"ayam" hanya pernah muncul setelah satu kata ("sate"), "kucing" setelah dua kata berbeda', '"ayam" lebih panjang', 'KN menghukum kata benda', 'Diskon d lebih besar untuk "ayam"'], answer: 0, explain: 'Continuation probability menghitung banyaknya konteks kiri berbeda, bukan banyaknya kemunculan: \\(N_{1+}(\\bullet\\,\\text{ayam}) = 1\\), \\(N_{1+}(\\bullet\\,\\text{kucing}) = 2\\).' },
+    { q: 'Kamu memberi <code>torch.softmax(logits, -1)</code> ke <code>F.cross_entropy(…, target)</code>. Apa yang terjadi?', options: ['Error tipe', 'Hasil sama', 'PyTorch mendeteksi probabilitas dan menyesuaikan', 'Loss salah tanpa error, karena fungsi itu menghitung log-softmax lagi dari input'], answer: 3, explain: '<code>F.cross_entropy</code> mengharapkan logit. Pada contoh di halaman loss menjadi 0,723 alih-alih 0,280, tanpa peringatan apa pun.' },
+    { q: 'Teks UU 28/2014 punya V = 1.547 tipe kata. Berapa konteks yang mungkin untuk model 4-gram, dan berapa yang benar-benar muncul?', options: ['1.547 dan 1.547', '±2,4 juta dan 6.404', '±3,7 miliar dan 9.218', '±5,7 triliun dan 10.738'], answer: 2, explain: 'Konteks 4-gram = 3 kata: \\(1547^3 \\approx 3{,}70 \\times 10^9\\); yang muncul hanya 9.218. Sparsity ekstrem.' },
+    { q: 'Model KN orde 4 yang dilatih 20.000 kalimat Bahasa Mini gagal memprediksi "mengeong" setelah "&lt;s&gt; kucing yang makan nasi itu". Penyebab utamanya?', options: ['Data kurang', 'Smoothing terlalu kuat', 'Temperature terlalu tinggi', 'Tiga token terakhir ("makan nasi itu") tidak memuat "kucing"'], answer: 3, explain: 'Ketergantungannya berjarak lima token; n-gram ideal pun butuh orde ≥ 6 untuk kalimat ini. KL(kebenaran‖KN-4) = 2,29 bit; KN-4 memberi "mengeong" hanya 0,20.' },
+    { q: 'Mengapa perplexity per token dua model dengan tokenizer berbeda tidak bisa dibandingkan langsung?', options: ['Karena perplexity selalu dalam bit', 'Karena pembagi N (jumlah token) berbeda untuk teks yang sama, sehingga informasi yang sama dibagi jumlah unit berbeda', 'Karena tokenizer mengubah isi teks', 'Bisa dibandingkan asal datanya sama'], answer: 1, explain: 'Bahasa Mini: total 11,01 bit per kalimat = 1,55 bit/token (PPL 2,92) = 0,35 bit/karakter (PPL 1,27). Model sama, data sama, "perplexity" berbeda jauh. Bandingkan dalam BPC/BPB.' },
+  ],
+
+  /* ---------------- video: lolos tools/yt-verify.mjs (R03 §12, 24 Des 2026) ---------------- */
+  videos: [
+    { id: 'PaCmpygFfXo', title: 'The spelled-out intro to language modeling: building makemore', channel: 'Andrej Karpathy', duration: '1:57:45', lang: 'Inggris', year: 2022, section: 'n-gram, MLE, smoothing', why: 'Bigram karakter dihitung, disampel, dinilai dengan NLL, lalu di-smoothing dengan hitungan palsu. Chapter: 09:24 counting bigrams, 24:02 sampling, 50:14 negative log likelihood, 1:00:50 smoothing, 1:18:46 softmax.' },
+    { id: 'ErfnhcEV1O8', title: 'A Short Introduction to Entropy, Cross-Entropy and KL-Divergence', channel: 'Aurélien Géron', duration: '10:40', lang: 'Inggris', year: 2018, section: 'entropy', why: 'Tiga besaran inti dalam sepuluh menit dengan sudut pandang panjang kode, sama dengan Gambar 3.2.' },
+    { id: 'YtebGVx-Fxw', title: 'Entropy (for data science) Clearly Explained!!!', channel: 'StatQuest with Josh Starmer', duration: '16:34', lang: 'Inggris', year: 2021, section: 'entropy', why: 'Surprisal → entropy sebagai nilai harapan surprisal, pelan untuk pemula. Chapter: 1:28 surprise, 4:34 persamaan surprise, 10:45 entropy = nilai harapan surprise.' },
+    { id: 'KpKog-L9veg', title: 'Neural Networks Part 5: ArgMax and SoftMax', channel: 'StatQuest with Josh Starmer', duration: '14:03', lang: 'Inggris', year: 2021, section: 'softmax', why: 'Argmax vs softmax dan sifat-sifatnya. Chapter: 2:02 ArgMax, 4:21 SoftMax, 6:36 sifat SoftMax, 10:20 turunannya.' },
+    { id: 'v68zYyaEmEA', title: 'Solving Wordle using information theory', channel: '3Blue1Brown', duration: '30:38', lang: 'Inggris (subtitle Indonesia tersedia)', year: 2022, section: 'entropy (cadangan)', why: 'Teori informasi dipakai untuk menebak kata dalam permainan Wordle; chapter 8:04 "Information theory basics". Bandingkan dengan eksperimen menebak huruf Shannon (1951).' },
+    { id: 'SxGYPqCgJWM', title: 'Intuitively Understanding the KL Divergence', channel: 'Adian Liusie', duration: '5:12', lang: 'Inggris', year: 2021, section: 'KL divergence (cadangan)', why: 'Penjelasan intuitif KL divergence dalam lima menit (menurut judulnya); pelengkap bagian entropy dan lab Entropy, Cross-Entropy &amp; KL.' },
+    { id: 'fCn8zs912OE', title: 'The Zipf Mystery', channel: 'Vsauce', duration: '21:05', lang: 'Inggris', year: 2015, section: 'batas n-gram', why: 'Hukum Zipf dan ekor panjang untuk pembaca umum, pelengkap lab Zipf.' },
+  ],
+
+  /* ---------------- referensi ---------------- */
+  refs: [
+    { type: 'paper', title: 'A Mathematical Theory of Communication', authors: 'C. E. Shannon', venue: 'Bell System Technical Journal 27:379–423, 623–656', year: 1948, url: 'https://archive.org/details/bstj27-3-379', note: '<b>Cara membaca:</b> §1–§7 saja. §3 (hlm. 388) memuat enam aproksimasi bahasa Inggris dan cara membuatnya dengan membuka buku di halaman acak; redundansi ±50% ada di hlm. 399. Lewati teorema kanal kontinu. Fokus: proses Markov sebagai model teks dan entropy sebagai laju informasi. Cetak ulang: <a href="https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf" target="_blank" rel="noopener">PDF Harvard</a>.' },
+    { type: 'paper', title: 'Prediction and Entropy of Printed English', authors: 'C. E. Shannon', venue: 'Bell System Technical Journal 30:50–64', year: 1951, url: 'https://sites.socsci.uci.edu/~rfutrell/teaching/itl-davis/readings/shannon1951prediction.pdf', note: '<b>Cara membaca:</b> 15 halaman. Baca hlm. 50–54 (F_N dari tabel huruf, F_word lewat Zipf) dan eksperimen menebak; tabel batas ada di hlm. 64. Pembuktian batas bawah (hlm. 60–63) boleh dilewati. F₃ = 3,3 memakai koreksi kasar trigram lintas kata.' },
+    { type: 'book', title: 'Speech and Language Processing (ed. 3), bab 3 "N-gram Language Models"', authors: 'D. Jurafsky & J. H. Martin', venue: 'draf rilis 19 Agustus 2026', year: 2026, url: 'https://web.stanford.edu/~jurafsky/slp3/3.pdf', note: '<b>Cara membaca:</b> bacaan utama untuk modul ini. MLE bigram, evaluasi dan perplexity (§3.2–3.3), sampling (§3.4), smoothing, interpolasi, backoff (§3.6), hubungan perplexity–entropy (§3.7).' },
+    { type: 'book', title: 'Speech and Language Processing (ed. 3), Lampiran C "Kneser-Ney Smoothing"', authors: 'D. Jurafsky & J. H. Martin', venue: 'draf rilis 19 Agustus 2026 (hanya versi web)', year: 2026, url: 'https://web.stanford.edu/~jurafsky/slp3/C.pdf', note: '<b>Cara membaca:</b> 4 halaman. Cocokkan persamaan C.6–C.11 dengan hitungan tangan korpus mini di bagian smoothing. Beranda buku: <a href="https://web.stanford.edu/~jurafsky/slp3/" target="_blank" rel="noopener">web.stanford.edu/~jurafsky/slp3</a>.' },
+    { type: 'paper', title: 'An empirical study of smoothing techniques for language modeling', authors: 'S. F. Chen & J. Goodman', venue: 'Computer Speech and Language 13(4):359–394', year: 1999, url: 'https://dash.harvard.edu/handle/1/25104739', note: '<b>Cara membaca:</b> rujukan lanjut. Baca ringkasan hasil: varian Kneser–Ney konsisten terbaik di berbagai ukuran data dan orde. Tidak perlu mereproduksi semua eksperimen. Tautan ke laporan teknis TR-10-98 (1998); halaman akhir versi jurnal berbeda antarsumber (394 vs 393).' },
+    { type: 'paper', title: 'Improved Backing-off for M-gram Language Modeling', authors: 'R. Kneser & H. Ney', venue: 'ICASSP 1995, Detroit, hlm. 181–184', year: 1995, url: 'https://www-i6.informatik.rwth-aachen.de/publications/singlebibtex.php?id=951', note: 'Paper asal Kneser–Ney (tautan ke entri bibliografi RWTH).' },
+    { type: 'paper', title: 'A Neural Probabilistic Language Model', authors: 'Y. Bengio, R. Ducharme, P. Vincent & C. Jauvin', venue: 'JMLR 3:1137–1155', year: 2003, url: 'https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf', note: '<b>Cara membaca:</b> §1 saja (dua halaman): kutukan dimensi n-gram (10 kata, V = 100.000 → hingga \\(10^{50} - 1\\) parameter bebas) dan ide representasi terdistribusi. Jembatan langsung ke M07 dan M08.' },
+    { type: 'paper', title: 'Language Modeling Is Compression', authors: 'G. Delétang, A. Ruoss, P.-A. Duquenne, E. Catt, dkk.', venue: 'arXiv 2309.10668', year: 2023, url: 'https://arxiv.org/abs/2309.10668', note: 'Prediksi = kompresi: Chinchilla 70B mengompres patch ImageNet ke 43,4% dan LibriSpeech ke 16,4% ukuran mentah, lebih baik dari PNG (58,5%) dan FLAC (30,3%) (abstrak).' },
+    { type: 'paper', title: 'Infini-gram: Scaling Unbounded n-gram Language Models to a Trillion Tokens', authors: 'J. Liu, S. Min, L. Zettlemoyer, Y. Choi, dkk.', venue: 'arXiv 2401.17377 (v1 30 Jan 2024; v4 7 Apr 2025)', year: 2024, url: 'https://arxiv.org/abs/2401.17377', note: '∞-gram dengan backoff di atas 5 triliun token memakai suffix array; akurasi token berikutnya 47% (abstrak).' },
+    { type: 'paper', title: 'Infini-gram mini: Exact n-gram Search at the Internet Scale with FM-Index', authors: 'H. Xu, J. Liu, Y. Choi, N. A. Smith, dkk.', venue: 'arXiv 2506.12229 (v1 13 Jun 2025; v5 6 Jan 2026)', year: 2025, url: 'https://arxiv.org/abs/2506.12229', note: 'Indeks 44% ukuran korpus; 83 TB teks diindeks dalam 99 hari dengan satu node 128 vCPU; menemukan kontaminasi benchmark hingga 74,2% (GSM8K) (abstrak). Kontaminasi dibahas di M40.' },
+    { type: 'paper', title: 'OLMoTrace: Tracing Language Model Outputs Back to Trillions of Training Tokens', authors: 'J. Liu, T. Blanton, Y. Elazar, S. Min, dkk.', venue: 'ACL 2025 demo track; arXiv 2504.07096', year: 2025, url: 'https://arxiv.org/abs/2504.07096', note: 'Melacak potongan keluaran LM yang cocok persis dengan data latih, secara real time, berbasis infini-gram.' },
+    { type: 'book', title: 'Elements of Information Theory, bab 2', authors: 'T. M. Cover & J. A. Thomas', venue: 'Wiley (edisi 1991; dikutip SLP3 bab 3)', year: 1991, url: 'https://web.stanford.edu/~jurafsky/slp3/3.pdf', note: 'Rujukan lanjut untuk entropy, KL, dan ketaksamaan Gibbs. Tautan ke SLP3 bab 3 yang mengutipnya; edisi lain tidak dicek.' },
+    { type: 'law', title: 'Undang-Undang RI No. 28 Tahun 2014 tentang Hak Cipta (batang tubuh dan penjelasan)', venue: 'peraturan.go.id', year: 2014, url: 'https://peraturan.go.id/files/uu28-2014bt.pdf', note: 'Sumber aset teks lab Shannon dan Zipf. Pasal 42 huruf b: tidak ada Hak Cipta atas peraturan perundang-undangan. <a href="https://peraturan.go.id/files/uu28-2014pjl.pdf" target="_blank" rel="noopener">PDF penjelasan</a>.' },
+    { type: 'doc', title: 'torch.nn.functional.cross_entropy — dokumentasi PyTorch', url: 'https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.cross_entropy.html', note: 'Logit sebagai input, ignore_index, label_smoothing.' },
+    { type: 'doc', title: 'nltk.lm — dokumentasi NLTK', url: 'https://www.nltk.org/api/nltk.lm.models.html', note: 'Implementasi acuan KneserNeyInterpolated; perhatikan default <code>discount=0.1</code> dan padding <code>padded_everygram_pipeline</code>.' },
+  ],
+});

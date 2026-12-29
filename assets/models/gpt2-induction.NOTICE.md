@@ -1,0 +1,21 @@
+# NOTICE — aset `gpt2-induction`
+
+- **Isi:** skor pola per head GPT-2 small (12 lapis × 12 head) pada barisan token acak yang diulang dua kali: skor induction, previous-token, duplicate-token, dan varian diagonal gaya tutorial TransformerLens; efek ablasi rata-rata per head pada loss ulangan kedua (144 angka); loss rata-rata ulangan pertama dan kedua; loss per posisi (100 angka, rata-rata 8 barisan); ID dan teks token barisan pertama; pola attention barisan pertama untuk 8 head (5.5, 6.9, 7.10, 5.1, 7.2, 4.11, 3.0, 0.3) sebagai segitiga bawah uint8. Disimpan di `VAI.assets['gpt2-induction']` (format `gpt2-induction-v1`). Dipakai `lab-induction` (M41, tab GPT-2) dan Gambar 41.5.
+- **Model sumber:** [`openai-community/gpt2`](https://huggingface.co/openai-community/gpt2), revisi `607a30d783dfa663caf39e06633721c8d4cfcd7e` (dari `refs/main` cache kursus `.work/cache/hf`; dimuat dengan `HF_HUB_OFFLINE=1`). 124.439.808 parameter (FACTS §3).
+- **Lisensi:** MIT (model card `openai-community/gpt2`, dicek riset R41, 24 Des 2026). Aset ini hasil inferensi model, bukan salinan bobot. Token acak dibangkitkan sendiri (mulberry32).
+- **Tanggal dibuat:** 26 Desember 2026.
+- **Pustaka:** Python 3.12, torch 2.16.0+cpu, transformers 5.27.1, CPU 4 thread. Model dimuat `dtype=torch.float32`, `attn_implementation="eager"` (tanpa eager, `output_attentions` kosong; FACTS §2).
+- **Perintah pembuat** (dari `modules/m41-interp-dasar/code/`, `HF_HUB_OFFLINE=1`):
+  1. `python induction_cpu.py --model gpt2` → `out/gpt2_skor.json` (±7 detik);
+  2. `python induction_cpu.py --model gpt2 --ablate-layers 0-5` dan `... --ablate-layers 6-11` → `out/gpt2_ablasi_00_05.json`, `out/gpt2_ablasi_06_11.json` (±110 detik per proses, satu mesin, beban paralel; dipecah agar tiap proses ≤ ±3 menit);
+  3. `python induction_cpu.py --asset ../../../assets/models/gpt2-induction.js` (menggabungkan ketiga berkas).
+- **Resep:**
+  1. Barisan: `[50256] + s + s`, s = 50 token `Rng(1948).int(1000, 19999)` (mulberry32, `project/llm_mini/rng.py` = `LM.rng`), 8 barisan berurutan dari satu generator → batch (8, 101). BOS ditulis eksplisit karena tokenizer HF GPT-2 tidak menambahkannya.
+  2. Skor induction head h = rata-rata `A_h[q, q − 49]` untuk q = 51 … 100 dan 8 barisan; duplicate = `A_h[q, q − 50]`; previous-token = `A_h[q, q − 1]` untuk q = 2 … 100. Varian tutorial = rata-rata diagonal offset −49 penuh (ikut 2 entri ulangan pertama).
+  3. Loss = −log p(token berikutnya); ulangan 1 = posisi prediksi 2 … 50, ulangan 2 = 51 … 100.
+  4. Ablasi rata-rata: masukan `c_proj` (z gabungan) head h di lapis l diganti rata-rata semua posisi dari 8 barisan (pre-hook PyTorch); efek = loss ulangan 2 sesudah − sebelum (0,4239 nat).
+  5. Pola: `A[l, barisan 0, h]` (101 × 101); baris q menyimpan kolom 0 … q, nilai `round(p · 255)` sebagai uint8, digabung lalu base64 (5.151 byte per head).
+- **Verifikasi (26 Des 2026):** semua skor induction, previous-token, duplicate, dan 144 efek ablasi identik (selisih maksimum 0 pada 4 desimal) dengan sidecar riset `research/data/R41-interp-dasar.json` `gpt2_induction`. Contoh: induction 5.5 = 0,9408, 6.9 = 0,9313, 7.10 = 0,9213, 5.1 = 0,9166, 7.2 = 0,8512; previous-token 4.11 = 0,9886; duplicate 3.0 = 0,6771; loss ulangan 12,3191 → 0,4239 nat; loss per posisi indeks 50/51/52 = 9,958 / 2,162 / 1,611; ablasi teratas 0.3 +0,732, 5.1 +0,6833, 4.11 +0,2177, 1.10 +0,1333, 1.4 +0,1305. Riset R41 juga mencatat TransformerLens 3.9.0 dan 4.5.0 memberi angka yang sama untuk barisan pertama (5.5 = 0,9394).
+- **Ukuran berkas:** 70.298 byte (anggaran aset 1,5 MB). SHA-256 dari `JSON.stringify` isi aset: `c2e897c9e03d0020c3577d98f6348e0f975448c2d09f4b336a7d5782b6ea7257`.
+- **Perubahan:** tidak ada penyuntingan tangan; isi persis keluaran skrip. Bobot model tidak ikut dikemas.
+- **Catatan pemakaian:** skor pola menunjukkan ke mana head melihat, bukan bukti kausal; efek ablasi satu head bisa kecil karena head lain mencadangkan (self-repair). Protokol (rentang token, BOS, panjang, jumlah barisan) memengaruhi angka; skor Pythia-14m di aset `checkpoint-training` (M16) memakai definisi sama tetapi token acak dari `torch.Generator`, dan protokol Olsson dkk. (2022) berbeda, jadi angkanya tidak dibandingkan langsung.

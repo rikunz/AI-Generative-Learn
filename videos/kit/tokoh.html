@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<!-- Tempelkan wajah kedua tokoh ke video yang sudah jadi. Dibuka oleh `video-rs --tokoh` di Chromium: MP4 senyap didekode, waktu gambarnya
+     direnggangkan menurut campur.json, kedua tokoh digambar di pojok kanan bawah (kotak yang kosong di semua video), lalu dienkode H.264. -->
+<html lang="id"><meta charset="utf-8"><title>tokoh</title><body>
+<script src="tokoh/avatar-kit.js"></script><script src="tokoh/fiksi.avatar.js"></script><script src="tokoh/petualang.avatar.js"></script><script src="tokoh/fantasi.avatar.js"></script>
+<script>
+const TOKOH = { hening: ['Detektif Hening', '#c9a7ff'], kobar: ['Kobar', '#ffb04a'], percik: ['Percik', '#ff9d7a'], ruji: ['Ruji-12', '#74d7ff'] }, FPS = 30;
+
+/** Kedua tokoh pada detik t: yang bicara membesar, terang, dan mulutnya mengikuti keras suaranya. */
+function gambarTokoh(c, t, J, dua) {
+  dua.forEach((n, k) => {
+    let u = 0, m = 0;
+    J.kalimat.forEach(([a, b, o], i) => { if (o !== n) return; u = Math.max(u, Math.min(ez(t, a - .2, a), 1 - ez(t, b, b + .25))); if (t >= a && t < b) m = J.mulut[i][Math.floor((t - a) * FPS)] || 0; });
+    const masuk = ez(t, .1, .6), r = lerp(55, 65, u), x = 1688 + 148 * k, y = 962 - 4 * u * Math.abs(Math.sin(t * 7)), [nama, warna] = TOKOH[n];
+    c.save(); c.globalAlpha = masuk * lerp(.5, 1, u);
+    gambarAvatar(c, x, y, r, n, warna, m, (t * .27 + k * .43) % 1 < .03 ? 1 : 0, t, u);
+    c.font = '700 20px Inter, "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = u > .5 ? warna : '#8b95a9'; c.fillText(nama, x, 1051); c.restore();
+  });
+}
+
+/** Isi MP4 buatan video-rs tanpa audio: avcC, ukuran tiap frame, dan letak frame pertama (satu chunk). */
+function buka(b) {
+  const v = new DataView(b.buffer), cari = (jalur, i, j) => { while (i + 8 <= j) { const n = v.getUint32(i), k = String.fromCharCode(...b.subarray(i + 4, i + 8)); if (n < 8) return; if (k === jalur[0]) { const r = jalur.length === 1 ? [i + 8, i + n] : cari(jalur.slice(1), i + 8, i + n); if (r) return r; } i += n; } };
+  const stbl = ['moov', 'trak', 'mdia', 'minf', 'stbl'], [z] = cari([...stbl, 'stsz'], 0, b.length), [o] = cari([...stbl, 'stco'], 0, b.length), [d, de] = cari([...stbl, 'stsd'], 0, b.length), [s] = cari([...stbl, 'stss'], 0, b.length);
+  if (v.getUint32(o + 4) !== 1) throw new Error('MP4 ini sudah bersuara; pakai versi senyap'); const [a, ae] = cari(['avcC'], d + 8 + 8 + 78, de), n = v.getUint32(z + 8);
+  return { avcC: b.slice(a, ae), ukuran: Array.from({ length: n }, (_, i) => v.getUint32(z + 12 + 4 * i)), awal: v.getUint32(o + 8), kunci: new Set(Array.from({ length: v.getUint32(s + 4) }, (_, i) => v.getUint32(s + 8 + 4 * i) - 1)) };
+}
+
+async function olah(src, J, qp) {
+  const b = new Uint8Array(await (await fetch(src)).arrayBuffer()), M = buka(b), n = M.ukuran.length, cum = [0], W = 1920, H = 1080; for (const [c, d] of J.langkah) for (let i = 0; i < c; i++) cum.push(cum.at(-1) + d / 90000);
+  if (cum.length !== n + 1) throw new Error(`campur.json untuk ${cum.length - 1} frame, video ${n} frame`); await document.fonts.ready;
+  const kv = new OffscreenCanvas(W, H), c = kv.getContext('2d', { alpha: false }), antre = [], dua = [...new Set(J.kalimat.map((q) => q[2]))].sort((x, y) => (y === 'hening') - (x === 'hening')); let salah = null, letak = M.awal, kirim = 0, kini = null, ki = -1;
+  const dek = new VideoDecoder({ output: (f) => antre.push(f), error: (e) => (salah = e) }); dek.configure({ codec: 'avc1.' + [1, 2, 3].map((i) => M.avcC[i].toString(16).padStart(2, '0')).join(''), codedWidth: W, codedHeight: H, description: M.avcC, optimizeForLatency: true, colorSpace: { primaries: 'smpte170m', transfer: 'smpte170m', matrix: 'smpte170m', fullRange: false } });      // BT.601, seperti kotak colr di MP4 asalnya
+  const ukuran = [], data = []; let warna = null; const enk = new VideoEncoder({ output(k, m) { const d = new Uint8Array(k.byteLength); k.copyTo(d); data.push(d); ukuran.push(d.length); warna = warna || (m && m.decoderConfig && m.decoderConfig.colorSpace); }, error: (e) => (salah = e) });
+  const dasar = { codec: 'avc1.640028', width: W, height: H, framerate: FPS, latencyMode: 'quality', avc: { format: 'annexb' } }; let cfg = null;      // mutu tetap (QP): bagian layar yang diam nyaris tidak memakan byte
+  for (const q of [{ ...dasar, hardwareAcceleration: 'prefer-hardware', bitrateMode: 'quantizer' }, { ...dasar, hardwareAcceleration: 'no-preference', bitrateMode: 'variable', bitrate: 2500000 }]) if ((await VideoEncoder.isConfigSupported(q)).supported) { cfg = q; break; }
+  if (!cfg) throw new Error('Chromium ini tidak bisa mengenkode H.264'); enk.configure(cfg);
+  const tunggu = () => new Promise((r) => setTimeout(r, 0)), N = Math.round(J.durasi * FPS), t0 = performance.now();
+  for (let j = 0, i = 0; j < N; j++) {
+    const t = j / FPS; while (i + 1 < n && cum[i + 1] <= t + 1e-6) i++;
+    while (ki < i) { while (kirim < n && kirim < ki + 24) { dek.decode(new EncodedVideoChunk({ type: M.kunci.has(kirim) ? 'key' : 'delta', timestamp: Math.round(kirim * 1e6 / FPS), data: b.subarray(letak, letak + M.ukuran[kirim]) })); letak += M.ukuran[kirim++]; if (kirim === n) dek.flush().catch((e) => (salah = e)); } if (salah) throw salah; if (!antre.length) { await tunggu(); continue; } if (kini) kini.close(); kini = antre.shift(); ki++; }
+    c.drawImage(kini, 0, 0); gambarTokoh(c, t, J, dua); const f = new VideoFrame(kv, { timestamp: Math.round(j * 1e6 / FPS), duration: Math.round(1e6 / FPS) }); enk.encode(f, { keyFrame: j % 120 === 0, avc: { quantizer: qp } }); f.close(); while (enk.encodeQueueSize > 12) { if (salah) throw salah; await tunggu(); }
+  }
+  await enk.flush(); if (salah) throw salah; if (kini) kini.close(); antre.forEach((f) => f.close());
+  window.__hasil = data; return JSON.stringify({ frame: N, ukuran, warna: warna && warna.toJSON ? warna.toJSON() : warna, enkoder: cfg.hardwareAcceleration + ' ' + cfg.bitrateMode, detik: (performance.now() - t0) / 1000 });
+}
+/** Potongan ke-i dari hasil, sebagai base64 (Rust menariknya sedikit demi sedikit). */
+function ambil(i, n) { const q = window.__hasil.slice(i, i + n); let s = ''; for (const d of q) for (let k = 0; k < d.length; k += 32768) s += String.fromCharCode.apply(null, d.subarray(k, k + 32768)); return btoa(s); }
+</script></body></html>

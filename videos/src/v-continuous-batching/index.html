@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Continuous batching: berhenti menunggu yang paling lama</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-continuous-batching" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M39</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/sim.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, Q, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, kotak, garis, bulat, alur, panah, pil, campur, penutup, seg, lerp, clamp, id, lebar } = Papan;
+/* Warna tetap: tiap permintaan satu warna, sama dengan Gambar 39.2 (A biru muda, B ungu, C hijau, D kuning, E merah muda, F merah).
+   Abu-abu berarsir = slot menganggur; garis putus-putus = menunggu di antrean. */
+const WR = [C.cyan, C.vio, C.gre, C.yel, C.acc, C.red], NAMA = 'ABCDEF', DIAM = '#8b95a9';
+
+/* ---------- jadwal: dihitung simulator lab M39 (SIM.batching), satu langkah = satu token per slot, tanpa biaya prefill ---------- */
+const DATANG = [0, 0, 0, 0, 2, 3], PANJANG = [3, 9, 4, 2, 7, 5], SLOT = 4;
+const jalankan = (L, policy, Bmax = SLOT, o = { iterMs: () => 1 }) => SIM.batching.run(L, { policy, Bmax, ...o });
+/** slot, mulai, selesai tiap permintaan, dan akhir rombongannya (statis) */
+const jadwal = (r) => { const awal = new Map(r.iters.map((i) => [i.t1, i.t0])), R = r.reqs.map((x) => ({ t0: awal.get(x.first), t1: x.last, datang: x.arr, n: x.o })), sibuk = [], kel = {};
+  R.map((_, q) => q).sort((a, b) => R[a].t0 - R[b].t0 || a - b).forEach((q) => { const x = R[q]; if (r.policy === 'static') { const G = (kel[x.t0] ||= []); x.slot = G.length; G.push(q); } else { let s = sibuk.findIndex((e) => e <= x.t0 + 1e-9); if (s < 0) s = sibuk.length; sibuk[s] = x.t1; x.slot = s; } });
+  R.forEach((x) => { x.akhir = r.policy === 'static' ? Math.max(...kel[x.t0].map((q) => R[q].t1)) : x.t1; }); return R; };
+const bahan = (P) => P.map((o, q) => ({ arr: DATANG[q], p: 0, o })), simS = jalankan(bahan(PANJANG), 'static'), simC = jalankan(bahan(PANJANG), 'continuous'), JS = jadwal(simS), JC = jadwal(simC);
+const SAMA = PANJANG.map(() => 5), simS5 = jalankan(bahan(SAMA), 'static'), simC5 = jalankan(bahan(SAMA), 'continuous'), JS5 = jadwal(simS5), JC5 = jadwal(simC5);
+const LAMA = (J) => J.map((x) => x.t1 - x.datang), LS = LAMA(JS), LC = LAMA(JC), jumlah = (V) => V.reduce((a, b) => a + b, 0), RATAS = jumlah(LS) / 6, RATAC = jumlah(LC) / 6, IDLE = [0, 1, 2, 3].map((s) => { const x = JS.find((v) => v.slot === s && v.t0 === 0); return x.akhir - x.t1; });
+/* beban ramai: pengaturan bawaan lab (lambda 20 per detik, Bmax 32, seed 7, n 200), waktu langkah ilustratif 8,0 + 0,1 per slot + 0,03 per token prompt (ms) */
+const RAMAI = SIM.batching.requests({ n: 200, lambda: 20, seed: 7 }), ramaiS = jalankan(RAMAI, 'static', 32, {}), ramaiC = jalankan(RAMAI, 'continuous', 32, {}), GS = jadwal(ramaiS), GC = jadwal(ramaiC), ORCA = 36.9;
+window.UJI = { statis: { selesai: simS.tEnd, tiap: LS, rata: simS.latMean, jadwal: JS }, continuous: { selesai: simC.tEnd, tiap: LC, rata: simC.latMean, jadwal: JC }, menganggur: IDLE, jumlahMenganggur: jumlah(IDLE), menungguE: JS[4].t0 - JS[4].datang, menungguF: JS[5].t0 - JS[5].datang, samaPanjang: [simS5.tEnd, simC5.tEnd, simS5.latMean, simC5.latMean], ramai: { statis: [ramaiS.throughput, ramaiS.ttftMean, ramaiS.tEnd], continuous: [ramaiC.throughput, ramaiC.ttftMean, ramaiC.tEnd], slotTerpakai: Math.max(...GC.map((x) => x.slot)) + 1 } };
+
+/* ---------- alat gambar ---------- */
+const antara = (t, a, b, d = 0.3) => Math.min(seg(t, a, a + d), 1 - seg(t, b - d, b)), usai = (t, a, d = 0.3) => 1 - seg(t, a, a + d);
+const tepat = (i, kata, ke = 1) => { let n = 0; const k = Q[i].teks.split(' ').findIndex((v) => v.replace(/[.,!?:]/g, '') === kata && ++n === ke); if (k < 0) throw new Error(`kata "${kata}" tidak ada di kalimat ${i}`); return Q[i].kata[k]; };
+const kf = (t, K) => { let v = K[0][1]; for (let k = 1; k < K.length; k++) { const [a, x] = K[k - 1], [b, y] = K[k]; if (t >= b) v = y; else { if (t > a) v = x + (y - x) * clamp((t - a) / (b - a)); break; } } return v; };
+const kartu = (x, y, w, h, col = C.line, al = 1) => kotak(x, y, w, h, { isi: '#10141d', tepi: col, r: 16, lw: 3, al });
+const arsir = (x, y, w, h, { col = DIAM, al = 1, r = 7 } = {}) => { if (w < 1) return; redup(al, () => { g.beginPath(); g.roundRect(x, y, w, h, Math.min(r, w / 2)); g.fillStyle = 'rgba(139,149,169,.13)'; g.fill(); g.save(); g.clip(); g.strokeStyle = col; g.globalAlpha *= 0.55; g.lineWidth = 3; g.beginPath(); for (let d = -h; d < w; d += 13) { g.moveTo(x + d, y + h); g.lineTo(x + d + h, y); } g.stroke(); g.restore(); }); };
+const sel = (x, y, w, h, col, al = 1) => kotak(x, y, w, h, { isi: campur('#141821', col, 0.72), tepi: col, r: 7, lw: 2, al });
+/** papan slot. J = jadwal, now = langkah yang sudah lewat (boleh pecahan), siap(q) = 0..1 permintaan yang sudah duduk tetapi belum berjalan */
+const papan = (J, { x0, y0, w, h, jarak, now, langkah = 16, al = 1, siap = () => 0, redam = () => 1, huruf = Math.min(46, h * 0.62), tanda = 1 }) => redup(al, () => {
+  for (let s = 0; s < SLOT; s++) kotak(x0 - 4, y0 + s * jarak, langkah * w + 8, h, { isi: '#11151e', tepi: '#263044', r: 9, lw: 2 });
+  J.forEach((x, q) => { const y = y0 + x.slot * jarak + 4, hh = h - 8; redup(redam(q), () => {
+    for (let k = x.t0; k < x.t1; k++) { const u = clamp(now - k); if (u > 0) sel(x0 + k * w + 2, y, (w - 4) * u, hh, WR[q]); } if (now > x.t1) arsir(x0 + x.t1 * w + 2, y, (Math.min(now, x.akhir) - x.t1) * w - 4, hh);
+    const duduk = now > x.t0 ? 1 : siap(q); if (duduk > 0.01) { if (now <= x.t0) kotak(x0 + x.t0 * w + 2, y, w - 4, hh, { tepi: WR[q], putus: 1, r: 7, lw: 3, al: duduk }); txt(NAMA[q], x0 + (x.t0 + 0.5) * w, y + hh / 2 + huruf * 0.36, { sz: huruf, w: 800, a: 'center', col: now > x.t0 + 0.5 ? '#0b0d12' : WR[q], al: duduk }); }
+    if (tanda && now >= x.t1 && x.n > 1) { const cx = x0 + (x.t1 - 0.5) * w, cy = y + hh / 2, k = Math.min(1, h / 60) * 0.85; alur([[cx - 14 * k, cy], [cx - 4 * k, cy + 11 * k], [cx + 15 * k, cy - 13 * k]], { col: '#0b0d12', lw: 6 * k }); } }); });
+});
+const sumbu = (x0, y, w, n, al = 1, tiap = 1) => redup(al, () => { for (let k = 0; k <= n; k += tiap) txt(String(k), x0 + k * w, y, { sz: 25, mono: 1, a: 'center', col: C.mut }); });
+const kepala = (x, y1, y2, s, { al = 1, col = C.ink } = {}) => redup(al, () => { garis(x, y1, x, y2, { col, lw: 5 }); if (s) pil(s, Math.min(x, 1738), y1 - 20, { sz: 27, w: 800, col: C.bg, isi: col, tepi: col, pad: 14 }); });
+
+/* ---------- langkah simulasi mengikuti kata yang diucapkan ---------- */
+const JALANS = [[S(9) + 0.05, 0], [saat(9, 'dua') + 0.1, 2], [saat(9, 'tiga') - 0.35, 2], [saat(9, 'tiga') + 0.15, 3], [saat(9, 'empat') - 0.35, 3], [saat(9, 'empat') + 0.15, 4], [S(11) + 0.2, 4], [saat(11, 'sembilan') + 0.2, 9], [saat(12, 'masuk') + 0.3, 9], [saat(12, 'belas') + 0.25, 16]];
+const JALANC = [[S(14) - 0.15, 0], [saat(14, 'dua') + 0.15, 2], [S(15) + 0.05, 2], [saat(15, 'tiga') + 0.15, 3], [saat(15, 'empat') - 0.4, 3], [saat(15, 'empat') + 0.15, 4], [S(16) - 0.05, 4], [saat(16, 'delapan') + 0.15, 8], [saat(16, 'sembilan') - 0.4, 8], [saat(16, 'sembilan') + 0.15, 9]];
+const W = 96, X0 = 262, bulatkan = (v) => Math.floor(v + 1e-6);
+
+/* ---------- 0-12 enam kartu permintaan yang sama, lalu papan slotnya ---------- */
+judul('Cuma 7 token, kok lama?', 0, 3);
+judul('Empat slot, enam permintaan', 4, 7);
+judul('Cara pertama: batch statis', 8, 12);
+judul('Cara kedua: slot kosong langsung diisi', 13, 17);
+const KX = (q) => 96 + q * 291, KW = 273;
+/** satu kartu permintaan; m = 0 besar (pembuka), 1 di bawah papan, 2 tipis (dua papan) */
+const permintaan = (q, m, { al = 1, tepi = WR[q], status = '', colS = C.ink2, hitung = 1, alS = 1 } = {}) => redup(al, () => { const x = KX(q), y = m < 1 ? lerp(238, 672, m) : lerp(672, 716, m - 1), h = m < 1 ? lerp(176, 134, m) : lerp(134, 92, m - 1), z = m < 1 ? lerp(66, 46, m) : lerp(46, 38, m - 1), n = PANJANG[q], s = m < 1 ? 24 : lerp(24, 20, m - 1); kartu(x, y, KW, h, tepi); txt(NAMA[q], x + 22, y + z * 0.95 + 4, { sz: z, w: 800, col: WR[q] });
+  txt(`${n} token`, x + KW - 18, y + lerp(60, 42, clamp(m)), { sz: lerp(34, 29, clamp(m)), w: 750, a: 'right', al: hitung * (1 - clamp(m - 1)) }); const yc = y + (m < 1 ? lerp(118, 60, m) : lerp(60, 56, m - 1)); for (let k = 0; k < n; k++) kotak(x + 22 + k * (s + 2.5), yc, s, s, { isi: campur('#141821', WR[q], 0.72), r: 5 }); if (status) txt(status, m > 1.5 ? x + KW - 16 : x + 22, m > 1.5 ? y + 36 : y + h - 18, { sz: 25, w: 700, col: colS, a: m > 1.5 ? 'right' : 'left', al: alS, maks: KW - 44 }); });
+lapis(0, 3, (t) => {
+  const e = pada(0, 'Jawaban', 0.5), ke2 = seg(t, saat(1, 'Nyatanya') - 0.15, saat(1, 'Nyatanya') + 0.3), habis = usai(t, S(4) - 0.5, 0.25); redup(habis, () => {
+    txt('jawaban untuk E', 96, 474, { sz: 32, w: 750, col: WR[4], al: e }); txt('1 kotak = 1 token (potongan kata)', 1824, 474, { sz: 30, w: 600, a: 'right', col: C.ink2, al: pada(0, 'potongan', 0.4) });
+    const cw = 90, x0 = 290, n1 = 7 * seg(t, saat(0, 'cuma') - 0.1, saat(0, 'token') + 0.3); redup(e, () => { txt('mestinya', 262, 552, { sz: 34, w: 700, a: 'right', col: C.ink2 }); for (let k = 0; k < 7; k++) { const u = clamp(n1 - k); kotak(x0 + k * cw + 2, 498, cw - 4, 84, { tepi: '#263044', r: 8, lw: 2 }); if (u > 0) { sel(x0 + k * cw + 2, 498, (cw - 4) * u, 84, WR[4]); txt(String(k + 1), x0 + (k + 0.5) * cw, 554, { sz: 38, w: 800, a: 'center', col: '#0b0d12', al: seg(u, 0.6, 1) }); } } txt('7 langkah', x0 + 7 * cw + 30, 556, { sz: 44, w: 800, al: pada(1, 'tujuh', 0.4) }); });
+    const n2 = 14 * seg(t, saat(1, 'Nyatanya'), saat(1, 'empat') + 0.4); redup(Math.max(0.16 * e, ke2), () => { txt('nyatanya', 262, 672, { sz: 34, w: 700, a: 'right', col: C.ink2 }); for (let k = 0; k < 14; k++) kotak(x0 + k * cw + 2, 618, cw - 4, 84, { tepi: '#263044', r: 8, lw: 2 }); });
+    redup(ke2, () => { for (let k = 0; k < 14; k++) { const u = clamp(n2 - k); if (u <= 0) continue; if (k < 7) arsir(x0 + k * cw + 2, 618, (cw - 4) * u, 84); else { sel(x0 + k * cw + 2, 618, (cw - 4) * u, 84, WR[4]); txt(String(k - 6), x0 + (k + 0.5) * cw, 674, { sz: 38, w: 800, a: 'center', col: '#0b0d12', al: seg(u, 0.6, 1) }); } } txt('14 langkah', x0 + 14 * cw + 24, 676, { sz: 44, w: 800, col: C.red, al: pada(1, 'empat', 0.4), maks: 250 }); });
+    const kr = (a, b, s, col, u) => redup(u, () => { const x1 = x0 + a * cw + 4, x2 = x0 + b * cw - 4; garis(x1, 726, x2, 726, { col, lw: 5 }); [x1, x2].forEach((x) => garis(x, 715, x, 737, { col, lw: 5 })); txt(s, (x1 + x2) / 2, 782, { sz: 38, w: 800, a: 'center', col }); }); const mu = pada(2, 'menunggu', 0.4), siapa = pada(3, 'siapa', 0.4); kr(0, 7, siapa > 0.5 ? 'menunggu siapa?' : '7 langkah menunggu', C.ink, pada(2, 'Separuh', 0.4)); kr(7, 14, '7 langkah dikerjakan', WR[4], mu); });
+});
+lapis(0, 12, (t) => {
+  const m = seg(t, S(4) - 0.45, S(4) + 0.45), now = kf(t, JALANS), nw = bulatkan(now), jalan = t >= S(8);
+  for (let q = 0; q < 6; q++) { const masuk = seg(t, S(0) + 0.02 + 0.22 * q, S(0) + 0.35 + 0.22 * q), x = JS[q]; let al = masuk, status = '', col = C.ink2, tepi = WR[q], hitung = 1;
+    if (t < S(4) - 0.3) { al *= q === 4 ? 1 : 1 - 0.68 * pada(0, 'Jawaban', 0.5); hitung = q === 4 ? pada(0, 'tujuh', 0.4) : 0; }
+    else if (!jalan) { const bagian = q < 4 ? pada(6, 'Permintaan', 0.5) : pada(7, q === 4 ? 'datang' : 'tiga', 0.4); al = Math.max(0.34, bagian); hitung = q < 4 ? pada(6, ['tiga', 'sembilan', 'empat', 'dua'][q], 0.35) : pada(7, q === 4 ? 'tujuh' : 'lima', 0.35); status = q < 4 ? 'datang: dari awal' : `datang: langkah ${DATANG[q]}`; }
+    else { const tiba = now >= DATANG[q] - 1e-6; if (now >= x.t1) { status = `selesai: langkah ${x.t1}`; col = C.gre; al = 0.62; } else if (now > x.t0 || (q < 4 && t > saat(8, 'masuk') - 0.1) || (q > 3 && t > saat(12, 'masuk') - 0.1)) { status = 'sedang di slot'; } else if (q > 3 && tiba && t > S(9)) { const n = nw - DATANG[q]; status = n ? `menunggu ${n} langkah` : 'baru datang'; col = n ? C.red : C.ink; tepi = n ? C.red : WR[q]; } else { status = q < 4 ? 'datang: dari awal' : `datang: langkah ${DATANG[q]}`; al = q < 4 ? 1 : 0.45; } }
+    permintaan(q, m, { al, status, colS: col, tepi, hitung, alS: q < 4 ? (t < S(8) ? pada(6, 'antre', 0.4) : 1) : t < S(8) ? pada(7, q === 4 ? 'dua' : 'tiga', 0.4) : 1 }); }
+});
+const papanBesar = { x0: X0, y0: 262, w: W, h: 80, jarak: 88 }, papanKecil = { x0: X0, y0: 258, w: W, h: 29, jarak: 33 };
+lapis(4, 17, (t) => {
+  const kecil = seg(t, S(13) - 0.4, S(13) + 0.45), P = Object.fromEntries(Object.keys(papanBesar).map((k) => [k, lerp(papanBesar[k], papanKecil[k], kecil)])), now = kf(t, JALANS), muncul = seg(t, saat(4, 'GPU') - 0.2, saat(4, 'GPU') + 0.3), bawah = P.y0 + 3 * P.jarak + P.h;
+  redup(Math.max(0.3 * seg(t, S(4) - 0.3, S(4) + 0.1), muncul), () => {
+    const siap = (q) => (q < 4 ? seg(t, saat(8, 'masuk') - 0.1 + 0.12 * q, saat(8, 'masuk') + 0.25 + 0.12 * q) : seg(t, saat(12, 'masuk') - 0.1, saat(12, 'masuk') + 0.25)), diam = antara(t, saat(10, 'Tiga'), S(11));
+    papan(JS, { ...P, huruf: kecil > 0.5 ? 22 : 46, now, siap, redam: (q) => (kecil > 0.5 ? lerp(1, 0.75, kecil) : 1) });
+    // rencana panjang A sampai D: kotak putus-putus yang belum dikerjakan
+    [0, 1, 2, 3].forEach((q) => { const u = pada(6, ['tiga', 'sembilan', 'empat', 'dua'][q], 0.5) * usai(t, S(13) - 0.4); if (u > 0.01) for (let k = 0; k < PANJANG[q]; k++) { const v = clamp(u * PANJANG[q] - k); if (v > 0 && now < k + 1) kotak(X0 + k * P.w + 2, P.y0 + q * P.jarak + 4, P.w - 4, P.h - 8, { tepi: WR[q], putus: 1, r: 7, lw: 2.5, al: 0.5 * v }); } if (t < S(8) + 0.3) txt(NAMA[q], X0 + 0.5 * P.w, P.y0 + q * P.jarak + P.h / 2 + 16, { sz: 46, w: 800, a: 'center', col: WR[q], al: seg(u, 0, 0.4) * usai(t, saat(8, 'masuk') - 0.2) }); });
+    // nama slot, atau nama caranya saat papannya mengecil
+    for (let s = 0; s < SLOT; s++) { const u = Math.max(0.25, pada(4, 'tempat', 0.4)) * (1 - seg(kecil, 0, 0.4)); txt(`slot ${s + 1}`, X0 - 24, P.y0 + s * P.jarak + P.h / 2 + 11, { sz: 31, w: 700, a: 'right', col: C.ink2, al: u }); }
+    redup(antara(t, saat(4, 'empat') - 0.1, S(5) - 0.1), () => { for (let s = 0; s < SLOT; s++) kotak(X0 - 4, P.y0 + s * P.jarak, 16 * W + 8, P.h, { tepi: C.ink2, r: 9, lw: 4 }); txt('satu GPU', X0 + 8 * W, P.y0 + P.jarak + P.h / 2 + 15, { sz: 44, w: 800, a: 'center' }); txt('empat tempat dikerjakan bersamaan', X0 + 8 * W, P.y0 + 2 * P.jarak + P.h / 2 + 14, { sz: 40, w: 700, a: 'center', col: C.ink2 }); });
+    // 5: contoh dua langkah, empat slot masing-masing satu token
+    redup(antara(t, S(5) + 0.1, S(6) + 0.1), () => { const u = 2 * seg(t, saat(5, 'Tiap'), saat(5, 'menghasilkan')) ; for (let s = 0; s < SLOT; s++) for (let k = 0; k < 2; k++) { const v = clamp(u - k); if (v > 0) sel(X0 + k * W + 2, P.y0 + s * P.jarak + 4, (W - 4) * v, P.h - 8, C.ink2); } kepala(X0 + u * W, P.y0 - 6, bawah + 6, ''); txt('1 langkah = 1 token', X0 + 9.2 * W, P.y0 + P.jarak + P.h / 2 + 15, { sz: 44, w: 800, a: 'center' }); txt('di tiap slot yang terisi', X0 + 9.2 * W, P.y0 + 2 * P.jarak + P.h / 2 + 14, { sz: 40, w: 700, a: 'center', col: C.ink2 }); });
+    sumbu(X0, bawah + 31, P.w, 16, (1 - seg(kecil, 0, 0.4)) * pada(5, 'langkah', 0.4));
+    // jarum langkah
+    const berjalan = antara(t, S(9), S(13) - 0.3); kepala(X0 + now * W, P.y0 - 4, bawah + 6, `langkah ${bulatkan(now)}`, { al: berjalan });
+    // 7: kapan E dan F datang
+    [0, 1].forEach((lapisan) => [[4, 'dua'], [5, 'tiga']].forEach(([q, k]) => redup(pada(7, k, 0.4) * usai(t, S(8) - 0.3), () => { const x = X0 + DATANG[q] * W; if (lapisan) pil(`${NAMA[q]} datang di langkah ${DATANG[q]}`, x + 190, P.y0 + (q === 4 ? 3 : 0) * P.jarak + P.h / 2, { sz: 32, w: 800, col: C.bg, isi: WR[q], tepi: WR[q], pad: 18 }); else garis(x, P.y0 - 6, x, bawah + 8, { col: WR[q], lw: 5, putus: true }); })));
+    // 8: satu rombongan
+    redup(antara(t, saat(8, 'rombongan') - 0.1, S(9) + 0.2), () => { kotak(X0 - 14, P.y0 - 12, W + 28, 4 * P.jarak + 16, { tepi: C.ink, r: 14, lw: 5 }); txt('satu rombongan: A, B, C, D', X0 + 9 * W + 40, P.y0 + P.jarak + P.h / 2 + 14, { sz: 40, w: 800 }); txt('baru ganti kalau semua selesai', X0 + 9 * W + 40, P.y0 + 2 * P.jarak + P.h / 2 + 13, { sz: 36, w: 650, col: C.ink2, al: pada(8, 'ditunggu', 0.4) }); });
+    // 10: slot kosong, tetapi pintunya tertutup
+    redup(diam, () => { const k = 0.5 + 0.5 * Math.sin(5 * t); [0, 2, 3].forEach((s) => kotak(X0 + 4 * W + 4, P.y0 + s * P.jarak + 4, 5 * W - 8, P.h - 8, { tepi: C.ink2, r: 9, lw: 4, putus: 1, al: 0.55 + 0.45 * k })); txt('kosong', X0 + 6.5 * W, P.y0 + P.h / 2 + 12, { sz: 34, w: 750, a: 'center', col: C.ink2 }); [2, 3].forEach((s) => txt('kosong', X0 + 6.5 * W, P.y0 + s * P.jarak + P.h / 2 + 12, { sz: 34, w: 750, a: 'center', col: C.ink2 })); });
+    redup(pada(10, 'belum', 0.4) * usai(t, S(12) - 0.1), () => { const x = X0 + 9 * W; garis(x, P.y0 - 6, x, bawah + 6, { col: C.red, lw: 7 }); pil('E dan F belum boleh masuk', x + 282, P.y0 + 0.5 * P.jarak + 2, { sz: 34, w: 800, col: C.red, tepi: C.red, isi: '#1d0f14' }); txt2([['menunggu ', C.ink2], ['B', WR[1]], [' selesai', C.ink2]], x + 60, P.y0 + 1.5 * P.jarak + 10, { sz: 36, w: 750, al: pada(10, 'karena', 0.4) }); });
+    // 11: hitung kotak yang menganggur
+    [[0, 'enam'], [2, 'lima'], [3, 'tujuh']].forEach(([s, k]) => { const x = JS.find((v) => v.slot === s && v.t0 === 0), u = pada(11, k, 0.35) * usai(t, S(13) - 0.4); redup(u, () => { const a = X0 + x.t1 * W, b = X0 + 9 * W; kotak(a + 2, P.y0 + s * P.jarak + 4, b - a - 4, P.h - 8, { tepi: C.ink, r: 9, lw: 4 }); const n = lebar(String(IDLE[s]), 50, 800) + 44; kotak((a + b) / 2 - n / 2, P.y0 + s * P.jarak + 12, n, P.h - 24, { isi: C.bg, r: 12 }); txt(String(IDLE[s]), (a + b) / 2, P.y0 + s * P.jarak + P.h / 2 + 18, { sz: 50, w: 800, a: 'center' }); }); });
+    redup(pada(11, 'Delapan', 0.4) * usai(t, S(12) + 0.3), () => { txt2([['6 + 5 + 7 = ', C.ink2], [String(jumlah(IDLE)), C.ink]], X0 + 9 * W + 60, P.y0 + 2 * P.jarak + P.h / 2 + 20, { sz: 56, w: 800 }); txt('kotak menganggur', X0 + 9 * W + 60, P.y0 + 3 * P.jarak + P.h / 2 + 13, { sz: 36, w: 700, col: C.ink2 }); });
+  });
+  // papan kecil: keterangan di kiri dan garis selesai
+  redup(seg(kecil, 0.6, 1), () => { txt('batch', 96, 304, { sz: 30, w: 750, col: C.ink2 }); txt('statis', 96, 340, { sz: 30, w: 750, col: C.ink2 }); });
+  redup(seg(t, saat(12, 'belas') + 0.15, saat(12, 'belas') + 0.45) * usai(t, S(13) - 0.35), () => pil('semua selesai: langkah 16', X0 + 13 * W, P.y0 + 3 * P.jarak + P.h / 2, { sz: 34, w: 800, col: C.ink, tepi: C.ink, isi: '#171c28' }));
+});
+/* ---------- 13-17 papan kedua: aturan baru, permintaan yang sama ---------- */
+const PC = { x0: X0, y0: 450, w: W, h: 50, jarak: 58 };
+lapis(13, 17, (t) => {
+  const now = kf(t, JALANC), bawah = PC.y0 + 3 * PC.jarak + PC.h, a = seg(t, S(13) - 0.1, S(13) + 0.4), siap = (q) => (q < 4 ? seg(t, saat(13, 'aturan') + 0.12 * q, saat(13, 'aturan') + 0.3 + 0.12 * q) : q === 4 ? seg(t, saat(14, 'dipakai') + 0.2, saat(14, 'dipakai') + 0.35) : seg(t, tepat(15, 'F') + 0.15, tepat(15, 'F') + 0.3)), susun = seg(t, S(17) - 0.2, S(17) + 0.3);
+  sumbu(X0, 417, W, 16, a); papan(JC, { ...PC, now, siap, al: a }); const nama = seg(t, saat(17, 'continuous') - 0.1, saat(17, 'continuous') + 0.3); redup(a * (1 - seg(nama, 0, 0.4)), () => { txt('cara', 96, 548, { sz: 30, w: 800 }); txt('kedua', 96, 584, { sz: 30, w: 800 }); }); redup(seg(nama, 0.5, 1), () => { txt('continuous', 96, 548, { sz: 29, w: 800, maks: 146 }); txt('batching', 96, 582, { sz: 29, w: 800, maks: 146 }); });
+  // aturan barunya
+  redup(antara(t, saat(13, 'aturan') - 0.1, S(14) + 0.1), () => { txt('aturan baru:', X0 + 5 * W, PC.y0 + PC.jarak + 38, { sz: 36, w: 700, col: C.ink2 }); txt('slot kosong langsung diisi', X0 + 5 * W, PC.y0 + 2 * PC.jarak + 41, { sz: 44, w: 800, al: pada(13, 'begitu', 0.4) }); });
+  kepala(X0 + now * W, PC.y0 - 4, bawah + 6, '', { al: antara(t, S(14) - 0.1, S(17) - 0.2) }); redup(antara(t, S(14) + 0.1, saat(16, 'Tadi') - 0.05), () => { kotak(X0 + 9.8 * W, PC.y0 + 14, 5.1 * W, 196, { isi: '#0e121b', tepi: '#263044', r: 16, lw: 2 }); txt('langkah', X0 + 12.2 * W, PC.y0 + 2 * PC.jarak + 10, { sz: 50, w: 750, a: 'right', col: C.ink2 }); txt(String(bulatkan(now)), X0 + 12.2 * W + 26, PC.y0 + 2 * PC.jarak + 34, { sz: 128, w: 800 }); });
+  // permintaan yang masuk terbang dari kartunya ke slot yang baru kosong, lewat bawah kotak penghitung langkah
+  [[4, saat(14, 'dipakai') - 0.35], [5, tepat(15, 'F') - 0.4]].forEach(([q, s]) => { const u = seg(t, s, s + 0.55), x = JC[q]; if (u <= 0 || u >= 1) return; const px = lerp(KX(q) + 40, X0 + (x.t0 + 0.5) * W, seg(u, 0, 0.8)), py = lerp(686, PC.y0 + x.slot * PC.jarak + PC.h / 2, seg(u, 0.5, 1)); pil(NAMA[q], px, py, { sz: 34, w: 800, col: C.bg, isi: WR[q], tepi: WR[q], pad: 16 }); });
+  // kartu antrean versi tipis
+  redup(a * (1 - seg(susun, 0, 0.45)), () => { for (let q = 0; q < 6; q++) { const x = JC[q], tiba = now >= DATANG[q] - 1e-6; let al = 1, status = '', col = C.ink2; if (now >= x.t1) { status = `selesai: ${x.t1}`; col = C.gre; al = 0.7; } else if (now > x.t0 || siap(q) > 0.5) status = 'di slot'; else if (tiba) { status = q > 3 ? 'baru datang' : ''; col = C.ink; } else { status = `datang: ${DATANG[q]}`; al = 0.45; } permintaan(q, 2, { al, status, colS: col }); } });
+  // 16: selisihnya
+  redup(pada(16, 'Tadi', 0.4) * (1 - 0.0 * susun), () => { const x9 = X0 + 9 * W, x16 = X0 + 16 * W; garis(x9, PC.y0 - 4, x9, bawah + 6, { col: C.gre, lw: 6 }); garis(x16, 258, x16, 386, { col: C.red, lw: 6 }); txt('selesai: langkah 9', x9 + 34, PC.y0 + PC.jarak + 40, { sz: 42, w: 800, col: C.gre }); txt('tadi: langkah 16', x9 + 34, PC.y0 + 2 * PC.jarak + 39, { sz: 38, w: 750, col: C.red }); });
+  // 17: siapa saja yang ada di rombongan pada tiap langkah
+  redup(seg(susun, 0.55, 1), () => { const isi = (J, k) => J.map((x, q) => (x.t0 < k && x.t1 >= k ? q : -1)).filter((q) => q >= 0), baris = (J, n, y, u) => { for (let k = 1; k <= n; k++) { const L = isi(J, k), v = clamp(u * n - k + 1); if (v <= 0) continue; const w = 22, x = X0 + (k - 0.5) * W - ((L.length - 1) * w) / 2; L.forEach((q, i) => txt(NAMA[q], x + i * w, y, { sz: 30, w: 800, a: 'center', col: WR[q], al: v })); } }; const u = seg(t, saat(17, 'isi') - 0.1, saat(17, 'setiap') + 0.4);
+    txt('yang bekerja tiap langkah', 96, 722, { sz: 29, w: 700, col: C.ink2 }); txt('continuous', 96, 762, { sz: 27, w: 750, maks: 146 }); txt('statis', 96, 802, { sz: 27, w: 750, col: C.mut }); baris(JC, 9, 762, u); redup(0.55, () => baris(JS, 16, 802, u)); });
+});
+
+/* ---------- 18-21 lama tiap permintaan sejak datang ---------- */
+judul('Berapa lama sampai selesai?', 18, 21);
+lapis(18, 21, (t) => {
+  const cw = 42, XS = 206, XC = 1066, Y = (q) => 272 + q * 62, a = seg(t, S(18) - 0.2, S(18) + 0.3), kataS = ['tiga', 'sembilan', 'empat', 'dua', 'empat', 'sebelas'], ke = [1, 1, 1, 1, 2, 1], mS = (q) => pada(19, kataS[q], 0.35, ke[q]), mC = (q) => (q === 4 ? pada(20, 'tujuh', 0.35) : q === 5 ? pada(20, 'lima', 0.35) : seg(t, S(20) - 0.05 + 0.06 * q, S(20) + 0.3 + 0.06 * q)), sama = pada(21, 'tidak', 0.4), hilang = pada(21, 'hilang', 0.4);
+  redup(a, () => { txt('batch statis', XS, 244, { sz: 32, w: 800, col: C.ink2 }); txt('continuous batching', XC, 244, { sz: 32, w: 800 }); });
+  for (let q = 0; q < 6; q++) { const y = Y(q); redup(a, () => { txt(NAMA[q], 128, y + 38, { sz: 44, w: 800, a: 'center', col: WR[q] }); if (q) garis(110, y - 8, 1800, y - 8, { col: '#1a2130', lw: 2 }); });
+    [[JS, LS, XS, Math.max(mS(q), 0)], [JC, LC, XC, mC(q)]].forEach(([J, L, x0, u], k) => { const x = J[q], tunggu = x.t0 - x.datang, redupkan = k === 0 && q > 3 ? 1 : 1; for (let i = 0; i < L[q]; i++) { const xx = x0 + i * cw; kotak(xx + 1.5, y, cw - 3, 46, { tepi: '#263044', r: 6, lw: 1.5, al: a * (k ? lerp(0.45, 0.9, seg(t, S(20) - 0.2, S(20) + 0.2)) : 0.9) }); const v = clamp(u * L[q] - i); if (v <= 0) continue; if (i < tunggu) arsir(xx + 1.5, y, cw - 3, 46, { al: v * redupkan, r: 6 }); else sel(xx + 1.5, y, cw - 3, 46, WR[q], v); }
+      txt(String(L[q]), x0 + L[q] * cw + 16, y + 38, { sz: 42, w: 800, al: seg(u, 0.5, 1) }); if (k === 0 && tunggu) txt('menunggu', x0 + (tunggu * cw) / 2, y + 33, { sz: 26, w: 800, a: 'center', col: C.ink, al: seg(u, 0.7, 1) }); });
+    if (q < 4) txt('sama', XC + 9 * cw + 90, y + 36, { sz: 34, w: 750, col: C.gre, al: sama }); else txt(`${LS[q]} → ${LC[q]}`, XC + 9 * cw + 90, y + 36, { sz: 38, w: 800, col: C.gre, al: hilang }); }
+  redup(antara(t, saat(18, 'Berapa') - 0.1, saat(19, 'tiga') + 0.1), () => { txt2([['lama', C.ink], [' = langkah selesai − langkah datang', C.ink2]], 128, 700, { sz: 44, w: 750 }); txt2([['contoh ', C.ink2], ['E', WR[4]], [` di batch statis: ${JS[4].t1} − ${JS[4].datang} = `, C.ink2], [String(LS[4]), C.ink]], 128, 776, { sz: 44, w: 750, al: pada(18, 'datang', 0.4) }); });
+  const hit = (L, x, r, u1, u2, d) => { redup(u1, () => txt(`(${L.join(' + ')}) ÷ 6`, x, 706, { sz: 36, w: 650, col: C.ink2 })); redup(u2, () => { txt(`= ${id(r, d)}`, x, 792, { sz: 78, w: 800 }); txt('langkah, rata-rata', x + lebar(`= ${id(r, d)}`, 78, 800) + 22, 790, { sz: 34, w: 650, col: C.ink2 }); }); };
+  hit(LS, XS, RATAS, pada(19, 'Rata', 0.4), pada(19, 'tujuh', 0.4), 2); hit(LC, XC, RATAC, pada(20, 'Rata', 0.4), pada(20, 'lima', 0.4, 2), 0);
+});
+
+/* ---------- 22 semua sama panjang ---------- */
+judul('Kalau semuanya sama panjang?', 22, 22);
+lapis(22, 22, (t) => {
+  const now = 10 * seg(t, S(22) + 0.3, saat(22, 'hasilnya') + 0.5), w = 72, o = { w, h: 58, jarak: 66, y0: 300, langkah: 10, now }, a = pada(22, 'hasilnya', 0.5), b = pada(22, 'untungnya', 0.5);
+  [[JS5, 120, 'batch statis'], [JC5, 1080, 'continuous batching']].forEach(([J, x0, s]) => { txt(s, x0, 272, { sz: 34, w: 800, col: C.ink2 }); papan(J, { ...o, x0 }); sumbu(x0, 590, w, 10, 1, 2); txt('selesai: langkah 10', x0 + 10 * w, 272, { sz: 34, w: 800, a: 'right', col: C.gre, al: a }); });
+  redup(Math.max(0.25, a), () => { kartu(96, 622, 1728, 182, C.line); [['panjang jawaban', 132, 'left'], ['batch statis', 1130, 'center'], ['continuous', 1430, 'center'], ['', 1700, 'center']].forEach(([s, x, al]) => txt(s, x, 662, { sz: 27, w: 650, a: al, col: C.mut }));
+    [[SAMA, 10, 10, 'sama saja', 716, a, C.ink2], [PANJANG, simS.tEnd, simC.tEnd, 'jauh beda', 776, b, C.gre]].forEach(([P, s, c, v, y, u, col]) => redup(u, () => { P.forEach((n, q) => { for (let k = 0; k < n; k++) kotak(132 + q * 150 + k * 14, y - 26, 12, 30, { isi: WR[q], r: 3 }); }); txt(String(s), 1130, y, { sz: 44, w: 800, a: 'center' }); txt(String(c), 1430, y, { sz: 44, w: 800, a: 'center' }); txt(v, 1700, y - 3, { sz: 36, w: 750, a: 'center', col }); })); });
+});
+
+/* ---------- 23-24 beban ramai dari simulator lab ---------- */
+Kit.title('200 permintaan, 32 slot', S(23) - 0.35, S(25) - 0.35);
+const SKALA = 58, TG = 6.6, gantt = (J, tEnd) => { const c = document.createElement('canvas'); c.width = Math.ceil((tEnd / 1000) * SKALA) + 2; c.height = Math.ceil(32 * TG); const k = c.getContext('2d'); J.forEach((x, q) => { k.fillStyle = WR[q % 6]; k.globalAlpha = 0.85; k.fillRect((x.t0 / 1000) * SKALA, x.slot * TG, Math.max(1, ((x.t1 - x.t0) / 1000) * SKALA - 0.6), TG - 1); if (x.akhir > x.t1) { k.fillStyle = '#4b5468'; k.globalAlpha = 0.6; k.fillRect((x.t1 / 1000) * SKALA, x.slot * TG, ((x.akhir - x.t1) / 1000) * SKALA, TG - 1); } }); return c; }, GAMBARS = gantt(GS, ramaiS.tEnd), GAMBARC = gantt(GC, ramaiC.tEnd);
+lapis(23, 24, (t) => redup(usai(t, S(25) - 0.45, 0.25), () => {
+  // panjang jawaban tiap permintaan
+  redup(antara(t, S(23) - 0.3, saat(23, 'dengan') + 0.1), () => { const u = seg(t, S(23) - 0.1, saat(23, 'ratus')); RAMAI.forEach((x, q) => { if (q / 200 > u) return; const h = (x.o / 256) * 440; kotak(96 + q * 8.64, 740 - h, 6.6, h, { isi: WR[q % 6], r: 2, al: 0.9 }); }); txt('panjang jawaban 200 permintaan (token)', 96, 790, { sz: 32, w: 700, col: C.ink2 }); txt(`paling pendek ${Math.min(...RAMAI.map((x) => x.o))}, paling panjang ${Math.max(...RAMAI.map((x) => x.o))}`, 1824, 790, { sz: 30, w: 650, a: 'right', col: C.mut }); });
+  const a = seg(t, saat(23, 'dengan') - 0.05, saat(23, 'dengan') + 0.4), jam = 21 * clamp((t - saat(23, 'tiga')) / (saat(24, 'sesudah') - saat(23, 'tiga')));
+  redup(a, () => { [[GAMBARS, 262, 'batch statis', ramaiS, 'empat', '4,2 detik', C.red], [GAMBARC, 536, 'continuous batching', ramaiC, 'tujuh', '17 milidetik', C.gre]].forEach(([im, y, s, r, k, v, col], i) => { const h = 32 * TG; txt(s, 96, y - 14, { sz: 31, w: 800, col: i ? C.ink : C.ink2 }); kotak(96, y - 2, 21 * SKALA + 4, h + 4, { isi: '#11151e', tepi: '#263044', r: 6, lw: 2 }); const n = Math.min(im.width, jam * SKALA); if (n > 1) g.drawImage(im, 0, 0, n, im.height, 98, y, n, h); if (jam * 1000 >= r.tEnd) txt(`selesai: ${id(r.tEnd / 1000, 1)} detik`, i ? 98 + im.width + 18 : 98 + 21 * SKALA, i ? y + h / 2 + 11 : y - 14, { sz: 32, w: 750, col: C.ink2, a: i ? 'left' : 'right' });
+      redup(Math.max(0.22, pada(24, k, 0.5)), () => { kartu(1360, y - 2, 464, h + 4, col); txt('token pertama muncul', 1592, y + 56, { sz: 30, w: 650, a: 'center', col: C.ink2 }); txt('rata-rata sesudah', 1592, y + 92, { sz: 30, w: 650, a: 'center', col: C.ink2 }); txt(v, 1592, y + 172, { sz: 64, w: 800, a: 'center', col, al: pada(24, k, 0.5) }); }); });
+    for (let k = 0; k <= 20; k += 5) txt(k === 20 ? '20 detik' : String(k), 98 + k * SKALA, 778, { sz: 25, mono: 1, a: 'center', col: C.mut }); txt('abu-abu = slot menganggur', 98, 808, { sz: 25, w: 600, col: C.mut }); txt('simulasi lab M39,', 1824, 778, { sz: 25, a: 'right', col: C.mut }); txt('satu langkah diandaikan ± 8 ms', 1824, 808, { sz: 25, a: 'right', col: C.mut }); });
+}));
+
+/* ---------- 25-26 Orca ---------- */
+Kit.title('Orca, 2022', S(25) - 0.35, S(27) - 0.45);
+lapis(25, 26, (t) => {
+  const a = seg(t, S(25) - 0.15, S(25) + 0.25), o = pada(25, 'Orca', 0.5), X = 560, w = 74, tik = (y, L, col, u, n) => { garis(X, y, X + n * w, y, { col: '#2f394e', lw: 8 }); L.forEach((k, i) => { const v = clamp(u * L.length - i); if (v > 0) { garis(X + k * w, y - 26 * v, X + k * w, y + 26 * v, { col, lw: 7 }); } }); };
+  redup(a, () => { kartu(96, 226, 1728, 226, C.line); txt('kapan isi rombongan boleh ganti? (contoh 16 langkah tadi)', 132, 272, { sz: 30, w: 650, col: C.ink2 }); txt('batch statis', 132, 336, { sz: 36, w: 750, col: C.ink2 }); tik(324, [0, 9, 16], C.red, seg(t, S(25), S(25) + 0.8), 16); txt('Orca', 132, 414, { sz: 40, w: 800, al: Math.max(0.2, o) }); redup(Math.max(0.2, o), () => tik(402, Array.from({ length: 17 }, (_, k) => k), C.gre, seg(t, saat(25, 'Orca'), saat(25, 'dua') + 0.6), 16)); });
+  // 36,9 kali: satu kotak untuk pembandingnya, 36,9 kotak untuk Orca
+  const b = pada(26, 'GPT', 0.5), c = pada(26, 'tiga', 0.4), n = ORCA * seg(t, saat(26, 'tiga'), saat(26, 'sembilan') + 0.3), BX = 132, bw = 44.6; redup(Math.max(0.25 * a, b), () => { kartu(96, 476, 1728, 328, C.line); txt('throughput: banyaknya yang dilayani per detik  ·  GPT-3 175B  ·  waktu tunggu (latensi) sama', 132, 522, { sz: 30, w: 650, col: C.ink2 }); txt('FasterTransformer (NVIDIA)', BX, 580, { sz: 32, w: 750, col: C.ink2 }); kotak(BX, 594, bw - 5, 50, { isi: DIAM, r: 6 }); txt('1 kali', BX + bw + 14, 632, { sz: 36, w: 800, col: C.ink2 }); txt('Orca', BX, 696, { sz: 36, w: 800 }); for (let k = 0; k < 37; k++) { const full = k < 36 ? 1 : 0.9, v = Math.min(full, n - k); kotak(BX + k * bw, 710, (bw - 5) * full, 50, { isi: '#1a2130', r: 6 }); if (v > 0) kotak(BX + k * bw, 710, (bw - 5) * v, 50, { isi: C.gre, r: 6 }); } txt('36,9 kali', BX + 105, 697, { sz: 46, w: 800, col: C.gre, al: c }); txt('menurut paper Orca (OSDI 2022)', 1790, 794, { sz: 25, a: 'right', col: C.mut }); });
+});
+
+penutup(27, [[27, 'Batch statis menunggu jawaban yang terpanjang', 'statis'], [27, 'Continuous batching: slot kosong langsung diisi', 'kosong'], [27, 'Makin beragam panjang jawabannya, makin terasa untungnya', 'beragam']], 'Coba di M39: Simulator Continuous Batching');
+lapis(28, 29, () => txt2([['ukuran batch maksimum: ', C.mut], ['32 → 1', C.yel], ['      yang menang: ', C.mut], ['?', C.acc]], 960, 802, { sz: 34, w: 750, a: 'center', al: pada(28, 'geser', 0.4) }));
+Kit.done();
+</script>
+</body>
+</html>

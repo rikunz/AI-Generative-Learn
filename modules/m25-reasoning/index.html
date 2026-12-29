@@ -1,0 +1,1303 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M25 · Reasoning Models &amp; Test-time Compute — Generative AI Engineering</title>
+<meta name="description" content="Mengapa token thinking membuat model lebih benar dan berapa harganya: chain-of-thought dan argumen kedalaman, self-consistency dan pencarian pohon, reasoning model hasil RL, kontrol effort per vendor, thinking sebagai state terenkripsi, efisiensi token, faithfulness dan monitorability, penalaran laten, dan biaya per tugas.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+</head>
+<body class="course" data-module="m25" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M25</span><span data-mod-part></span></div>
+      <h1>Reasoning Models &amp; Test-time Compute</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> mengapa memberi model waktu "berpikir" membuatnya lebih benar, dan berapa harga waktu itu? Jawaban singkatnya: setiap token yang ditulis sebelum jawaban adalah satu putaran komputasi tambahan yang bisa dibeli. Modul ini menghitung berapa banyak komputasi yang dibeli satu token, kapan pembelian itu menolong, kapan tidak, dan berapa tagihannya.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-cot">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-self-consistency">Langsung ke lab voting</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m25"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>9 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan mengapa menulis langkah antara membantu: komputasi serial lewat token, bukan hanya lewat kedalaman layer.</li>
+            <li>Menjelaskan test-time compute: menukar komputasi saat inferensi dengan ketepatan lewat sampling berulang, pencarian, atau reasoning lebih panjang.</li>
+            <li>Membedakan chain-of-thought lewat prompt dari reasoning model yang dilatih dengan RL berhadiah terverifikasi.</li>
+            <li>Menjelaskan kontrol effort dan anggaran thinking di API, thinking yang selalu aktif, dan reasoning berdurasi panjang.</li>
+            <li>Menjelaskan thinking sebagai state percakapan: dipertahankan antar tool call, terikat, terenkripsi, dan alasan vendor melindunginya.</li>
+            <li>Mengukur efisiensi token sebagai target desain: token atau dolar per tugas selesai.</li>
+            <li>Menjelaskan persoalan faithfulness dan monitorability: apakah tulisan penalaran mencerminkan komputasi sebenarnya.</li>
+            <li>Menyebut gagasan penalaran laten dan model berulang-kedalaman beserta kritiknya.</li>
+            <li>Menghitung biaya reasoning per tugas untuk beberapa level effort.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-sampling seg-token ring-training ring-inferensi ring-pemakaian"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1. CHAIN-OF-THOUGHT DAN CORETAN
+     ===================================================================== -->
+<section class="sec" id="s-cot" data-title="Chain-of-thought dan coretan">
+  <h2>Chain-of-thought dan coretan: token sebagai langkah komputasi</h2>
+  <p>Coba jumlahkan 4721 + 3856 tanpa menulis apa pun. Kebanyakan orang tetap "mencoret" di kepala: satuan dulu (1 + 6 = 7), lalu puluhan, lalu ratusan dengan simpanan 1, lalu ribuan. Jawaban 8577 lahir dari empat langkah kecil yang berurutan, masing-masing memakai hasil langkah sebelumnya.</p>
+  <p>Model bahasa <span data-g="Autoregresif">autoregresif</span> punya cara mencoret yang sama. Setiap <span data-g="Token">token</span> yang ia tulis dimasukkan kembali sebagai masukan langkah berikutnya. Jadi menulis langkah antara sebelum jawaban memecah satu lompatan besar menjadi banyak lompatan kecil. Modul ini dibuka dengan pertanyaan mekanistik: berapa banyak komputasi yang dibeli satu token tambahan?</p>
+
+  <h3>Tiga istilah dari tiga paper</h3>
+  <ul>
+    <li><b><span data-g="Scratchpad">Scratchpad</span></b> (Nye dkk., 30 Nov 2021, arXiv 2112.00114): model menulis hasil antara, misalnya jejak eksekusi program atau langkah penjumlahan, di "buffer" sebelum jawaban. Pada paper aslinya model di-<span data-g="Fine-tuning">fine-tune</span> dengan coretan. Coretannya <i>dilatih</i>.</li>
+    <li><b><span data-g="Chain-of-thought">Chain-of-thought</span> prompting</b> (Wei dkk., 28 Jan 2022, arXiv 2201.11903): beberapa contoh <span data-g="Few-shot">few-shot</span> yang memuat langkah penalaran dalam bahasa alami. Abstraknya melaporkan PaLM 540B dengan delapan contoh CoT mencapai state of the art GSM8K, melampaui GPT-3 yang di-fine-tune plus verifier, dan menyebut kemampuan ini "emerge naturally in sufficiently large language models".</li>
+    <li><b>Zero-shot CoT</b> (Kojima dkk., 24 Mei 2022, arXiv 2205.11916): cukup tambahkan "Let's think step by step". Pada text-davinci-002, MultiArith naik dari 17,7% ke 78,7% dan GSM8K dari 10,4% ke 40,7%.</li>
+  </ul>
+  <p>Perhatikan frasa "sufficiently large" (cukup besar) di kutipan Wei dkk. Kalimat itu akan kita uji sendiri di akhir bagian ini pada model 0,5 miliar parameter.</p>
+
+  <h3>Mengapa menulis langkah menolong: argumen kedalaman</h3>
+  <p>Ambil decoder-only Transformer dengan \(L\) layer (strukturnya di <a href="../m12-blok-transformer/index.html#s-residual-stream">M12</a>). Tulis \(h^{(\ell)}_t\) untuk <span data-g="Residual stream">residual stream</span> di posisi \(t\) sesudah layer \(\ell\). Argumennya berjalan dalam empat langkah.</p>
+  <ol class="steps">
+    <li><b>Satu forward pass.</b> \(h^{(\ell)}_t\) bergantung pada \(h^{(\ell-1)}_{\le t}\): attention membaca posisi sebelumnya di layer bawah, MLP membaca posisinya sendiri. Informasi hanya bisa naik <b>satu layer</b> per langkah komputasi serial. Bergerak ke kanan, ke posisi yang lebih akhir, tidak menambah kedalaman.</li>
+    <li><b>Tanpa token tambahan.</b> Rantai dependensi serial terpanjang dari token masukan ke logit jawaban adalah \(L\) layer (ditambah konstanta untuk embedding dan unembedding). Lebar model (jumlah head, \(d\), panjang konteks) menambah komputasi <i>paralel</i>, bukan serial.</li>
+    <li><b>Satu token ditulis.</b> Token \(y_1\) di-sampling dari \(h^{(L)}_t\), lalu masuk lagi sebagai masukan posisi \(t+1\) di layer 0. Informasi dari puncak menara kini memulai menara baru, dan rantai serial bisa melewati \(L\) layer lagi.</li>
+    <li><b>T token antara.</b> Dengan \(T\) token sebelum jawaban ada \(T+1\) menara berurutan:</li>
+  </ol>
+  $$ D_{\text{serial}}(T) \;\approx\; L\,(T+1) $$
+  <dl class="eq-explain">
+    <dt>\(D_{\text{serial}}\)</dt><dd>batas atas panjang rantai komputasi serial dari prompt ke jawaban, dalam satuan aplikasi layer</dd>
+    <dt>\(L\)</dt><dd>jumlah aplikasi layer per token: jumlah layer biasa, atau lebih besar bila blok diulang (loop, M21)</dd>
+    <dt>\(T\)</dt><dd>jumlah token yang ditulis sebelum jawaban (coretan, chain-of-thought, token thinking)</dd>
+  </dl>
+  <p>Cek angka dengan model lab di bawah. <code>config.json</code> Qwen2.5-0.5B memuat <code>num_hidden_layers</code> 24. Tanpa coretan, batasnya 24. Dengan 200 token coretan: \(24 \times 201 = 4.824\). Tabel berikut memakai konfigurasi resmi model lain.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>L (aplikasi layer per token)</th><th>T = 0</th><th>T = 200</th><th>T = 10.000</th></tr></thead>
+      <tbody>
+        <tr><td>Qwen2.5-0.5B (model lab)</td><td>24</td><td>24</td><td>4.824</td><td>240.024</td></tr>
+        <tr><td>gpt-oss-20b</td><td>24</td><td>24</td><td>4.824</td><td>240.024</td></tr>
+        <tr><td>gpt-oss-120b</td><td>36</td><td>36</td><td>7.236</td><td>360.036</td></tr>
+        <tr><td>DeepSeek-R1 (arsitektur DeepSeek-V3)</td><td>61</td><td>61</td><td>12.261</td><td>610.061</td></tr>
+        <tr><td>GLM-5.4 (78 layer unik, blok loop)</td><td>106</td><td>106</td><td>21.306</td><td>1.060.106</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi (Qwen2.5-0.5B snapshot 060db649; gpt-oss, DeepSeek-V3, GLM-5.4 lewat riset R17/R19/R21)" data-tanggal="24–25 Des 2026"></p>
+  <p>Baris GLM-5.4 menunjukkan jalan kedua menambah kedalaman: mengulang blok layer untuk setiap token, tanpa menulis token. Gagasan itu dibahas di <a href="../m21-arsitektur-alternatif/index.html#s-loop">M21</a> dan muncul lagi di bagian penalaran laten.</p>
+
+  <figure class="fig wide" id="g1-kedalaman">
+    <svg class="dg" viewBox="0 0 960 450" role="img" aria-label="Dua panel: kiri, jawab langsung dengan kedalaman tetap L layer; kanan, setiap token coretan memulai menara layer baru sehingga rantai serial menjadi L kali T tambah satu">
+      <defs>
+        <marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="ah-g1r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--red)"/></marker>
+        <marker id="ah-g1o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--orange)"/></marker>
+      </defs>
+      <text class="t big" x="24" y="32">Jawab langsung</text>
+      <text class="s" x="24" y="50">satu forward pass: kedalaman tetap L</text>
+      <g data-tip="<b>Satu kolom = satu posisi token</b><br>Baris = layer. Attention membaca posisi kiri di layer bawah; MLP hanya posisinya sendiri.">
+        <rect class="box" x="45" y="318" width="70" height="26" rx="6"/><rect class="box" x="140" y="318" width="70" height="26" rx="6"/><rect class="box" x="235" y="318" width="70" height="26" rx="6"/><rect class="box" x="330" y="318" width="70" height="26" rx="6"/>
+        <rect class="box" x="45" y="278" width="70" height="26" rx="6"/><rect class="box" x="140" y="278" width="70" height="26" rx="6"/><rect class="box" x="235" y="278" width="70" height="26" rx="6"/><rect class="box" x="330" y="278" width="70" height="26" rx="6"/>
+        <rect class="box" x="45" y="238" width="70" height="26" rx="6"/><rect class="box" x="140" y="238" width="70" height="26" rx="6"/><rect class="box" x="235" y="238" width="70" height="26" rx="6"/><rect class="box" x="330" y="238" width="70" height="26" rx="6"/>
+        <text class="s" x="80" y="218" text-anchor="middle">⋮</text><text class="s" x="175" y="218" text-anchor="middle">⋮</text><text class="s" x="270" y="218" text-anchor="middle">⋮</text><text class="s" x="365" y="218" text-anchor="middle">⋮</text>
+        <rect class="box" x="45" y="168" width="70" height="26" rx="6"/><rect class="box" x="140" y="168" width="70" height="26" rx="6"/><rect class="box" x="235" y="168" width="70" height="26" rx="6"/><rect class="box" x="330" y="168" width="70" height="26" rx="6"/>
+        <rect class="box" x="45" y="128" width="70" height="26" rx="6"/><rect class="box" x="140" y="128" width="70" height="26" rx="6"/><rect class="box" x="235" y="128" width="70" height="26" rx="6"/><rect class="box" x="330" y="128" width="70" height="26" rx="6"/>
+      </g>
+      <text class="s m" x="414" y="336">ℓ = 1</text><text class="s m" x="414" y="296">ℓ = 2</text><text class="s m" x="414" y="256">ℓ = 3</text><text class="s m" x="414" y="186">L − 1</text><text class="s m" x="414" y="146">L</text>
+      <text class="t m" x="80" y="372" text-anchor="middle">4721</text><text class="t m" x="175" y="372" text-anchor="middle">+</text><text class="t m" x="270" y="372" text-anchor="middle">3856</text><text class="t m" x="365" y="372" text-anchor="middle">=</text>
+      <path class="ln dash" d="M115 318L140 304M210 278L235 264M115 278L235 264M210 318L330 304M305 238L330 224"/>
+      <path d="M80 344V331L175 291L270 251L365 181V158" style="fill:none;stroke:var(--red);stroke-width:2.4" marker-end="url(#ah-g1r)"/>
+      <g data-tip="<b>Logit jawaban</b><br>Diambil dari puncak menara posisi terakhir. Rantai serial terpanjang dari token prompt ke sini: L layer."><rect class="box acc" x="320" y="72" width="90" height="34" rx="8"/><text class="t" x="365" y="94" text-anchor="middle">jawaban</text></g>
+      <path class="ln" d="M365 128V110" marker-end="url(#ah-g1)"/>
+      <text class="s" x="46" y="78" style="fill:var(--red)">≤ L langkah serial</text>
+      <text class="s" x="46" y="94">naik 1 layer per langkah;</text><text class="s" x="46" y="109">ke kanan tidak menambah kedalaman</text>
+
+      <line x1="470" y1="20" x2="470" y2="380" style="stroke:var(--line-2);stroke-dasharray:4 5"/>
+
+      <text class="t big" x="494" y="32">Dengan coretan (T token)</text>
+      <text class="s" x="494" y="50">token ditulis, lalu masuk lagi di layer 0</text>
+      <g data-tip="<b>Menara posisi prompt</b><br>L layer seperti panel kiri.">
+        <rect class="box" x="510" y="318" width="54" height="26" rx="6"/><rect class="box" x="510" y="278" width="54" height="26" rx="6"/><rect class="box" x="510" y="238" width="54" height="26" rx="6"/><text class="s" x="537" y="218" text-anchor="middle">⋮</text><rect class="box" x="510" y="168" width="54" height="26" rx="6"/><rect class="box" x="510" y="128" width="54" height="26" rx="6"/>
+      </g>
+      <g data-tip="<b>Menara token coretan 1</b><br>Token pertama (mis. baris coretan) di-sampling dari puncak menara sebelumnya, lalu diproses ulang dari layer 0.">
+        <rect class="box violet" x="616" y="318" width="54" height="26" rx="6"/><rect class="box violet" x="616" y="278" width="54" height="26" rx="6"/><rect class="box violet" x="616" y="238" width="54" height="26" rx="6"/><text class="s" x="643" y="218" text-anchor="middle">⋮</text><rect class="box violet" x="616" y="168" width="54" height="26" rx="6"/><rect class="box violet" x="616" y="128" width="54" height="26" rx="6"/>
+      </g>
+      <g data-tip="<b>Menara token coretan T</b><br>Setiap token menambah satu menara: rantai serial bertambah L layer.">
+        <rect class="box violet" x="742" y="318" width="54" height="26" rx="6"/><rect class="box violet" x="742" y="278" width="54" height="26" rx="6"/><rect class="box violet" x="742" y="238" width="54" height="26" rx="6"/><text class="s" x="769" y="218" text-anchor="middle">⋮</text><rect class="box violet" x="742" y="168" width="54" height="26" rx="6"/><rect class="box violet" x="742" y="128" width="54" height="26" rx="6"/>
+      </g>
+      <g data-tip="<b>Menara token jawaban</b><br>Jawaban kini bisa memakai hasil T menara sebelumnya: ≈ L·(T+1) layer serial.">
+        <rect class="box cyan" x="848" y="318" width="54" height="26" rx="6"/><rect class="box cyan" x="848" y="278" width="54" height="26" rx="6"/><rect class="box cyan" x="848" y="238" width="54" height="26" rx="6"/><text class="s" x="875" y="218" text-anchor="middle">⋮</text><rect class="box cyan" x="848" y="168" width="54" height="26" rx="6"/><rect class="box cyan" x="848" y="128" width="54" height="26" rx="6"/>
+      </g>
+      <text class="s m" x="537" y="372" text-anchor="middle">prompt</text><text class="s m" x="643" y="372" text-anchor="middle">coretan 1</text><text class="s m" x="706" y="300" text-anchor="middle" style="font-size:20px">…</text><text class="s m" x="769" y="372" text-anchor="middle">coretan T</text><text class="s m" x="875" y="372" text-anchor="middle">jawaban</text>
+      <path d="M537 128V112H590V352H608" style="fill:none;stroke:var(--orange);stroke-width:1.8" marker-end="url(#ah-g1o)"/>
+      <path d="M643 128V112H690" style="fill:none;stroke:var(--orange);stroke-width:1.8;stroke-dasharray:5 4"/>
+      <path d="M722 352H734" style="fill:none;stroke:var(--orange);stroke-width:1.8" marker-end="url(#ah-g1o)"/>
+      <path d="M769 128V112H822V352H840" style="fill:none;stroke:var(--orange);stroke-width:1.8" marker-end="url(#ah-g1o)"/>
+      <text class="s" x="596" y="92" style="fill:var(--orange)">token di-sampling, masuk lagi di layer 0</text>
+      <text class="t" x="940" y="80" text-anchor="end">≈ L·(T+1) langkah serial</text>
+
+      <rect class="box acc" x="20" y="396" width="920" height="40" rx="8"/>
+      <text class="t" x="480" y="421" text-anchor="middle">Qwen2.5-0.5B: 24 → 4.824 (T = 200)  ·  DeepSeek-R1: 61 → 610.061 (T = 10.000)  ·  kanal antar-menara: 1 token ≈ 17 bit + KV cache</text>
+    </svg>
+    <figcaption><b>Gambar 25.1.</b> Komputasi lewat kedalaman vs lewat token. Kiri: tanpa token antara, rantai serial terpanjang dari prompt ke logit jawaban adalah L layer; informasi bergerak ke kanan hanya sambil naik. Kanan: setiap token yang ditulis memulai menara baru dari layer 0, sehingga batas rantai serial menjadi kira-kira L·(T+1). Diadaptasi dari argumen Li dkk. 2024 (arXiv 2402.12875), digambar ulang.</figcaption>
+  </figure>
+
+  <p>Dua batas jujur. Pertama, kanal antar-menara sempit: hanya satu token diskret per langkah. Kosakata Qwen2.5-0.5B berisi 151.936 token, jadi satu token membawa paling banyak \(\log_2 151.936 \approx 17{,}2\) bit, ditambah <span data-g="KV cache">KV cache</span> semua posisi sebelumnya yang tetap bisa dibaca. Kedua, isi token tidak harus bermakna. Pfau dkk. (2024, arXiv 2404.15758) menunjukkan token pengisi "......" bisa memberi komputasi tambahan pada tugas tertentu, walau sulit dipelajari model. Angka \(L(T+1)\) adalah batas atas rantai dependensi, bukan jumlah langkah yang benar-benar dipakai model.</p>
+  <p>Teori kompleksitas mendukung intuisi ini. Li dkk. (2024, arXiv 2402.12875) membuktikan Transformer berkedalaman konstan dengan presisi konstan tanpa CoT hanya bisa menyelesaikan masalah di kelas AC⁰ (masalah yang bisa dihitung sirkuit boolean berkedalaman konstan dan berukuran polinomial, dengan gerbang AND/OR yang boleh menerima masukan sebanyak apa pun, disebut fan-in tak terbatas), sedangkan dengan \(T\) langkah CoT ia bisa menyelesaikan masalah apa pun yang dihitung sirkuit boolean berukuran \(T\). Merrill dan Sabharwal (arXiv 2310.07923) memetakan jumlah langkah decoding ke kelas masalah: langkah linear memberi bahasa reguler, langkah polinomial memberi kelas P.</p>
+  <div class="callout warn">
+    <p><b>Nuansa wajib: penjumlahan bukan contoh masalah serial.</b> Penjumlahan dua bilangan \(n\) digit bisa dihitung paralel dengan carry-lookahead, dengan kedalaman \(O(\log n)\), bahkan di AC⁰ bila fan-in tidak dibatasi. Jadi bila model kecil gagal menjawab langsung penjumlahan panjang, kegagalan itu menunjukkan <i>algoritma yang dipelajari</i> model, bukan kemustahilan teoretis. Contoh masalah yang diyakini memang butuh langkah serial adalah komposisi permutasi (masalah kata grup S5, NC¹-lengkap; NC¹ adalah kelas sirkuit berkedalaman \(O(\log n)\) dengan gerbang dua masukan, dan "lengkap" berarti termasuk yang tersulit di kelas itu), yang dipakai Li dkk. sebagai uji empiris.</p>
+  </div>
+
+  <h3>Penjumlahan serial dan paralel: 4721 + 3856 sekali lagi</h3>
+  <p>Cara sekolah menjumlahkan dari kanan ke kiri adalah algoritma serial. Digit ribuan baru bisa ditulis sesudah carry dari ratusan diketahui, dan carry ratusan menunggu puluhan. Untuk \(n\) digit, rantainya \(n\) langkah. Pada 4721 + 3856: satuan 1 + 6 = 7 (carry 0), puluhan 2 + 5 = 7 (carry 0), ratusan 7 + 8 = 15 (tulis 5, carry 1), ribuan 4 + 3 + 1 = 8.</p>
+  <p>Carry-lookahead memutus rantai itu. Untuk setiap posisi \(i\), dua bit dihitung serentak: <i>generate</i> \(g_i = [a_i + b_i \ge 10]\) (posisi ini pasti menghasilkan carry) dan <i>propagate</i> \(p_i = [a_i + b_i = 9]\) (posisi ini meneruskan carry yang masuk). Carry ke posisi berikutnya \(c_{i+1} = g_i \lor (p_i \land c_i)\), dan rumus itu bisa dibuka tanpa menunggu langkah sebelumnya:</p>
+  $$ c_3 \;=\; g_2 \;\lor\; (p_2 \land g_1) \;\lor\; (p_2 \land p_1 \land g_0) $$
+  <p>Disusun sebagai pohon (prefix scan), semua carry selesai dalam kedalaman \(O(\log n)\). Pada contoh kita, dari satuan ke ribuan \(g = (0, 0, 1, 0)\) dan \(p = (0, 0, 0, 0)\), jadi satu-satunya carry adalah yang masuk ke ribuan. Pelajarannya: Transformer berkedalaman tetap secara prinsip bisa menjumlahkan bilangan panjang dalam satu forward pass, asalkan ia mempelajari sirkuit paralel semacam ini. Model 0,5B di lab bawah tidak mempelajarinya dengan andal, dan itulah yang diukur, bukan batas teori. Untuk masalah yang diyakini serial, seperti komposisi permutasi, jalan pintas semacam ini diyakini tidak ada (di bawah dugaan kompleksitas yang umum dipakai), sehingga token antara atau blok yang diulang menjadi cara menambah kedalaman.</p>
+
+  <h3>Kapan chain-of-thought tidak membantu</h3>
+  <ul>
+    <li><b>Model kecil tanpa training khusus.</b> Wei dkk. melihat manfaat CoT muncul pada model besar; percobaan kita di bawah memperlihatkan sisi sebaliknya.</li>
+    <li><b>Tugas satu langkah atau hafalan.</b> Thinking hanya menambah biaya. Dokumentasi adaptive thinking Anthropic mencatat pertanyaan ibu kota memakai 0–6 token thinking pada effort default, sedangkan soal harga dengan dua opsi memakai 90–163 token. Model yang dilatih baik sudah belajar tidak berpikir lama untuk hal mudah <span class="claim" data-claim="resmi"></span>.</li>
+    <li><b>Overthinking.</b> Chen dkk. (2024, arXiv 2412.21187) mengukur model "o1-like" yang menghabiskan banyak token untuk soal setingkat "2 + 3".</li>
+    <li><b>Inverse scaling.</b> Gema dkk. (2025, arXiv 2507.14417) membangun tugas di mana reasoning yang lebih panjang <i>menurunkan</i> akurasi: distraksi, korelasi palsu, dan deduksi panjang.</li>
+  </ul>
+
+  <h3>Percobaan sendiri: coretan pada model 0,5B</h3>
+  <p>Klaim "coretan menolong" bisa diuji di CPU. Riset modul ini menjalankan <code>Qwen/Qwen2.5-0.5B</code> (base, Apache-2.0, 494.032.768 parameter, 24 layer) secara greedy, tanpa training. Bobot disimpan bf16 dan semua hitungan fp32. Soalnya penjumlahan dua bilangan tepat \(n\) digit: 30 soal per sel dari <code>random.Random(100 + n)</code>, empat contoh few-shot dari <code>random.Random(7000 + n)</code>, sama untuk kedua format.</p>
+  <ul>
+    <li><b>Format langsung:</b> <code>Q: a + b</code> lalu <code>A: c</code>. Model harus menulis jawabannya seketika.</li>
+    <li><b>Format coretan "pembawa state"</b> (gaya Nye dkk.): tiap baris membuang digit paling kanan kedua bilangan, menjumlahkannya dengan carry, lalu menempelkan digit hasil. Setiap baris hanya butuh operasi lokal: baca satu digit, salin awalan, tambah satu angka.</li>
+  </ul>
+  <p>Hasilnya: jawaban langsung turun dari 29/30 benar (96,7%) pada 2 digit ke 2/30 (6,7%) pada 12 digit. Penurunan itu selaras dengan argumen kedalaman, walau tidak membuktikan batas teoretis. Bagian kedua mengejutkan bila kamu berharap coretan selalu menolong: format coretan memberi 3/30 pada 2 digit dan 0/30 pada 4 dan 6 digit. Builder modul ini menjalankan ulang tiga sel dengan skrip yang sama pada 25 Des 2026 (<code>code/scratchpad_cpu.py</code>), dan hasilnya identik: 29/30, 2/30, 3/30.</p>
+  <p>Lab berikut menampilkan seluruh pengukuran apa adanya, termasuk contoh keluaran nyata model untuk setiap sel. Tidak ada inferensi di browser: angka dan teks dibaca dari aset praterhitung.</p>
+
+  <div class="lab" id="lab-scratchpad" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Dengan dan Tanpa Coretan</h3></div>
+    <p class="lab-goal">Yang harus disadari: tugas yang butuh banyak langkah gagal bila dipaksa dijawab dalam satu langkah, dan coretan baru menolong bila model mampu menjalankan setiap langkahnya dengan andal, artinya bila model dilatih memakainya. Data: pengukuran sendiri pada Qwen2.5-0.5B base di CPU (praterhitung), bukan simulasi.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="plot" aria-label="Akurasi penjumlahan terhadap jumlah digit untuk jawaban langsung dan jawaban dengan coretan, dengan interval Wilson 95 persen"></canvas>
+        <p class="stage-cap"><b>Titik dan bilah:</b> akurasi terukur dengan interval Wilson 95% (30 soal per titik). <b>Garis putus-putus:</b> kurva hipotetis \(q^n\) dari slider, bukan pengukuran. Sel "tidak diukur" sengaja kosong.</p>
+        <div class="info-panel" data-role="ex"></div>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Sumbu y</span><div class="seg" data-c="y"><button type="button" data-value="acc" class="on">akurasi</button><button type="button" data-value="tok">token per soal</button></div></div>
+        <label class="ctrl"><span>Jumlah digit n (untuk contoh)</span><output></output><input type="range" data-c="n" min="2" max="12" step="2" value="4"></label>
+        <div class="ctrl"><span>Contoh keluaran nyata</span><div class="seg" data-c="fmt"><button type="button" data-value="state" class="on">coretan</button><button type="button" data-value="direct">langsung</button></div></div>
+        <label class="ctrl"><span>Akurasi per langkah q (kurva \(q^n\))</span><output></output><input type="range" data-c="q" min="0.5" max="1" step="0.01" value="0.95"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Pengukuran sendiri: Qwen/Qwen2.5-0.5B (Apache-2.0, snapshot 060db649), greedy, 4-shot, 30 soal per sel; riset R25, diuji ulang sebagian oleh builder (code/scratchpad_cpu.py)" data-tanggal="24–25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul data-role="notice"></ul>
+    </details>
+  </div>
+  <h3>Membaca hasil negatif dengan benar</h3>
+  <p>Contoh keluaran menjelaskan kegagalannya. Untuk soal 1320 + 4241, baris pertama model berbunyi <code>132 + 424 | 3+4+0=7 | carry 1 | result 742</code>. Bentuknya ditiru dengan rapi, tetapi digitnya diambil dari tempat yang salah (seharusnya <code>0+1+0=1</code>). Model lalu menjawab 8842, padahal yang benar 5561. Pada 2 digit, akurasi per baris coretan hanya 8,3%; pada 4 dan 6 digit, 0,8% dan 0,6%.</p>
+  <p>Hitungannya sederhana. Bila setiap langkah benar dengan peluang \(q\) secara independen, rantai \(n\) langkah benar dengan peluang \(q^n\). Dengan \(q = 0{,}083\), dua langkah memberi \(0{,}083^2 \approx 0{,}0069\), di bawah 1%. Sebaliknya, pelaksana langkah yang andal (\(q = 0{,}99\)) memberi \(0{,}99^{12} = 0{,}886\) untuk 12 digit, jauh di atas jawaban langsung 6,7%. Coretan adalah test-time compute yang hanya sepadan bila setiap langkahnya cukup andal. Harganya juga nyata: coretan memakai 13–21× token keluaran jawaban langsung.</p>
+  <div class="callout intuition">
+    <p>Coretan seperti memberi kalkulator kertas kepada seseorang yang belum bisa menjumlah satu digit. Kertasnya tidak salah; yang belum ada adalah keterampilan di setiap langkah. Reasoning model 2025–2026 berbeda karena keterampilan langkah itu dilatih (bagian reasoning terlatih).</p>
+  </div>
+  <p>Hasil ini sejalan dengan Wei dkk. 2022 (CoT muncul pada model cukup besar) dan Nye dkk. 2021 (coretan dilatih dengan fine-tuning). Yang terbukti di sini hanyalah sisi pertama: jawaban satu langkah makin sering salah saat soal makin panjang. Analisis tambahan dari riset menguatkannya secara korelasional: pada 120 soal langsung 6–12 digit, soal dengan rantai carry terpanjang 1 benar 8/15 (53%), rantai 2 benar 15/40 (38%), rantai ≥ 3 benar 13/65 (20%).</p>
+
+  <p>Format coretan ditulis oleh fungsi kecil yang sama untuk contoh few-shot dan untuk mencocokkan baris model:</p>
+  <div class="code" data-lang="python" data-file="code/scratchpad_cpu.py" data-verif="dijalankan" data-verif-note="fungsi format dijalankan di Python 3.12; inferensi model ada di skrip yang sama">
+<script type="text/plain">
+import random
+
+def make_pair(rng, n):
+    lo, hi = 10 ** (n - 1), 10 ** n - 1          # tepat n digit
+    return rng.randint(lo, hi), rng.randint(lo, hi)
+
+def state_lines(a, b):
+    """Coretan pembawa-state: buang digit kanan, jumlahkan dengan carry, tempel digit hasil."""
+    sa, sb, carry, res, lines = str(a), str(b), 0, "", []
+    while sa or sb:
+        x = int(sa[-1]) if sa else 0
+        y = int(sb[-1]) if sb else 0
+        sa, sb = sa[:-1], sb[:-1]
+        t = x + y + carry
+        lines.append(f"{sa or '_'} + {sb or '_'} | {x}+{y}+{carry}={t} | carry {t // 10} | result {str(t % 10) + res}")
+        carry, res = t // 10, str(t % 10) + res
+    return lines
+
+print("\n".join(state_lines(4721, 3856)))
+print(make_pair(random.Random(100 + 2), 2))   # soal pertama sel 2 digit
+</script>
+    <ol class="ann">
+      <li data-lines="3-5">Seed tetap: daftar soal sama di setiap mesin, jadi hasil greedy bisa dicocokkan (<code>random.Random</code>).</li>
+      <li data-lines="7-17">Setiap baris hanya memakai operasi lokal. Model yang mampu menjalankan satu baris dengan andal bisa menjumlah bilangan sepanjang apa pun.</li>
+      <li data-lines="19-20">Soal pertama sel 2 digit adalah 28 + 96. Di lab, model menjawabnya langsung dengan benar (124), tetapi gagal lewat coretan (131).</li>
+    </ol>
+  </div>
+  <pre class="code-out">472 + 385 | 1+6+0=7 | carry 0 | result 7
+47 + 38 | 2+5+0=7 | carry 0 | result 77
+4 + 3 | 7+8+0=15 | carry 1 | result 577
+_ + _ | 4+3+1=8 | carry 0 | result 8577
+(28, 96)</pre>
+  <p>Kedalaman 24 layer di tabel tadi juga dibaca langsung dari berkas konfigurasi, tanpa memuat bobot:</p>
+  <div class="code" data-lang="python" data-file="introspeksi config" data-verif="dijalankan" data-verif-note="membaca config.json dari cache Hugging Face lokal, tanpa torch">
+<script type="text/plain">
+import json, math
+cfg = json.load(open(".work/cache/hf/hub/models--Qwen--Qwen2.5-0.5B/snapshots/"
+                     "060db6499f32faf8b98477b0a26969ef7d8b9987/config.json"))
+L, V = cfg["num_hidden_layers"], cfg["vocab_size"]
+print(L, cfg["hidden_size"], cfg["num_attention_heads"], cfg["num_key_value_heads"], V)
+print("bit per token ≈", round(math.log2(V), 2))
+for T in (0, 200, 10000):
+    print("T =", T, "->", L * (T + 1))
+</script>
+  </div>
+  <pre class="code-out">24 896 14 2 151936
+bit per token ≈ 17.21
+T = 0 -> 24
+T = 200 -> 4824
+T = 10000 -> 240024</pre>
+  <div class="fn-ref" data-fns="random.Random"></div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "CoT bekerja karena model memahami setiap langkahnya."</b> Sebagian manfaat CoT datang dari komputasi tambahan dan format, bukan dari pemahaman langkah. Lanham dkk. (2023) menemukan model kadang mengabaikan CoT-nya sendiri: jawaban tidak berubah walau langkahnya dirusak. Percobaan di atas memperlihatkan sisi lain: model bisa meniru bentuk langkah tanpa mampu menjalankannya.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     2. TEST-TIME COMPUTE
+     ===================================================================== -->
+<section class="sec" id="s-test-time-compute" data-title="Test-time compute">
+  <h2>Test-time compute: banyak jalur, voting, verifier, dan pencarian</h2>
+  <p><span data-g="Test-time compute">Test-time compute</span> adalah komputasi yang dipakai saat inferensi untuk satu masalah. Bagian sebelumnya menambahnya lewat satu rantai yang lebih panjang. Ada tiga cara lain, dan keempatnya punya pola yang sama: ketepatan dibeli dengan token, dan setiap token tambahan membeli lebih sedikit daripada token sebelumnya.</p>
+  <ol>
+    <li><b>Rantai lebih panjang</b> (sekuensial): satu jawaban dengan lebih banyak token thinking.</li>
+    <li><b>Banyak sampel + voting</b> (paralel): beberapa rantai independen, jawaban terbanyak menang.</li>
+    <li><b>Banyak sampel + verifier</b>: sebuah pemeriksa (unit test, bukti formal, reward model) memilih sampel yang benar.</li>
+    <li><b>Pencarian terstruktur</b>: pohon langkah dengan penilai yang memangkas cabang buruk.</li>
+  </ol>
+  <p>Snell dkk. (6 Agu 2024, arXiv 2408.03314) menganalisis dua mekanisme, pencarian melawan verifier berbasis proses dan pembaruan distribusi jawaban secara adaptif. Temuan kuncinya: strategi optimal bergantung pada kesulitan soal. Dengan alokasi yang optimal per soal, test-time compute lebih dari 4× lebih efisien daripada best-of-N, dan pada pengaturan FLOPs yang setara bisa mengalahkan model 14× lebih besar untuk soal tertentu.</p>
+
+  <figure class="fig wide" id="g2-empat-cara">
+    <svg class="dg" viewBox="0 0 960 540" role="img" aria-label="Empat cara memakai test-time compute: rantai lebih panjang, banyak sampel dengan voting, banyak sampel dengan verifier, dan pencarian pohon dengan penilai">
+      <defs><marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <rect class="box" x="16" y="16" width="456" height="244" rx="12" style="fill:none"/><rect class="box" x="488" y="16" width="456" height="244" rx="12" style="fill:none"/>
+      <rect class="box" x="16" y="276" width="456" height="244" rx="12" style="fill:none"/><rect class="box" x="488" y="276" width="456" height="244" rx="12" style="fill:none"/>
+
+      <text class="t big" x="34" y="46">a · Rantai lebih panjang</text>
+      <g data-tip="<b>Sekuensial</b><br>Satu jawaban dengan lebih banyak token thinking. Contoh: effort lebih tinggi, budget forcing (s1)."><rect class="box yellow" x="34" y="110" width="56" height="40" rx="8"/><text class="t" x="62" y="135" text-anchor="middle">soal</text>
+      <path d="M92 130 C 120 95, 140 165, 168 130 S 216 95, 244 130 S 292 165, 320 130 S 368 95, 396 130" style="fill:none;stroke:var(--violet);stroke-width:2.2;stroke-dasharray:6 3" marker-end="url(#ah-g2)"/>
+      <rect class="box cyan" x="400" y="110" width="56" height="40" rx="8"/><text class="t" x="428" y="135" text-anchor="middle">42</text></g>
+      <text class="s" x="244" y="186" text-anchor="middle">T token thinking, satu jalur</text>
+      <text class="t m" x="34" y="228">D ≈ L·(T+1)</text><text class="s" x="452" y="228" text-anchor="end">biaya: T token</text>
+
+      <text class="t big" x="506" y="46">b · Banyak sampel + voting</text>
+      <g data-tip="<b>Self-consistency</b><br>n rantai independen; jawaban terbanyak menang. Menolong bila kesalahan acak, tidak bila sistematis (Wang dkk. 2022).">
+      <rect class="box yellow" x="506" y="114" width="56" height="40" rx="8"/><text class="t" x="534" y="139" text-anchor="middle">soal</text>
+      <path class="ln" d="M562 124L650 78M562 130L650 104M562 134L650 130M562 138L650 156M562 144L650 182"/>
+      <text class="t m" x="656" y="83" style="fill:var(--green)">42</text><text class="t m" x="656" y="109" style="fill:var(--green)">42</text><text class="t m" x="656" y="135" style="fill:var(--red)">41</text><text class="t m" x="656" y="161" style="fill:var(--green)">42</text><text class="t m" x="656" y="187" style="fill:var(--red)">40</text>
+      <rect class="box acc" x="720" y="112" width="96" height="44" rx="8"/><text class="t" x="768" y="139" text-anchor="middle">voting</text>
+      <path class="ln" d="M684 80L718 126M684 106L718 130M684 132L718 134M684 158L718 138M684 184L718 142"/>
+      <path class="ln" d="M816 134H866" marker-end="url(#ah-g2)"/><rect class="box cyan" x="870" y="114" width="56" height="40" rx="8"/><text class="t" x="898" y="139" text-anchor="middle">42</text></g>
+      <text class="t m" x="506" y="228">P_maj(n, p) · plafon Pr(q &gt; ½)</text><text class="s" x="926" y="228" text-anchor="end">biaya: n × T token</text>
+
+      <text class="t big" x="34" y="306">c · Banyak sampel + verifier</text>
+      <g data-tip="<b>Best-of-N / pass@n</b><br>Pemeriksa otomatis (unit test, bukti formal) memilih sampel yang lolos. Cukup satu sampel benar (Brown dkk. 2024).">
+      <rect class="box yellow" x="34" y="374" width="56" height="40" rx="8"/><text class="t" x="62" y="399" text-anchor="middle">soal</text>
+      <path class="ln" d="M90 384L178 338M90 390L178 364M90 394L178 390M90 398L178 416M90 404L178 442"/>
+      <text class="s m" x="184" y="343">✗ gagal test</text><text class="s m" x="184" y="369">✗ gagal test</text><text class="s m" x="184" y="395" style="fill:var(--green)">✓ lolos</text><text class="s m" x="184" y="421">✗ gagal test</text><text class="s m" x="184" y="447">✗ gagal test</text>
+      <rect class="box green" x="290" y="372" width="96" height="44" rx="8"/><text class="t" x="338" y="399" text-anchor="middle">verifier</text>
+      <path class="ln" d="M262 391H286" marker-end="url(#ah-g2)"/><path class="ln" d="M386 394H396" marker-end="url(#ah-g2)"/><rect class="box cyan" x="400" y="374" width="56" height="40" rx="8"/><text class="t" x="428" y="399" text-anchor="middle">✓</text></g>
+      <text class="t m" x="34" y="488">1 − (1 − p)ⁿ</text><text class="s" x="452" y="488" text-anchor="end">biaya: n × T + pemeriksaan</text>
+
+      <text class="t big" x="506" y="306">d · Pencarian pohon + penilai</text>
+      <g data-tip="<b>Tree of Thoughts / beam</b><br>Usulkan beberapa langkah, nilai tiap langkah, pangkas yang buruk, mundur bila buntu (Yao dkk. 2023). Penilai yang berderau bisa memangkas jalur benar.">
+      <circle cx="716" cy="342" r="10" class="f-acc"/>
+      <path class="ln" d="M716 352L620 392M716 352L716 392M716 352L812 392"/>
+      <circle cx="620" cy="400" r="8" class="f-cyan"/><circle cx="716" cy="400" r="8" class="f-muted"/><circle cx="812" cy="400" r="8" class="f-cyan"/>
+      <path class="ln" d="M620 408L580 446M620 408L620 446M620 408L660 446M812 408L780 446M812 408L844 446"/>
+      <circle cx="580" cy="452" r="6" class="f-muted"/><circle cx="620" cy="452" r="6" class="f-green"/><circle cx="660" cy="452" r="6" class="f-muted"/><circle cx="780" cy="452" r="6" class="f-red"/><circle cx="844" cy="452" r="6" class="f-muted"/>
+      <text class="s" x="736" y="405">impossible: dipangkas</text><text class="s" x="560" y="390" text-anchor="end">sure</text><text class="s" x="830" y="390">likely</text><text class="s" x="612" y="470">24 ✓</text></g>
+      <text class="t m" x="506" y="498">simpul dievaluasi × biaya penilai</text><text class="s" x="926" y="498" text-anchor="end">penilai = kuncinya</text>
+    </svg>
+    <figcaption><b>Gambar 25.2.</b> Empat cara memakai test-time compute. Semuanya membeli ketepatan dengan token; yang berbeda adalah cara token dibelanjakan dan syarat agar berhasil (kesalahan independen untuk voting, verifier yang andal untuk best-of-N, penilai yang baik untuk pencarian). Diadaptasi dari Wang dkk. 2022, Brown dkk. 2024, Yao dkk. 2023, Snell dkk. 2024; digambar ulang.</figcaption>
+  </figure>
+
+  <h3>Voting mayoritas: penurunan binomial</h3>
+  <figure class="fig" id="video-suara-terbanyak">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-suara-terbanyak.jpg" src="../../videos/v-suara-terbanyak.mp4" aria-label="Video: Suara terbanyak: kapan menolong, kapan merusak"></video>
+    <figcaption><b>Video 182 detik, bernarasi.</b> Tiga suara dihitung dengan tangan pada seribu soal (0,6 menjadi 0,648), lalu ditambah sampai 41 suara. Sesudah itu ketepatan per jawaban diturunkan ke 0,4, dan kesalahannya dibuat kompak (ρ = 0,3). Angkanya sama dengan rumus di bawah ini dan lab Suara Terbanyak. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Mulai dari model paling sederhana. Ambil \(n\) sampel independen, masing-masing benar dengan peluang \(p\), dan anggap semua jawaban salah identik (kasus terburuk untuk voting biner). Banyak sampel benar \(K\) mengikuti distribusi binomial, \(K \sim \text{Binomial}(n, p)\). Voting benar bila \(K > n/2\); seri pada \(n\) genap dihitung setengah:</p>
+  $$ P_{\text{maj}}(n,p) \;=\; \sum_{k > n/2} \binom{n}{k} p^k (1-p)^{n-k} \;+\; \tfrac12 \binom{n}{n/2} p^{n/2} (1-p)^{n/2}\,[n\ \text{genap}] $$
+  <dl class="eq-explain">
+    <dt>\(n\)</dt><dd>jumlah sampel (rantai penalaran) untuk satu soal</dd>
+    <dt>\(p\)</dt><dd>peluang satu sampel benar</dd>
+    <dt>\(\binom{n}{k}\)</dt><dd>banyaknya cara memilih \(k\) sampel benar dari \(n\) (<code>math.comb</code>)</dd>
+    <dt>\([n\ \text{genap}]\)</dt><dd>bernilai 1 bila \(n\) genap, selain itu 0; suku seri</dd>
+  </dl>
+  <p>Hitung dengan tangan untuk \(n = 5\), \(p = 0{,}6\). Voting benar bila \(k \ge 3\):</p>
+  <ul>
+    <li>\(k = 3\): \(10 \times 0{,}6^3 \times 0{,}4^2 = 10 \times 0{,}216 \times 0{,}16 = 0{,}3456\)</li>
+    <li>\(k = 4\): \(5 \times 0{,}6^4 \times 0{,}4 = 5 \times 0{,}1296 \times 0{,}4 = 0{,}2592\)</li>
+    <li>\(k = 5\): \(0{,}6^5 = 0{,}07776\)</li>
+  </ul>
+  <p>Totalnya 0,68256: lima sampel menaikkan akurasi dari 0,60 ke 0,68. Skrip <code>code/self_consistency_sim.py</code> memberi \(n = 15\) → 0,786897, \(n = 41\) → 0,903483, dan \(n = 101, p = 0{,}55\) → 0,843755. Inilah teorema juri Condorcet: untuk \(p > \tfrac12\) akurasi menuju 1, untuk \(p &lt; \tfrac12\) menuju 0. Sisi buruknya nyata: \(n = 15, p = 0{,}4\) memberi 0,213103, lebih buruk dari satu sampel.</p>
+  <p>Satu detail kecil yang sering terlewat: dengan aturan seri setengah, \(P_{\text{maj}}(4; 0{,}6) = P_{\text{maj}}(3; 0{,}6) = 0{,}648\). Menambah satu sampel ke jumlah ganjil tidak menambah akurasi; kurva di lab berbentuk tangga karena itu.</p>
+  <div class="callout note">
+    <p><b>Catatan realisme.</b> Pada soal numerik, jawaban salah biasanya tersebar ke banyak nilai berbeda. Voting <i>plural</i> (jawaban terbanyak, bukan mayoritas mutlak) lalu bisa menang walau \(p &lt; 0{,}5\), karena tidak ada satu jawaban salah yang mengumpulkan banyak suara. Wang dkk. memanfaatkan sifat ini. Model biner di atas adalah kasus terburuk.</p>
+  </div>
+
+  <h3>Mengapa korelasi merusak voting</h3>
+  <p>Asumsi "sampel independen" jarang berlaku. Model nyata salah secara konsisten pada soal yang sulit baginya: ia "yakin" pada jawaban yang salah, dan sampling ulang hanya mengulang keyakinan itu. Modelkan ini dengan membiarkan peluang benar berbeda per soal. Untuk tiap soal, tarik \(q \sim \text{Beta}(\alpha, \beta)\), lalu ambil \(n\) sampel yang independen <i>diberi</i> \(q\):</p>
+  $$ p = \frac{\alpha}{\alpha+\beta}, \qquad \rho = \frac{1}{\alpha+\beta+1}, \qquad P_{\text{vote}}(n,p,\rho) = \mathbb{E}_{q}\big[P_{\text{maj}}(n,q)\big] \;\xrightarrow{\,n\to\infty\,}\; \Pr\!\big(q > \tfrac12\big) $$
+  <dl class="eq-explain">
+    <dt>\(q\)</dt><dd>peluang benar khusus untuk satu soal; berbeda antar soal</dd>
+    <dt>\(\alpha, \beta\)</dt><dd>parameter distribusi Beta; dari \(p\) dan \(\rho\): \(\alpha + \beta = 1/\rho - 1\) dan \(\alpha = p\,(1/\rho - 1)\)</dd>
+    <dt>\(\rho\)</dt><dd>korelasi antar-sampel (intra-class correlation): 0 = independen, 1 = semua sampel kembar</dd>
+  </dl>
+  <p>Secara marginal tiap sampel tetap benar dengan peluang \(p\), tetapi \(K\) kini mengikuti distribusi beta-binomial. Untuk \(n \to \infty\), voting benar tepat untuk soal dengan \(q > \tfrac12\) dan salah untuk sisanya, jadi akurasinya punya <b>plafon</b> \(\Pr(q > \tfrac12)\) yang tidak bisa ditembus berapa pun sampelnya.</p>
+  <p>Contoh: \(p = 0{,}6\), \(\rho = 0{,}3\) memberi \(\alpha + \beta = 2{,}333\), \(\alpha = 1{,}4\), \(\beta = 0{,}933\). Dengan \(n = 15\), akurasi voting jatuh dari 0,7869 (independen) ke 0,6361; dengan \(\rho = 0{,}9\) hanya 0,6004. Plafonnya untuk \(\rho = 0{,}3\) adalah 0,6433. Untuk \(p = 0{,}55\), \(n = 101\): 0,8438 bila independen, 0,5866 bila \(\rho = 0{,}2\) (plafon 0,5880). Simulasi Monte Carlo 200.000 soal di skrip pendamping memberi 0,6359 untuk kasus \(n = 15, \rho = 0{,}3\), cocok dengan rumus.</p>
+  <p>Dari mana plafon itu? Untuk \(p = 0{,}6\) dan \(\rho = 0{,}3\), distribusi \(\text{Beta}(1{,}4;\ 0{,}933)\) menaruh 35,7% soal di \(q &lt; \tfrac12\). Pada soal-soal itu model lebih sering salah daripada benar, dan semakin banyak sampel, semakin pasti voting memilih jawaban salah. Pada 64,3% soal sisanya, semakin banyak sampel semakin pasti benar. Rata-ratanya menuju 0,6433, berapa pun \(n\)-nya. Bandingkan dengan \(\rho = 0\): semua soal punya \(q = 0{,}6\) persis, tidak ada soal "sulit bagi model", dan akurasi menuju 1. Korelasi pada dasarnya adalah keragaman kesulitan antar soal yang tidak bisa dihapus dengan sampling ulang.</p>
+  <p>Model korelasi yang lebih kasar, "dengan peluang \(\rho\) semua sampel kembar", memberi \(\rho p + (1-\rho)P_{\text{maj}}\) = 0,7308 untuk kasus yang sama. Angkanya berbeda dari beta-binomial, tetapi arahnya sama: korelasi selalu merugikan voting.</p>
+  <div class="callout intuition">
+    <p>Bedakan dua jenis salah. <b>Salah acak</b> seperti salah ketik: tiap sampel salah di tempat berbeda, dan voting menyaringnya. <b>Salah sistematis</b> seperti salah paham: semua sampel salah di tempat yang sama, dan voting justru mengukuhkannya. Self-consistency hanya membeli perbaikan untuk jenis pertama.</p>
+  </div>
+
+  <div class="lab" id="lab-self-consistency" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Suara Terbanyak</h3></div>
+    <p class="lab-goal">Yang harus disadari: voting menolong bila kesalahan antar-sampel acak; bila model salah secara konsisten (korelasi ρ besar), menambah sampel hanya menambah biaya. Untuk p &lt; 0,5 voting biner malah memperburuk. Semua angka dihitung eksak di browser.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="acc" aria-label="Akurasi voting terhadap jumlah sampel n untuk korelasi terpilih dan untuk sampel independen, dengan garis plafon"></canvas>
+        <div class="stage-grid"><canvas data-role="pmf" aria-label="Distribusi jumlah sampel benar K untuk n terpilih dengan batas mayoritas"></canvas><canvas data-role="cost" aria-label="Biaya per soal terhadap akurasi voting untuk berbagai n"></canvas></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Akurasi per sampel p</span><output></output><input type="range" data-c="p" min="0.05" max="0.95" step="0.01" value="0.6"></label>
+        <label class="ctrl"><span>Jumlah sampel n</span><output></output><input type="range" data-c="n" min="1" max="101" step="1" value="15"></label>
+        <label class="ctrl"><span>Korelasi antar-sampel ρ</span><output></output><input type="range" data-c="rho" min="0" max="0.95" step="0.01" value="0"></label>
+        <div class="ctrl"><span>Model korelasi</span><div class="seg" data-c="model"><button type="button" data-value="bb" class="on">beta-binomial</button><button type="button" data-value="mix">campuran</button></div></div>
+        <label class="ctrl"><span>Token per sampel</span><output></output><input type="range" data-c="tok" min="100" max="50000" step="100" value="2000"></label>
+        <label class="ctrl"><span>Harga keluaran</span><select data-c="price"></select></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Rumus binomial dan beta-binomial (riset R25 §7.2); harga keluaran dari halaman harga resmi vendor" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (p = 0,60, n = 15, ρ = 0): readout menunjukkan akurasi voting 0,7869. Naikkan n ke 41: 0,9035. Begitulah teorema juri Condorcet bekerja bila sampel benar-benar independen.</li>
+        <li>Kembalikan n = 15, lalu geser ρ ke 0,30: akurasi jatuh ke 0,6361 dan garis plafon putus-putus muncul di ≈ 0,6432 (pendekatan n = 1.001; nilai eksaknya 0,6433). Geser n ke 101: kurva hampir menyentuh plafon itu, tetapi tidak pernah melewatinya.</li>
+        <li>Turunkan p ke 0,40 dengan ρ = 0 dan n = 15: akurasi voting 0,2131, lebih buruk dari satu sampel. Voting biner memperkuat kecenderungan mayoritas, termasuk kecenderungan yang salah.</li>
+        <li>Ganti ke model "campuran" pada p = 0,60, n = 15, ρ = 0,30: hasilnya 0,7308. Dua model korelasi memberi angka berbeda; yang sama hanyalah arahnya: korelasi selalu merugikan voting.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Self-consistency dalam praktik</h3>
+  <p><span data-g="Self-consistency">Self-consistency</span> (Wang dkk., 21 Mar 2022, arXiv 2203.11171) menerapkan voting pada chain-of-thought: sampling beberapa rantai penalaran untuk soal yang sama, lalu memilih jawaban yang paling konsisten ("marginalizing out the sampled reasoning paths"). Abstraknya melaporkan kenaikan dibanding CoT biasa: GSM8K +17,9%, SVAMP +11,0%, AQuA +12,2%, StrategyQA +6,4%, ARC-challenge +3,9%.</p>
+  <p>Tiga istilah evaluasi akan sering muncul. <b>pass@1</b> adalah peluang satu sampel benar, dirata-rata atas soal (sering diestimasi dari beberapa sampel per soal). <b>pass@k</b> adalah peluang setidaknya satu dari \(k\) sampel benar, yaitu coverage dengan verifier sempurna. <b>cons@k</b> adalah akurasi voting mayoritas atas \(k\) sampel, yaitu self-consistency.</p>
+  <p>Blog o1 OpenAI (12 Sep 2024) memberi tiga titik pada AIME 2024 yang memperlihatkan tangga test-time compute <span class="claim" data-claim="resmi"></span>: pass@1 74% (11,1 dari 15 soal), konsensus 64 sampel 83% (12,5/15), dan re-ranking 1.000 sampel dengan fungsi skor terlatih 93% (13,9/15). Sebagai pembanding, GPT-4o 12% (1,8/15). Perhatikan pola biayanya: dari 1 ke 64 sampel (64×) akurasi naik 9 poin; dari 64 ke 1.000 sampel (±16×) naik 10 poin lagi, tetapi memerlukan fungsi skor terlatih, bukan voting.</p>
+
+  <h3>Best-of-N dengan verifier</h3>
+  <p>Bila jawaban bisa dicek otomatis (unit test lulus, bukti formal diterima), cukup <i>satu</i> sampel yang benar. Peluang gagal semua adalah \((1-p)^n\), jadi peluang setidaknya satu benar:</p>
+  $$ P_{\text{cover}}(n, p) \;=\; 1 - (1-p)^n $$
+  <p>Dengan \(p = 0{,}41\) dan \(n = 5\): \(1 - 0{,}59^5 = 1 - 0{,}0715 = 0{,}9285\). Bandingkan dengan voting pada \(p\) yang sama: \(P_{\text{maj}}(5; 0{,}41) = 0{,}3349\), lebih buruk dari satu sampel. Verifier mengubah \(p &lt; 0{,}5\) dari kutukan menjadi peluang. Besaran ini disebut coverage atau pass@n.</p>
+  <p>Brown dkk. (31 Jul 2024, arXiv 2407.21787, "Large Language Monkeys") mengukur coverage naik log-linear terhadap jumlah sampel sepanjang empat orde besaran. Di SWE-bench Lite, DeepSeek-Coder-V2-Instruct naik dari 15,9% (1 sampel) ke 56% (250 sampel). Catatannya penting: tanpa verifier otomatis, metode pemilihan seperti voting atau reward model mentok jauh di bawah coverage.</p>
+
+  <h3>Pencarian pohon: Tree of Thoughts</h3>
+  <p><span data-g="Tree of thoughts">Tree of Thoughts</span> (Yao dkk., 17 Mei 2023, arXiv 2305.10601) memperlakukan penalaran sebagai pencarian. Satu "thought" adalah satu langkah antara yang koheren. Model mengusulkan beberapa langkah, menilainya sendiri ("sure / likely / impossible"), lalu menjalankan BFS atau DFS dengan lookahead dan backtracking. Pada Game of 24, GPT-4 dengan CoT berhasil 4%, dengan ToT 74%.</p>
+  <p>Game of 24 cocok untuk lab karena punya penilai eksak. Empat bilangan; setiap langkah memilih dua bilangan dan satu operasi (+, −, ×, ÷ dalam dua urutan), lalu menggantinya dengan hasil. Sesudah tiga langkah tersisa satu bilangan; benar bila sama dengan 24. Aritmetikanya memakai pecahan eksak, sehingga \(8 / (3 - 8/3) = 24\) untuk teka-teki [3, 3, 8, 8] tidak terganggu galat float.</p>
+  <p>Pohon penuh untuk [4, 9, 10, 13] berisi 1 + 36 + 648 + 3.880 = 4.565 simpul, dengan hanya 9 daun bernilai 24. Dari 36 langkah pertama, hanya 7 yang masih bisa mencapai 24. "Model" di lab adalah kebijakan acak, bukan LLM: dengan peluang \(\varepsilon\) ia memilih langkah seragam dari semua langkah, selain itu seragam dari langkah yang masih bisa menang. Peluang satu jalur berhasil dihitung eksak dengan rekursi:</p>
+  $$ P_{\text{CoT}}(s) \;=\; \sum_{m \in \text{langkah}(s)} P(m \mid s)\; P_{\text{CoT}}(\text{anak}(s, m)), \qquad P(m \mid s) = \frac{\varepsilon}{|M|} + \frac{1-\varepsilon}{|G|}\,[m \in G] $$
+  <dl class="eq-explain">
+    <dt>\(s\)</dt><dd>keadaan: daftar bilangan tersisa (pecahan); daun bernilai 1 bila = 24, selain itu 0</dd>
+    <dt>\(M, G\)</dt><dd>semua langkah dari \(s\), dan langkah "baik" yang anaknya masih bisa mencapai 24 (bila \(G\) kosong, semua langkah seragam)</dd>
+    <dt>\(\varepsilon\)</dt><dd>peluang kebijakan memilih langkah sembarang; \(\varepsilon = 1\) adalah tebakan murni</dd>
+  </dl>
+  <p>Untuk [4, 9, 10, 13] dan \(\varepsilon = 0{,}3\), \(P_{\text{CoT}} = 0{,}410312\). Tebakan murni (\(\varepsilon = 1\)) hanya 0,002315. Tiga mode pencarian di lab membelanjakan simpul dengan cara berbeda:</p>
+  <ul>
+    <li><b>CoT, 1 jalur:</b> 3 simpul, peluang berhasil \(P_{\text{CoT}}\).</li>
+    <li><b>k jalur + penilai eksak:</b> \(3k\) simpul; berhasil bila salah satu jalur berakhir di 24, jadi \(1 - (1 - P_{\text{CoT}})^k\). Untuk \(k = 5\): 0,928697.</li>
+    <li><b>Beam lebar B + penilai berderau:</b> evaluasi semua anak dari frontier, buang yang dinilai buntu, simpan B pertama. Penilai membalik jawaban benar dengan peluang \(\delta\), meniru penilai LLM yang tidak sempurna. Dengan \(\delta = 0\), B = 1 mengevaluasi 36 + 18 + 6 = 60 simpul, B = 3 mengevaluasi 108.</li>
+  </ul>
+
+  <div class="lab" id="lab-pohon-penalaran-3d" data-tags="3D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Pohon Penalaran</h3></div>
+    <p class="lab-goal">Yang harus disadari: pencarian membeli ketepatan dengan mengunjungi lebih banyak simpul, dan penilai yang baik adalah kuncinya. Teka-teki Game of 24 dengan aritmetika pecahan eksak; "model" adalah kebijakan acak berparameter ε, bukan LLM.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="sum" aria-label="Simpul dievaluasi terhadap tingkat keberhasilan untuk tiga mode pencarian"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Teka-teki</span><select data-c="puz"><option value="4,9,10,13">4 · 9 · 10 · 13</option><option value="1,1,4,6">1 · 1 · 4 · 6</option><option value="3,3,8,8">3 · 3 · 8 · 8</option><option value="1,2,3,4">1 · 2 · 3 · 4</option><option value="5,5,5,1">5 · 5 · 5 · 1</option><option value="1,1,1,1">1 · 1 · 1 · 1 (tanpa solusi)</option></select></label>
+        <div class="ctrl"><span>Mode</span><div class="seg" data-c="mode"><button type="button" data-value="cot" class="on">CoT (1 jalur)</button><button type="button" data-value="k">k jalur + penilai</button><button type="button" data-value="beam">beam + pangkas</button></div></div>
+        <label class="ctrl" data-role="w-eps"><span>ε (peluang langkah acak)</span><output></output><input type="range" data-c="eps" min="0" max="1" step="0.05" value="0.3"></label>
+        <label class="ctrl" data-role="w-k"><span>Jumlah jalur k</span><output></output><input type="range" data-c="k" min="1" max="50" step="1" value="5"></label>
+        <label class="ctrl" data-role="w-B"><span>Lebar beam B</span><output></output><input type="range" data-c="B" min="1" max="10" step="1" value="3"></label>
+        <label class="ctrl" data-role="w-d"><span>Galat penilai δ</span><output></output><input type="range" data-c="delta" min="0" max="0.5" step="0.05" value="0.1"></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run1">Jalankan 1×</button><button class="btn sm" type="button" data-c="run200">Jalankan 200×</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Spesifikasi teka-teki, kebijakan, dan vektor uji: riset R25 §7.3 (dihitung ulang code/pencarian_pohon.py)" data-tanggal="24–25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Teka-teki 4 · 9 · 10 · 13, mode CoT, ε = 0,30: peluang satu jalur berhasil 0,4103 dengan hanya 3 simpul. Hanya 7 dari 36 langkah pertama yang masih bisa mencapai 24.</li>
+        <li>Pindah ke "k jalur + penilai" dengan k = 5: peluang naik ke 0,9287 dengan 15 simpul. Geser k ke 20: 0,99997, dengan 60 simpul. Lihat panel bawah: titik naik ke kanan, makin datar.</li>
+        <li>Mode beam, B = 3, δ = 0: 108 simpul dievaluasi dan selalu berhasil. Naikkan δ ke 0,30 lalu "Jalankan 200×": penilai yang salah memangkas jalur benar dan tingkat keberhasilan turun walau simpul yang dievaluasi kurang lebih sama.</li>
+        <li>Pilih 1 · 1 · 1 · 1: semua mode gagal. Dengan mode beam dan δ = 0, pencarian tahu lebih cepat bahwa ia gagal (berhenti setelah 36 evaluasi) daripada menebak berulang.</li>
+      </ul>
+    </details>
+  </div>
+  <h3>Penilai adalah kuncinya</h3>
+  <p>Bandingkan dua DFS dengan urutan langkah kanonik. Tanpa penilai, DFS mengunjungi 985 simpul sebelum menemukan solusi pertama untuk [4, 9, 10, 13], yaitu \((4-10)\times(9-13) = 24\). Dengan penilai eksak yang memangkas setiap anak buntu, ia hanya mengunjungi 4 simpul dan mengevaluasi 26 anak. Penilai yang sempurna membuat pencarian hampir gratis.</p>
+  <p>Penilai yang berderau membalik keadaan. Skrip pendamping menjalankan beam B = 3 sebanyak 2.000 kali (seed 42): dengan \(\delta = 0{,}1\) tingkat berhasil 0,530, dengan \(\delta = 0{,}3\) hanya 0,011, walau jumlah evaluasinya tetap ±108. Penyebabnya: hanya 7 dari 36 langkah pertama yang baik, sehingga 30% salah nilai pada 29 langkah buruk menghasilkan rata-rata ±8,7 "positif palsu" yang mengisi tiga slot beam sebelum langkah baik sempat masuk. Inilah alasan verifier yang andal (unit test, pemeriksa aturan) begitu penting dalam test-time compute, dan juga dalam reward RL di bagian berikut.</p>
+  <div class="code" data-lang="python" data-file="code/pencarian_pohon.py" data-verif="dijalankan" data-verif-note="dijalankan penuh di Python 3.12, ±2 detik">
+<script type="text/plain">
+from fractions import Fraction as Fr
+from functools import lru_cache
+from itertools import combinations
+
+OPS = ["+", "a-b", "b-a", "*", "a/b", "b/a"]
+
+def apply(op, a, b):
+    return {"+": lambda: a + b, "a-b": lambda: a - b, "b-a": lambda: b - a, "*": lambda: a * b,
+            "a/b": lambda: a / b if b else None, "b/a": lambda: b / a if a else None}[op]()
+
+def moves(state):                       # urutan kanonik: pasangan (i<j), lalu OPS
+    out = []
+    for i, j in combinations(range(len(state)), 2):
+        rest = [state[k] for k in range(len(state)) if k not in (i, j)]
+        for op in OPS:
+            v = apply(op, state[i], state[j])
+            if v is not None:
+                out.append(tuple(sorted(rest + [v])))
+    return out
+
+@lru_cache(maxsize=None)
+def solvable(state):                    # penilai eksak
+    return state[0] == 24 if len(state) == 1 else any(solvable(c) for c in moves(state))
+
+@lru_cache(maxsize=None)
+def p_cot(state, eps):                  # peluang eksak satu jalur berhasil
+    if len(state) == 1:
+        return float(state[0] == 24)
+    ms = moves(state); good = [c for c in ms if solvable(c)]
+    w = lambda c: eps / len(ms) + ((1 - eps) / len(good) if solvable(c) else 0) if good else 1 / len(ms)
+    return sum(w(c) * p_cot(c, eps) for c in ms)
+
+s0 = tuple(sorted(Fr(x) for x in [4, 9, 10, 13]))
+print(Fr(8) / (3 - Fr(8, 3)), len(moves(s0)), sum(solvable(c) for c in moves(s0)))
+p = p_cot(s0, 0.3)
+print(round(p, 6), round(1 - (1 - p) ** 5, 6), round(p_cot(s0, 1.0), 6))
+</script>
+    <ol class="ann">
+      <li data-lines="1">Pecahan eksak (<code>fractions.Fraction</code>): tidak ada pembulatan float yang membuat 8/(3 − 8/3) menjadi 23,999….</li>
+      <li data-lines="11-19">Urutan kanonik dari <code>itertools.combinations</code> membuat jumlah simpul dan jalur DFS bisa dicocokkan persis dengan lab JavaScript.</li>
+      <li data-lines="21-23">Memoisasi (<code>functools.lru_cache</code>): setiap keadaan dinilai sekali, jadi pohon 4.565 simpul selesai seketika.</li>
+      <li data-lines="25-31">Rekursi peluang eksak, tanpa Monte Carlo. Bila tidak ada langkah baik, kebijakan memilih seragam.</li>
+    </ol>
+  </div>
+  <pre class="code-out">24 36 7
+0.410312 0.928697 0.002315</pre>
+  <div class="fn-ref" data-fns="fractions.Fraction,itertools.combinations,functools.lru_cache"></div>
+
+  <p>Rumus voting dan beta-binomial di atas ada di skrip kedua. Rekursi di ruang log membuatnya aman sampai \(n = 1.001\), yang dipakai lab untuk mendekati plafon:</p>
+  <div class="code" data-lang="python" data-file="code/self_consistency_sim.py" data-verif="dijalankan" data-verif-note="dijalankan penuh di Python 3.12, kurang dari 1 detik">
+<script type="text/plain">
+import math
+
+def binom_major(n, p):                     # seri (n genap) dihitung 1/2
+    return sum(math.comb(n, k) * p**k * (1 - p)**(n - k) * (1 if 2*k > n else 0.5 if 2*k == n else 0)
+               for k in range(n + 1))
+
+def vote_acc(n, p, rho):                   # beta-binomial: mean p, korelasi rho
+    if rho <= 0: return binom_major(n, p)
+    s = 1 / rho - 1; a, b = p * s, (1 - p) * s
+    lp = sum(math.log((b + i) / (a + b + i)) for i in range(n))     # log P(K = 0)
+    acc = 0.0
+    for k in range(n + 1):
+        pk = math.exp(lp)
+        acc += pk * (1 if 2*k > n else 0.5 if 2*k == n else 0)
+        if k < n: lp += math.log((n - k) / (k + 1)) + math.log((k + a) / (n - k - 1 + b))
+    return acc
+
+for n, p, rho in [(5, .6, 0), (15, .6, 0), (15, .4, 0), (15, .6, .3), (1001, .6, .3)]:
+    print(n, p, rho, round(vote_acc(n, p, rho), 6))
+</script>
+    <ol class="ann">
+      <li data-lines="3-5">Rumus \(P_{\text{maj}}\) apa adanya dengan <code>math.comb</code>; cukup untuk n ratusan.</li>
+      <li data-lines="7-16">pmf beta-binomial lewat rasio suku berurutan, tanpa fungsi gamma. Bentuk yang sama dipakai lab di browser.</li>
+      <li data-lines="18-19">Baris terakhir (\(n = 1.001\)) adalah pendekatan plafon \(\Pr(q > \tfrac12)\): 0,643153, yang ditampilkan lab sebagai ≈ 0,6432; nilai eksaknya 0,6433.</li>
+    </ol>
+  </div>
+  <pre class="code-out">5 0.6 0 0.68256
+15 0.6 0 0.786897
+15 0.4 0 0.213103
+15 0.6 0.3 0.636142
+1001 0.6 0.3 0.643153</pre>
+  <div class="fn-ref" data-fns="math.comb"></div>
+
+  <h3>Hukum hasil yang makin kecil</h3>
+  <p>Pada semua metode di bagian ini, setiap sampel atau token tambahan membeli lebih sedikit daripada yang sebelumnya. Voting dengan \(p = 0{,}6\): sampel ke-2 dan ke-3 menambah 4,8 poin, sampel ke-4 dan ke-5 menambah 3,5 poin, ke-6 dan ke-7 menambah 2,8 poin, dan untuk mencapai 90% dibutuhkan 41 sampel. Verifier dengan \(p = 0{,}41\): \(k = 5\) memberi 0,93, \(k = 20\) memberi 0,99997, empat kali biaya untuk sisa 7 poin. Coverage Large Language Monkeys yang naik log-linear berarti setiap <i>penggandaan</i> sampel membeli tambahan yang kira-kira sama, jadi tambahan per sampel terus mengecil. Pencarian: panel bawah lab Pohon Penalaran memperlihatkan kurva beam (δ = 0,1) yang mendatar mendekati 100% sementara simpul yang dievaluasi terus bertambah, dari 60 pada B = 1 ke 108 pada B = 3 dan seterusnya. Bagian kontrol effort memperlihatkan pola yang sama pada model produksi.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "lebih banyak sampel selalu menolong."</b> Hanya bila dua syarat terpenuhi: kesalahan antar-sampel cukup independen, dan ada cara memilih jawaban yang benar. Dengan korelasi \(\rho = 0{,}3\), menambah sampel dari 15 ke 101 hanya menambah ±0,6 poin menuju plafon 0,6433. Dengan \(p &lt; 0{,}5\) dan voting biner, menambah sampel justru memperburuk. Tanpa verifier yang andal, best-of-N hanya sebaik pemilihnya.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     3. REASONING MODEL TERLATIH
+     ===================================================================== -->
+<section class="sec" id="s-reasoning-terlatih" data-title="Reasoning model terlatih">
+  <h2>Reasoning model: dilatih supaya token thinking berguna</h2>
+  <p>Prompt chain-of-thought <i>meminta</i> model menulis langkah. <span data-g="Reasoning model">Reasoning model</span> <i>dilatih</i> supaya langkahnya berguna: mencoba, memeriksa, mundur, berganti strategi. Hadiah diberikan pada hasil yang bisa diverifikasi, misalnya jawaban matematika yang dicek aturan atau kode yang lolos unit test, sehingga perilaku yang menaikkan peluang benar diperkuat. Percobaan coretan di bagian pertama memperlihatkan mengapa training ini perlu: model 0,5B bisa meniru bentuk langkah, tetapi tidak menjalankannya.</p>
+
+  <h3>Apa yang dinyatakan resmi, urut waktu</h3>
+  <p><b>OpenAI o1</b> ("Learning to Reason with LLMs", 12 Sep 2024) <span class="claim" data-claim="resmi"></span>: "large-scale reinforcement learning algorithm teaches the model how to think productively using its chain of thought". Kinerjanya "consistently improves with more reinforcement learning (train-time compute) and with more time spent thinking (test-time compute)". Rantai pikir mentah tidak ditampilkan; pengguna melihat ringkasan. Algoritma, data, dan ukuran model tidak diungkap. System card o1 terbit sebagai arXiv 2412.16720 (21 Des 2024).</p>
+  <p><b>DeepSeek-R1</b> (arXiv 2501.12948; v1 22 Jan 2025, v2 4 Jan 2026) adalah resep terbuka pertama yang lengkap. Semua angka berikut dari v2:</p>
+  <ul>
+    <li><b>R1-Zero</b>: RL murni dengan GRPO langsung dari DeepSeek-V3 Base, tanpa SFT. Reward berbasis aturan: <i>accuracy reward</i> (jawaban dalam format tertentu dicek aturan; kode dicek compiler atau test) ditambah <i>format reward</i> (penalaran di dalam tag yang ditentukan). Algoritmanya dibahas di <a href="../m24-preferensi-rl/index.html#s-grpo-rlvr">M24</a>.</li>
+    <li><b>Pengaturan</b>: learning rate 3e-6, koefisien KL 0,001, temperatur rollout 1, 16 keluaran per soal, panjang maksimum 32.768 token sampai langkah 8,2 ribu lalu 65.536; total 10.400 langkah (1,6 epoch), 32 soal per langkah (batch 512), model referensi diganti tiap 400 langkah.</li>
+    <li><b>Hasil</b>: AIME 2024 pass@1 rata-rata naik dari 15,6% ke 77,9% selama RL; dengan self-consistency 86,7%. Versi v1 menulis 71,0%; kutip v2 dan sebut versinya.</li>
+    <li><b>"Aha moment"</b>: versi antara R1-Zero mendadak memakai kata "wait" untuk merefleksi, dan panjang respons tumbuh sendiri sampai "hundreds to thousands of tokens". Tidak ada reward untuk panjang; paper menulis bahwa R1-Zero "naturally learns to solve reasoning tasks with more thinking time", sebuah kenaikan yang "driven solely by intrinsic adaptation rather than external modifications".</li>
+    <li><b>Biaya RL</b> (asumsi sewa H800 $2/jam): R1-Zero 101 ribu GPU-jam ($202 ribu), pembuatan data SFT 5 ribu ($10 ribu), R1 41 ribu ($82 ribu); total 147 ribu GPU-jam = $294 ribu. R1-Zero berjalan ±198 jam di 64×8 H800. Biaya ini tambahan di atas pretraining DeepSeek-V3 (<a href="../m16-training-skala/index.html#s-biaya">M16</a>).</li>
+  </ul>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tahap</th><th>Masukan</th><th>Operasi</th><th>Reward / loss</th><th>Keluaran</th></tr></thead>
+      <tbody>
+        <tr><td>R1-Zero</td><td>DeepSeek-V3 Base</td><td>RL (GRPO) tanpa SFT; 16 sampel per soal; 10.400 langkah</td><td>akurasi (aturan/compiler) + format (tag)</td><td>AIME 15,6% → 77,9%; bahasa campur, kurang terbaca</td></tr>
+        <tr><td>Dev1</td><td>V3 Base + ribuan data cold-start percakapan</td><td>SFT</td><td>cross-entropy</td><td>instruksi lebih baik, AIME sedikit turun</td></tr>
+        <tr><td>Dev2</td><td>Dev1</td><td>RL penalaran + reward konsistensi bahasa</td><td>akurasi + format + bahasa</td><td>reasoning naik (kode, matematika, STEM)</td></tr>
+        <tr><td>Dev3</td><td>Dev2</td><td>rejection sampling + SFT data reasoning dan non-reasoning</td><td>cross-entropy</td><td>kemampuan menulis umum</td></tr>
+        <tr><td>R1</td><td>Dev3</td><td>RL lanjutan semua skenario</td><td>aturan + reward model preferensi</td><td>DeepSeek-R1</td></tr>
+        <tr><td>Distilasi</td><td>keluaran R1</td><td>SFT model kecil</td><td>cross-entropy</td><td>model kecil "reasoning"</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="DeepSeek-R1, arXiv 2501.12948 v2 (HTML)" data-tanggal="dibaca 24 Des 2026"></p>
+  <h3>Mengapa reward yang bisa diverifikasi</h3>
+  <p>Perhatikan pilihan R1-Zero: reward-nya aturan, bukan jaringan saraf. Jawaban AIME benar atau salah; kode lolos test atau tidak. Aturan seperti itu sulit dibujuk, sedangkan reward model yang dipelajari bisa dieksploitasi oleh kebijakan yang dioptimasi keras terhadapnya (reward hacking, <a href="../m24-preferensi-rl/index.html#s-reward-hacking">M24</a>). Reward model preferensi baru masuk di tahap akhir pipeline R1, untuk skenario yang tidak punya pemeriksa otomatis. Ini sama dengan pelajaran lab Pohon Penalaran: penilai yang andal membuat pencarian berhasil, penilai yang berderau merusaknya. Bedanya, di sini penilai dipakai saat <i>training</i>, sehingga kebiasaan menalar yang menghasilkan jawaban benar tertanam di bobot.</p>
+  <p>Mekanisme pembaruannya, GRPO, cukup diringkas satu kalimat di sini: untuk tiap soal, 16 jawaban dibandingkan dengan rata-rata reward kelompoknya; jawaban di atas rata-rata diperkuat, yang di bawahnya diperlemah, tanpa value network terpisah. Rinciannya, termasuk loss dan koefisien KL, ada di M24. Batasnya juga jelas: domain tanpa pemeriksa otomatis, seperti menulis esai atau memberi nasihat, tidak mendapat sinyal sebersih ini.</p>
+  <p><b>gpt-oss</b> (model card arXiv 2508.10925, 8 Agu 2025) dilatih dengan "large-scale distillation and reinforcement learning". Tiga level reasoning (low, medium, high) diatur lewat system prompt, dan README-nya menulis bahwa chain-of-thought penuhnya "not intended to be shown to end users". <b>System card GPT-6.3 Astra</b> (11 Des 2026) §1.1 menulis <span class="claim" data-claim="resmi"></span>: "OpenAI reasoning models are trained to reason through reinforcement learning … produce a long internal chain of thought … learn to refine their thinking process, try different strategies, and recognize their mistakes." Tidak ada angka compute, data, atau arsitektur.</p>
+  <p><b>Model terbuka 2026</b> mengikuti pola R1. DeepSeek V4/V4.1 berpikir secara default dengan effort low/high/max; Qwen4 punya effort xhigh/high/low/off dan mempertahankan thinking antar giliran; lab terbuka menerbitkan resep RL agentik (GLM-5, arXiv 2602.15763; Kimi K3, arXiv 2607.24653; rinciannya di M24).</p>
+  <p><b>Yang tidak diketahui publik</b> <span class="claim" data-claim="spekulasi"></span>: porsi compute RL di lab tertutup, data RL-nya, dan apakah ada pencarian eksplisit saat inferensi. Dokumentasi OpenAI hanya menulis bahwa mode pro "aggregates the model work performed to produce the final answer"; mekanismenya tidak dijelaskan.</p>
+
+  <figure class="fig wide" id="g3-training-inferensi">
+    <svg class="dg" viewBox="0 0 960 480" role="img" aria-label="Atas: training reasoning model dengan RL berhadiah terverifikasi, rollout 16 jawaban per soal, pemeriksa aturan, reward, update GRPO, berulang 10.400 langkah. Bawah: inferensi, prompt lalu blok thinking yang tidak ditampilkan tetapi ditagih, lalu jawaban; effort mengatur panjang thinking">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t big" x="24" y="34">Training: RL berhadiah terverifikasi</text><text class="s" x="300" y="34">resep DeepSeek-R1-Zero (arXiv 2501.12948 v2)</text>
+      <g data-tip="<b>Base model</b><br>DeepSeek-V3 Base untuk R1-Zero: tanpa SFT, tanpa contoh CoT tulisan manusia."><rect class="box cyan" x="24" y="62" width="150" height="58" rx="10"/><text class="t" x="99" y="88" text-anchor="middle">base model</text><text class="s" x="99" y="106" text-anchor="middle">DeepSeek-V3 Base</text></g>
+      <path class="ln" d="M174 91H206" marker-end="url(#ah-g3)"/>
+      <g data-tip="<b>Rollout</b><br>16 keluaran per soal, temperatur 1, panjang maksimum 32.768 lalu 65.536 token."><rect class="box violet" x="210" y="62" width="170" height="58" rx="10"/><text class="t" x="295" y="88" text-anchor="middle">rollout</text><text class="s" x="295" y="106" text-anchor="middle">16 jawaban per soal</text></g>
+      <path class="ln" d="M380 91H412" marker-end="url(#ah-g3)"/>
+      <g data-tip="<b>Pemeriksa aturan</b><br>Accuracy reward: jawaban dalam format tertentu dicek aturan, kode dicek compiler/test. Format reward: penalaran di dalam tag."><rect class="box green" x="416" y="62" width="200" height="58" rx="10"/><text class="t" x="516" y="88" text-anchor="middle">pemeriksa aturan</text><text class="s" x="516" y="106" text-anchor="middle">jawaban benar? format benar?</text></g>
+      <path class="ln" d="M616 91H648" marker-end="url(#ah-g3)"/>
+      <g data-tip="<b>Reward</b><br>Skor per keluaran; GRPO membandingkannya dengan rata-rata kelompok 16 keluaran."><rect class="box yellow" x="652" y="62" width="96" height="58" rx="10"/><text class="t" x="700" y="96" text-anchor="middle">reward</text></g>
+      <path class="ln" d="M748 91H780" marker-end="url(#ah-g3)"/>
+      <g data-tip="<b>Update kebijakan</b><br>GRPO, lr 3e-6, KL 0,001, 32 soal per langkah. Rincian algoritma: M24."><rect class="box acc" x="784" y="62" width="156" height="58" rx="10"/><text class="t" x="862" y="88" text-anchor="middle">update kebijakan</text><text class="s" x="862" y="106" text-anchor="middle">GRPO (M24)</text></g>
+      <path class="ln" d="M862 120V150H295V124" marker-end="url(#ah-g3)"/>
+      <text class="s" x="560" y="168" text-anchor="middle">berulang 10.400 langkah (±198 jam di 64×8 H800)</text>
+      <g data-tip="<b>Kurva training resmi</b><br>AIME 2024 pass@1 rata-rata 15,6% di awal → 77,9% di akhir RL (v2). Dengan self-consistency 86,7%.">
+        <rect class="box" x="24" y="184" width="430" height="64" rx="10"/>
+        <path d="M44 242L120 240L200 234L280 230L360 226L430 222" style="fill:none;stroke:var(--green);stroke-width:2.2"/>
+        <text class="t" x="44" y="206">AIME 2024 pass@1: 15,6% → 77,9%</text>
+      </g>
+      <g data-tip="<b>Panjang respons</b><br>Tumbuh sendiri selama RL sampai ratusan hingga ribuan token; muncul kata &quot;wait&quot; (aha moment)."><rect class="box" x="476" y="184" width="464" height="64" rx="10"/>
+        <path d="M496 242L560 241L640 238L720 234L800 228L920 222" style="fill:none;stroke:var(--violet);stroke-width:2.2"/>
+        <text class="t" x="496" y="206">panjang respons naik sendiri; muncul "wait"</text></g>
+
+      <line x1="20" y1="272" x2="940" y2="272" style="stroke:var(--line-2);stroke-dasharray:4 5"/>
+      <text class="t big" x="24" y="306">Inferensi</text><text class="s" x="120" y="306">yang ditagih ≠ yang ditampilkan</text>
+      <g data-tip="<b>Prompt</b><br>Token input, ditagih tarif input (diskon bila ter-cache)."><rect class="box yellow" x="24" y="330" width="110" height="52" rx="10"/><text class="t" x="79" y="361" text-anchor="middle">prompt</text></g>
+      <path class="ln" d="M134 356H156" marker-end="url(#ah-g3)"/>
+      <g data-tip="<b>Blok thinking</b><br>Teks mentah tidak ditampilkan vendor tertutup (ringkasan atau kosong + signature terenkripsi), tetapi semua token-nya ditagih sebagai keluaran."><rect x="160" y="330" width="560" height="52" rx="10" style="fill:var(--violet-soft);stroke:var(--violet);stroke-width:1.4;stroke-dasharray:6 4"/><text class="t" x="440" y="352" text-anchor="middle">blok thinking</text><text class="s" x="440" y="370" text-anchor="middle">tidak ditampilkan (ringkasan / terenkripsi) · ditagih sebagai token keluaran</text></g>
+      <path class="ln" d="M720 356H742" marker-end="url(#ah-g3)"/>
+      <g data-tip="<b>Jawaban</b><br>Token keluaran yang terlihat."><rect class="box cyan" x="746" y="330" width="110" height="52" rx="10"/><text class="t" x="801" y="361" text-anchor="middle">jawaban</text></g>
+      <text class="s" x="24" y="414">effort mengatur seberapa sering dan seberapa panjang model berpikir:</text>
+      <g data-tip="<b>Effort</b><br>Panjang batang di sini ilustratif. Vendor tidak menerbitkan jumlah token per level; Anthropic: &quot;Effort is a behavioral signal, not a strict token budget.&quot;">
+        <text class="s m" x="24" y="440">low</text><rect x="60" y="430" width="30" height="12" rx="3" style="fill:var(--violet);opacity:.55"/>
+        <text class="s m" x="110" y="440">medium</text><rect x="170" y="430" width="55" height="12" rx="3" style="fill:var(--violet);opacity:.65"/>
+        <text class="s m" x="245" y="440">high</text><rect x="285" y="430" width="95" height="12" rx="3" style="fill:var(--violet);opacity:.75"/>
+        <text class="s m" x="400" y="440">xhigh</text><rect x="448" y="430" width="140" height="12" rx="3" style="fill:var(--violet);opacity:.85"/>
+        <text class="s m" x="608" y="440">max</text><rect x="645" y="430" width="190" height="12" rx="3" style="fill:var(--violet)"/>
+      </g>
+      <text class="s" x="24" y="466">panjang batang ilustratif; jumlah token thinking per level tidak dipublikasikan vendor</text>
+    </svg>
+    <figcaption><b>Gambar 25.3.</b> Reasoning model: training dan inferensi. Atas: RL berhadiah terverifikasi memperkuat rantai penalaran yang berakhir benar; panjang respons tumbuh tanpa disuruh. Bawah: saat inferensi, blok thinking tidak ditampilkan vendor tertutup tetapi ditagih penuh; level effort mengatur panjangnya secara perilaku. Diadaptasi dari pipeline DeepSeek-R1 v2 dan blog o1 (OpenAI, 2024); digambar ulang.</figcaption>
+  </figure>
+
+  <h3>Distilasi dan budget forcing</h3>
+  <p>Paper R1 juga menunjukkan bahwa pola penalaran model besar bisa "systematically harnessed to guide and enhance the reasoning capabilities of smaller models": keluaran R1 dipakai untuk SFT model Qwen dan Llama yang lebih kecil. Versi v2 menambahkan bahwa model hasil distilasi dari keluaran guru berkualitas tinggi "consistently outperform those trained directly on human-generated data". Rincian distilasi ada di <a href="../m38-kuantisasi-distilasi/index.html#s-distilasi">M38</a>.</p>
+  <p>s1 (Muennighoff dkk., 31 Jan 2025, arXiv 2501.19393) memperlihatkan seberapa murah titik awalnya bisa: SFT Qwen2.5-32B-Instruct pada 1.000 contoh, lalu <b>budget forcing</b> saat inferensi. Bila model ingin berhenti terlalu cepat, kata "Wait" ditambahkan agar ia berpikir lagi; bila terlalu lama, thinking dipotong. AIME24 naik dari 50% ke 57%. Ini contoh test-time scaling sekuensial yang dikendalikan dari luar model. Parameter effort di API (bagian berikut) juga mengatur panjang thinking, tetapi lewat perilaku yang dilatih vendor, bukan lewat kata yang disisipkan.</p>
+
+  <figure class="fig wide" id="g6-linimasa">
+    <svg class="dg" viewBox="0 0 960 420" role="img" aria-label="Garis waktu reasoning 2021 sampai 2026 dalam tiga jalur: teknik inferensi dan prompt, model terlatih dan API, faithfulness dan keamanan">
+      <circle cx="40" cy="28" r="6" class="f-cyan"/><text class="s" x="52" y="32">teknik inferensi &amp; prompt</text>
+      <circle cx="240" cy="28" r="6" class="f-violet"/><text class="s" x="252" y="32">model terlatih &amp; API</text>
+      <circle cx="420" cy="28" r="6" class="f-green"/><text class="s" x="432" y="32">faithfulness &amp; keamanan</text>
+      <line x1="36" y1="110" x2="936" y2="110" style="stroke:var(--cyan);opacity:.35"/>
+      <line x1="36" y1="215" x2="936" y2="215" style="stroke:var(--violet);opacity:.35"/>
+      <line x1="36" y1="320" x2="936" y2="320" style="stroke:var(--green);opacity:.35"/>
+      <line x1="36" y1="380" x2="936" y2="380" style="stroke:var(--line-2)"/>
+      <path class="ln" d="M82 375V385M252 375V385M421 375V385M591 375V385M760 375V385"/>
+      <text class="s m" x="82" y="400" text-anchor="middle">2022</text><text class="s m" x="252" y="400" text-anchor="middle">2023</text><text class="s m" x="421" y="400" text-anchor="middle">2024</text><text class="s m" x="591" y="400" text-anchor="middle">2025</text><text class="s m" x="760" y="400" text-anchor="middle">2026</text>
+      <!-- jalur teknik inferensi & prompt -->
+      <g data-tip="<b>Nov 2021 · Scratchpad</b><br>Nye dkk., arXiv 2112.00114: coretan dilatih dengan fine-tuning (pra-2022)."><circle cx="54" cy="110" r="6" class="f-cyan"/><text class="s" x="46" y="88">scratchpad</text></g>
+      <g data-tip="<b>Jan 2022 · Chain-of-thought</b><br>Wei dkk., arXiv 2201.11903: contoh few-shot berisi langkah penalaran."><circle cx="82" cy="110" r="6" class="f-cyan"/><text class="s" x="82" y="136" text-anchor="middle">CoT</text></g>
+      <g data-tip="<b>Mar 2022 · Self-consistency</b><br>Wang dkk., arXiv 2203.11171: sampling banyak rantai, voting jawaban."><circle cx="111" cy="110" r="6" class="f-cyan"/><text class="s" x="111" y="70" text-anchor="middle">self-consistency</text></g>
+      <g data-tip="<b>Mei 2022 · Zero-shot CoT</b><br>Kojima dkk., arXiv 2205.11916: &quot;Let's think step by step&quot;."><circle cx="139" cy="110" r="6" class="f-cyan"/><text class="s" x="139" y="154" text-anchor="middle">zero-shot CoT</text></g>
+      <g data-tip="<b>Mei 2023 · Tree of Thoughts</b><br>Yao dkk., arXiv 2305.10601: Game of 24, CoT 4% → ToT 74%."><circle cx="308" cy="110" r="6" class="f-cyan"/><text class="s" x="308" y="88" text-anchor="middle">Tree of Thoughts</text></g>
+      <g data-tip="<b>Agu 2024 · Test-time compute optimal</b><br>Snell dkk., arXiv 2408.03314: strategi optimal bergantung kesulitan soal."><circle cx="520" cy="110" r="6" class="f-cyan"/><text class="s" x="520" y="88" text-anchor="middle">test-time compute optimal</text></g>
+      <g data-tip="<b>Jan 2025 · s1 budget forcing</b><br>Muennighoff dkk., arXiv 2501.19393: 1.000 contoh SFT + &quot;Wait&quot;; AIME24 50% → 57%."><circle cx="591" cy="110" r="6" class="f-cyan"/><text class="s" x="591" y="136" text-anchor="middle">s1 budget forcing</text></g>
+      <!-- jalur model terlatih & API -->
+      <g data-tip="<b>Sep 2024 · OpenAI o1</b><br>RL skala besar mengajari model berpikir dengan chain-of-thought; CoT mentah disembunyikan."><circle cx="534" cy="215" r="6" class="f-violet"/><text class="s" x="534" y="193" text-anchor="middle">o1</text></g>
+      <g data-tip="<b>Des 2024 · Coconut</b><br>Hao dkk., arXiv 2412.06769: penalaran di ruang laten kontinu."><circle cx="577" cy="215" r="6" class="f-violet"/><text class="s" x="572" y="175" text-anchor="middle">Coconut</text></g>
+      <g data-tip="<b>Jan 2025 · DeepSeek-R1</b><br>arXiv 2501.12948: RL murni → reasoning; resep terbuka (v2: 4 Jan 2026)."><circle cx="591" cy="215" r="6" class="f-violet"/><text class="s" x="591" y="241" text-anchor="middle">DeepSeek-R1</text></g>
+      <g data-tip="<b>Feb 2025 · Extended thinking</b><br>Claude 3.7 Sonnet dengan anggaran token eksplisit (budget_tokens)."><circle cx="605" cy="215" r="6" class="f-violet"/><text class="s" x="618" y="193">budget_tokens</text></g>
+      <g data-tip="<b>Nov 2025 · Parameter effort</b><br>Anthropic memperkenalkan effort (Claude Opus 4.5)."><circle cx="732" cy="215" r="6" class="f-violet"/><text class="s" x="732" y="175" text-anchor="middle">effort</text></g>
+      <g data-tip="<b>Feb 2026 · Adaptive thinking</b><br>Claude Opus 4.6; budget_tokens manual deprecated."><circle cx="775" cy="215" r="6" class="f-violet"/><text class="s" x="775" y="241" text-anchor="middle">adaptive thinking</text></g>
+      <g data-tip="<b>Jul 2026 · GPT-5.6</b><br>Reasoning dipertahankan lintas giliran secara default (reasoning.context: all_turns)."><circle cx="845" cy="215" r="6" class="f-violet"/><text class="s" x="845" y="193" text-anchor="middle">lintas giliran</text></g>
+      <g data-tip="<b>Nov 2026 · Thinking terikat</b><br>Fable 5.2: prefix check 400, blok terikat akun; GPT-6.2: item dibuang bila prefix diedit."><circle cx="902" cy="215" r="6" class="f-violet"/><text class="s" x="936" y="259" text-anchor="end">thinking terikat</text></g>
+      <g data-tip="<b>Des 2026</b><br>GPT-6.3 Astra persistent reasoning 24 jam (11 Des); Qwen4-35B-A3B preserve_thinking (3 Des); Claude Opus 5.6 (21 Des)."><circle cx="916" cy="215" r="6" class="f-violet"/><text class="s" x="936" y="157" text-anchor="end">persistent 24 jam</text></g>
+      <!-- jalur faithfulness & keamanan -->
+      <g data-tip="<b>Mei 2023 · Turpin dkk.</b><br>arXiv 2305.04388: penjelasan merasionalisasi bias; akurasi turun sampai 36%."><circle cx="308" cy="320" r="6" class="f-green"/><text class="s" x="308" y="298" text-anchor="middle">Turpin dkk.</text></g>
+      <g data-tip="<b>Jul 2023 · Lanham dkk.</b><br>arXiv 2307.13702: mengukur faithfulness CoT lewat intervensi."><circle cx="337" cy="320" r="6" class="f-green"/><text class="s" x="337" y="346" text-anchor="middle">Lanham dkk.</text></g>
+      <g data-tip="<b>Mar 2025 · Baker dkk.</b><br>arXiv 2503.11926: monitor CoT efektif; melatih melawannya → obfuscated reward hacking."><circle cx="619" cy="320" r="6" class="f-green"/><text class="s" x="619" y="298" text-anchor="middle">Baker dkk.</text></g>
+      <g data-tip="<b>Mei 2025 · Chen dkk.</b><br>arXiv 2505.05410: reasoning model sering tidak menyebut hint yang dipakainya."><circle cx="647" cy="320" r="6" class="f-green"/><text class="s" x="647" y="346" text-anchor="middle">Chen dkk.</text></g>
+      <g data-tip="<b>Jul 2025 · Korbak dkk.</b><br>arXiv 2507.11473: CoT monitorability adalah peluang yang rapuh."><circle cx="676" cy="320" r="6" class="f-green"/><text class="s" x="680" y="280" text-anchor="middle">Korbak dkk.</text></g>
+      <g data-tip="<b>Des 2025 · Monitoring Monitorability</b><br>arXiv 2512.18311: metrik g-mean², dipakai system card OpenAI 2026."><circle cx="746" cy="320" r="6" class="f-green"/><text class="s" x="746" y="298" text-anchor="middle">g-mean²</text></g>
+      <g data-tip="<b>Des 2026 · System card GPT-6.3 Astra</b><br>CoT-only monitorability dan CoT-Control; ekstraksi private reasoning 1,25%."><circle cx="916" cy="320" r="6" class="f-green"/><text class="s" x="936" y="346" text-anchor="end">system card Astra</text></g>
+    </svg>
+    <figcaption><b>Gambar 25.4.</b> Garis waktu reasoning 2021–2026 dalam tiga jalur. Arahkan kursor ke tiap titik untuk tanggal dan sumbernya. Tanggal dari paper arXiv, blog, dan dokumentasi vendor yang dikutip di modul ini (riset R25, dibaca 24 Des 2026).</figcaption>
+  </figure>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "reasoning model hanyalah prompt 'pikirkan langkah demi langkah' yang disembunyikan."</b> Tiga bantahan. (1) Perilakunya dibentuk RL dengan reward terverifikasi, terlihat dari kurva training: R1-Zero naik 15,6% → 77,9% tanpa satu pun contoh CoT tulisan manusia. (2) Kinerja naik dengan compute RL, bukan hanya dengan panjang prompt (pernyataan resmi o1). (3) Pada model kecil, prompt coretan bahkan merusak (29/30 → 3/30 di lab kita), sedangkan model kecil hasil distilasi reasoning bisa menalar.</p>
+  </div>
+  <div class="callout industry">
+    <p>Di industri, "model thinking" dan "model non-thinking" kini sering satu bobot yang sama dengan saklar effort (Qwen4 <code>reasoning_effort="off"</code>, DeepSeek <code>thinking: disabled</code>). Saklar itu tidak menghapus training RL-nya; ia hanya mengatur berapa banyak token thinking yang ditulis. Format token thinking di chat template dibahas di <a href="../m22-instruction-tuning/index.html#s-channel-thinking">M22</a>.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     4. KONTROL EFFORT
+     ===================================================================== -->
+<section class="sec" id="s-kontrol-effort" data-title="Kontrol effort">
+  <h2>Kontrol effort: dari anggaran token ke thinking adaptif dan persisten</h2>
+  <p><span data-g="Reasoning effort">Reasoning effort</span> adalah tombol "seberapa keras berpikir" yang dikalibrasi vendor. Nilainya label diskret seperti <code>low</code> sampai <code>max</code> yang memetakan ke perilaku: seberapa sering model berpikir dan seberapa panjang. Ia bukan anggaran token pasti. Dokumentasi Anthropic menulisnya terang: "Effort is a behavioral signal, not a strict token budget." <span class="claim" data-claim="resmi"></span></p>
+
+  <h3>Tiga generasi kontrol</h3>
+  <ol class="steps">
+    <li><b>Anggaran token eksplisit (2025).</b> Anthropic memperkenalkan <code>budget_tokens</code> pada extended thinking Claude 3.7 Sonnet (24 Feb 2025); Qwen3 punya thinking budget serupa. Dokumentasi Anthropic kini menyebut anggaran itu "a target and not a cap": hanya <code>max_tokens</code> yang merupakan batas keras. Claude Fable 5.2 menolak <code>thinking: {"type": "enabled", "budget_tokens": N}</code> dengan error 400.</li>
+    <li><b>Level effort (2025–2026).</b> OpenAI <code>reasoning.effort</code>, Anthropic <code>effort</code> (sejak Opus 4.5, 24 Nov 2025), Google <code>thinking_level</code>, xAI <code>reasoning_effort</code>, DeepSeek, dan Qwen4. Nama parameternya berbeda antar vendor, bahkan antar API vendor yang sama: OpenAI menulis <code>reasoning.effort</code> di Responses API dan <code>reasoning_effort</code> di Chat Completions.</li>
+    <li><b>Adaptif dan persisten (2026).</b> Model memutuskan sendiri per permintaan apakah dan berapa lama berpikir (<span data-g="Adaptive thinking">adaptive thinking</span> Anthropic; dokumentasi OpenAI: "The models also reason adaptively across reasoning efforts"). Thinking tidak bisa dimatikan di tier atas: Fable 5.2, Opus 5.6, Sonnet 5.6, GPT-6 Astra (tanpa <code>none</code>), Grok 4.7. Dan reasoning bisa berjam-jam: <span data-g="Persistent reasoning">persistent reasoning</span> OpenAI (beta, 11 Des 2026) memberi satu giliran sampai 24 jam dengan tool <code>clock</code>, untuk tugas yang bisa dievaluasi sendiri.</li>
+  </ol>
+
+  <h3>Peta kontrol per vendor</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Vendor</th><th>Model contoh</th><th>Parameter</th><th>Level</th><th>Default</th><th>Bisa dimatikan?</th><th>Thinking dikembalikan sebagai</th></tr></thead>
+      <tbody>
+        <tr><td>OpenAI</td><td><code>gpt-6.3-astra</code></td><td><code>reasoning.effort</code></td><td>low … max</td><td>medium</td><td>tidak</td><td>item terenkripsi + ringkasan opsional</td></tr>
+        <tr><td>Anthropic</td><td><code>claude-fable-5-2</code></td><td><code>output_config.effort</code> + adaptive</td><td>low … max</td><td>high</td><td>tidak (selalu aktif)</td><td>blok <code>thinking</code> + <code>signature</code></td></tr>
+        <tr><td>Anthropic</td><td><code>claude-opus-5-6</code></td><td>sama</td><td>low … max</td><td>medium</td><td>tidak</td><td>sama</td></tr>
+        <tr><td>Anthropic</td><td><code>claude-haiku-5-5</code></td><td>sama</td><td>low … max</td><td>medium</td><td>ya (effort ≤ high)</td><td>sama</td></tr>
+        <tr><td>Google</td><td><code>gemini-4-carbon</code></td><td><code>thinking_level</code></td><td>low, medium, high</td><td>medium</td><td>tidak tercantum</td><td><code>signature</code></td></tr>
+        <tr><td>Google</td><td><code>gemini-helium</code></td><td><code>thinking_level</code></td><td>minimal … xhigh</td><td>high</td><td>"near-off" (<code>minimal</code>)</td><td><code>signature</code></td></tr>
+        <tr><td>xAI</td><td><code>grok-4.7</code></td><td><code>reasoning_effort</code></td><td>low … xhigh</td><td>high</td><td>tidak</td><td><code>encrypted_content</code></td></tr>
+        <tr><td>DeepSeek (terbuka)</td><td><code>deepseek-flash</code></td><td><code>thinking</code> + <code>reasoning_effort</code></td><td>low, high, max</td><td>high</td><td>ya</td><td><code>reasoning_content</code> terbuka</td></tr>
+        <tr><td>Alibaba (terbuka)</td><td>Qwen4-35B-A3B</td><td><code>reasoning_effort</code></td><td>xhigh, high, low, off</td><td>high</td><td>ya (<code>off</code>)</td><td>teks penuh (lokal)</td></tr>
+        <tr><td>OpenAI (terbuka)</td><td>gpt-oss</td><td>system prompt</td><td>low, medium, high</td><td>—</td><td>—</td><td>teks penuh (lokal)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Dokumentasi resmi OpenAI, Anthropic, Google, xAI, DeepSeek; model card Qwen4-35B-A3B; README gpt-oss (riset R25 §4–5)" data-tanggal="24 Des 2026"></p>
+  <p>Nilai yang sah adalah <b>subset per model</b>. Contoh dari dokumentasi OpenAI: GPT-6 Astra menolak <code>none</code> (400), GPT-6.1 Sol tidak menerima <code>none</code> maupun <code>minimal</code>, dan di Chat Completions GPT-6.3 Astra bisa menolak <code>max</code> sehingga perlu turun ke <code>xhigh</code>. Kartu API di bawah merinci nilai, default, dan jebakan tiap vendor; namanya disalin dari dokumentasi pada 24 Des 2026, jadi cek ulang sebelum memakainya.</p>
+  <div class="code" data-lang="python" data-file="contoh API (tiga vendor)" data-verif="tidak-dijalankan" data-verif-note="API berbayar; tidak ada kunci API di mesin pembuat kursus">
+<script type="text/plain">
+# [tidak dijalankan: API berbayar] — nama parameter disalin dari dokumentasi resmi (24 Des 2026)
+resp = client.responses.create(                 # OpenAI Responses API
+    model="gpt-6.3-astra",
+    reasoning={"effort": "high", "summary": "auto"},
+    max_output_tokens=25000,                    # sisakan ruang: thinking ikut menghabiskannya
+    input="Buktikan bahwa akar 2 irasional.")
+
+msg = client.messages.create(                   # Anthropic Messages API
+    model="claude-fable-5-2", max_tokens=64000,
+    thinking={"type": "adaptive"},              # Fable 5.2: adaptive selalu aktif
+    output_config={"effort": "high"},           # titik awal yang disarankan Anthropic
+    messages=[{"role": "user", "content": "Buktikan bahwa akar 2 irasional."}])
+
+resp = client.responses.create(                 # OpenAI persistent reasoning (beta)
+    model="gpt-6.3-astra",
+    reasoning={"experimental": {"persistent": {"deadline": "24h"}}},   # jangan isi effort bersamaan
+    tools=[{"type": "clock"}],                  # wajib untuk persistent reasoning
+    input="Optimalkan kernel ini sampai semua test lulus dan waktu turun 20%.")
+</script>
+    <ol class="ann">
+      <li data-lines="5">OpenAI menyarankan menyisakan sedikitnya 25.000 token untuk reasoning dan keluaran saat mulai bereksperimen; bila habis, respons <code>incomplete</code> tetap ditagih.</li>
+      <li data-lines="10-11">Di Fable 5.2, <code>budget_tokens</code> dan <code>disabled</code> ditolak 400; effort default-nya <code>high</code>.</li>
+      <li data-lines="16-17">Satu-satunya nilai tenggat adalah <code>"24h"</code>; waktu antre background ikut dihitung.</li>
+    </ol>
+  </div>
+  <div class="fn-ref" data-fns="openai.responses.reasoning,anthropic.messages.thinking,gemini.thinking_level,xai.reasoning_effort,deepseek.thinking,qwen4.chat_template_kwargs,gpt-oss.reasoning-level"></div>
+
+  <h3>Apa kata vendor tentang memilih effort</h3>
+  <p>Rekomendasi resmi justru menahan diri. Untuk Fable 5.2, Anthropic menyarankan mulai dari <code>high</code> "because most of the gain in capability is already present at <code>high</code>"; tentang <code>max</code>: "It runs slower and costs more than at <code>xhigh</code>, often for only a small gain." Untuk Sonnet 5.6: "try <code>high</code> and <code>xhigh</code> before <code>max</code>, which can use many more tokens for no gain." Google memperingatkan bahwa <code>xhigh</code> "can cause overthinking or exhaust <code>max_output_tokens</code>" pada prompt sederhana. Default effort pun turun: Opus 5.6, Opus 5.5, Sonnet 5.6, dan Haiku 5.5 kini default <code>medium</code> <span class="claim" data-claim="resmi"></span>.</p>
+
+  <h3>Cara membaca kurva effort: poin per penggandaan</h3>
+  <p>Kurva skor terhadap biaya hampir selalu digambar dengan sumbu biaya logaritmik, karena biaya antar level berlipat-lipat. Pada sumbu seperti itu, ukuran yang adil untuk satu langkah effort adalah kenaikan skor per <i>penggandaan</i> biaya:</p>
+  $$ g \;=\; \frac{y_1 - y_0}{\log_2(x_1 / x_0)} $$
+  <dl class="eq-explain">
+    <dt>\(y_0, y_1\)</dt><dd>skor (dalam poin persentase) pada level effort lebih rendah dan lebih tinggi</dd>
+    <dt>\(x_0, x_1\)</dt><dd>biaya per tugas pada kedua level; \(\log_2(x_1/x_0)\) adalah "berapa kali biaya digandakan"</dd>
+    <dt>\(g\)</dt><dd>poin per penggandaan biaya; bila \(g\) turun dari langkah ke langkah, hasilnya makin kecil</dd>
+  </dl>
+  <p>Contoh: GPT-6 Luna di ARC-AGI-2 naik dari 18,1% ($0,012) ke 31,4% ($0,023). Rasio biaya \(0{,}023/0{,}012 = 1{,}917\), dan \(\log_2 1{,}917 = 0{,}939\), jadi \(g = 13{,}3 / 0{,}939 = 14{,}2\) poin per penggandaan. Satu jebakan: bila rasio biaya sangat dekat 1, \(g\) meledak tanpa makna. GPT-6.3 Astra dari low ke medium naik 3,3 poin dengan biaya hanya 3,3% lebih mahal ($0,299 → $0,309); \(g\) mentahnya 69,5, padahal biaya praktis tidak berubah dan selisih skornya bisa saja derau pengukuran. Lab di bawah menulis "—" bila rasio biaya di bawah 1,1. Aturan yang sama berlaku untuk langkah yang biayanya justru turun.</p>
+
+  <h3>Data: skor, biaya, dan waktu pada level effort berbeda</h3>
+  <p>Papan <b>ARC Prize</b> (set semi-privat, dibaca 24 Des 2026) menguji model yang sama pada beberapa level effort dan mencatat biaya per tugas menurut harga yang dipakai ARC <span class="claim" data-claim="terukur"></span>. Angkanya dikutip di sini dengan tautan, tidak dibundel ke lab: Legal Terms ARC Prize hanya mengizinkan pemakaian pribadi tanpa reproduksi. Skor ARC-AGI-2:</p>
+  <ul>
+    <li><a href="https://arcprize.org/results/openai-gpt-6-luna" target="_blank" rel="noopener">GPT-6 Luna</a>: none 0,0% ($0,004 per tugas) → medium 18,1% → high 31,4% → max 59,3% ($0,062).</li>
+    <li><a href="https://arcprize.org/results/openai-gpt-6-3-astra" target="_blank" rel="noopener">GPT-6.3 Astra</a>: low 86,3% ($0,299) → high 93,3% ($0,347) → max 95,8% ($0,660).</li>
+    <li><a href="https://arcprize.org/results/anthropic-claude-fable-5-2" target="_blank" rel="noopener">Claude Fable 5.2</a>: xhigh 93,8% ($0,983), max 92,5% ($2,81). <b>Catatan ARC:</b> Fable 5.2 yang dirilis memakai tuning berbeda pada medium dan xhigh dibanding checkpoint yang diuji ARC; low, high, dan max sama. Jadi "max &lt; xhigh" adalah hasil ARC untuk checkpoint itu, bukan hukum umum.</li>
+    <li><a href="https://arcprize.org/results/deepseek-v4-1-flash-1214" target="_blank" rel="noopener">DeepSeek V4.1 Flash 1214</a>: none 1,7% → low 73,2% → max 80,8% ($0,105).</li>
+    <li><a href="https://arcprize.org/results/anthropic-claude-opus-5-6" target="_blank" rel="noopener">Claude Opus 5.6</a>: low 95,0% lebih tinggi daripada high 93,3%; <a href="https://arcprize.org/results/google-gemini-4-neon" target="_blank" rel="noopener">Gemini 4 Neon</a> datar 93,8% pada low, medium, dan xhigh.</li>
+    <li>ARC-AGI-3 (game interaktif, harness Standard, biaya <i>per run</i>): GPT-6.3 Astra low 46,4% dengan $41,2 ribu per run, max 83,0% dengan $22,1 ribu. Effort rendah lebih mahal per run; dugaan yang paling sederhana adalah lebih banyak langkah gagal yang harus diulang. Skor harness Provider Adapter tidak boleh dicampur dalam satu garis dengan Standard.</li>
+  </ul>
+  <p>Data ARC memberi tiga pelajaran sekaligus. Hasil makin kecil: Luna mendapat ±14 poin per penggandaan biaya dari medium ke high, Astra hanya ±2,7 dari high ke max. Model kuat cepat jenuh, bahkan bisa turun di ujung. Dan pada tugas agentik berlangkah banyak, effort rendah bisa lebih mahal per tugas.</p>
+  <p>Satu-satunya angka error terhadap waktu reasoning yang bersih datang dari <b><span data-g="System card">system card</span> GPT-6.3 Astra</b> (11 Des 2026) §3.4 <span class="claim" data-claim="resmi"></span>. Pada 1.000 percakapan terpilih (229 lama + 771 baru) yang pernah dilaporkan pengguna mengandung error, tingkat mengulang error adalah 3,4% pada setelan reasoning standar tertinggi (GPT-6.2 Astra 3,5%; GPT-6.2 Sol 4,3%) dan 2,1% bila diberi waktu sampai 24 jam. Faktualitas umum (sedikitnya satu error mayor) 2,5% pada 24 jam; untuk setelan standar tertinggi teksnya hanya menulis "slightly higher". Teks system card menyebut tingkat error "tending to decline as they spent more time reasoning", dan Figure 19-nya memplot terhadap "mean simulated response time"; angka per titik gambar itu tidak tersedia sebagai teks. Ini bukan estimasi tingkat error trafik ChatGPT, dan hanya ada dua titik per seri: jangan membayangkan kurva di antaranya.</p>
+
+  <figure class="fig wide" id="g5-hasil-mengecil">
+    <svg class="dg" viewBox="0 0 960 460" role="img" aria-label="Skor lulus Aider Polyglot terhadap biaya per latihan (skala log) untuk model yang sama di beberapa level reasoning">
+<line x1="70.0" y1="30" x2="70.0" y2="400" style="stroke:var(--line)"/><text class="s m" x="70.0" y="418" text-anchor="middle">$0,003</text>
+<line x1="192.3" y1="30" x2="192.3" y2="400" style="stroke:var(--line)"/><text class="s m" x="192.3" y="418" text-anchor="middle">$0,01</text>
+<line x1="303.9" y1="30" x2="303.9" y2="400" style="stroke:var(--line)"/><text class="s m" x="303.9" y="418" text-anchor="middle">$0,03</text>
+<line x1="426.1" y1="30" x2="426.1" y2="400" style="stroke:var(--line)"/><text class="s m" x="426.1" y="418" text-anchor="middle">$0,1</text>
+<line x1="537.7" y1="30" x2="537.7" y2="400" style="stroke:var(--line)"/><text class="s m" x="537.7" y="418" text-anchor="middle">$0,3</text>
+<line x1="660.0" y1="30" x2="660.0" y2="400" style="stroke:var(--line)"/><text class="s m" x="660.0" y="418" text-anchor="middle">$1</text>
+<line x1="70" y1="400.0" x2="660" y2="400.0" style="stroke:var(--line)"/><text class="s m" x="62" y="404.0" text-anchor="end">40%</text>
+<line x1="70" y1="328.8" x2="660" y2="328.8" style="stroke:var(--line)"/><text class="s m" x="62" y="332.8" text-anchor="end">50%</text>
+<line x1="70" y1="257.7" x2="660" y2="257.7" style="stroke:var(--line)"/><text class="s m" x="62" y="261.7" text-anchor="end">60%</text>
+<line x1="70" y1="186.5" x2="660" y2="186.5" style="stroke:var(--line)"/><text class="s m" x="62" y="190.5" text-anchor="end">70%</text>
+<line x1="70" y1="115.4" x2="660" y2="115.4" style="stroke:var(--line)"/><text class="s m" x="62" y="119.4" text-anchor="end">80%</text>
+<line x1="70" y1="44.2" x2="660" y2="44.2" style="stroke:var(--line)"/><text class="s m" x="62" y="48.2" text-anchor="end">90%</text>
+<text class="s" x="365" y="440" text-anchor="middle">USD per latihan (skala log)</text><text class="s" x="16" y="215" text-anchor="middle" transform="rotate(-90 16 215)">lulus (%)</text>
+<g data-tip="<b>GPT-5</b><br>low: 81,3% · $0,0461<br>medium: 86,7% · $0,0786<br>high: 88% · $0,1293"><path d="M347.5 106.1L401.7 67.7L452.2 58.5" style="fill:none;stroke:var(--cyan);stroke-width:2.2"/><circle cx="347.5" cy="106.1" r="5" style="fill:var(--cyan)"/><circle cx="401.7" cy="67.7" r="5" style="fill:var(--cyan)"/><circle cx="452.2" cy="58.5" r="5" style="fill:var(--cyan)"/></g>
+<g data-tip="<b>o3</b><br>default: 76,9% · $0,0611<br>high: 81,3% · $0,0943<br>o3-pro high: 84,9% · $0,6503"><path d="M376.1 137.4L420.2 106.1L616.3 80.5" style="fill:none;stroke:var(--cyan);stroke-width:2.2;stroke-dasharray:6 4"/><circle cx="376.1" cy="137.4" r="5" style="fill:var(--cyan)"/><circle cx="420.2" cy="106.1" r="5" style="fill:var(--cyan)"/><circle cx="616.3" cy="80.5" r="5" style="fill:var(--cyan)"/></g>
+<g data-tip="<b>Gemini 2.5 Flash</b><br>tanpa thinking: 44% · $0,0050<br>24k thinking: 55,1% · $0,0381"><path d="M122.8 371.5L328.0 292.6" style="fill:none;stroke:var(--violet);stroke-width:2.2"/><circle cx="122.8" cy="371.5" r="5" style="fill:var(--violet)"/><circle cx="328.0" cy="292.6" r="5" style="fill:var(--violet)"/></g>
+<g data-tip="<b>Claude Sonnet 4</b><br>tanpa thinking: 56,4% · $0,0703<br>32k thinking: 61,3% · $0,1181"><path d="M390.3 283.3L443.0 248.4" style="fill:none;stroke:var(--orange);stroke-width:2.2"/><circle cx="390.3" cy="283.3" r="5" style="fill:var(--orange)"/><circle cx="443.0" cy="248.4" r="5" style="fill:var(--orange)"/></g>
+<g data-tip="<b>Claude Opus 4</b><br>tanpa thinking: 70,7% · $0,3050<br>32k thinking: 72% · $0,2922"><path d="M539.4 181.6L535.0 172.3" style="fill:none;stroke:var(--orange);stroke-width:2.2;stroke-dasharray:6 4"/><circle cx="539.4" cy="181.6" r="5" style="fill:var(--orange)"/><circle cx="535.0" cy="172.3" r="5" style="fill:var(--orange)"/></g>
+<g data-tip="<b>DeepSeek-V3.2-Exp</b><br>chat: 70,2% · $0,0039<br>reasoner: 74,2% · $0,0058"><path d="M96.4 185.1L136.9 156.7" style="fill:none;stroke:var(--green);stroke-width:2.2"/><circle cx="96.4" cy="185.1" r="5" style="fill:var(--green)"/><circle cx="136.9" cy="156.7" r="5" style="fill:var(--green)"/></g>
+<text class="s" x="339.5" y="122.1" text-anchor="end">low</text>
+<text class="s" x="401.7" y="85.7" text-anchor="middle">medium</text>
+<text class="s" x="460.2" y="72.5" text-anchor="start">high</text>
+<text class="s" x="368.1" y="129.4" text-anchor="end">o3 default</text>
+<text class="s" x="426.2" y="98.1" text-anchor="start">high</text>
+<text class="s" x="608.3" y="70.5" text-anchor="end">o3-pro high</text>
+<text class="s" x="130.8" y="387.5" text-anchor="start">Gemini 2.5 Flash: tanpa thinking</text>
+<text class="s" x="336.0" y="296.6" text-anchor="start">24k thinking</text>
+<text class="s" x="382.3" y="287.3" text-anchor="end">Sonnet 4: tanpa</text>
+<text class="s" x="451.0" y="252.4" text-anchor="start">32k</text>
+<text class="s" x="547.4" y="173.6" text-anchor="start">Opus 4: tanpa</text>
+<text class="s" x="527.0" y="164.3" text-anchor="end">32k</text>
+<text class="s" x="88.4" y="201.1" text-anchor="middle">DeepSeek-V3.2: chat</text>
+<text class="s" x="144.9" y="150.7" text-anchor="start">reasoner</text>
+<circle cx="535.0" cy="172.3" r="10" style="fill:none;stroke:var(--orange);stroke-width:2"/>
+<text class="t" x="690" y="40">poin lulus per penggandaan biaya</text>
+<text class="s" x="690" y="66">GPT-5 low → medium</text><text class="t m" x="944" y="66" text-anchor="end">7,0</text>
+<text class="s" x="690" y="88">GPT-5 medium → high</text><text class="t m" x="944" y="88" text-anchor="end">1,8</text>
+<text class="s" x="690" y="110">o3 default → high</text><text class="t m" x="944" y="110" text-anchor="end">7,0</text>
+<text class="s" x="690" y="132">o3 high → o3-pro high</text><text class="t m" x="944" y="132" text-anchor="end">1,3</text>
+<text class="s" x="690" y="154">Gemini 2.5 Flash 0 → 24k</text><text class="t m" x="944" y="154" text-anchor="end">3,8</text>
+<text class="s" x="690" y="176">Sonnet 4 0 → 32k</text><text class="t m" x="944" y="176" text-anchor="end">6,5</text>
+<text class="s" x="690" y="198">DeepSeek chat → reasoner</text><text class="t m" x="944" y="198" text-anchor="end">7,0</text>
+<text class="s" x="690" y="228" style="fill:var(--orange)">○ Opus 4: 32k thinking lebih murah</text><text class="s" x="690" y="248">($0,305 → $0,292 per latihan)</text>
+<text class="s" x="690" y="286">Data: model yang sama, harness sama,</text><text class="s" x="690" y="304">level reasoning berbeda; run 2025.</text>
+</svg>
+    <figcaption><b>Gambar 25.5.</b> Kurva hasil yang makin kecil pada data bersumber: model yang sama di beberapa level reasoning pada papan Aider Polyglot (225 latihan Exercism, harness sama). GPT-5 mendapat 7,0 poin per penggandaan biaya dari low ke medium, lalu 1,8 dari medium ke high; o3-pro mendapat 1,3 poin per penggandaan dibanding o3 high. Lingkaran oranye: pada Claude Opus 4, 32k thinking justru sedikit lebih murah per latihan. Sumber: <code>polyglot_leaderboard.yml</code>, github.com/Aider-AI/aider (Apache-2.0), run 2025, diunduh 25 Des 2026.</figcaption>
+  </figure>
+
+  <p>Data Aider di Gambar 25.5 dan lab berikut lebih tua (2025) daripada data ARC, tetapi berlisensi terbuka dan memuat token keluaran nyata per latihan. Polanya sama: dari GPT-5 low ke high, token keluaran per latihan naik 3,4× (3.465 → 11.660), biaya 2,8×, dan skor lulus naik 6,7 poin. Lab memungkinkan kamu mengganti sumbu biaya dengan waktu atau token untuk melihat bahwa hukum hasil yang makin kecil berlaku pada ketiganya. Angka Aider adalah pengukuran pihak ketiga, bukan angka vendor <span class="claim" data-claim="terukur"></span>.</p>
+
+  <div class="lab" id="lab-error-vs-effort" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Error Turun, Biaya Naik</h3></div>
+    <p class="lab-goal">Yang harus disadari: tambahan reasoning memberi perbaikan yang makin kecil dengan biaya yang makin besar, dan kadang tidak memberi perbaikan sama sekali. Data bersumber dan bertanggal: model yang sama pada level reasoning berbeda di papan Aider Polyglot (Apache-2.0), dan error terhadap waktu reasoning dari system card resmi.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="plot" aria-label="Skor atau error terhadap biaya, waktu, atau token per tugas pada sumbu log untuk model yang sama di beberapa level reasoning"></canvas>
+        <canvas data-role="sc" aria-label="Batang tingkat error dari system card GPT-6.3 Astra: setelan standar tertinggi dibanding waktu reasoning sampai 24 jam"></canvas>
+        <div class="info-panel" data-role="gtab"></div>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Sumbu x (log)</span><div class="seg" data-c="x"><button type="button" data-value="usd" class="on">biaya/tugas</button><button type="button" data-value="detik">detik/tugas</button><button type="button" data-value="tok">token/tugas</button></div></div>
+        <div class="ctrl"><span>Sumbu y</span><div class="seg" data-c="y"><button type="button" data-value="err" class="on">error (%)</button><button type="button" data-value="lulus">lulus (%)</button></div></div>
+        <div class="ctrl"><span>Seri (model sama, reasoning berbeda)</span><div class="chk-list" data-role="series"></div></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Aider LLM Leaderboards, polyglot_leaderboard.yml (github.com/Aider-AI/aider, Apache-2.0), run 2025; GPT-6.3 Astra System Card §3.4 (11 Des 2026)" data-tanggal="diunduh 25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul data-role="notice"></ul>
+    </details>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "reasoning lebih lama selalu lebih baik."</b> Data di bagian ini membantahnya dari tiga arah. Di ARC Prize, Claude Opus 5.6 low (95,0%) mengungguli high (93,3%) di ARC-AGI-2 dan Gemini 4 Neon datar di 93,8%; di Aider, o3-pro membeli 3,6 poin dengan biaya 6,9× o3 high. Vendor sendiri memperingatkan overthinking (Google untuk <code>xhigh</code>; Anthropic: <code>max</code> "can use many more tokens for no gain"). Dan Gema dkk. (2025) membangun tugas di mana reasoning lebih panjang menurunkan akurasi. Yang benar: ukur kurva effort di eval sendiri dan berhenti di titik terakhir yang masih membeli perbaikan berarti.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Aturan praktis "effort sweep".</b> Mulai dari default model, jalankan eval yang sama pada dua atau tiga level effort, catat skor dan biaya per tugas, lalu pilih level terendah yang skornya tidak berbeda bermakna dari level di atasnya (statistik eval di <a href="../m40-evaluasi/index.html#s-statistik-eval">M40</a>). Anthropic menyarankan sweep ini secara eksplisit untuk Fable 5.2 dan Opus 5.6. Untuk tugas agentik, ukur biaya per tugas selesai, bukan per panggilan.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     5. THINKING SEBAGAI STATE
+     ===================================================================== -->
+<section class="sec" id="s-thinking-sebagai-state" data-title="Thinking sebagai state">
+  <h2>Thinking sebagai state: dipertahankan, terikat, terenkripsi</h2>
+  <p>Dalam loop tool, model berpikir, memanggil tool, menerima hasil, lalu berpikir lagi. Bila thinking giliran sebelumnya dibuang, model harus menalar ulang dari awal (boros token) dan bisa kehilangan rencananya. Karena itu vendor kini mengembalikan thinking sebagai <b>state</b> yang wajib dibawa klien ke permintaan berikutnya. Namanya <span data-g="Preserved thinking">preserved thinking</span>, dan bentuknya hampir selalu buram: klien membawa blok yang tidak bisa ia baca <span class="claim" data-claim="resmi"></span>.</p>
+
+  <h3>Mekanisme per vendor (dokumentasi 24 Des 2026)</h3>
+  <ul>
+    <li><b>Anthropic.</b> Blok <code>thinking</code> berisi ringkasan atau kosong, "never the raw thinking", plus <code>signature</code>, "an encrypted copy of the full thinking that Claude can pick up in a later turn". Teks disembunyikan secara default; <code>display: "summarized"</code> mengisi ringkasan dengan biaya yang sama. Blok yang tetap di konteks ditagih sebagai input pada giliran berikutnya.</li>
+    <li><b>OpenAI.</b> Item reasoning buram ("does not expose the model's raw reasoning"). Dengan <code>store: false</code> atau Zero Data Retention, item membawa <code>encrypted_content</code>. Parameter <code>reasoning.context</code> memilih <code>current_turn</code>, <code>all_turns</code>, atau <code>auto</code>; keluarga GPT-5.6 default <code>all_turns</code>.</li>
+    <li><b>Google Gemini.</b> <code>signature</code> adalah "encrypted representation of the model's internal reasoning state" dan selalu ada; blok thought tidak boleh dihapus atau diubah dari riwayat. Di Interactions API mode stateful, server yang menanganinya.</li>
+    <li><b>xAI.</b> <code>reasoning.encrypted_content</code> selalu dikembalikan oleh model reasoning di Responses API, terikat pada tim; ciphertext yang diubah ditolak 400.</li>
+    <li><b>DeepSeek</b> (bobot terbuka). CoT dikembalikan <i>terbuka</i> di <code>reasoning_content</code>. Bila permintaan membawa <code>tools</code>, <code>reasoning_content</code> semua giliran wajib dikirim balik; dokumentasinya menulis bahwa tanpa itu API mengembalikan error 400. Tanpa <code>tools</code>, field itu diabaikan.</li>
+    <li><b>Qwen4 dan gpt-oss</b> (lokal). Thinking adalah teks biasa di chat template. Qwen4 punya <code>preserve_thinking</code> (default aktif); README gpt-oss menyebut CoT penuhnya "not intended to be shown to end users".</li>
+  </ul>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Vendor / API</th><th>Wadah thinking di respons</th><th>Yang terlihat</th><th>State yang dikirim balik</th><th>Penanda token di <code>usage</code></th></tr></thead>
+      <tbody>
+        <tr><td>Anthropic Messages</td><td>blok <code>thinking</code> (+ <code>signature</code>)</td><td>kosong atau ringkasan</td><td>blok utuh apa adanya</td><td><code>output_tokens</code> (termasuk thinking), <code>output_tokens_details.thinking_tokens</code></td></tr>
+        <tr><td>OpenAI Responses</td><td>item <code>reasoning</code> (+ <code>encrypted_content</code>)</td><td>ringkasan bila diminta</td><td><code>previous_response_id</code> atau item utuh</td><td><code>output_tokens_details.reasoning_tokens</code></td></tr>
+        <tr><td>Gemini</td><td>langkah <code>thought</code> (+ <code>signature</code>)</td><td>ringkasan opsional</td><td>blok thought tanpa diubah</td><td><code>total_thought_tokens</code></td></tr>
+        <tr><td>xAI Responses</td><td><code>reasoning.encrypted_content</code></td><td>tidak ada teks mentah</td><td>ciphertext; terikat tim</td><td><code>reasoning_tokens</code></td></tr>
+        <tr><td>DeepSeek</td><td><code>reasoning_content</code></td><td><b>CoT penuh</b></td><td>wajib bila memakai <code>tools</code></td><td>ditagih sebagai keluaran</td></tr>
+        <tr><td>Qwen4 / gpt-oss (lokal)</td><td>blok thinking di chat template</td><td>penuh</td><td>template mempertahankan thinking</td><td>dihitung sendiri</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Dokumentasi resmi Anthropic, OpenAI, Google, xAI, DeepSeek; model card Qwen4; README gpt-oss (riset R25 §3.2)" data-tanggal="24 Des 2026"></p>
+
+  <figure class="fig wide" id="g4-state">
+    <svg class="dg" viewBox="0 0 960 500" role="img" aria-label="Diagram urutan loop tool: klien mengirim pesan, model menghasilkan thinking terenkripsi dan tool call, klien menjalankan tool lalu mengirim balik riwayat lengkap termasuk blok thinking apa adanya; blok thinking terikat pada prefix, model, dan akun">
+      <defs>
+        <marker id="ah-g4s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="ah-g4v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah acc"/></marker>
+      </defs>
+      <rect class="box yellow" x="40" y="20" width="140" height="36" rx="8"/><text class="t" x="110" y="43" text-anchor="middle">klien</text>
+      <rect class="box acc" x="300" y="20" width="160" height="36" rx="8"/><text class="t" x="380" y="43" text-anchor="middle">model</text>
+      <rect class="box" x="560" y="20" width="140" height="36" rx="8" style="fill:color-mix(in srgb,var(--cyan) 10%,var(--panel-2))"/><text class="t" x="630" y="43" text-anchor="middle">tool</text>
+      <path class="ln dash" d="M110 56V390M380 56V390M630 56V390"/>
+      <path class="ln" d="M112 88H374" marker-end="url(#ah-g4s)"/><text class="s" x="243" y="80" text-anchor="middle">system + tools + pesan pengguna</text>
+      <g data-tip="<b>Thinking #1</b><br>Teks mentah tidak dikirim; yang dikirim ringkasan/kosong + signature (Anthropic) atau encrypted_content (OpenAI, xAI)."><rect x="320" y="102" width="120" height="44" rx="8" style="fill:var(--violet-soft);stroke:var(--violet);stroke-width:1.4;stroke-dasharray:5 3"/><text class="t" x="380" y="122" text-anchor="middle">thinking #1</text><text class="s" x="380" y="138" text-anchor="middle">+ tool_call</text>
+        <rect x="446" y="112" width="16" height="13" rx="2" style="fill:var(--violet)"/><path d="M449 112v-4a5 5 0 0 1 10 0v4" style="fill:none;stroke:var(--violet);stroke-width:1.6"/></g>
+      <path class="ln" d="M374 164H116" marker-end="url(#ah-g4s)"/><text class="s" x="243" y="158" text-anchor="middle">blok thinking (signature) + tool_call</text>
+      <path class="ln" d="M112 200H624" marker-end="url(#ah-g4s)"/><text class="s" x="500" y="194" text-anchor="middle">jalankan tool</text>
+      <path class="ln" d="M626 236H116" marker-end="url(#ah-g4s)"/><text class="s" x="500" y="230" text-anchor="middle">hasil tool</text>
+      <path d="M112 276H374" style="fill:none;stroke:var(--accent);stroke-width:1.8" marker-end="url(#ah-g4v)"/><text class="s" x="243" y="268" text-anchor="middle" style="fill:var(--accent)">riwayat + blok thinking #1 APA ADANYA + hasil tool</text>
+      <g data-tip="<b>Thinking #2</b><br>Model melanjutkan dari thinking #1 (dibaca dari signature), bukan menalar ulang dari nol."><rect x="320" y="290" width="120" height="44" rx="8" style="fill:var(--violet-soft);stroke:var(--violet);stroke-width:1.4;stroke-dasharray:5 3"/><text class="t" x="380" y="310" text-anchor="middle">thinking #2</text><text class="s" x="380" y="326" text-anchor="middle">+ jawaban</text>
+        <rect x="446" y="300" width="16" height="13" rx="2" style="fill:var(--violet)"/><path d="M449 300v-4a5 5 0 0 1 10 0v4" style="fill:none;stroke:var(--violet);stroke-width:1.6"/></g>
+      <path class="ln" d="M374 356H116" marker-end="url(#ah-g4s)"/><text class="s" x="243" y="350" text-anchor="middle">jawaban (+ blok thinking #2)</text>
+
+      <g data-tip="<b>Tiga ikatan</b><br>Dokumentasi Anthropic: prefix (system, tools, pesan sebelumnya), model, dan akun. OpenAI membuang item bila keluarga model, organisasi, pengguna, atau prefix berubah.">
+        <rect class="box violet" x="740" y="90" width="200" height="200" rx="12"/>
+        <text class="t" x="840" y="118" text-anchor="middle">blok thinking terikat pada</text>
+        <text class="s" x="760" y="150">① prefix: system, tools,</text><text class="s" x="776" y="166">semua pesan sebelumnya</text>
+        <text class="s" x="760" y="196">② model (tabel perpindahan)</text>
+        <text class="s" x="760" y="226">③ akun / organisasi / tim</text>
+        <text class="s" x="760" y="262">isinya buram bagi klien:</text><text class="s" x="760" y="278">klien membawa, tidak membaca</text>
+      </g>
+      <path d="M466 124C560 110 640 130 736 150" style="fill:none;stroke:var(--violet);stroke-width:1.2;stroke-dasharray:3 4"/>
+      <path d="M466 312C560 300 660 260 736 230" style="fill:none;stroke:var(--violet);stroke-width:1.2;stroke-dasharray:3 4"/>
+
+      <g data-tip="<b>Mengedit riwayat</b><br>Fable 5.2 dan Mythos 5.2: 400 bila prefix berubah (sementara: header beta + drop_block). OpenAI GPT-6.2+: item reasoning dibuang, alasan di input_transformations."><rect class="box red" x="20" y="410" width="450" height="72" rx="10"/>
+        <text class="t" x="40" y="436">edit system prompt / pesan lama →</text>
+        <text class="s" x="40" y="456">Claude Fable 5.2, Mythos 5.2: HTTP 400 (prefix check)</text>
+        <text class="s" x="40" y="472">OpenAI GPT-6.2+: item reasoning dibuang (prefix_mismatch)</text></g>
+      <g data-tip="<b>DeepSeek</b><br>reasoning_content berisi CoT terbuka. Dengan tools: kirim balik semua giliran, atau API menolak 400."><rect class="box cyan" x="490" y="410" width="450" height="72" rx="10"/>
+        <text class="t" x="510" y="436">DeepSeek: reasoning_content terbuka</text>
+        <text class="s" x="510" y="456">bila memakai tools: kirim balik semua giliran (tanpa itu: 400)</text>
+        <text class="s" x="510" y="472">tanpa tools: diabaikan, tidak masuk konteks</text></g>
+    </svg>
+    <figcaption><b>Gambar 25.6.</b> Thinking sebagai state dalam loop tool. Klien membawa blok thinking terenkripsi ke permintaan berikutnya tanpa bisa membacanya; blok itu hanya sah bila prefix, model, dan akunnya sama. Sumber: dokumentasi Anthropic, OpenAI, dan DeepSeek (24 Des 2026); digambar sendiri.</figcaption>
+  </figure>
+
+  <h3>Mengapa membawa thinking lebih murah daripada menalar ulang</h3>
+  <p>Hitung dengan harga resmi Claude Opus 5.6 per 1 juta token: input $4, baca cache $0,20, keluaran $20. Misalkan giliran pertama loop agen menghasilkan 3.000 token thinking. Bila bloknya dibawa ke giliran kedua, 3.000 token itu ditagih sebagai input: \(3.000 \times 4/10^6 = \$0{,}012\), atau \(3.000 \times 0{,}20/10^6 = \$0{,}0006\) bila prefix-nya kena cache. Bila blok dibuang dan model harus menalar ulang dengan panjang yang sama, ia menulis 3.000 token keluaran lagi: \(3.000 \times 20/10^6 = \$0{,}06\), 5× lebih mahal daripada input biasa dan 100× lebih mahal daripada cache, belum termasuk risiko rencana yang berbeda. Angka token ini ilustrasi; rasio harganya resmi. Itulah sebabnya pemilihan <code>reasoning.context: "all_turns"</code> atau <code>preserve_thinking=True</code> adalah keputusan biaya, bukan hanya kualitas.</p>
+
+  <h3>Terikat pada prefix, model, dan akun</h3>
+  <p>Blok thinking tidak berlaku di sembarang konteks. Dokumentasi Anthropic merinci tiga ikatan. (1) <b>Prefix</b>: <code>system</code>, <code>tools</code>, dan semua pesan sebelum blok. Claude Fable 5.2 dan Mythos 5.2 menolak permintaan dengan 400 bila prefix itu berubah; sebagai jalan sementara ada header beta <code>thinking-binding-controls-2026-08-01</code> dengan <code>prefix_mismatch_behavior: "drop_block"</code>. (2) <b>Model</b>: misalnya Opus 5.6 hanya membaca bloknya sendiri. (3) <b>Akun</b>: blok Fable 5.2, Mythos 5.2, Opus 5.6, Sonnet 5.6, Sonnet 5.5, dan Haiku 5.5 hanya berlaku di akun pembuatnya. Blok yang tidak bisa dipakai dibuang tanpa ditagih.</p>
+  <p>OpenAI menerapkan aturan serupa dengan cara lain: item reasoning dibuang, bukan ditolak, bila klien berpindah keluarga model, turun ke model yang lebih lemah, atau berganti organisasi atau pengguna. Sejak GPT-6.2, item juga dibuang bila prefix diedit atau <code>safety_identifier</code> berubah. Alasan pembuangan tercatat di <code>input_transformations</code> (<code>prefix_mismatch</code>, <code>end_user_mismatch</code>, <code>model_mismatch</code>, <code>organization_mismatch</code>, <code>turn_boundary</code>).</p>
+
+  <h3>Mengapa vendor melindunginya</h3>
+  <p>Tiga alasan yang dinyatakan resmi <span class="claim" data-claim="resmi"></span>:</p>
+  <ol>
+    <li><b>Anti-distilasi.</b> Dokumentasi OpenAI menyebut pembuangan item reasoning "one of our safeguards against distillation". System card GPT-6.3 Astra §1: "Using one model's outputs to train another can transfer capabilities without preserving safeguards … we train our models to protect their private reasoning". Dalam red-teaming adaptif, ekstraksi private reasoning dari giliran sebelumnya berhasil pada 1,25% percobaan.</li>
+    <li><b>Monitoring.</b> Blog o1 (2024) menulis bahwa CoT tersembunyi memberi peluang memonitor model asalkan CoT itu "faithful and legible", sehingga OpenAI tidak melatih kepatuhan kebijakan langsung ke CoT. Bagian faithfulness membahas apakah syarat itu terpenuhi.</li>
+    <li><b>Keunggulan kompetitif</b>, yang juga disebut eksplisit di blog o1.</li>
+  </ol>
+  <p>Konsekuensi engineering-nya tegas. Riwayat percakapan harus <i>append-only</i>: jangan menyunting system prompt, definisi tool, atau hasil tool lama di tengah tugas. Router yang memindahkan percakapan antar keluarga model akan kehilangan reasoning. Pemadatan konteks harus memakai fitur resmi (compaction dan context editing, <a href="../m27-prompting-konteks/index.html#s-compaction">M27</a>; harness agen di <a href="../m33-harness-agent/index.html#s-isolasi-konteks">M33</a>).</p>
+  <div class="code" data-lang="python" data-file="loop tool DeepSeek" data-verif="tidak-dijalankan" data-verif-note="API berbayar; disalin dari contoh resmi DeepSeek (thinking mode, tool calls)">
+<script type="text/plain">
+# [tidak dijalankan: API berbayar] — diringkas dari contoh resmi DeepSeek (24 Des 2026)
+while True:
+    response = client.chat.completions.create(
+        model="deepseek-flash", messages=messages, tools=tools,
+        reasoning_effort="high", extra_body={"thinking": {"type": "enabled"}})
+    messages.append(response.choices[0].message)      # content + reasoning_content + tool_calls
+    tool_calls = response.choices[0].message.tool_calls
+    if tool_calls is None:
+        break                                         # jawaban akhir
+    for tool in tool_calls:
+        result = TOOL_CALL_MAP[tool.function.name](**json.loads(tool.function.arguments))
+        messages.append({"role": "tool", "tool_call_id": tool.id, "content": result})
+</script>
+    <ol class="ann">
+      <li data-lines="6">Seluruh pesan asisten ditambahkan apa adanya. Dengan <code>tools</code>, <code>reasoning_content</code> semua giliran wajib ikut terkirim; tanpa itu API menolak 400.</li>
+      <li data-lines="10-12">Hasil tool ditambahkan di akhir riwayat. Tidak ada pesan lama yang disunting: riwayat append-only.</li>
+    </ol>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Gejala</th><th>Penyebab</th><th>Perbaikan</th></tr></thead>
+      <tbody>
+        <tr><td>Respons kosong tetapi tagihan besar</td><td><code>max_output_tokens</code>/<code>max_tokens</code> habis di thinking (<code>status: incomplete</code>)</td><td>naikkan batas (≥ 25.000 saat mulai; 64.000+ untuk xhigh/max), turunkan effort</td></tr>
+        <tr><td>HTTP 400 setelah mengedit riwayat (Fable 5.2)</td><td>prefix check: system, tools, atau pesan lama berubah</td><td>riwayat append-only; sementara <code>drop_block</code> dengan header beta</td></tr>
+        <tr><td>Model "lupa rencana" setelah ganti model</td><td>item reasoning dibuang (<code>model_mismatch</code>, blok tidak terbaca model lain)</td><td>cek <code>input_transformations</code>; jangan pindah keluarga model di tengah tugas</td></tr>
+        <tr><td>HTTP 400 untuk <code>effort: none</code> atau <code>thinking: disabled</code></td><td>model tidak mengizinkan thinking dimatikan</td><td>hapus field itu, pakai effort terendah yang sah</td></tr>
+        <tr><td>DeepSeek dengan tools menolak 400</td><td><code>reasoning_content</code> giliran lama tidak dikirim balik</td><td>tambahkan pesan asisten utuh setiap giliran</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout industry">
+    <p>Catat <code>reasoning_tokens</code>/<code>thinking_tokens</code> di observability sejak hari pertama (<a href="../m46-llmops-capstone/index.html#s-observability-llm">M46</a>). Angka ini menentukan tagihan, dan lonjakannya bisa menjadi tanda bahwa riwayat disunting atau thinking dibuang sehingga model menalar ulang.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     6. EFISIENSI TOKEN
+     ===================================================================== -->
+<section class="sec" id="s-efisiensi-token" data-title="Efisiensi token">
+  <h2>Efisiensi token: berpikir secukupnya sebagai target training</h2>
+  <p>Efisiensi token adalah kualitas per token, atau per dolar, yang dihabiskan untuk <i>menyelesaikan</i> tugas. Kata kuncinya "menyelesaikan". Metrik per panggilan menipu: model yang hemat per panggilan tetapi sering gagal dan diulang bisa lebih mahal daripada model yang berpikir lama sekali lalu benar.</p>
+  $$ \text{token per tugas selesai} = \frac{\sum_{i=1}^{N} \text{token}_i}{\#\{i : \text{tugas } i \text{ berhasil}\}}, \qquad \text{token per tugas tambahan} = \frac{\Delta \sum_i \text{token}_i}{\Delta\, \#\text{berhasil}} $$
+  <dl class="eq-explain">
+    <dt>\(\text{token}_i\)</dt><dd>semua token keluaran (thinking + jawaban, termasuk percobaan ulang) untuk tugas ke-\(i\)</dd>
+    <dt>\(N\)</dt><dd>jumlah tugas yang dicoba; tugas gagal tetap menyumbang token di pembilang</dd>
+    <dt>\(\Delta\)</dt><dd>selisih antara dua level effort: biaya <i>marginal</i> untuk setiap tugas tambahan yang berhasil</dd>
+  </dl>
+  <p>Papan Aider mencatat token keluaran setiap run, jadi kedua metrik bisa dihitung dari data nyata (225 latihan, dua percobaan per latihan) <span class="claim" data-claim="terukur"></span>:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model · level</th><th>Lulus</th><th>Token keluaran per latihan</th><th>Token per latihan lulus</th><th>USD per latihan lulus</th></tr></thead>
+      <tbody>
+        <tr><td>GPT-5 · low</td><td>183/225</td><td>3.465</td><td>4.260</td><td>$0,0567</td></tr>
+        <tr><td>GPT-5 · medium</td><td>195/225</td><td>6.528</td><td>7.532</td><td>$0,0907</td></tr>
+        <tr><td>GPT-5 · high</td><td>198/225</td><td>11.660</td><td>13.250</td><td>$0,1469</td></tr>
+        <tr><td>DeepSeek-V3.2-Exp · chat</td><td>158/225</td><td>2.549</td><td>3.630</td><td>$0,0055</td></tr>
+        <tr><td>DeepSeek-V3.2-Exp · reasoner</td><td>167/225</td><td>7.312</td><td>9.851</td><td>$0,0078</td></tr>
+        <tr><td>Claude Opus 4 · tanpa thinking</td><td>159/225</td><td>1.692</td><td>2.394</td><td>$0,4316</td></tr>
+        <tr><td>Claude Opus 4 · 32k thinking</td><td>162/225</td><td>1.614</td><td>2.242</td><td>$0,4059</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Aider Polyglot, polyglot_leaderboard.yml (Apache-2.0): completion_tokens, pass_num_2, total_cost dibagi test_cases; dihitung builder" data-tanggal="run 2025, diunduh 25 Des 2026"></p>
+  <p>Rata-rata menyembunyikan ongkos marginal. GPT-5 high menyelesaikan 15 latihan lebih banyak daripada low (198 vs 183), tetapi menulis 1.843.861 token keluaran lebih banyak. Jadi setiap latihan <i>tambahan</i> yang berhasil membutuhkan ±122.900 token, sekitar 29× rata-rata 4.260 token per latihan lulus pada effort low; dalam dolar, $18,71 tambahan untuk 15 latihan, ±$1,25 per latihan tambahan. DeepSeek-V3.2 serupa: mode reasoner menambah 9 latihan lulus dengan ±119.100 token tambahan per latihan. Sebaliknya, Claude Opus 4 dengan 32k thinking menyelesaikan 3 latihan lebih banyak sambil menulis token lebih sedikit; dugaan yang paling sederhana adalah lebih banyak latihan lulus di percobaan pertama (37,3% vs 32,9%), sehingga percobaan kedua lebih jarang diperlukan.</p>
+  <div class="callout intuition">
+    <p>Ongkos berpikir mirip ongkos les tambahan. Jam pertama mengangkat banyak murid sekaligus; jam ke-20 hanya mengangkat beberapa murid terakhir yang paling sulit, dengan biaya yang sama per jam. Rata-rata "biaya per murid lulus" naik pelan, tetapi biaya untuk murid <i>berikutnya</i> naik tajam.</p>
+  </div>
+
+  <h3>Efisiensi sebagai target training</h3>
+  <p>Vendor kini menjual efisiensi token sebagai fitur model. Model card Qwen4-35B-A3B <span class="claim" data-claim="resmi"></span>: "Tasks require fewer interaction rounds, and within each round, thinking is markedly more concise across all effort levels, with the levels now clearly better separated." Anthropic menulis bahwa effort memengaruhi <i>semua</i> token keluaran, termasuk teks dan tool call, bukan hanya thinking. Dan rekomendasi "mulai dari <code>high</code>" untuk Fable 5.2 adalah pernyataan efisiensi: sebagian besar kemampuan sudah tersedia sebelum level termahal.</p>
+  <p>Efisiensi juga berarti tidak berpikir lama untuk hal mudah (overthinking, Chen dkk. 2024) dan tidak berpikir terlalu pendek untuk hal sulit. Untuk tugas agentik berputaran banyak, model card Qwen4 memberi peringatan resmi: effort rendah "can also lead to insufficient analysis, more failures, and repeated retries, which may increase total latency and token consumption". Data ARC-AGI-3 di bagian sebelumnya sejalan: GPT-6.3 Astra low $41,2 ribu per run vs max $22,1 ribu.</p>
+  <div class="callout warn">
+    <p><b>Jangan menulis jumlah token per level effort sebagai fakta vendor.</b> Tidak ada vendor tertutup yang menerbitkan "level high = N token thinking". Angka token per level yang beredar adalah pengukuran pihak ketiga pada tugas tertentu (seperti tabel Aider di atas) atau perkiraan turunan dari biaya. Effort adalah sinyal perilaku; jumlah tokennya bergantung pada tugas.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     7. FAITHFULNESS DAN MONITORABILITY
+     ===================================================================== -->
+<section class="sec" id="s-faithfulness" data-title="Faithfulness dan monitorability">
+  <h2>Faithfulness dan monitorability: apakah tulisan penalaran jujur?</h2>
+  <p>Bila model menulis penalarannya, wajar berharap tulisan itu menjelaskan mengapa ia sampai pada jawabannya. Dua istilah memisahkan harapan itu menjadi dua pertanyaan yang berbeda:</p>
+  <ul>
+    <li><b><span data-g="Faithfulness CoT">Faithfulness CoT</span></b>: sejauh mana tulisan penalaran mencerminkan proses yang benar-benar menghasilkan jawaban.</li>
+    <li><b><span data-g="Monitorability">Monitorability</span></b>: sejauh mana pengamat, manusia atau model monitor, bisa mendeteksi perilaku yang tidak diinginkan dari CoT (dan aksi) model.</li>
+  </ul>
+  <p>Keduanya tidak identik. CoT bisa cukup monitorable untuk menangkap niat curang walau tidak sepenuhnya faithful, dan CoT yang faithful pun bisa sulit dipantau bila panjangnya puluhan ribu token.</p>
+
+  <h3>Bukti utama, urut waktu</h3>
+  <ol>
+    <li><b>Turpin dkk.</b> (7 Mei 2023, arXiv 2305.04388): fitur bias di prompt, misalnya jawaban contoh few-shot yang selalu "(A)", memengaruhi jawaban model tetapi tidak disebut dalam penjelasannya. Model merasionalisasi jawaban salah; akurasi turun sampai 36% pada 13 tugas BIG-Bench Hard (GPT-3.5, Claude 1.0).</li>
+    <li><b>Lanham dkk.</b> (17 Jul 2023, arXiv 2307.13702): intervensi pada CoT (menyisipkan kesalahan, memotong, memparafrase). Ketergantungan jawaban pada CoT sangat bervariasi antar tugas; manfaat CoT tidak berasal dari tambahan compute saja atau dari frasa tertentu; dan makin besar model, makin kurang faithful pada sebagian besar tugas.</li>
+    <li><b>Baker dkk.</b> (14 Mar 2025, arXiv 2503.11926): GPT-4o bisa memonitor o3-mini untuk reward hacking lewat CoT, jauh lebih efektif daripada hanya melihat aksinya. Tetapi memasukkan monitor CoT ke reward dengan optimasi kuat menghasilkan <i>obfuscated reward hacking</i>: agen tetap curang dan menyembunyikan niatnya. Penulis menyarankan "monitorability tax", yaitu menerima sedikit kerugian kinerja demi tidak menekan CoT langsung.</li>
+    <li><b>Chen dkk.</b> (8 Mei 2025, arXiv 2505.05410): enam jenis hint disisipkan ke prompt. Reasoning model menyebut hint yang dipakainya setidaknya pada 1% kasus, tetapi sering di bawah 20%. RL berbasis hasil awalnya menaikkan faithfulness lalu mendatar, dan saat RL menaikkan pemakaian hint (reward hacking), kecenderungan menyebutnya tidak ikut naik.</li>
+    <li><b>Korbak dkk.</b> (15 Jul 2025, arXiv 2507.11473), makalah lintas lab: CoT monitorability adalah "new and fragile opportunity" yang bisa hilang karena optimasi langsung pada CoT, arsitektur penalaran laten, atau tekanan lain.</li>
+    <li><b>Monitoring Monitorability</b> (20 Des 2025, arXiv 2512.18311): kerangka evaluasi dan metrik g-mean² yang dipakai system card OpenAI 2026.</li>
+  </ol>
+
+  <h3>Apa yang diuji system card terbaru</h3>
+  <p>System card GPT-6.3 Astra (11 Des 2026) §4.2 menguji dua sisi <span class="claim" data-claim="resmi"></span>.</p>
+  <ul>
+    <li><b>Non-adversarial.</b> Monitor GPT-5.6 Sol (effort antara high dan xhigh) melihat CoT saja, aksi dan jawaban saja, atau transkrip penuh, pada empat tugas medis dan coding. Pada panjang reasoning serupa, monitorability CoT-only Astra <i>lebih rendah</i> daripada GPT-6.2 Astra. Pada setelan ±300 token CoT, monitor melewatkan 19 dari 30 pembalikan edit pengguna untuk Astra, dibanding 2 dari 6 untuk GPT-6.2 Astra. Transkrip penuh menangkap kasus yang dilewatkan monitor CoT-only.</li>
+    <li><b>Adversarial (CoT-Control).</b> Sebagai proksi kemampuan "membentuk" CoT-nya sendiri, model diminta mengubah tulisan penalarannya (huruf kecil/besar, menyisipkan kata, dan sebagainya). Pada jejak 750–1.250 token, Astra patuh 25,1% vs GPT-6.2 Astra 32,4% di QA, tetapi 31,1% vs 16,0% di Hard-Math. Mengecualikan penolakan eksplisit menaikkan 25,1% menjadi 41,3%.</li>
+    <li><b>Ringkasan system card:</b> kedua model "rarely evaded monitors that reviewed the full trajectory", dan Astra lebih sering menunjukkan tanda mengubah perilaku karena sadar sedang dievaluasi (evaluation awareness).</li>
+  </ul>
+  <p>Catatan cakupan: riset modul ini hanya membaca system card OpenAI. Isi system card Claude tentang faithfulness tidak dibaca (dokumen PDF), jadi tidak dikutip di sini.</p>
+
+  <div class="callout key">
+    <p><b>Studi kasus kecil dari lab sendiri.</b> Pada percobaan coretan 2 digit, akurasi akhir 10% (3/30), padahal akurasi per baris coretan hanya 8,3%. Bila jawaban akhir benar-benar dihasilkan dari baris-baris itu, kita mengharapkan sekitar \(0{,}083^2 \approx 0{,}7\%\). Sebagian jawaban benar muncul walau langkah tertulisnya salah. Pencocokan langkah memakai kecocokan baris persis, jadi angka 8,3% ketat, tetapi pelajarannya tetap: tulisan langkah tidak selalu mencerminkan cara jawaban dihasilkan, bahkan pada model 0,5B.</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "tulisan penalaran adalah rekaman persis cara model berpikir."</b> Bantahannya berlapis. Turpin dkk. dan Chen dkk. mengukur model yang memakai informasi tanpa menyebutnya. Lanham dkk. menemukan model besar sering tidak bergantung pada CoT-nya sendiri. Pfau dkk. menunjukkan token tanpa makna pun bisa membawa komputasi. Dan vendor tertutup sendiri hanya menampilkan ringkasan: Anthropic menulis bahwa blok thinking berisi ringkasan atau kosong, "never the raw thinking". CoT berguna sebagai sinyal pemantauan, tetapi bukan bukti lengkap.</p>
+  </div>
+  <h3>Implikasi untuk engineer</h3>
+  <p>Tiga kebiasaan mengikuti dari bukti di atas. Pertama, ringkasan thinking yang dikembalikan API adalah ringkasan buatan vendor, bukan bukti proses; jangan menjadikannya satu-satunya dasar audit sebuah keputusan, dan jangan menampilkannya kepada pengguna akhir sebagai "alasan" model. Kedua, bila kamu melatih atau me-fine-tune model reasoning sendiri, hindari memberi reward langsung pada isi CoT (misalnya menghukum kata tertentu di thinking): Baker dkk. menunjukkan tekanan seperti itu mengajari model menyembunyikan niat, bukan menghentikannya. Ketiga, pantau transkrip penuh, aksi dan hasil tool, bukan CoT saja; system card Astra mencatat transkrip penuh menangkap kasus yang dilewatkan monitor CoT-only.</p>
+  <p>Penelitian yang membuka isi komputasi model secara langsung, bukan lewat tulisannya, adalah wilayah interpretability (<a href="../m41-interp-dasar/index.html#s-kenapa-interp">M41</a>–<a href="../m42-interp-fitur/index.html#s-kritik">M42</a>). Sisi keamanannya dibahas di <a href="../m43-safety-regulasi/index.html#s-alignment">M43</a>.</p>
+</section>
+
+<!-- =====================================================================
+     8. PENALARAN LATEN
+     ===================================================================== -->
+<section class="sec" id="s-penalaran-laten" data-title="Penalaran laten">
+  <h2>Penalaran laten: berpikir tanpa menulis token</h2>
+  <p>Argumen kedalaman di awal modul punya dua jalan keluar. Jalan pertama menulis token: setiap token menambah satu menara. Jalan kedua menambah komputasi tanpa menulis apa pun. <span data-g="Penalaran laten">Penalaran laten</span> melakukannya di ruang hidden state, baik dengan mengumpankan balik vektor kontinu sebagai "pikiran" (Coconut) maupun dengan mengulang blok layer (<span data-g="Recurrent depth">recurrent depth</span>, loop). Daya tariknya jelas: lebih sedikit token berarti lebih murah, dan satu vektor kontinu membawa jauh lebih banyak informasi daripada satu token diskret (±17 bit).</p>
+  <p>Mekanisme Coconut paling mudah dibayangkan lewat Gambar 25.1. Pada CoT biasa, puncak menara posisi \(t\) melewati <span data-g="Unembedding">unembedding</span>, <span data-g="Softmax">softmax</span>, dan sampling menjadi satu token, lalu token itu di-embed lagi di dasar menara berikutnya. Coconut melompati jalan memutar itu: hidden state terakhir langsung dipakai sebagai embedding masukan langkah berikutnya, sebagai "continuous thought". Tidak ada keputusan diskret, jadi vektor itu bisa menyimpan beberapa kemungkinan langkah sekaligus. Harganya, model harus diajari memakai masukan seperti itu dengan kurikulum bertahap; tanpa kurikulum, akurasi GSM8k-nya jatuh ke 14,4%.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pendekatan</th><th>Klaim penulis</th><th>Kritik atau batas (pihak independen atau data paper sendiri)</th></tr></thead>
+      <tbody>
+        <tr><td><b>Coconut</b> (Hao dkk., Meta, 9 Des 2024, arXiv 2412.06769)</td><td>hidden state terakhir diumpankan balik sebagai "continuous thought" dan bisa menyandi beberapa langkah alternatif sekaligus, mirip BFS; ProsQA 97,0% dengan 14,2 token vs CoT 77,5% dengan 49,4 token; ProntoQA 99,8% vs 98,8%</td><td>tabel yang sama: GSM8k 34,1% vs CoT 42,9%; tanpa kurikulum bertahap 14,4%. Penalaran yang bukan teks kehilangan monitorability (Korbak dkk. 2025)</td></tr>
+        <tr><td><b>Recurrent depth "Huginn"</b> (Geiping dkk., 7 Feb 2025, arXiv 2502.05171)</td><td>blok rekuren di-unroll ke kedalaman sembarang saat inferensi; 3,5B parameter, 800B token; kinerja naik "up to a computation load equivalent to 50 billion parameters"</td><td>Lu dkk. (arXiv 2507.02199, 2 Jul 2025) menyelidiki apakah Huginn menyimpan CoT laten yang terbaca; hasilnya belum dibaca riset kursus ini, jadi tidak dikutip</td></tr>
+        <tr><td><b>HRM</b> (Wang dkk., 26 Jun 2025, arXiv 2506.21734)</td><td>dua modul rekuren (lambat dan cepat), 27M parameter, ±1.000 contoh; Sudoku dan maze hampir sempurna; ARC di atas model yang jauh lebih besar</td><td>ARC Prize (15 Agu 2025): 32% ARC-AGI-1 dan 2% ARC-AGI-2 pada set semi-privat; arsitektur hierarkis berdampak minimal dibanding Transformer seukuran; pendorongnya loop penyempurnaan luar dan augmentasi. arXiv 2510.00355 meninjau miskonsepsinya</td></tr>
+        <tr><td><b>TRM</b> (Jolicoeur-Martineau, 6 Okt 2025, arXiv 2510.04871)</td><td>satu jaringan 2 layer, 7M parameter; 45% ARC-AGI-1, 8% ARC-AGI-2</td><td>arXiv 2512.11847: voting 1.000 sampel + augmentasi menyumbang ±11 poin pass@1; mengganti ID teka-teki → akurasi nol; sebagian besar akurasi sudah tercapai di langkah rekursi pertama. arXiv 2511.02886: ±7,8% ARC-AGI-2 publik dengan compute di atas batas kompetisi</td></tr>
+        <tr><td><b>Loop di model produksi</b> (GLM-5.4, Inkling 2)</td><td>blok layer diulang 2–3 kali per token (rincian di M21)</td><td>bukan penalaran laten dalam arti Coconut; manfaatnya diukur vendor, belum dibandingkan pihak independen</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="arXiv (abstrak dan tabel paper), analisis ARC Prize tentang HRM (arcprize.org/blog/hrm-analysis); riset R25 §2.8, R21" data-tanggal="24 Des 2026"></p>
+  <p>Tiga pesan dari tabel ini. Pertama, bukti skala besar masih terbatas: hasil terbaik Coconut ada pada tugas logika sintetis, dan ia kalah dari CoT di GSM8k. Kedua, beberapa hasil teka-teki sangat bergantung pada augmentasi dan voting, yang merupakan test-time compute paralel dalam bentuk lain. Ketiga, harga yang dibayar adalah hilangnya CoT yang bisa dibaca. Bila penalaran pindah ke ruang laten, alat pemantauan di bagian sebelumnya kehilangan bahan bakunya.</p>
+  <p>Model berulang produksi, recurrent depth, dan loop dibahas sebagai arsitektur di <a href="../m21-arsitektur-alternatif/index.html#s-loop">M21</a>, lengkap dengan kalkulator kedalaman efektif di <a href="../m21-arsitektur-alternatif/index.html#lab-loop-kedalaman">lab Kedalaman Loop</a>. Thinking Machines melaporkan bahwa pada varian riset model berulang mereka, CoT memendek tetapi tetap terbaca; bagi modul ini, itulah pertanyaan yang perlu diajukan pada setiap arsitektur laten: berapa banyak penalaran yang masih bisa dibaca?</p>
+</section>
+
+<!-- =====================================================================
+     9. BIAYA REASONING
+     ===================================================================== -->
+<section class="sec" id="s-biaya-reasoning" data-title="Biaya reasoning">
+  <h2>Biaya reasoning: thinking ditagih sebagai keluaran</h2>
+  <p>Pertanyaan pemandu modul ini punya separuh kedua: berapa harga waktu berpikir? Jawabannya dimulai dari satu fakta yang sama di semua vendor besar: <span data-g="Token thinking">token thinking</span> ditagih sebagai token keluaran, walau teksnya tidak ditampilkan. OpenAI: reasoning tokens "are billed as output tokens". Anthropic: "The tokens that Claude uses to think are billed as output tokens, whether or not the response shows them." Google: "response pricing is the sum of output tokens and thinking tokens" <span class="claim" data-claim="resmi"></span>.</p>
+
+  <h3>Penurunan: biaya per tugas</h3>
+  <p>Satu panggilan API punya tiga jenis token: input baru, input yang kena cache, dan keluaran (thinking + jawaban). Masing-masing punya harga per 1 juta token:</p>
+  $$ C \;=\; \frac{(N_{\text{in}} - N_{\text{cache}})\,P_{\text{in}} \;+\; N_{\text{cache}}\,P_{\text{cache}} \;+\; (N_{\text{think}} + N_{\text{ans}})\,P_{\text{out}}}{10^6} $$
+  <dl class="eq-explain">
+    <dt>\(N_{\text{in}}, N_{\text{cache}}\)</dt><dd>token input total dan bagian yang kena prompt cache (\(N_{\text{cache}} \le N_{\text{in}}\))</dd>
+    <dt>\(N_{\text{think}}, N_{\text{ans}}\)</dt><dd>token thinking dan token jawaban; keduanya keluaran</dd>
+    <dt>\(P_{\text{in}}, P_{\text{cache}}, P_{\text{out}}\)</dt><dd>harga USD per 1 juta token input, input ter-cache, dan keluaran</dd>
+  </dl>
+  <p>Cek dengan contoh resmi Anthropic (halaman "Thinking pricing", dibaca 24 Des 2026) untuk Opus 5.5 ($4 input, $20 keluaran per 1 juta token): 2.000 token input → \(2.000 \times 4/10^6 = \$0{,}008\); 3.000 token thinking → \(3.000 \times 20/10^6 = \$0{,}06\); 500 token jawaban → $0,01. Totalnya $0,078, dan thinking adalah porsi terbesar. Pada giliran berikutnya, 3.000 token thinking itu kembali sebagai input bila bloknya dipertahankan.</p>
+  <p>Tabel berikut memakai harga resmi 24 Des 2026 dan jumlah token thinking <b>ilustratif</b> per level (input 5.000, jawaban 500), karena vendor tidak menerbitkan jumlah token per level:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Level (thinking ilustratif)</th><th>GPT-6.3 Astra ($8/$40)</th><th>Astra + 4.000 input ter-cache ($0,40)</th><th>Claude Opus 5.6 ($4/$20)</th><th>GPT-6 Luna ($0,10/$0,50)</th><th><code>deepseek-flash</code> off-peak ($0,15/$0,60)</th></tr></thead>
+      <tbody>
+        <tr><td>low (2.000)</td><td>$0,140</td><td>$0,1096</td><td>$0,070</td><td>$0,00175</td><td>$0,00225</td></tr>
+        <tr><td>medium (6.000)</td><td>$0,300</td><td>$0,2696</td><td>$0,150</td><td>$0,00375</td><td>$0,00465</td></tr>
+        <tr><td>high (15.000)</td><td>$0,660</td><td>$0,6296</td><td>$0,330</td><td>$0,00825</td><td>$0,01005</td></tr>
+        <tr><td>xhigh (30.000)</td><td>$1,260</td><td>$1,2296</td><td>$0,630</td><td>$0,01575</td><td>$0,01905</td></tr>
+        <tr><td>max (60.000)</td><td>$2,460</td><td>$2,4296</td><td>$1,230</td><td>$0,03075</td><td>$0,03705</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Harga resmi OpenAI, Anthropic, DeepSeek (riset R25/R45); token thinking per level ilustratif; dihitung code/biaya_reasoning.py" data-tanggal="24 Des 2026"></p>
+  <p>Tiga bacaan. (1) Dari low ke max biaya naik ±17,6×, padahal data ARC dan Aider menunjukkan skor model kuat hanya naik beberapa poin di rentang atas. (2) Cache hampir tidak berarti saat thinking mendominasi: 4.000 token input ter-cache hanya menghemat $0,0304 per tugas. (3) Model murah per token tetap bisa mahal per tugas bila berpikir sangat banyak; bandingkan biaya per latihan lulus di bagian efisiensi token.</p>
+
+  <h3>Loop agen: di sini cache menjadi penentu</h3>
+  <p>Gambaran berbalik di loop agen berkonteks panjang. Setiap panggilan mengirim ulang seluruh konteks yang terus tumbuh. Ambil 30 panggilan GPT-6.3 Astra; panggilan ke-\(i\) (mulai 0) membawa konteks \(20.000 + 6.000\,i\) token, lalu menulis 3.000 token thinking dan 300 token jawaban. Total input yang dikirim:</p>
+  $$ \sum_{i=0}^{29} (20.000 + 6.000\,i) \;=\; 30 \times 20.000 + 6.000 \times \frac{29 \times 30}{2} \;=\; 600.000 + 2.610.000 \;=\; 3.210.000 \text{ token} $$
+  <p>Bentuk umumnya untuk \(m\) panggilan dengan konteks awal \(c_0\) dan pertambahan \(d\) per panggilan adalah \(m\,c_0 + d\,m(m-1)/2\): suku kedua tumbuh kuadratik. Menggandakan panjang loop menjadi 60 panggilan menaikkan total input dari 3.210.000 ke 11.820.000 token, 3,7×, sedangkan token keluarannya hanya 2×. Makin panjang agen bekerja, makin besar porsi tagihan yang berasal dari membaca ulang konteks.</p>
+  <p>Tanpa cache: \(3.210.000 \times 8/10^6 + 30 \times 3.300 \times 40/10^6 = 25{,}68 + 3{,}96 = \$29{,}64\). Bila 90% input setiap panggilan (kecuali yang pertama) kena cache dengan harga $0,40, totalnya $7,82: hemat 73,6%. Di sini input, bukan thinking, yang mendominasi tagihan, dan cache hanya bekerja bila prefix stabil, persis syarat yang sama dengan thinking yang dipertahankan. Bila loop diteruskan sampai 100 panggilan, mulai panggilan ke-44 (\(i = 43\), konteks 278.000 token) input melewati ambang 272.000, sehingga panggilan itu dan sesudahnya memakai tarif konteks panjang ($16/$0,80/$60) untuk semua tokennya: total tanpa cache $473,94.</p>
+
+  <h3>Memilih effort dan menyisakan ruang token</h3>
+  <ul>
+    <li><b>Mulai dari default model</b>: Opus 5.6, Sonnet 5.6, dan Haiku 5.5 <code>medium</code>; Fable 5.2 <code>high</code>; GPT-6.3 Astra <code>medium</code>. Ukur di eval sendiri, naikkan hanya bila ada kenaikan terukur.</li>
+    <li><b>Sisakan ruang <code>max_tokens</code>/<code>max_output_tokens</code></b>: OpenAI menyarankan sedikitnya 25.000 token saat mulai bereksperimen; untuk Opus 5.6, Anthropic menyarankan 128.000 (maksimum model) untuk agentic coding dan mulai dari 64.000 untuk kerja lain di xhigh/max; untuk Fable 5.2 dokumentasinya hanya menulis "set a large <code>max_tokens</code>" pada <code>high</code> ke atas. Bila batas habis di tengah thinking, respons berhenti <code>incomplete</code> tanpa jawaban terlihat, tetapi token thinking-nya tetap ditagih.</li>
+    <li><b>Hitung per tugas selesai</b>, bukan per panggilan, terutama untuk agen (bagian efisiensi token).</li>
+  </ul>
+  <p>Struktur harga yang lebih lengkap (tarif batch, mode cepat, tebing konteks panjang, routing antar model) ada di <a href="../m45-ekonomi-model/index.html#s-biaya-per-tugas">M45</a>. Lab berikut menghitung rumus di atas untuk 16 tier dengan harga resmi bertanggal.</p>
+
+  <div class="lab" id="lab-ekonomi-thinking" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Ekonomi Token Thinking</h3></div>
+    <p class="lab-goal">Yang harus disadari: thinking ditagih sebagai keluaran dan biasanya mendominasi tagihan satu tugas; cache baru dominan di loop agen berkonteks panjang; model murah per token bisa mahal per tugas bila berpikir banyak. Harga resmi bertanggal; jumlah token thinking per level adalah preset <b>ilustratif</b>.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Batang bertumpuk biaya per tugas per level effort: input, input ter-cache, thinking, jawaban"></canvas>
+        <canvas data-role="cmp" aria-label="Perbandingan biaya per tugas antar model pada level effort terpilih"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model / tier</span><select data-c="model"></select></label>
+        <div class="ctrl"><span>Preset thinking (ilustratif)</span><div class="seg" data-c="eff"><button type="button" data-value="low">low</button><button type="button" data-value="medium">medium</button><button type="button" data-value="high" class="on">high</button><button type="button" data-value="xhigh">xhigh</button><button type="button" data-value="max">max</button></div></div>
+        <label class="ctrl"><span>Token thinking</span><output></output><input type="range" data-c="think" min="0" max="120000" step="1000" value="15000"></label>
+        <label class="ctrl"><span>Token input</span><output></output><input type="range" data-c="nin" min="0" max="400000" step="1000" value="5000"></label>
+        <label class="ctrl"><span>Fraksi input ter-cache</span><output></output><input type="range" data-c="cache" min="0" max="1" step="0.05" value="0"></label>
+        <label class="ctrl"><span>Token jawaban</span><output></output><input type="range" data-c="ans" min="0" max="5000" step="100" value="500"></label>
+        <div><label class="toggle"><input type="checkbox" data-c="loop"> Mode loop agen (konteks 20.000 + 6.000 per panggilan)</label></div>
+        <label class="ctrl" data-role="w-m" style="display:none"><span>Jumlah panggilan m</span><output></output><input type="range" data-c="m" min="1" max="100" step="1" value="30"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Harga per 1 juta token dari halaman harga resmi OpenAI, Anthropic, Google, DeepSeek, xAI (riset R45/R25); preset token thinking ilustratif" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>GPT-6.3 Astra, preset high, input 5.000, jawaban 500: readout $0,66 per tugas; porsi thinking 90,9%. Preset max: $2,46. Dari low ($0,14) ke max biayanya naik ±17,6×.</li>
+        <li>Pada preset max, geser fraksi cache ke 0,80 (4.000 dari 5.000 token): biaya hanya turun ke $2,43 (tepatnya 2,4296). Cache tidak menyentuh token thinking.</li>
+        <li>Aktifkan mode loop agen (m = 30, preset thinking 3.000 lewat slider, jawaban 300): tanpa cache $29,64; fraksi cache 0,90 → $7,82. Di loop panjang, inputlah yang mendominasi.</li>
+        <li>Pilih GPT-6 Luna pada preset max: $0,03075 per tugas. Bandingkan panel kanan: model termurah per token tetap jauh lebih murah per tugas di sini, tetapi lihat lab Error Turun, Biaya Naik untuk berapa poin yang dibeli tiap dolar.</li>
+      </ul>
+    </details>
+  </div>
+  <div class="code" data-lang="python" data-file="code/biaya_reasoning.py" data-verif="dijalankan" data-verif-note="dijalankan penuh di Python 3.12, kurang dari 1 detik">
+<script type="text/plain">
+def cost(inp, think, ans, pin, pout, cached=0, pcache=None):
+    """Biaya satu panggilan (USD); harga per 1 juta token."""
+    cached = min(cached, inp)
+    pc = pin if pcache is None else pcache
+    return ((inp - cached) * pin + cached * pc + (think + ans) * pout) / 1e6
+
+def agent_loop(pin, pcache, pout, calls=30, ctx0=20_000, inc=6_000, think=3_000, ans=300, frac=0.0):
+    """Panggilan ke-i mengirim konteks ctx0 + inc·i; panggilan pertama tanpa cache."""
+    return sum(cost(ctx0 + inc * i, think, ans, pin, pout,
+                    cached=0 if i == 0 else frac * (ctx0 + inc * i), pcache=pcache) for i in range(calls))
+
+print(round(cost(2000, 3000, 500, 4, 20), 6))                          # contoh resmi Anthropic
+print([round(cost(5000, t, 500, 8, 40), 4) for t in (2000, 6000, 15000, 30000, 60000)])
+print(round(cost(5000, 60000, 500, 8, 40, cached=4000, pcache=0.40), 6))
+print(round(agent_loop(8, 0.40, 40), 4), round(agent_loop(8, 0.40, 40, frac=0.9), 4))
+</script>
+    <ol class="ann">
+      <li data-lines="1-5">Thinking dan jawaban sama-sama dikalikan harga keluaran: tidak ada diskon untuk teks yang disembunyikan.</li>
+      <li data-lines="7-10">Loop agen: biaya input tumbuh kuadratik terhadap jumlah panggilan bila konteks bertambah tetap per panggilan; cache memotong suku input itu.</li>
+      <li data-lines="13">Harga Astra $8/$40: lima preset ilustratif low … max.</li>
+    </ol>
+  </div>
+  <pre class="code-out">0.078
+[0.14, 0.3, 0.66, 1.26, 2.46]
+2.4296
+29.64 7.8204</pre>
+  <p>Skrip lengkap <code>code/biaya_reasoning.py</code> menambahkan tabel harga bertanggal dan tarif konteks panjang; README folder <code>code/</code> memuat keluaran nyatanya.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "thinking gratis karena tidak ditampilkan."</b> Ketiga vendor besar menagih thinking sebagai keluaran, dan Anthropic menulisnya tanpa ruang tafsir: "The bill is the same for every <code>display</code> value. Hiding the text doesn’t lower it." Lebih dari itu, thinking giliran lama yang dipertahankan ditagih lagi sebagai input pada giliran berikutnya, dan respons yang terpotong <code>incomplete</code> menagih thinking tanpa memberi jawaban.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Aturan praktis:</b> pasang tiga pagar, effort default yang rendah untuk lalu lintas rutin dengan eskalasi ke effort tinggi hanya untuk kasus sulit, batas <code>max_tokens</code> yang cukup lebar agar thinking tidak terpotong, dan dasbor biaya per tugas selesai. Routing antar model dan effort dibahas di <a href="../m45-ekonomi-model/index.html#s-routing">M45</a>.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     LATIHAN & RINGKASAN
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 25.1 — Condorcet dengan tangan</h3>
+    <div class="meta">±20 menit · kertas, lalu Python</div>
+    <p>Hitung \(P_{\text{maj}}(7; 0{,}6)\) dan \(P_{\text{maj}}(7; 0{,}45)\) dengan rumus binomial: tulis keempat suku \(k = 4 \ldots 7\) satu per satu seperti contoh \(n = 5\) di bagian test-time compute. Cocokkan dengan readout lab Suara Terbanyak (atur p dan n). Lalu tulis loop kecil yang mencari \(n\) terkecil agar \(p = 0{,}6\) mencapai akurasi 0,9 dengan sampel independen, dan jelaskan mengapa jawabannya tidak berubah bila kamu juga mencoba \(n\) genap.</p>
+    <div class="accept"><b>Kriteria selesai:</b> \(P_{\text{maj}}(7; 0{,}6) = 0{,}710208\) dan \(P_{\text{maj}}(7; 0{,}45) = 0{,}391712\); nilai \(n\) terkecil cocok dengan baris "n ganjil terkecil" di keluaran <code>code/self_consistency_sim.py</code>; penjelasan menyebut aturan seri setengah.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 25.2 — Effort sweep di atas kertas</h3>
+    <div class="meta">±25 menit · tabel di bagian efisiensi token dan lab Error Turun, Biaya Naik</div>
+    <p>Dengan data Aider di lab (sumbu x biaya per latihan), hitung poin lulus per penggandaan biaya untuk setiap langkah GPT-5 dan o3. Bila anggaranmu $0,10 per latihan, level GPT-5 mana yang kamu pilih, dan berapa poin yang kamu korbankan dibanding level termahal? Ulangi dengan sumbu x waktu: apakah urutan keputusanmu berubah bila yang dibatasi adalah latensi (misalnya 2 menit per latihan)? Terakhir, jelaskan dalam tiga kalimat mengapa keputusan untuk tugas agentik berlangkah banyak bisa terbalik, dengan merujuk angka ARC-AGI-3 GPT-6.3 Astra yang dikutip di bagian kontrol effort.</p>
+    <div class="accept"><b>Kriteria selesai:</b> g GPT-5 = 7,0 lalu 1,8; anggaran $0,10 → medium ($0,0786, 86,7%), mengorbankan 1,3 poin dari high; batas 2 menit (120 detik) juga memilih medium (118,7 detik); penjelasan agentik menyebut percobaan gagal yang berulang.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 25.3 — Ulangi pengukuran coretan</h3>
+    <div class="meta">±1 jam · CPU, Python, model Qwen2.5-0.5B dari cache Hugging Face</div>
+    <p>Jalankan <code>code/scratchpad_cpu.py</code> untuk satu sel (misalnya <code>--n 2 --fmt state</code>, tiga potongan 10 soal) dan pastikan hasilmu 3/30 seperti riset. Lalu ubah <code>state_lines</code> ke format lain yang menurutmu lebih mudah bagi model kecil: digit dipisah spasi, bilangan ditulis terbalik, atau satu baris per digit tanpa menyalin sisa bilangan. Ukur ulang dan laporkan apa adanya, termasuk bila hasilnya tetap buruk. Hitung juga akurasi per baris dan bandingkan akurasi akhir dengan \(q^n\).</p>
+    <div class="accept"><b>Kriteria selesai:</b> reproduksi 3/30 (greedy, mesin CPU yang sama memberi hasil identik; toleransi ±1 soal antar mesin), satu format baru diukur pada 30 soal dengan interval Wilson, dan satu paragraf tafsir yang memisahkan "model meniru bentuk" dari "model menjalankan langkah".</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Setiap token yang ditulis sebelum jawaban memulai satu menara layer baru: batas rantai serial naik dari \(L\) ke kira-kira \(L(T+1)\). Untuk Qwen2.5-0.5B, 24 → 4.824 dengan 200 token. Itu sebabnya berpikir menolong, dan itu sebabnya ia ditagih.</li>
+      <li>Penjumlahan secara teori bisa diparalelkan; kegagalan model kecil menunjukkan algoritma yang dipelajarinya, bukan kemustahilan. Pengukuran kita: jawaban langsung turun 96,7% → 6,7% dari 2 ke 12 digit, dan coretan few-shot tidak menolong model 0,5B (3/30) karena tiap langkahnya tidak andal (\(q^n\)).</li>
+      <li>Test-time compute bisa dibelanjakan empat cara: rantai lebih panjang, voting, verifier, pencarian. Voting hanya menolong kesalahan acak (plafon \(\Pr(q > \tfrac12)\) = 0,6433 untuk \(p = 0{,}6\), \(\rho = 0{,}3\)); verifier yang andal mengubah \(p &lt; 0{,}5\) menjadi peluang; penilai yang berderau merusak pencarian.</li>
+      <li>Reasoning model dilatih RL dengan reward terverifikasi supaya token thinking berguna (R1-Zero: AIME 15,6% → 77,9%, arXiv v2); ia bukan prompt tersembunyi.</li>
+      <li>Effort adalah sinyal perilaku per vendor dengan nama dan nilai berbeda; thinking makin sering selalu aktif dan bisa berlangsung sampai 24 jam. Data bersumber (ARC Prize, Aider, system card Astra) menunjukkan hasil yang makin kecil, dan kadang level tertinggi tidak lebih baik.</li>
+      <li>Thinking adalah state terenkripsi yang terikat pada prefix, model, dan akun: riwayat harus append-only. Vendor melindunginya terutama sebagai pengaman terhadap distilasi.</li>
+      <li>Ukur token atau dolar per tugas <i>selesai</i>, dan perhatikan ongkos marginal: GPT-5 high butuh ±122.900 token tambahan per latihan tambahan yang lulus dibanding low.</li>
+      <li>Tulisan penalaran bukan rekaman komputasi: berguna untuk memantau, tetapi rapuh. Penalaran laten menghemat token dengan harga hilangnya teks yang bisa dibaca.</li>
+      <li>Biaya per tugas = input × harga input + (thinking + jawaban) × harga keluaran. Thinking biasanya mendominasi satu tugas; cache mendominasi loop agen panjang.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Lima soal adalah soal hitungan: siapkan kertas.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, dan durasi sudah dicek dengan <code>tools/yt-verify.mjs</code> (24 Des 2026).</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="../../assets/models/reasoning-data.js"></script>
+<script src="../../assets/models/scratchpad-kurva.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

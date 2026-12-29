@@ -1,0 +1,1320 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M36 · Generasi Gambar &amp; Video di dalam LLM — Generative AI Engineering</title>
+<meta name="description" content="Tiga cara LLM menghasilkan gambar dan video: token gambar diskret autoregresif, autoregresif dengan kepala diffusion atau flow, dan LLM sebagai text encoder bagi diffusion terpisah. Tokenizer gambar, urutan raster, kepala diffusion, hitungan token video, apa yang diungkap vendor, dan any-to-any per Desember 2026.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .box.gray { fill: var(--panel-3); stroke: var(--line-2); stroke-dasharray: 4 3; }
+  .dg .box.frozen { fill: var(--violet-soft); stroke: var(--violet); stroke-dasharray: 6 3; }
+  .dg .box.ghost { fill: none; stroke: var(--line-2); stroke-dasharray: 4 3; }
+  .dg .ln.orange { stroke: var(--orange); } .dg .ln.red { stroke: var(--red); } .dg .ln.thick { stroke-width: 2.2; }
+  .dg .ah.violet { fill: var(--violet); } .dg .ah.green { fill: var(--green); } .dg .ah.cyan { fill: var(--cyan); } .dg .ah.orange { fill: var(--orange); } .dg .ah.red { fill: var(--red); }
+  .dg .t.sm { font-size: 12px; } .dg .s.xs { font-size: 10px; } .dg .s.ink { fill: var(--ink-2); } .dg .s.b { font-weight: 650; }
+  .dg .m36-cell { fill: var(--panel-2); stroke: var(--line-2); stroke-width: .8; }
+  .dg .m36-cell.on { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.2; }
+  .dg .m36-cell.up { fill: var(--cyan-soft); stroke: var(--cyan); stroke-width: 2.2; }
+  .dg .m36-sky { fill: #7fb3e3; } .dg .m36-grass { fill: #4f9a4a; } .dg .m36-wall { fill: #c8574b; } .dg .m36-roof { fill: #6b2f27; } .dg .m36-sun { fill: #f2c94c; } .dg .m36-cloud { fill: #e9eef4; } .dg .m36-door { fill: #5a3824; }
+  .dg .m36-face { fill: var(--panel-2); stroke: var(--line-2); stroke-width: 1; }
+  .dg .m36-face.cyan { fill: var(--cyan-soft); stroke: var(--cyan); } .dg .m36-face.green { fill: var(--green-soft); stroke: var(--green); } .dg .m36-face.violet { fill: var(--violet-soft); stroke: var(--violet); } .dg .m36-face.acc { fill: var(--accent-soft); stroke: var(--accent); }
+  .dg .m36-grid { stroke: var(--line-2); stroke-width: .6; fill: none; }
+  .dg .m36-ok { fill: var(--green); } .dg .m36-q { fill: var(--muted); }
+  .dg .m36-row { fill: var(--panel-2); } .dg .m36-row2 { fill: var(--panel); }
+  .m36-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; }
+  .m36-filter button { border: 1px solid var(--line-2); background: var(--panel-2); color: var(--ink-2); border-radius: 8px; padding: 6px 10px; font-size: 13.5px; cursor: pointer; min-height: 34px; }
+  .m36-filter button.on { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
+  .m36-gen-wrap { max-height: 560px; overflow: auto; }
+  table.m36-gen { min-width: 720px; }
+  table.m36-gen thead th { position: sticky; top: 0; z-index: 1; background: var(--panel-2); }
+  table.m36-gen td { vertical-align: top; font-size: 14px; }
+  table.m36-gen td:first-child { min-width: 150px; font-weight: 600; color: var(--ink); }
+  table.m36-gen td:nth-child(2) { min-width: 96px; max-width: 170px; }
+  table.m36-gen .pola { font: 600 12px var(--font-mono); padding: 2px 6px; border-radius: 6px; background: var(--panel-3); color: var(--ink-2); white-space: nowrap; }
+  table.m36-gen .pola-full { display: block; margin-top: 4px; font-size: 12px; line-height: 1.35; color: var(--muted); }
+  table.m36-gen .pola.a { background: var(--violet-soft); color: var(--violet); } table.m36-gen .pola.b, table.m36-gen .pola.b2 { background: var(--green-soft); color: var(--green); } table.m36-gen .pola.c { background: var(--cyan-soft); color: var(--cyan); } table.m36-gen .pola.x { background: var(--panel-3); color: var(--muted); }
+  table.m36-gen a { overflow-wrap: anywhere; }
+  .m36-lanjut { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 0 10px; }
+  .m36-lanjut > summary { cursor: pointer; padding: 9px 0; font-weight: 650; font-size: 13.5px; color: var(--ink-2); }
+  .m36-lanjut[open] { padding-bottom: 10px; }
+  .m36-lanjut .ctrl { margin-top: 10px; }
+  .m36-warn { margin-top: 6px; border: 1px solid var(--yellow); background: var(--yellow-soft); color: var(--ink); border-radius: 9px; padding: 7px 10px; font-size: 13.5px; }
+  .m36-warn:empty { display: none; }
+  .m36-num { font-family: var(--font-mono); }
+  .lab .ctrl input[type=number] { min-height: 38px; }
+</style>
+</head>
+<body class="course" data-module="m36" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M36</span><span data-mod-part></span></div>
+      <h1>Generasi Gambar &amp; Video di dalam LLM</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> model bahasa menghasilkan token teks. Dengan cara apa model yang sama bisa menghasilkan gambar dan video? Ada tiga jawaban, dan ketiganya sangat berbeda. LLM bisa menebak <i>token gambar diskret</i> satu per satu, bisa mengeluarkan kondisi untuk sebuah <i>kepala diffusion</i> kecil, atau hanya membaca prompt untuk model diffusion terpisah. Modul ini membedah ketiganya dengan hitungan yang bisa diulang, lalu memisahkan apa yang benar-benar diungkap vendor dari yang hanya ditebak.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-tiga-pola">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-tiga-pola-3d">Langsung ke lab</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m36"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menyebut tiga pola generasi gambar dari LLM dan memberi contoh model terbuka untuk tiap pola.</li>
+            <li>Menjelaskan tokenizer gambar (patch dikuantisasi ke codebook) dan menghitung token serta bit per gambar.</li>
+            <li>Menjelaskan generasi gambar autoregresif, raster maupun per skala, dan menghitung jumlah langkahnya.</li>
+            <li>Menjelaskan kepala diffusion atau flow, termasuk mengapa satu langkah jatuh ke rata-rata.</li>
+            <li>Menjelaskan pola LLM atau VLM sebagai text encoder bagi model diffusion terpisah.</li>
+            <li>Menyatakan apa yang dipublikasikan vendor tertutup tentang model gambar mereka dan apa yang tidak.</li>
+            <li>Menghitung token video dan menjelaskan mengapa kompresi temporal diperlukan.</li>
+            <li>Menjelaskan arah any-to-any dan batasnya per Desember 2026.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-tokenizer seg-logit seg-sampling seg-token"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1 · TIGA POLA
+     ===================================================================== -->
+<section class="sec" id="s-tiga-pola" data-title="Tiga pola">
+  <h2>Tiga cara LLM menghasilkan gambar</h2>
+  <p>Di modul-modul sebelumnya LLM selalu melakukan hal yang sama: menghitung distribusi token berikutnya \(p(x_i \mid x_{&lt;i})\) atas kosakata diskret, lalu decoder memilih satu token (<a href="../m26-decoding-sampling/index.html#s-dari-logit">M26</a>). Keluarannya teks. Gambar tampak tidak cocok dengan mesin ini karena dua alasan. Pertama, nilai gambar kontinu: warna piksel adalah angka nyata, bukan pilihan dari daftar. Kedua, gambar besar: satu gambar 1024×1024 RGB berisi 3.145.728 angka.</p>
+  <p>Rancangan yang dipakai riset dan industri menjawab dua masalah itu dengan cara berbeda. Cara tercepat membedakannya adalah mengajukan tiga pertanyaan pada setiap model. Apa yang dikeluarkan LLM untuk gambar? Lewat loss apa LLM belajar menggambar? Berapa kali tiap jaringan dijalankan untuk satu gambar?</p>
+  <ol class="steps">
+    <li><b>(a) Token diskret autoregresif.</b> Sebuah <span data-g="Tokenizer gambar">tokenizer gambar</span> mengubah gambar menjadi grid bilangan bulat. LLM memprediksi bilangan bulat itu satu per satu dengan softmax atas K kode gambar, memakai loss <span data-g="Cross-entropy">cross-entropy</span> yang sama dengan teks. Contoh terbuka: Chameleon, Emu3, Emu3.5, Janus-Pro, LlamaGen, VAR.</li>
+    <li><b>(b) Autoregresif dengan kepala diffusion atau flow.</b> LLM tidak memilih kode. Ia mengeluarkan vektor kondisi \(z_i\), lalu sebuah jaringan kecil mengubah derau menjadi nilai token kontinu dalam beberapa langkah. Ada dua varian: kepala kecil per token di atas LLM (MAR, NextStep-1) dan diffusion yang dijalankan Transformer yang sama (Transfusion, BAGEL, HunyuanImage 3.0).</li>
+    <li><b>(c) LLM sebagai text encoder.</b> LLM atau VLM beku hanya membaca prompt. Hidden state-nya menjadi kondisi bagi model diffusion atau flow terpisah. LLM tidak mengambil sampel apa pun. Contoh: Qwen-Image, FLUX.2, Z-Image, HunyuanVideo, Wan.</li>
+  </ol>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>(a) Token diskret AR</th><th>(b) AR + kepala diffusion/flow</th><th>(c) LLM sebagai text encoder</th></tr></thead>
+      <tbody>
+        <tr><td>Keluaran LLM per langkah</td><td>distribusi atas K kode gambar</td><td>vektor kondisi \(z_i\) (atau langsung prediksi derau)</td><td>tidak ada sampling; hanya hidden state teks</td></tr>
+        <tr><td>Yang membuat nilai gambar</td><td>softmax LLM, lalu decoder VQ</td><td>kepala kecil (MLP) atau Transformer yang sama, beberapa langkah denoising</td><td>model diffusion/flow terpisah (DiT, MMDiT)</td></tr>
+        <tr><td>Representasi gambar</td><td>indeks bilangan bulat</td><td>vektor kontinu (laten VAE)</td><td>laten VAE kontinu</td></tr>
+        <tr><td>Contoh (laporan atau bobot terbuka)</td><td>Chameleon, Emu3, Emu3.5, Janus-Pro, LlamaGen, VAR</td><td>MAR, NextStep-1 (kepala kecil); Transfusion (paper; bobot tidak ditemukan riset), BAGEL, HunyuanImage 3.0 (di dalam LLM)</td><td>Qwen-Image, FLUX.2, Z-Image, HunyuanVideo, Wan</td></tr>
+        <tr><td>Kesatuan model</td><td>penuh: satu kosakata, satu loss</td><td>satu backbone, dua loss</td><td>dua model yang dilatih terpisah</td></tr>
+        <tr><td>Kelemahan khas</td><td>rugi kuantisasi; N langkah berurutan</td><td>dua jenis loss dan sampler; serving khusus</td><td>LLM tidak melihat hasil; dua sistem</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Definisi kerjanya: pola ditentukan oleh <b>apa yang dikeluarkan LLM untuk gambar dan lewat loss apa</b>. Pada (a) loss-nya cross-entropy atas kode diskret. Pada (b) loss-nya loss diffusion atau flow atas nilai kontinu, dan backbone LLM ikut menerima gradien. Pada (c) LLM sama sekali tidak punya loss gambar karena dibekukan sebagai encoder.</p>
+  <p>Beberapa singkatan di tabel akan terus muncul. <b>VAE</b> (variational autoencoder) memampatkan gambar menjadi <i>laten</i> kontinu yang jauh lebih kecil, misalnya 128 × 128 × 16 angka untuk gambar 1024 × 1024, dan decoder-nya mengembalikan laten menjadi piksel. <b>DiT</b> (diffusion Transformer) adalah denoiser berbasis Transformer; <b>MMDiT</b> adalah varian yang memproses token teks dan token gambar dalam satu attention gabungan. <b>CFG</b> (classifier-free guidance) menjalankan denoiser dua kali per langkah, dengan dan tanpa prompt, lalu memperkuat selisihnya. Teori ketiganya ada di kursus tetangga AI Image.</p>
+
+  <figure class="fig wide" id="g36-1">
+    <svg class="dg" viewBox="0 0 960 545" role="img" aria-label="Tiga pipeline berdampingan: token diskret autoregresif, autoregresif dengan kepala diffusion, dan LLM sebagai text encoder untuk diffusion terpisah">
+      <defs>
+        <marker id="m36a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="m36a1v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah violet"/></marker>
+        <marker id="m36a1g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker>
+        <g id="m36-img"><rect fill="#7fb3e3" x="0" y="0" width="52" height="34"/><rect fill="#4f9a4a" x="0" y="34" width="52" height="18"/><rect fill="#f2c94c" x="38" y="5" width="8" height="8"/><rect fill="#6b2f27" x="10" y="17" width="16" height="6"/><rect fill="#c8574b" x="11" y="23" width="14" height="11"/><rect fill="#5a3824" x="16" y="27" width="4" height="7"/></g>
+      </defs>
+      <!-- lajur (a) -->
+      <text class="t big" x="10" y="24">(a) Token diskret autoregresif</text>
+      <g data-tip="<b>Prompt</b><br>Teks permintaan, dipotong tokenizer teks menjadi ID."><rect class="box yellow" x="10" y="62" width="72" height="52" rx="9"/><text class="t sm" x="46" y="93" text-anchor="middle">Prompt</text></g>
+      <g data-tip="<b>Tokenizer teks</b><br>BPE biasa. Pada Chameleon kosakatanya 65.536 token, sudah termasuk 8.192 kode gambar."><rect class="box gray" x="104" y="62" width="92" height="52" rx="9"/><text class="t sm" x="150" y="85" text-anchor="middle">Tokenizer</text><text class="s" x="150" y="101" text-anchor="middle">teks</text></g>
+      <g data-tip="<b>LLM</b><br>Transformer kausal. Satu forward per token gambar, dengan KV cache."><rect class="box violet" x="218" y="56" width="118" height="64" rx="10"/><text class="t big" x="277" y="93" text-anchor="middle">LLM</text></g>
+      <g data-tip="<b>Kepala logit</b><br>Softmax atas K kode gambar, mis. K = 16.384 (Janus) atau 8.192 (Chameleon)."><rect class="box acc" x="358" y="62" width="104" height="52" rx="9"/><text class="t sm" x="410" y="85" text-anchor="middle">softmax K</text><text class="s m" x="410" y="101" text-anchor="middle">1 × K</text></g>
+      <g data-tip="<b>Sampling</b><br>Temperature, top-k, top-p seperti teks (M26). Hasilnya satu bilangan bulat."><rect class="box acc" x="484" y="62" width="88" height="52" rx="9"/><text class="t sm" x="528" y="85" text-anchor="middle">Sampling</text><text class="s m" x="528" y="101" text-anchor="middle">q_i ∈ ℤ</text></g>
+      <g data-tip="<b>Decoder VQ</b><br>Lookup codebook lalu konvolusi upsample: N bilangan bulat → piksel."><rect class="box gray" x="594" y="62" width="96" height="52" rx="9"/><text class="t sm" x="642" y="85" text-anchor="middle">Decoder</text><text class="s" x="642" y="101" text-anchor="middle">VQ</text></g>
+      <use href="#m36-img" x="712" y="62"/>
+      <path class="ln" d="M82 88H102" marker-end="url(#m36a1)"/><path class="ln" d="M196 88H216" marker-end="url(#m36a1)"/><path class="ln" d="M336 88H356" marker-end="url(#m36a1)"/><path class="ln" d="M462 88H482" marker-end="url(#m36a1)"/><path class="ln" d="M572 88H592" marker-end="url(#m36a1)"/><path class="ln" d="M690 88H710" marker-end="url(#m36a1)"/>
+      <path class="ln violet thick" d="M528 62 C528 34 300 34 300 54" marker-end="url(#m36a1v)"/>
+      <text class="s ink" x="414" y="40" text-anchor="middle">N kali, 1 token gambar per langkah</text>
+      <text class="s" x="10" y="140">Chameleon, Emu3, Janus-Pro · token = bilangan bulat · loss = cross-entropy</text>
+      <path class="ln dash" d="M10 165H790"/>
+      <!-- lajur (b) -->
+      <text class="t big" x="10" y="199">(b) Autoregresif + kepala diffusion</text>
+      <g data-tip="<b>Prompt</b>"><rect class="box yellow" x="10" y="237" width="72" height="52" rx="9"/><text class="t sm" x="46" y="268" text-anchor="middle">Prompt</text></g>
+      <g data-tip="<b>LLM</b><br>Transformer; keluaran di posisi i adalah vektor kondisi z_i, bukan logit."><rect class="box violet" x="104" y="231" width="118" height="64" rx="10"/><text class="t big" x="163" y="268" text-anchor="middle">LLM</text></g>
+      <g data-tip="<b>z_i</b><br>Vektor kondisi untuk token i, mis. 1.024 dimensi."><rect class="box cyan" x="244" y="243" width="56" height="40" rx="8"/><text class="t sm m" x="272" y="268" text-anchor="middle">z_i</text></g>
+      <g data-tip="<b>Kepala diffusion kecil</b><br>MLP residual dengan AdaLN (MAR: default 3 blok × 1.024). Dijalankan S kali per token."><rect class="box green" x="322" y="237" width="140" height="52" rx="9"/><text class="t sm" x="392" y="260" text-anchor="middle">Kepala diffusion</text><text class="s" x="392" y="276" text-anchor="middle">MLP kecil</text></g>
+      <g data-tip="<b>x_i kontinu</b><br>Nilai token: vektor laten VAE, mis. 16 kanal."><rect class="box cyan" x="484" y="243" width="88" height="40" rx="8"/><text class="t sm m" x="528" y="268" text-anchor="middle">x_i ∈ ℝ^C</text></g>
+      <g data-tip="<b>Decoder VAE</b><br>Laten kontinu → piksel. Tidak ada codebook."><rect class="box gray" x="594" y="237" width="96" height="52" rx="9"/><text class="t sm" x="642" y="260" text-anchor="middle">Decoder</text><text class="s" x="642" y="276" text-anchor="middle">VAE</text></g>
+      <use href="#m36-img" x="712" y="237"/>
+      <path class="ln" d="M82 263H102" marker-end="url(#m36a1)"/><path class="ln" d="M222 263H242" marker-end="url(#m36a1)"/><path class="ln" d="M300 263H320" marker-end="url(#m36a1)"/><path class="ln" d="M462 263H482" marker-end="url(#m36a1)"/><path class="ln" d="M572 263H592" marker-end="url(#m36a1)"/><path class="ln" d="M690 263H710" marker-end="url(#m36a1)"/>
+      <path class="ln green thick" d="M372 237 C372 216 412 216 412 235" marker-end="url(#m36a1g)"/>
+      <text class="s ink" x="392" y="212" text-anchor="middle">S langkah per token</text>
+      <path class="ln violet thick" d="M528 289 C528 322 170 322 170 297" marker-end="url(#m36a1v)"/>
+      <text class="s ink" x="350" y="330" text-anchor="middle">token berikutnya (atau kelompok token, pada MAR)</text>
+      <text class="s" x="10" y="350">MAR, NextStep-1 · token = vektor · loss = diffusion/flow · varian b2: diffusion di dalam LLM (Transfusion, BAGEL, HunyuanImage 3.0)</text>
+      <path class="ln dash" d="M10 362H790"/>
+      <!-- lajur (c) -->
+      <text class="t big" x="10" y="394">(c) LLM sebagai text encoder</text>
+      <g data-tip="<b>Prompt</b>"><rect class="box yellow" x="10" y="432" width="72" height="52" rx="9"/><text class="t sm" x="46" y="463" text-anchor="middle">Prompt</text></g>
+      <g data-tip="<b>LLM/VLM beku</b><br>Dijalankan sekali. Tidak mengambil sampel. Contoh: Qwen2.5-VL-7B (Qwen-Image)."><rect class="box frozen" x="104" y="426" width="118" height="64" rx="10"/><text class="t sm" x="163" y="455" text-anchor="middle">LLM/VLM</text><text class="s" x="163" y="472" text-anchor="middle">beku · sekali</text></g>
+      <g data-tip="<b>Hidden state L × d</b><br>Satu vektor per token prompt, mis. L × 3.584 (Qwen-Image)."><rect class="box cyan" x="244" y="438" width="62" height="40" rx="8"/><text class="t sm m" x="275" y="463" text-anchor="middle">L × d</text></g>
+      <g data-tip="<b>DiT / MMDiT</b><br>Denoiser Transformer terpisah. Memproses SEMUA token gambar di setiap langkah."><rect class="box green" x="328" y="426" width="150" height="64" rx="10"/><text class="t big" x="403" y="463" text-anchor="middle">DiT / MMDiT</text></g>
+      <g data-tip="<b>Derau laten</b><br>Titik awal: derau Gaussian berbentuk laten VAE, mis. 128 × 128 × 16."><rect class="box gray" x="328" y="500" width="150" height="24" rx="7"/><text class="s" x="403" y="516" text-anchor="middle">derau laten</text></g>
+      <g data-tip="<b>Decoder VAE</b>"><rect class="box gray" x="594" y="432" width="96" height="52" rx="9"/><text class="t sm" x="642" y="455" text-anchor="middle">Decoder</text><text class="s" x="642" y="471" text-anchor="middle">VAE</text></g>
+      <use href="#m36-img" x="712" y="432"/>
+      <path class="ln" d="M82 458H102" marker-end="url(#m36a1)"/><path class="ln" d="M222 458H242" marker-end="url(#m36a1)"/><path class="ln" d="M306 458H326" marker-end="url(#m36a1)"/><path class="ln" d="M478 458H592" marker-end="url(#m36a1)"/><path class="ln" d="M690 458H710" marker-end="url(#m36a1)"/><path class="ln" d="M403 500V492" marker-end="url(#m36a1)"/>
+      <path class="ln green thick" d="M368 426 C368 404 438 404 438 424" marker-end="url(#m36a1g)"/>
+      <text class="s ink" x="403" y="400" text-anchor="middle">S langkah, semua token</text>
+      <text class="s" x="490" y="540">Qwen-Image, FLUX.2, Z-Image · LLM tidak mengambil sampel</text>
+      <!-- kolom tiga pertanyaan -->
+      <g data-tip="<b>Tiga pertanyaan</b><br>Apa yang keluar dari LLM? Lewat loss apa? Berapa langkah?">
+        <rect class="box" x="800" y="56" width="152" height="70" rx="9"/><text class="s b ink" x="810" y="74">keluar: logit K</text><text class="s ink" x="810" y="92">loss: cross-entropy</text><text class="s ink" x="810" y="110">langkah: N (raster)</text>
+        <rect class="box" x="800" y="231" width="152" height="70" rx="9"/><text class="s b ink" x="810" y="249">keluar: z_i</text><text class="s ink" x="810" y="267">loss: diffusion/flow</text><text class="s ink" x="810" y="285">langkah: AR × S kepala</text>
+        <rect class="box" x="800" y="426" width="152" height="70" rx="9"/><text class="s b ink" x="810" y="444">keluar: hidden state</text><text class="s ink" x="810" y="462">loss gambar: tidak ada</text><text class="s ink" x="810" y="480">langkah: 1 + S DiT</text>
+        <text class="t sm" x="876" y="34" text-anchor="middle">Tiga pertanyaan</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 36.1.</b> Tiga pola berdampingan. Busur ungu = loop LLM, busur hijau = loop denoising. Kolom kanan menjawab tiga pertanyaan pembeda untuk tiap pola. Diadaptasi dari kerangka R16 kursus AI Image dan diagram arsitektur Chameleon (arXiv 2405.09818), MAR (2406.11838), dan Qwen-Image (2508.02324).</figcaption>
+  </figure>
+
+  <p>Batas antarpola tidak selalu tegas. GLM-Image (Z.ai, Januari 2026, lisensi MIT) memakai model autoregresif 9 miliar parameter untuk menghasilkan token gambar ringkas sebagai rencana, lalu decoder DiT 7 miliar parameter merender gambar akhirnya. Itu pola (a) sebagai perencana yang disambung ke pola (c) sebagai perender. Tabel di atas adalah peta untuk berpikir, bukan taksonomi resmi.</p>
+  <p>Setiap pola membayar sesuatu. Pola (a) paling terpadu: satu kosakata, satu loss, satu model yang bisa membaca dan menulis gambar dalam percakapan yang sama. Bayarannya adalah informasi yang hilang saat gambar dikuantisasi, ditambah ribuan langkah berurutan. Pola (b) menghindari kuantisasi tetapi menambah sampler kedua yang harus didukung infrastruktur serving. Pola (c) paling modular: denoiser bisa kecil dan cepat, encoder bisa diganti. Bayarannya, LLM tidak pernah melihat gambar yang dihasilkannya, sehingga edit multi-giliran harus diatur di luar model.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "model chat yang menggambar pasti memakai diffusion", atau sebaliknya "pasti autoregresif".</b> Untuk model berbobot terbuka, laporan teknis dan kode menjawab pertanyaan ini. Untuk model tertutup, jawabannya tidak diketahui kecuali vendor menyatakannya. Satu-satunya pernyataan eksplisit vendor frontier tentang generator gambarnya adalah OpenAI untuk 4o image generation (Maret 2025): autoregresif <span class="claim" data-claim="resmi"></span>. Arsitektur GPT Image 2.x dan Nano Banana tidak diungkap. Rinciannya di <a href="#s-kata-vendor">bagian tentang kata vendor</a>.</p>
+  </div>
+
+  <h3>Peta model per pola</h3>
+  <p>Tabel berikut adalah aset <code>tabel-generasi</code>: 30 model generasi gambar dan video dengan pola, ukuran, lisensi, dan sumber tiap baris. Pola model tertutup hanya diisi bila vendor menyatakannya. Saring per pola untuk melihat bahwa model gambar terbuka 2025–2026 paling banyak jatuh di pola (c).</p>
+  <div id="tabel-generasi-view">
+    <div class="m36-filter" role="group" aria-label="Saring tabel per pola" data-role="filter"></div>
+    <div class="table-wrap m36-gen-wrap"><table class="m36-gen"><thead><tr><th>Model</th><th>Pola</th><th>Ukuran</th><th>Lisensi</th><th>Inti</th></tr></thead><tbody data-role="rows"></tbody></table></div>
+    <p class="src-date" data-sumber="aset tabel-generasi (sidecar riset R36; arXiv, kartu model, dokumen vendor, riset AI Image R14/R16/R19)" data-tanggal="24 Des 2026"></p>
+  </div>
+
+  <p>Lab berikut menggambar ketiga pipeline sebagai rangkaian balok di ruang 3D. Klik balok untuk melihat perannya, shape masukan dan keluarannya pada resolusi terpilih, dan contoh model terbuka. Angka di bawah adegan dihitung dengan rumus jumlah token dan langkah yang diturunkan di bagian-bagian berikutnya.</p>
+
+  <div class="lab" id="lab-tiga-pola-3d" data-tags="3D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Tiga Pola Generasi Gambar</h3></div>
+    <p class="lab-goal">Yang harus disadari: "LLM yang bisa menggambar" bisa berarti tiga rancangan yang sangat berbeda. Perhatikan di mana LLM berhenti, siapa yang menghasilkan nilai gambar, dan berapa kali tiap jaringan dijalankan.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="bars" aria-label="Batang skala log: jumlah forward jaringan besar dan evaluasi kepala kecil untuk tiga pola"></canvas>
+        <p class="stage-cap" data-role="cap"></p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Resolusi gambar</span><div class="seg" data-c="res"><button type="button" data-value="256">256²</button><button type="button" data-value="512">512²</button><button type="button" data-value="1024" class="on">1024²</button></div></div>
+        <label class="ctrl"><span>Langkah denoising S</span><output></output><input type="range" data-c="S" min="1" max="100" step="1" value="50"></label>
+        <label class="toggle"><input type="checkbox" data-c="cfg" checked> CFG di pola (c): 2 forward per langkah</label>
+        <div class="ctrl"><span>Urutan pola (b)</span><div class="seg" data-c="mode"><button type="button" data-value="mar" class="on">MAR 64 langkah</button><button type="button" data-value="raster">raster</button></div></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="run">Jeda animasi</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pada 1024², S = 50, CFG aktif: pola (a) butuh 4.096 forward LLM berurutan, pola (c) hanya 1 forward LLM ditambah 100 forward DiT. Tetapi setiap forward DiT memproses 4.096 token sekaligus, sedangkan forward LLM di (a) hanya satu token baru.</li>
+        <li>Pola (b) mode MAR: 64 langkah AR, tetapi kepala kecil dievaluasi 4.096 × 50 = 204.800 kali. Ganti ke raster: langkah AR naik ke 4.096.</li>
+        <li>Turunkan resolusi ke 256²: semua pola memakai 256 token. Dengan S = 100, kepala MAR dievaluasi 25.600 kali: 256 token × 100 langkah denoising (setelan paper MAR), angka yang sama dengan tabel hitungan langkah di bagian kepala diffusion.</li>
+        <li>Geser S ke 1: pola (b) dan (c) tinggal satu langkah denoising. Keterangan di bawah adegan memberi peringatan, karena satu langkah menghasilkan rata-rata yang kabur (Lab 36.4).</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     2 · TOKENIZER GAMBAR
+     ===================================================================== -->
+<section class="sec" id="s-token-gambar" data-title="Tokenizer gambar">
+  <h2>Tokenizer gambar: dari piksel ke bilangan bulat</h2>
+  <p>Sebelum LLM bisa menulis gambar, gambar perlu kosakata. Untuk teks, tokenizer BPE memetakan potongan teks ke ID dari tabel tetap (<a href="../m06-tokenisasi/index.html#s-bpe">M06</a>). Untuk gambar, tabelnya dipelajari. Tokenizer gambar memotong gambar menjadi petak, meringkas tiap petak menjadi vektor, lalu mengganti vektor itu dengan <b>nomor entri terdekat</b> di sebuah tabel vektor bernama <span data-g="Codebook">codebook</span>. Hasilnya grid bilangan bulat yang bisa diperlakukan persis seperti ID token teks.</p>
+  <div class="callout intuition">
+    <p>Bayangkan mozaik dari keping keramik. Pengrajin hanya punya K jenis keping. Untuk setiap petak foto, ia memilih jenis keping yang paling mirip, lalu cukup mencatat nomor jenisnya. Daftar nomor itu adalah "teks" gambar. Makin banyak jenis keping, makin mirip mozaiknya, tetapi daftar nomornya tetap sama panjang.</p>
+  </div>
+  <p>Rancangan dasarnya berasal dari VQ-VAE (van den Oord, Vinyals &amp; Kavukcuoglu, 2017) dan disempurnakan VQGAN (Esser, Rombach &amp; Ommer, 2020). Ada tiga bagian. Encoder \(E\) memetakan gambar \(x \in \mathbb R^{H\times W\times 3}\) ke grid laten \(z_e \in \mathbb R^{h\times w\times d}\) dengan \(h = H/f\) dan \(w = W/f\). Codebook \(\mathcal C = \{e_1, \dots, e_K\} \subset \mathbb R^d\) berisi K vektor. Kuantisasi mengganti setiap posisi dengan entri terdekat:</p>
+  $$q_{ij} = \arg\min_{k}\, \lVert z_{e,ij} - e_k \rVert_2^2, \qquad z_{q,ij} = e_{q_{ij}}.$$
+  <dl class="eq-explain">
+    <dt>\(f\)</dt><dd>faktor kompresi spasial encoder: satu posisi laten mewakili petak \(f\times f\) piksel</dd>
+    <dt>\(K\)</dt><dd>ukuran codebook, jumlah "kata" dalam kosakata gambar</dd>
+    <dt>\(d\)</dt><dd>dimensi vektor laten dan vektor kode</dd>
+    <dt>\(q_{ij}\)</dt><dd>token gambar di posisi (i, j): bilangan bulat 0 … K−1</dd>
+  </dl>
+  <p>Decoder \(D\) membangun kembali gambar dari vektor kode: \(\hat x = D(z_q)\). Operasi \(\arg\min\) ini disebut <span data-g="Kuantisasi vektor">kuantisasi vektor</span>. Encoder, codebook, dan decoder dilatih bersama dengan loss rekonstruksi ditambah dua suku untuk codebook, dengan trik stop-gradient dan straight-through estimator karena argmin tidak punya gradien. Penurunan lengkapnya ada di kursus tetangga AI Image (M09). Yang penting untuk LLM: setelah tokenizer selesai dilatih, ia dibekukan, lalu setiap gambar data latih diubah menjadi deretan <span data-g="Token gambar diskret">token gambar diskret</span>.</p>
+
+  <figure class="fig wide" id="g36-2">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Tokenizer gambar: encoder, kuantisasi ke codebook, grid bilangan bulat, lookup, dan decoder">
+      <defs>
+        <marker id="m36a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <g id="m36-house"><rect fill="#7fb3e3" x="0" y="0" width="110" height="72"/><rect fill="#4f9a4a" x="0" y="72" width="110" height="38"/><circle fill="#f2c94c" cx="82" cy="24" r="11"/><path fill="#6b2f27" d="M20 52L42 34L64 52z"/><rect fill="#c8574b" x="24" y="52" width="36" height="28"/><rect fill="#5a3824" x="38" y="62" width="8" height="18"/></g>
+      </defs>
+      <use href="#m36-house" x="12" y="40"/>
+      <g class="m36-grid"><path d="M12 53.75H122M12 67.5H122M12 81.25H122M12 95H122M12 108.75H122M12 122.5H122M12 136.25H122M25.75 40V150M39.5 40V150M53.25 40V150M67 40V150M80.75 40V150M94.5 40V150M108.25 40V150"/><rect x="12" y="40" width="110" height="110"/></g>
+      <text class="t sm" x="67" y="28" text-anchor="middle">512 × 512 × 3</text>
+      <text class="s" x="67" y="168" text-anchor="middle">grid 32 × 32 (digambar 8 × 8)</text>
+      <path class="ln" d="M128 95H176" marker-end="url(#m36a2)"/><text class="s" x="152" y="84" text-anchor="middle">E</text><text class="s m" x="152" y="112" text-anchor="middle">f = 16</text>
+      <g data-tip="<b>Laten z_e</b><br>32 × 32 posisi, tiap posisi satu vektor d-dimensi.">
+        <path class="m36-face cyan" d="M182 62h70v66h-70z"/><path class="m36-face cyan" d="M182 62l18-16h70l-18 16z"/><path class="m36-face cyan" d="M252 62l18-16v66l-18 16z"/>
+        <rect x="226" y="70" width="12" height="12" class="m36-cell on"/>
+        <text class="t sm" x="226" y="148" text-anchor="middle">z_e: 32 × 32 × d</text>
+      </g>
+      <path class="ln acc" d="M238 76C282 70 300 82 336 92" marker-end="url(#m36a2)"/>
+      <g data-tip="<b>Kuantisasi</b><br>Vektor dibandingkan dengan K entri codebook (di sini 12 titik sebagai ilustrasi dari 8.192) dan diganti nomor entri terdekat.">
+        <rect class="box" x="340" y="34" width="178" height="132" rx="10"/>
+        <g class="f-muted"><circle cx="362" cy="58" r="4"/><circle cx="398" cy="70" r="4"/><circle cx="452" cy="52" r="4"/><circle cx="494" cy="66" r="4"/><circle cx="370" cy="104" r="4"/><circle cx="412" cy="122" r="4"/><circle cx="482" cy="104" r="4"/><circle cx="504" cy="138" r="4"/><circle cx="360" cy="146" r="4"/><circle cx="430" cy="152" r="4"/><circle cx="470" cy="146" r="4"/></g>
+        <circle class="f-cyan" cx="446" cy="96" r="5"/><circle class="f-acc" cx="434" cy="84" r="5"/>
+        <path class="ln dash" d="M446 96L434 84"/>
+        <text class="s ink" x="452" y="114">vektor z</text><text class="s ink" x="386" y="88">e₄₇₂₁</text>
+        <text class="s" x="429" y="182" text-anchor="middle">argmin jarak → indeks 4721 (contoh)</text>
+      </g>
+      <path class="ln" d="M522 96H560" marker-end="url(#m36a2)"/>
+      <g data-tip="<b>Token gambar diskret</b><br>1.024 bilangan bulat 0 … 8.191. Inilah yang dilihat LLM.">
+        <rect class="box acc" x="564" y="48" width="128" height="100" rx="8"/>
+        <text class="s m ink" x="574" y="68">4721  802 8190</text><text class="s m ink" x="574" y="86">4721 4721   17</text><text class="s m ink" x="574" y="104">3305 6011   17</text><text class="s m ink" x="574" y="122">3305  519 2048</text><text class="s m ink" x="574" y="140">…</text>
+        <text class="t sm" x="628" y="166" text-anchor="middle">1.024 token</text><text class="s" x="628" y="182" text-anchor="middle">13 bit/token = 13.312 bit</text>
+      </g>
+      <path class="ln" d="M696 96H730" marker-end="url(#m36a2)"/><text class="s" x="713" y="84" text-anchor="middle">lookup</text>
+      <g data-tip="<b>Laten terkuantisasi z_q</b><br>Tiap posisi diganti vektor codebook-nya.">
+        <path class="m36-face green" d="M736 66h56v58h-56z"/><path class="m36-face green" d="M736 66l14-13h56l-14 13z"/><path class="m36-face green" d="M792 66l14-13v58l-14 13z"/>
+        <text class="t sm" x="768" y="148" text-anchor="middle">z_q</text>
+      </g>
+      <path class="ln" d="M810 96H832" marker-end="url(#m36a2)"/><text class="s" x="821" y="84" text-anchor="middle">D</text>
+      <g opacity=".78" data-tip="<b>Rekonstruksi</b><br>Mirip, tetapi detail yang tidak tertampung codebook (mis. teks kecil) hilang."><use href="#m36-house" x="840" y="40" transform="translate(840 40) scale(.98) translate(-840 -40)"/></g>
+      <text class="t sm" x="895" y="28" text-anchor="middle">rekonstruksi x̂</text>
+      <rect class="box" x="12" y="214" width="936" height="96" rx="10"/>
+      <text class="t" x="28" y="242">Hitungan Chameleon (H = W = 512, f = 16, K = 8.192)</text>
+      <text class="s m ink" x="28" y="268">N = (512/16) · (512/16) = 32 · 32 = 1.024 token</text>
+      <text class="s m ink" x="28" y="290">bit/token = log₂ 8.192 = 13  →  1.024 · 13 = 13.312 bit per gambar</text>
+      <text class="s m ink" x="500" y="268">bit mentah = 512 · 512 · 3 · 8 = 6.291.456</text>
+      <text class="s m ink" x="500" y="290">rasio = 6.291.456 / 13.312 = 24 · 16² / 13 = 472,6×</text>
+    </svg>
+    <figcaption><b>Gambar 36.2.</b> Tokenizer gambar: encode, kuantisasi, decode. Angka indeks di grid adalah contoh ilustratif; jumlah token, bit, dan rasio dihitung. Diadaptasi dari van den Oord dkk. (2017) dan Esser dkk. (2020/2021); angka Chameleon dari arXiv 2405.09818.</figcaption>
+  </figure>
+
+  <h3>Hitungan: berapa token, berapa bit</h3>
+  <figure class="fig" id="video-codebook-gambar">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-codebook-gambar.jpg" src="../../videos/v-codebook-gambar.mp4" aria-label="Video: 64 angka yang ternyata gambar: codebook, token, dan bit"></video>
+    <figcaption><b>Video 184 detik, bernarasi.</b> Satu gambar kecil ditulis sebagai 64 nomor codebook lalu digambar lagi, lengkap dengan detail yang hilang. Sesudah itu token, bit, dan rasio kompresi Chameleon dihitung seperti di tabel di bawah ini. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Jumlah token per gambar sama dengan jumlah posisi laten. Setiap token adalah satu indeks dari K pilihan, jadi menulisnya butuh \(\log_2 K\) bit:</p>
+  $$N = \frac{H}{f}\cdot\frac{W}{f}, \qquad \text{bit}_{\text{token}} = \log_2 K, \qquad \text{bit}_{\text{gambar}} = N\log_2 K.$$
+  <p>Gambar mentah RGB 8-bit membutuhkan \(24HW\) bit: tiga kanal kali delapan bit per piksel. Rasio kompresi indeks didapat dengan membagi keduanya, lalu mensubstitusi \(N = HW/f^2\):</p>
+  $$\text{rasio} = \frac{24HW}{N\log_2 K} = \frac{24HW}{\dfrac{HW}{f^2}\,\log_2 K} = \frac{24\, f^2}{\log_2 K}.$$
+  <p>Ukuran gambar hilang dari rumus akhir: rasio hanya bergantung pada f dan K. Cek dengan konfigurasi Chameleon (f = 16, K = 8.192): \(24\cdot 256/13 = 6.144/13 = 472{,}6\). Untuk gambar 512×512 itu berarti \(N = 32\cdot 32 = 1.024\) token, 13 bit per token, 13.312 bit per gambar dibandingkan 6.291.456 bit mentah. Untuk gambar 1024×1024 dengan tokenizer Emu3.5 (f = 16, K = 131.072): \(N = 64\cdot 64 = 4.096\) token, 17 bit per token, 69.632 bit, rasio 361,4×.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Ukuran</th><th>f</th><th>K</th><th>Token N</th><th>bit/token</th><th>bit per gambar</th><th>bit mentah</th><th>rasio</th><th>Model terbuka dengan konfigurasi ini</th></tr></thead>
+      <tbody>
+        <tr><td>256×256</td><td>16</td><td>16.384</td><td>256</td><td>14</td><td>3.584</td><td>1.572.864</td><td>438,9×</td><td>LlamaGen (dim kode 8)</td></tr>
+        <tr><td>384×384</td><td>16</td><td>16.384</td><td>576</td><td>14</td><td>8.064</td><td>3.538.944</td><td>438,9×</td><td>Janus / Janus-Pro</td></tr>
+        <tr><td>512×512</td><td>16</td><td>8.192</td><td>1.024</td><td>13</td><td>13.312</td><td>6.291.456</td><td>472,6×</td><td>Chameleon</td></tr>
+        <tr><td>512×512</td><td>8</td><td>32.768</td><td>4.096</td><td>15</td><td>61.440</td><td>6.291.456</td><td>102,4×</td><td>Emu3 (gambar)</td></tr>
+        <tr><td>1024×1024</td><td>16</td><td>131.072</td><td>4.096</td><td>17</td><td>69.632</td><td>25.165.824</td><td>361,4×</td><td>Emu3.5 (IBQ)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="dihitung (riset R36, m36_vectors.py); konfigurasi dari arXiv 2406.06525, 2410.13848, 2405.09818, 2409.18869 dan riset AI Image R16" data-tanggal="24 Des 2026"></p>
+  <p>Cara membaca tabel: menggandakan sisi gambar mengalikan N empat kali, sedangkan menggandakan K hanya menambah <b>satu bit</b> per token. Panjang urutan yang harus diproses LLM ditentukan oleh f, hampir tidak oleh K. Itu sebabnya model AR diskret condong ke f = 16. Dengan f = 8 (Emu3), gambar 512×512 sudah memakan 4.096 posisi, sama dengan gambar 1024×1024 pada f = 16.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "token gambar sama dengan piksel".</b> Satu token Chameleon mewakili petak 16×16×3 = 768 nilai 8-bit, atau 6.144 bit, dengan indeks 13 bit. Isinya ringkasan petak yang dipelajari, bukan warna satu titik. Detail yang tidak tertampung codebook hilang dan hanya bisa ditebak kembali oleh decoder. Laporan Chameleon sendiri mencatat tokenizer-nya lemah merekonstruksi gambar yang memuat banyak teks (arXiv 2405.09818 §2.1).</p>
+  </div>
+
+  <h3>Codebook besar: rekonstruksi membaik, generasi belum tentu</h3>
+  <p>Codebook yang lebih besar memberi rekonstruksi lebih tajam, karena tiap petak punya lebih banyak pilihan yang dekat. Bagi LLM, K yang besar berarti softmax dengan lebih banyak kelas dan lebih sedikit contoh per kelas. MAGVIT-v2 (Yu dkk., 2023) menulis bahwa perbaikan rekonstruksi "only extends to generation when the vocabulary size is small, and a very large vocabulary can actually hurt the performance of the language model". Pengamatan ini mendorong kuantizer tanpa codebook eksplisit seperti FSQ dan LFQ, serta token biner; rinciannya ada di kursus AI Image (M09 dan M16). Di Lab 36.4 kita akan melihat gejala yang sama dari arah lain: grid 64×64 punya 4.096 kelas, tetapi hanya 960 sel yang benar-benar terisi data.</p>
+
+  <h3>Tokenizer model terbuka di <code>transformers</code></h3>
+  <p>Konfigurasi tokenizer tiga model terpadu terbuka bisa dibaca tanpa mengunduh bobot. Nilai default kelas config cocok dengan angka paper:</p>
+  <div class="code" data-lang="python" data-file="introspeksi_vqvae.py" data-verif="introspeksi" data-verif-note="hanya impor dan nilai default config; bobot 1–7B tidak diunduh">
+<script type="text/plain">
+import inspect
+import transformers
+from transformers import ChameleonVQVAEConfig, Emu3VQVAEConfig, JanusVQVAEConfig
+
+print("transformers", transformers.__version__)
+for cls, kode, K_attr in [(JanusVQVAEConfig, "Janus", "num_embeddings"), (Emu3VQVAEConfig, "Emu3", "codebook_size"),
+                          (ChameleonVQVAEConfig, "Chameleon", "num_embeddings")]:
+    c = cls()                                   # nilai default kelas, bukan dari checkpoint
+    lv = len(c.channel_multiplier)              # jumlah tingkat resolusi encoder
+    extra = f", temporal_downsample_factor={c.temporal_downsample_factor}" if hasattr(c, "temporal_downsample_factor") else ""
+    res = f", resolution={c.resolution}" if hasattr(c, "resolution") else ""
+    print(f"{kode:<10} K = {K_attr}={getattr(c, K_attr)}, embed_dim={c.embed_dim}, "
+          f"channel_multiplier={c.channel_multiplier} -> f = 2^{lv - 1} = {2 ** (lv - 1)}{extra}{res}")
+
+from transformers import ChameleonForConditionalGeneration, Emu3ForConditionalGeneration, JanusForConditionalGeneration
+print("kelas model bisa diimpor:", ChameleonForConditionalGeneration.__name__, Emu3ForConditionalGeneration.__name__,
+      JanusForConditionalGeneration.__name__)
+src = inspect.getsource(JanusForConditionalGeneration.generate)
+print("JanusForConditionalGeneration.generate memuat 'generation_mode':", "generation_mode" in src)
+</script>
+    <ol class="ann">
+      <li data-lines="8">Kelas config dibuat tanpa argumen: nilai default kelas, tanpa unduhan.</li>
+      <li data-lines="9,13">Setiap tingkat resolusi kecuali yang terakhir melakukan satu downsample 2×, jadi f = 2<sup>tingkat−1</sup>.</li>
+      <li data-lines="15-19">Kelas model bisa diimpor, dan sumber <code>generate</code> Janus memuat argumen mode generasi. Bobotnya tidak dimuat.</li>
+    </ol>
+  </div>
+  <pre class="code-out">transformers 5.27.1
+Janus      K = num_embeddings=16384, embed_dim=8, channel_multiplier=(1, 1, 2, 2, 4) -> f = 2^4 = 16
+Emu3       K = codebook_size=32768, embed_dim=4, channel_multiplier=(1, 2, 2, 4) -> f = 2^3 = 8, temporal_downsample_factor=4
+Chameleon  K = num_embeddings=8192, embed_dim=256, channel_multiplier=(1, 1, 2, 2, 4) -> f = 2^4 = 16, resolution=512
+kelas model bisa diimpor: ChameleonForConditionalGeneration Emu3ForConditionalGeneration JanusForConditionalGeneration
+JanusForConditionalGeneration.generate memuat 'generation_mode': True</pre>
+  <p>Skrip lengkap (<code>code/introspeksi_vqvae.py</code>) juga mencetak parameter keyword-only ketiga kelas; signature itu ada di kartu fungsi di bawah. Emu3 memakai f = 8 dan kompresi temporal 4 karena tokenizer yang sama juga dipakai untuk video. Metode <code>generate</code> Janus punya argumen <code>generation_mode</code> untuk memilih keluaran teks atau gambar.</p>
+  <div class="fn-ref" data-fns="transformers.JanusVQVAEConfig,transformers.Emu3VQVAEConfig,transformers.ChameleonVQVAEConfig,inspect.getsource"></div>
+
+  <p>Lab berikut menjalankan resep VQ yang sama dalam skala mainan: gambar sintetis 32×32, patch p×p langsung dikuantisasi (tanpa encoder neural), dan codebook dilatih dengan k-means di browser. Angka di lab identik dengan skrip Python di bawahnya karena keduanya memakai generator acak yang sama.</p>
+
+  <div class="lab" id="lab-vq-gambar" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Gambar menjadi Token Diskret</h3></div>
+    <p class="lab-goal">Yang harus disadari: setelah kuantisasi, gambar hanyalah deretan bilangan bulat seperti teks. Galat turun saat K naik, tetapi bit hanya bertambah \(\log_2 K\) per token; ukuran patch mengubah jumlah token secara kuadratik.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="panels" aria-label="Empat panel: gambar asli, rekonstruksi dari codebook, peta indeks token, dan isi codebook"></canvas>
+        <canvas data-role="pita" aria-label="Pita token: indeks codebook dalam urutan raster, seperti ID token teks"></canvas>
+        <p class="stage-cap"><b>Pita token</b> di atas adalah seluruh isi gambar setelah kuantisasi: N bilangan bulat dalam urutan raster blok. 16 token pertama ditebalkan. Gambar mentah 32×32×3 bernilai 24.576 bit.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Ukuran patch p</span><div class="seg" data-c="p"><button type="button" data-value="2">2×2</button><button type="button" data-value="4" class="on">4×4</button><button type="button" data-value="8">8×8</button></div></div>
+        <div class="ctrl"><span>Ukuran codebook K</span><div class="seg" data-c="K"><button type="button" data-value="2">2</button><button type="button" data-value="4">4</button><button type="button" data-value="8">8</button><button type="button" data-value="16" class="on">16</button><button type="button" data-value="32">32</button><button type="button" data-value="64">64</button></div></div>
+        <div class="m36-warn" data-role="warn"></div>
+        <label class="toggle"><input type="checkbox" data-c="idx" checked> Tampilkan angka indeks</label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="step">Latih langkah demi langkah</button><button class="btn sm" type="button" data-c="done">Selesaikan</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Mulai dari p = 4, K = 16: 64 token, MSE 0,002417, PSNR 26,17 dB, 256 bit (rasio 96×). Turunkan K ke 4: MSE naik ke 0,017174 (17,65 dB), bit hanya turun ke 128.</li>
+        <li>Naikkan K ke 32: MSE turun ke 0,000164 (37,85 dB) dengan 320 bit. Setiap penggandaan K menambah tepat 64 bit, satu bit per token.</li>
+        <li>Ganti p ke 2 dengan K = 16: token menjadi 256 (empat kali), bit per gambar 1.024, tetapi MSE hanya membaik sedikit (0,002148). Patch kecil memperbanyak token jauh lebih cepat daripada memperbaiki gambar.</li>
+        <li>Pilih p = 8, K = 16: K sama dengan jumlah patch, MSE menjadi 0 dan PSNR ∞. Codebook menghafal gambar ini: setiap patch punya entri sendiri. Codebook sungguhan dibagi jutaan gambar, jadi K jauh lebih kecil dari jumlah patch di data.</li>
+        <li>Klik "Latih langkah demi langkah" lalu ulangi klik: iterasi 0 adalah inisialisasi farthest-first, tiap klik berikutnya satu putaran k-means. MSE turun sampai penugasan tidak berubah lagi.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Skrip pendamping menghasilkan angka yang sama untuk delapan konfigurasi sekaligus:</p>
+  <div class="code" data-lang="python" data-file="vq_gambar_mainan.py" data-verif="dijalankan" data-verif-note="CPU, kurang dari 1 detik; k-means adalah hitungan non-neural">
+<script type="text/plain">
+def patches(img, p):                      # (H, W, 3) -> (N, 3p^2), urutan raster blok
+    H, W, _ = img.shape
+    return np.array([img[by*p:(by+1)*p, bx*p:(bx+1)*p, :].reshape(-1)
+                     for by in range(H // p) for bx in range(W // p)])
+
+def kmeans_det(X, K, iters=50):
+    C = [X[0].copy()]; d2 = ((X - C[0]) ** 2).sum(1)
+    while len(C) < K:                     # farthest-first: entri baru = patch terjauh
+        j = int(np.argmax(d2)); C.append(X[j].copy())
+        d2 = np.minimum(d2, ((X - X[j]) ** 2).sum(1))
+    C = np.array(C); assign = None
+    for it in range(1, iters + 1):
+        a = ((X[:, None, :] - C[None, :, :]) ** 2).sum(2).argmin(1)   # kuantisasi
+        if assign is not None and np.array_equal(a, assign):
+            return C, a, it - 1           # penugasan stabil
+        assign = a
+        for k in range(K):
+            if (a == k).any(): C[k] = X[a == k].mean(0)
+    return C, assign, iters
+
+def bit_gambar(N, K):
+    return N * math.log2(K)               # N token x log2 K bit
+</script>
+    <ol class="ann">
+      <li data-lines="1-4">Patch diratakan dalam urutan raster blok; isi tiap patch berurutan (y, x, kanal). Urutan ini juga dipakai lab.</li>
+      <li data-lines="7-10">Inisialisasi deterministik: mulai dari patch 0, lalu berulang kali ambil patch yang paling jauh dari semua entri. Seri dipecah ke indeks terkecil.</li>
+      <li data-lines="13">Langkah kuantisasi: entri terdekat untuk setiap patch. Inilah operasi \(\arg\min\) di rumus VQ.</li>
+      <li data-lines="17-18">Langkah update: entri codebook = rata-rata patch anggotanya. Klaster kosong mempertahankan entri lama.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python vq_gambar_mainan.py --semua
+gambar 32x32x3, bit mentah (8 bit per nilai): 24576
+piksel (0,0): [0.37737, 0.576561, 0.935289]  rata-rata kanal: [0.462265, 0.577127, 0.607328]
+ p   K token iter kode          MSE  PSNR(dB) bit/gambar  rasio angka di codebook
+ 4   4    64    3    4    0.0171739   17.6513        128  192.0               192
+ 4   8    64    2    8   0.00662943   21.7852        192  128.0               384
+ 4  16    64    1   16   0.00241697   26.1673        256   96.0               768
+ 4  32    64    1   32  0.000164054   37.8501        320   76.8              1536
+ 2  16   256    2   16   0.00214796   26.6797       1024   24.0               192
+ 2  64   256    3   64   0.00020003   36.9891       1536   16.0               768
+ 8   8    16    1    8   0.00694704   21.5820         48  512.0              1536
+ 8  16    16    1   16            0       inf         64  384.0              3072</pre>
+  <p>Kolom terakhir mengingatkan bahwa codebook juga punya ukuran: K entri × 3p² angka. Untuk p = 8, K = 16, codebook berisi 3.072 angka, persis sebanyak gambar itu sendiri. Itulah arti "menghafal".</p>
+  <div class="fn-ref" data-fns="numpy.argmin,numpy.argmax,numpy.minimum,numpy.array_equal,math.log2"></div>
+</section>
+
+<!-- =====================================================================
+     3 · AUTOREGRESIF ATAS TOKEN GAMBAR
+     ===================================================================== -->
+<section class="sec" id="s-ar-gambar" data-title="AR atas token gambar">
+  <h2>Menggambar token demi token</h2>
+  <p>Begitu gambar menjadi grid N bilangan bulat, kita bisa meratakannya menjadi urutan dan meminta LLM melanjutkannya. Tidak ada aturan baru. <span data-g="Chain rule probabilitas">Aturan rantai</span> yang memfaktorkan peluang kalimat (<a href="../m03-probabilitas-ngram/index.html#s-chain-rule">M03</a>) berlaku apa adanya:</p>
+  $$p(q_1, \dots, q_N \mid c) = \prod_{i=1}^{N} p(q_i \mid q_{&lt;i},\, c).$$
+  <dl class="eq-explain">
+    <dt>\(q_i\)</dt><dd>token gambar ke-i dalam urutan yang dipilih</dd>
+    <dt>\(c\)</dt><dd>kondisi: token teks prompt yang ditaruh di awal urutan</dd>
+    <dt>\(N\)</dt><dd>jumlah token gambar, mis. 1.024 untuk 512×512 dengan f = 16</dd>
+  </dl>
+  <p>Inilah <span data-g="Generasi gambar autoregresif">generasi gambar autoregresif</span>. Training memaksimalkan log-likelihood token gambar data dengan cross-entropy; generasi mengambil sampel satu token per langkah, persis seperti <span data-g="Generasi autoregresif">generasi autoregresif</span> teks.</p>
+
+  <h3>Satu kosakata untuk teks dan gambar</h3>
+  <p>Chameleon (Meta, 2024) mengambil cara paling langsung. Kode gambarnya, 8.192 buah, berada di dalam kosakata BPE yang totalnya 65.536 token. Satu Transformer, satu softmax, satu loss cross-entropy untuk teks dan gambar. Gambar dibungkus token pembatas awal dan akhir gambar, dan sejak lapis pertama token gambar serta teks berada di urutan yang sama: <span data-g="Fusi dini">fusi dini</span>. Laporan Chameleon mencatat training seperti ini tidak stabil pada skala besar dan butuh QK-Norm serta penataan ulang normalisasi.</p>
+  <p>Janus dan Janus-Pro (DeepSeek) memisahkan dua kebutuhan. Untuk memahami gambar mereka memakai encoder SigLIP-Large-Patch16-384. Untuk membuat gambar mereka memakai tokenizer VQ dengan codebook 16.384 dan kompresi 16. Token gambar masuk lewat adaptor MLP dua lapis dan keluar lewat kepala logit tersendiri berukuran 16.384. Gambar 384×384 menjadi 24×24 = 576 token.</p>
+
+  <h3>Urutan raster dan jumlah langkah</h3>
+  <p>Grid dua dimensi harus diratakan. Urutan paling sederhana adalah <span data-g="Urutan raster">urutan raster</span>: baris demi baris, kiri ke kanan, dengan indeks \(i = y\cdot w + x\). Konsekuensinya mudah terlewat. Tetangga <b>kiri</b> sebuah token berada satu langkah ke belakang, tetapi tetangga <b>atas</b> berada \(w\) langkah ke belakang. Pada grid 32×32 itu 32 token yang lalu. Model dengan konteks pendek tidak pernah melihat token di atasnya.</p>
+
+  <figure class="fig wide" id="g36-3">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Urutan raster pada grid 8 kali 8 dan prediksi per skala VAR">
+      <defs><marker id="m36a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah acc"/></marker></defs>
+      <text class="t big" x="20" y="22">Raster: 64 langkah untuk 64 token</text>
+      <g data-tip="<b>Urutan raster</b><br>Baris demi baris, kiri ke kanan: i = y·8 + x. Warna = adegan 1 dataset Lab 36.3 (matahari, awan, rumput)."><rect class="m36-sky" x="20" y="36" width="30" height="30"/><rect class="m36-sky" x="50" y="36" width="30" height="30"/><rect class="m36-sky" x="80" y="36" width="30" height="30"/><rect class="m36-sky" x="110" y="36" width="30" height="30"/><rect class="m36-sky" x="140" y="36" width="30" height="30"/><rect class="m36-sky" x="170" y="36" width="30" height="30"/><rect class="m36-sky" x="200" y="36" width="30" height="30"/><rect class="m36-sky" x="230" y="36" width="30" height="30"/><rect class="m36-sun" x="20" y="66" width="30" height="30"/><rect class="m36-sky" x="50" y="66" width="30" height="30"/><rect class="m36-sky" x="80" y="66" width="30" height="30"/><rect class="m36-sky" x="110" y="66" width="30" height="30"/><rect class="m36-sky" x="140" y="66" width="30" height="30"/><rect class="m36-sky" x="170" y="66" width="30" height="30"/><rect class="m36-sky" x="200" y="66" width="30" height="30"/><rect class="m36-sky" x="230" y="66" width="30" height="30"/><rect class="m36-sky" x="20" y="96" width="30" height="30"/><rect class="m36-sky" x="50" y="96" width="30" height="30"/><rect class="m36-sky" x="80" y="96" width="30" height="30"/><rect class="m36-sky" x="110" y="96" width="30" height="30"/><rect class="m36-sky" x="140" y="96" width="30" height="30"/><rect class="m36-sky" x="170" y="96" width="30" height="30"/><rect class="m36-cloud" x="200" y="96" width="30" height="30"/><rect class="m36-cloud" x="230" y="96" width="30" height="30"/><rect class="m36-sky" x="20" y="126" width="30" height="30"/><rect class="m36-sky" x="50" y="126" width="30" height="30"/><rect class="m36-sky" x="80" y="126" width="30" height="30"/><rect class="m36-sky" x="110" y="126" width="30" height="30"/><rect class="m36-sky" x="140" y="126" width="30" height="30"/><rect class="m36-sky" x="170" y="126" width="30" height="30"/><rect class="m36-sky" x="200" y="126" width="30" height="30"/><rect class="m36-sky" x="230" y="126" width="30" height="30"/><rect class="m36-sky" x="20" y="156" width="30" height="30"/><rect class="m36-sky" x="50" y="156" width="30" height="30"/><rect class="m36-sky" x="80" y="156" width="30" height="30"/><rect class="m36-sky" x="110" y="156" width="30" height="30"/><rect class="m36-sky" x="140" y="156" width="30" height="30"/><rect class="m36-sky" x="170" y="156" width="30" height="30"/><rect class="m36-sky" x="200" y="156" width="30" height="30"/><rect class="m36-sky" x="230" y="156" width="30" height="30"/><rect class="m36-grass" x="20" y="186" width="30" height="30"/><rect class="m36-grass" x="50" y="186" width="30" height="30"/><rect class="m36-grass" x="80" y="186" width="30" height="30"/><rect class="m36-grass" x="110" y="186" width="30" height="30"/><rect class="m36-grass" x="140" y="186" width="30" height="30"/><rect class="m36-grass" x="170" y="186" width="30" height="30"/><rect class="m36-grass" x="200" y="186" width="30" height="30"/><rect class="m36-grass" x="230" y="186" width="30" height="30"/><rect class="m36-grass" x="20" y="216" width="30" height="30"/><rect class="m36-grass" x="50" y="216" width="30" height="30"/><rect class="m36-grass" x="80" y="216" width="30" height="30"/><rect class="m36-grass" x="110" y="216" width="30" height="30"/><rect class="m36-grass" x="140" y="216" width="30" height="30"/><rect class="m36-grass" x="170" y="216" width="30" height="30"/><rect class="m36-grass" x="200" y="216" width="30" height="30"/><rect class="m36-grass" x="230" y="216" width="30" height="30"/><rect class="m36-grass" x="20" y="246" width="30" height="30"/><rect class="m36-grass" x="50" y="246" width="30" height="30"/><rect class="m36-grass" x="80" y="246" width="30" height="30"/><rect class="m36-grass" x="110" y="246" width="30" height="30"/><rect class="m36-grass" x="140" y="246" width="30" height="30"/><rect class="m36-grass" x="170" y="246" width="30" height="30"/><rect class="m36-grass" x="200" y="246" width="30" height="30"/><rect class="m36-grass" x="230" y="246" width="30" height="30"/><path class="m36-grid" d="M20 36H260M20 36V276M20 66H260M50 36V276M20 96H260M80 36V276M20 126H260M110 36V276M20 156H260M140 36V276M20 186H260M170 36V276M20 216H260M200 36V276M20 246H260M230 36V276M20 276H260M260 36V276"/><path class="ln acc" opacity=".55" d="M25 62L251 62M247 59L252 62L247 65M25 92L251 92M247 89L252 92L247 95M25 122L251 122M247 119L252 122L247 125M25 152L251 152M247 149L252 152L247 155M25 182L251 182M247 179L252 182L247 185M25 212L251 212M247 209L252 212L247 215M25 242L251 242M247 239L252 242L247 245M25 272L251 272M247 269L252 272L247 275"/><rect class="m36-cell up" fill-opacity=".35" x="141" y="97" width="28" height="28"/><rect class="m36-cell on" fill-opacity=".35" x="141" y="127" width="28" height="28"/><text x="35" y="55" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">1</text><text x="65" y="55" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">2</text><text x="95" y="55" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">3</text><text x="125" y="55" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">4</text><text x="155" y="55" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">5</text><text x="185" y="55" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">6</text><text x="215" y="55" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">7</text><text x="245" y="55" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">8</text><text x="35" y="85" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">9</text><text x="65" y="85" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">10</text><text x="95" y="85" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">11</text><text x="125" y="85" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">12</text><text x="155" y="85" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">13</text><text x="185" y="85" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">14</text><text x="215" y="85" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">15</text><text x="245" y="85" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">16</text><text x="35" y="115" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">17</text><text x="65" y="115" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">18</text><text x="95" y="115" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">19</text><text x="125" y="115" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">20</text><text x="155" y="115" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">21</text><text x="185" y="115" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">22</text><text x="215" y="115" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">23</text><text x="245" y="115" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">24</text><text x="35" y="145" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">25</text><text x="65" y="145" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">26</text><text x="95" y="145" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">27</text><text x="125" y="145" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">28</text><text x="155" y="145" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">29</text><text x="185" y="145" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">30</text><text x="215" y="145" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">31</text><text x="245" y="145" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">32</text><text x="35" y="175" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">33</text><text x="65" y="175" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">34</text><text x="95" y="175" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">35</text><text x="125" y="175" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">36</text><text x="155" y="175" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">37</text><text x="185" y="175" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">38</text><text x="215" y="175" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">39</text><text x="245" y="175" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">40</text><text x="35" y="205" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">41</text><text x="65" y="205" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">42</text><text x="95" y="205" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">43</text><text x="125" y="205" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">44</text><text x="155" y="205" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">45</text><text x="185" y="205" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">46</text><text x="215" y="205" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">47</text><text x="245" y="205" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">48</text><text x="35" y="235" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">49</text><text x="65" y="235" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">50</text><text x="95" y="235" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">51</text><text x="125" y="235" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">52</text><text x="155" y="235" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">53</text><text x="185" y="235" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">54</text><text x="215" y="235" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">55</text><text x="245" y="235" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">56</text><text x="35" y="265" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">57</text><text x="65" y="265" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">58</text><text x="95" y="265" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">59</text><text x="125" y="265" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">60</text><text x="155" y="265" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">61</text><text x="185" y="265" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">62</text><text x="215" y="265" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">63</text><text x="245" y="265" text-anchor="middle" style="font-size:11px;font-weight:650;fill:#16202c">64</text><path class="ln acc thick" d="M172 141C206 138 206 114 174 111" marker-end="url(#m36a3)"/><text class="s ink" x="268" y="130">8 langkah</text></g>
+      <text class="s ink" x="20" y="300">sel 29 (baris 4, kolom 5): tetangga kiri = sel 28 (1 langkah),</text>
+      <text class="s ink" x="20" y="316">tetangga atas = sel 21 → 29 − 21 = 8 langkah ke belakang</text>
+      <text class="t big" x="420" y="22">Per skala (VAR): satu peta per langkah</text>
+      <g data-tip="<b>Prediksi per skala (VAR)</b><br>Satu langkah = satu peta token. Warna = gambar sintetis Lab 36.2 dirata-rata per sel (ilustrasi hasil kumulatif sampai skala itu)."><rect fill="#76939b" x="420.00" y="64.00" width="62.30" height="62.30"/><path class="m36-grid" d="M420 64.00H482M420.00 64V126M420 126.00H482M482.00 64V126"/><text class="t sm" x="451" y="144" text-anchor="middle">1×1</text><text class="s" x="451" y="160" text-anchor="middle">langkah 1</text><path class="ln" d="M485 95H496"/><rect fill="#6b85cf" x="500.00" y="64.00" width="31.30" height="31.30"/><rect fill="#979fb3" x="531.00" y="64.00" width="31.30" height="31.30"/><rect fill="#738e66" x="500.00" y="95.00" width="31.30" height="31.30"/><rect fill="#629b83" x="531.00" y="95.00" width="31.30" height="31.30"/><path class="m36-grid" d="M500 64.00H562M500.00 64V126M500 95.00H562M531.00 64V126M500 126.00H562M562.00 64V126"/><text class="t sm" x="531" y="144" text-anchor="middle">2×2</text><text class="s" x="531" y="160" text-anchor="middle">langkah 2</text><path class="ln" d="M565 95H576"/><rect fill="#6290ec" x="580.00" y="64.00" width="20.97" height="20.97"/><rect fill="#7390d9" x="600.67" y="64.00" width="20.97" height="20.97"/><rect fill="#9da0aa" x="621.33" y="64.00" width="20.97" height="20.97"/><rect fill="#8883a6" x="580.00" y="84.67" width="20.97" height="20.97"/><rect fill="#8c81a5" x="600.67" y="84.67" width="20.97" height="20.97"/><rect fill="#919dc3" x="621.33" y="84.67" width="20.97" height="20.97"/><rect fill="#5f9758" x="580.00" y="105.33" width="20.97" height="20.97"/><rect fill="#59974f" x="600.67" y="105.33" width="20.97" height="20.97"/><rect fill="#559d5e" x="621.33" y="105.33" width="20.97" height="20.97"/><path class="m36-grid" d="M580 64.00H642M580.00 64V126M580 84.67H642M600.67 64V126M580 105.33H642M621.33 64V126M580 126.00H642M642.00 64V126"/><text class="t sm" x="611" y="144" text-anchor="middle">3×3</text><text class="s" x="611" y="160" text-anchor="middle">langkah 3</text><path class="ln" d="M645 95H656"/><rect fill="#608fee" x="660.00" y="64.00" width="15.80" height="15.80"/><rect fill="#5f89ed" x="675.50" y="64.00" width="15.80" height="15.80"/><rect fill="#919cb7" x="691.00" y="64.00" width="15.80" height="15.80"/><rect fill="#8490c5" x="706.50" y="64.00" width="15.80" height="15.80"/><rect fill="#7491ce" x="660.00" y="79.50" width="15.80" height="15.80"/><rect fill="#7a6a91" x="675.50" y="79.50" width="15.80" height="15.80"/><rect fill="#abafa0" x="691.00" y="79.50" width="15.80" height="15.80"/><rect fill="#9ea1b0" x="706.50" y="79.50" width="15.80" height="15.80"/><rect fill="#9194ab" x="660.00" y="95.00" width="15.80" height="15.80"/><rect fill="#a36661" x="675.50" y="95.00" width="15.80" height="15.80"/><rect fill="#739bb7" x="691.00" y="95.00" width="15.80" height="15.80"/><rect fill="#7a96c9" x="706.50" y="95.00" width="15.80" height="15.80"/><rect fill="#4d9d47" x="660.00" y="110.50" width="15.80" height="15.80"/><rect fill="#4c9e47" x="675.50" y="110.50" width="15.80" height="15.80"/><rect fill="#4c9e47" x="691.00" y="110.50" width="15.80" height="15.80"/><rect fill="#4d9e48" x="706.50" y="110.50" width="15.80" height="15.80"/><path class="m36-grid" d="M660 64.00H722M660.00 64V126M660 79.50H722M675.50 64V126M660 95.00H722M691.00 64V126M660 110.50H722M706.50 64V126M660 126.00H722M722.00 64V126"/><text class="t sm" x="691" y="144" text-anchor="middle">4×4</text><text class="s" x="691" y="160" text-anchor="middle">langkah 4</text><path class="ln" d="M725 95H736"/><rect fill="#5e8fef" x="740.00" y="64.00" width="12.70" height="12.70"/><rect fill="#5c8aee" x="752.40" y="64.00" width="12.70" height="12.70"/><rect fill="#5f84ef" x="764.80" y="64.00" width="12.70" height="12.70"/><rect fill="#929cb4" x="777.20" y="64.00" width="12.70" height="12.70"/><rect fill="#7184db" x="789.60" y="64.00" width="12.70" height="12.70"/><rect fill="#6b97e6" x="740.00" y="76.40" width="12.70" height="12.70"/><rect fill="#6c83c8" x="752.40" y="76.40" width="12.70" height="12.70"/><rect fill="#6e90e3" x="764.80" y="76.40" width="12.70" height="12.70"/><rect fill="#fdd93e" x="777.20" y="76.40" width="12.70" height="12.70"/><rect fill="#ada99b" x="789.60" y="76.40" width="12.70" height="12.70"/><rect fill="#78a0dc" x="740.00" y="88.80" width="12.70" height="12.70"/><rect fill="#a64c43" x="752.40" y="88.80" width="12.70" height="12.70"/><rect fill="#8681b1" x="764.80" y="88.80" width="12.70" height="12.70"/><rect fill="#8c9cc8" x="777.20" y="88.80" width="12.70" height="12.70"/><rect fill="#7e90d9" x="789.60" y="88.80" width="12.70" height="12.70"/><rect fill="#74a7ac" x="740.00" y="101.20" width="12.70" height="12.70"/><rect fill="#975d41" x="752.40" y="101.20" width="12.70" height="12.70"/><rect fill="#7d8f7e" x="764.80" y="101.20" width="12.70" height="12.70"/><rect fill="#6a9e94" x="777.20" y="101.20" width="12.70" height="12.70"/><rect fill="#7199a8" x="789.60" y="101.20" width="12.70" height="12.70"/><rect fill="#4d9e46" x="740.00" y="113.60" width="12.70" height="12.70"/><rect fill="#4d9d48" x="752.40" y="113.60" width="12.70" height="12.70"/><rect fill="#4d9f46" x="764.80" y="113.60" width="12.70" height="12.70"/><rect fill="#4c9e48" x="777.20" y="113.60" width="12.70" height="12.70"/><rect fill="#4d9e48" x="789.60" y="113.60" width="12.70" height="12.70"/><path class="m36-grid" d="M740 64.00H802M740.00 64V126M740 76.40H802M752.40 64V126M740 88.80H802M764.80 64V126M740 101.20H802M777.20 64V126M740 113.60H802M789.60 64V126M740 126.00H802M802.00 64V126"/><text class="t sm" x="771" y="144" text-anchor="middle">5×5</text><text class="s" x="771" y="160" text-anchor="middle">langkah 5</text><rect fill="#5a90f3" x="860.00" y="64.00" width="4.17" height="4.17"/><rect fill="#5c90f2" x="863.88" y="64.00" width="4.17" height="4.17"/><rect fill="#5b8df1" x="867.75" y="64.00" width="4.17" height="4.17"/><rect fill="#578bf2" x="871.63" y="64.00" width="4.17" height="4.17"/><rect fill="#5589ed" x="875.50" y="64.00" width="4.17" height="4.17"/><rect fill="#5587f0" x="879.38" y="64.00" width="4.17" height="4.17"/><rect fill="#5c83f2" x="883.25" y="64.00" width="4.17" height="4.17"/><rect fill="#5c7ff4" x="887.13" y="64.00" width="4.17" height="4.17"/><rect fill="#5c7ff3" x="891.00" y="64.00" width="4.17" height="4.17"/><rect fill="#5c7ef3" x="894.88" y="64.00" width="4.17" height="4.17"/><rect fill="#5b7bf2" x="898.75" y="64.00" width="4.17" height="4.17"/><rect fill="#587cf1" x="902.63" y="64.00" width="4.17" height="4.17"/><rect fill="#5b77ef" x="906.50" y="64.00" width="4.17" height="4.17"/><rect fill="#5d77f2" x="910.38" y="64.00" width="4.17" height="4.17"/><rect fill="#5974f2" x="914.25" y="64.00" width="4.17" height="4.17"/><rect fill="#5876ee" x="918.13" y="64.00" width="4.17" height="4.17"/><rect fill="#5f92f1" x="860.00" y="67.88" width="4.17" height="4.17"/><rect fill="#5f92ef" x="863.88" y="67.88" width="4.17" height="4.17"/><rect fill="#6089f2" x="867.75" y="67.88" width="4.17" height="4.17"/><rect fill="#5e8ced" x="871.63" y="67.88" width="4.17" height="4.17"/><rect fill="#5f85ef" x="875.50" y="67.88" width="4.17" height="4.17"/><rect fill="#5d87f1" x="879.38" y="67.88" width="4.17" height="4.17"/><rect fill="#5f85f3" x="883.25" y="67.88" width="4.17" height="4.17"/><rect fill="#5f84ec" x="887.13" y="67.88" width="4.17" height="4.17"/><rect fill="#6284f0" x="891.00" y="67.88" width="4.17" height="4.17"/><rect fill="#5f7fee" x="894.88" y="67.88" width="4.17" height="4.17"/><rect fill="#5e7df1" x="898.75" y="67.88" width="4.17" height="4.17"/><rect fill="#8a97c3" x="902.63" y="67.88" width="4.17" height="4.17"/><rect fill="#5d7bee" x="906.50" y="67.88" width="4.17" height="4.17"/><rect fill="#6079ef" x="910.38" y="67.88" width="4.17" height="4.17"/><rect fill="#6176f1" x="914.25" y="67.88" width="4.17" height="4.17"/><rect fill="#5f78f3" x="918.13" y="67.88" width="4.17" height="4.17"/><rect fill="#6493eb" x="860.00" y="71.75" width="4.17" height="4.17"/><rect fill="#5e90ec" x="863.88" y="71.75" width="4.17" height="4.17"/><rect fill="#5f8deb" x="867.75" y="71.75" width="4.17" height="4.17"/><rect fill="#628cec" x="871.63" y="71.75" width="4.17" height="4.17"/><rect fill="#5f8fed" x="875.50" y="71.75" width="4.17" height="4.17"/><rect fill="#628eeb" x="879.38" y="71.75" width="4.17" height="4.17"/><rect fill="#638dec" x="883.25" y="71.75" width="4.17" height="4.17"/><rect fill="#5e86e9" x="887.13" y="71.75" width="4.17" height="4.17"/><rect fill="#6185ec" x="891.00" y="71.75" width="4.17" height="4.17"/><rect fill="#8797be" x="894.88" y="71.75" width="4.17" height="4.17"/><rect fill="#ffdc3d" x="898.75" y="71.75" width="4.17" height="4.17"/><rect fill="#fedb3d" x="902.63" y="71.75" width="4.17" height="4.17"/><rect fill="#fbd741" x="906.50" y="71.75" width="4.17" height="4.17"/><rect fill="#d5c46d" x="910.38" y="71.75" width="4.17" height="4.17"/><rect fill="#6280ec" x="914.25" y="71.75" width="4.17" height="4.17"/><rect fill="#617ded" x="918.13" y="71.75" width="4.17" height="4.17"/><rect fill="#6997e8" x="860.00" y="75.63" width="4.17" height="4.17"/><rect fill="#6893ea" x="863.88" y="75.63" width="4.17" height="4.17"/><rect fill="#668ee9" x="867.75" y="75.63" width="4.17" height="4.17"/><rect fill="#6392ec" x="871.63" y="75.63" width="4.17" height="4.17"/><rect fill="#6391e7" x="875.50" y="75.63" width="4.17" height="4.17"/><rect fill="#698ceb" x="879.38" y="75.63" width="4.17" height="4.17"/><rect fill="#658ee6" x="883.25" y="75.63" width="4.17" height="4.17"/><rect fill="#6589ec" x="887.13" y="75.63" width="4.17" height="4.17"/><rect fill="#6588e7" x="891.00" y="75.63" width="4.17" height="4.17"/><rect fill="#b1af92" x="894.88" y="75.63" width="4.17" height="4.17"/><rect fill="#fed93b" x="898.75" y="75.63" width="4.17" height="4.17"/><rect fill="#fcd841" x="902.63" y="75.63" width="4.17" height="4.17"/><rect fill="#ffd93f" x="906.50" y="75.63" width="4.17" height="4.17"/><rect fill="#fdd83b" x="910.38" y="75.63" width="4.17" height="4.17"/><rect fill="#6a7de8" x="914.25" y="75.63" width="4.17" height="4.17"/><rect fill="#6681eb" x="918.13" y="75.63" width="4.17" height="4.17"/><rect fill="#6a97e8" x="860.00" y="79.50" width="4.17" height="4.17"/><rect fill="#699ce7" x="863.88" y="79.50" width="4.17" height="4.17"/><rect fill="#6d97e6" x="867.75" y="79.50" width="4.17" height="4.17"/><rect fill="#6b94e8" x="871.63" y="79.50" width="4.17" height="4.17"/><rect fill="#6f94e6" x="875.50" y="79.50" width="4.17" height="4.17"/><rect fill="#6c8ee5" x="879.38" y="79.50" width="4.17" height="4.17"/><rect fill="#6b94e5" x="883.25" y="79.50" width="4.17" height="4.17"/><rect fill="#6e8ce6" x="887.13" y="79.50" width="4.17" height="4.17"/><rect fill="#6a8de7" x="891.00" y="79.50" width="4.17" height="4.17"/><rect fill="#d9c669" x="894.88" y="79.50" width="4.17" height="4.17"/><rect fill="#fdd83e" x="898.75" y="79.50" width="4.17" height="4.17"/><rect fill="#fdd941" x="902.63" y="79.50" width="4.17" height="4.17"/><rect fill="#ffda3d" x="906.50" y="79.50" width="4.17" height="4.17"/><rect fill="#fdd83d" x="910.38" y="79.50" width="4.17" height="4.17"/><rect fill="#8e9bc1" x="914.25" y="79.50" width="4.17" height="4.17"/><rect fill="#6782eb" x="918.13" y="79.50" width="4.17" height="4.17"/><rect fill="#6e9be3" x="860.00" y="83.38" width="4.17" height="4.17"/><rect fill="#6f9be3" x="863.88" y="83.38" width="4.17" height="4.17"/><rect fill="#709ce3" x="867.75" y="83.38" width="4.17" height="4.17"/><rect fill="#729be4" x="871.63" y="83.38" width="4.17" height="4.17"/><rect fill="#734d5a" x="875.50" y="83.38" width="4.17" height="4.17"/><rect fill="#714d5d" x="879.38" y="83.38" width="4.17" height="4.17"/><rect fill="#6d98e7" x="883.25" y="83.38" width="4.17" height="4.17"/><rect fill="#6f93e3" x="887.13" y="83.38" width="4.17" height="4.17"/><rect fill="#6f8ce6" x="891.00" y="83.38" width="4.17" height="4.17"/><rect fill="#b9b092" x="894.88" y="83.38" width="4.17" height="4.17"/><rect fill="#feda3d" x="898.75" y="83.38" width="4.17" height="4.17"/><rect fill="#feda3f" x="902.63" y="83.38" width="4.17" height="4.17"/><rect fill="#ffdb3f" x="906.50" y="83.38" width="4.17" height="4.17"/><rect fill="#fdd63e" x="910.38" y="83.38" width="4.17" height="4.17"/><rect fill="#6e86e8" x="914.25" y="83.38" width="4.17" height="4.17"/><rect fill="#737fe6" x="918.13" y="83.38" width="4.17" height="4.17"/><rect fill="#6fa2e6" x="860.00" y="87.25" width="4.17" height="4.17"/><rect fill="#76a1e5" x="863.88" y="87.25" width="4.17" height="4.17"/><rect fill="#729ae4" x="867.75" y="87.25" width="4.17" height="4.17"/><rect fill="#73525d" x="871.63" y="87.25" width="4.17" height="4.17"/><rect fill="#71342c" x="875.50" y="87.25" width="4.17" height="4.17"/><rect fill="#71392e" x="879.38" y="87.25" width="4.17" height="4.17"/><rect fill="#734d57" x="883.25" y="87.25" width="4.17" height="4.17"/><rect fill="#7596e0" x="887.13" y="87.25" width="4.17" height="4.17"/><rect fill="#7097e3" x="891.00" y="87.25" width="4.17" height="4.17"/><rect fill="#7793e0" x="894.88" y="87.25" width="4.17" height="4.17"/><rect fill="#b7b790" x="898.75" y="87.25" width="4.17" height="4.17"/><rect fill="#d9c668" x="902.63" y="87.25" width="4.17" height="4.17"/><rect fill="#baaf93" x="906.50" y="87.25" width="4.17" height="4.17"/><rect fill="#9799b8" x="910.38" y="87.25" width="4.17" height="4.17"/><rect fill="#7187df" x="914.25" y="87.25" width="4.17" height="4.17"/><rect fill="#7386e6" x="918.13" y="87.25" width="4.17" height="4.17"/><rect fill="#79a6de" x="860.00" y="91.13" width="4.17" height="4.17"/><rect fill="#74a5e0" x="863.88" y="91.13" width="4.17" height="4.17"/><rect fill="#7685b6" x="867.75" y="91.13" width="4.17" height="4.17"/><rect fill="#a3443f" x="871.63" y="91.13" width="4.17" height="4.17"/><rect fill="#a1443f" x="875.50" y="91.13" width="4.17" height="4.17"/><rect fill="#a34938" x="879.38" y="91.13" width="4.17" height="4.17"/><rect fill="#a0453a" x="883.25" y="91.13" width="4.17" height="4.17"/><rect fill="#7b7eb5" x="887.13" y="91.13" width="4.17" height="4.17"/><rect fill="#7596de" x="891.00" y="91.13" width="4.17" height="4.17"/><rect fill="#7a99e0" x="894.88" y="91.13" width="4.17" height="4.17"/><rect fill="#778fe0" x="898.75" y="91.13" width="4.17" height="4.17"/><rect fill="#7592df" x="902.63" y="91.13" width="4.17" height="4.17"/><rect fill="#7690df" x="906.50" y="91.13" width="4.17" height="4.17"/><rect fill="#788bdf" x="910.38" y="91.13" width="4.17" height="4.17"/><rect fill="#738be2" x="914.25" y="91.13" width="4.17" height="4.17"/><rect fill="#7990df" x="918.13" y="91.13" width="4.17" height="4.17"/><rect fill="#7ca6de" x="860.00" y="95.00" width="4.17" height="4.17"/><rect fill="#7ca6de" x="863.88" y="95.00" width="4.17" height="4.17"/><rect fill="#7fa1dc" x="867.75" y="95.00" width="4.17" height="4.17"/><rect fill="#cd594b" x="871.63" y="95.00" width="4.17" height="4.17"/><rect fill="#ce5c4b" x="875.50" y="95.00" width="4.17" height="4.17"/><rect fill="#ca554a" x="879.38" y="95.00" width="4.17" height="4.17"/><rect fill="#d05a49" x="883.25" y="95.00" width="4.17" height="4.17"/><rect fill="#7b98e0" x="887.13" y="95.00" width="4.17" height="4.17"/><rect fill="#7e97df" x="891.00" y="95.00" width="4.17" height="4.17"/><rect fill="#8093e2" x="894.88" y="95.00" width="4.17" height="4.17"/><rect fill="#7b94dc" x="898.75" y="95.00" width="4.17" height="4.17"/><rect fill="#7d97df" x="902.63" y="95.00" width="4.17" height="4.17"/><rect fill="#7c92df" x="906.50" y="95.00" width="4.17" height="4.17"/><rect fill="#7e91e1" x="910.38" y="95.00" width="4.17" height="4.17"/><rect fill="#7b91df" x="914.25" y="95.00" width="4.17" height="4.17"/><rect fill="#7d91de" x="918.13" y="95.00" width="4.17" height="4.17"/><rect fill="#7eacd8" x="860.00" y="98.88" width="4.17" height="4.17"/><rect fill="#81a7da" x="863.88" y="98.88" width="4.17" height="4.17"/><rect fill="#83a7da" x="867.75" y="98.88" width="4.17" height="4.17"/><rect fill="#cc5b4a" x="871.63" y="98.88" width="4.17" height="4.17"/><rect fill="#b05243" x="875.50" y="98.88" width="4.17" height="4.17"/><rect fill="#b05343" x="879.38" y="98.88" width="4.17" height="4.17"/><rect fill="#cb574d" x="883.25" y="98.88" width="4.17" height="4.17"/><rect fill="#7ca0dd" x="887.13" y="98.88" width="4.17" height="4.17"/><rect fill="#829cdc" x="891.00" y="98.88" width="4.17" height="4.17"/><rect fill="#7e98d9" x="894.88" y="98.88" width="4.17" height="4.17"/><rect fill="#829cde" x="898.75" y="98.88" width="4.17" height="4.17"/><rect fill="#7d96da" x="902.63" y="98.88" width="4.17" height="4.17"/><rect fill="#8197de" x="906.50" y="98.88" width="4.17" height="4.17"/><rect fill="#7b95d9" x="910.38" y="98.88" width="4.17" height="4.17"/><rect fill="#8296dd" x="914.25" y="98.88" width="4.17" height="4.17"/><rect fill="#8390e0" x="918.13" y="98.88" width="4.17" height="4.17"/><rect fill="#86adda" x="860.00" y="102.75" width="4.17" height="4.17"/><rect fill="#81abd7" x="863.88" y="102.75" width="4.17" height="4.17"/><rect fill="#84acdb" x="867.75" y="102.75" width="4.17" height="4.17"/><rect fill="#cc594e" x="871.63" y="102.75" width="4.17" height="4.17"/><rect fill="#944836" x="875.50" y="102.75" width="4.17" height="4.17"/><rect fill="#8e483a" x="879.38" y="102.75" width="4.17" height="4.17"/><rect fill="#c85c4c" x="883.25" y="102.75" width="4.17" height="4.17"/><rect fill="#82a2da" x="887.13" y="102.75" width="4.17" height="4.17"/><rect fill="#839fde" x="891.00" y="102.75" width="4.17" height="4.17"/><rect fill="#83a0dd" x="894.88" y="102.75" width="4.17" height="4.17"/><rect fill="#85a1dd" x="898.75" y="102.75" width="4.17" height="4.17"/><rect fill="#849fd5" x="902.63" y="102.75" width="4.17" height="4.17"/><rect fill="#8599d7" x="906.50" y="102.75" width="4.17" height="4.17"/><rect fill="#8297d9" x="910.38" y="102.75" width="4.17" height="4.17"/><rect fill="#8592d8" x="914.25" y="102.75" width="4.17" height="4.17"/><rect fill="#8092d9" x="918.13" y="102.75" width="4.17" height="4.17"/><rect fill="#7aadaf" x="860.00" y="106.63" width="4.17" height="4.17"/><rect fill="#69a491" x="863.88" y="106.63" width="4.17" height="4.17"/><rect fill="#6ea28e" x="867.75" y="106.63" width="4.17" height="4.17"/><rect fill="#d05c4a" x="871.63" y="106.63" width="4.17" height="4.17"/><rect fill="#954c3b" x="875.50" y="106.63" width="4.17" height="4.17"/><rect fill="#934c38" x="879.38" y="106.63" width="4.17" height="4.17"/><rect fill="#ca584e" x="883.25" y="106.63" width="4.17" height="4.17"/><rect fill="#4ea049" x="887.13" y="106.63" width="4.17" height="4.17"/><rect fill="#4a9f4b" x="891.00" y="106.63" width="4.17" height="4.17"/><rect fill="#4c9f42" x="894.88" y="106.63" width="4.17" height="4.17"/><rect fill="#4d9f46" x="898.75" y="106.63" width="4.17" height="4.17"/><rect fill="#4d9d44" x="902.63" y="106.63" width="4.17" height="4.17"/><rect fill="#699b8d" x="906.50" y="106.63" width="4.17" height="4.17"/><rect fill="#679c89" x="910.38" y="106.63" width="4.17" height="4.17"/><rect fill="#6ba18f" x="914.25" y="106.63" width="4.17" height="4.17"/><rect fill="#6a9d93" x="918.13" y="106.63" width="4.17" height="4.17"/><rect fill="#50a144" x="860.00" y="110.50" width="4.17" height="4.17"/><rect fill="#4d9c47" x="863.88" y="110.50" width="4.17" height="4.17"/><rect fill="#489d49" x="867.75" y="110.50" width="4.17" height="4.17"/><rect fill="#4b9f4b" x="871.63" y="110.50" width="4.17" height="4.17"/><rect fill="#4c9c4a" x="875.50" y="110.50" width="4.17" height="4.17"/><rect fill="#4da146" x="879.38" y="110.50" width="4.17" height="4.17"/><rect fill="#509c49" x="883.25" y="110.50" width="4.17" height="4.17"/><rect fill="#4a9d44" x="887.13" y="110.50" width="4.17" height="4.17"/><rect fill="#4da043" x="891.00" y="110.50" width="4.17" height="4.17"/><rect fill="#489f46" x="894.88" y="110.50" width="4.17" height="4.17"/><rect fill="#4d9e47" x="898.75" y="110.50" width="4.17" height="4.17"/><rect fill="#4c9c4b" x="902.63" y="110.50" width="4.17" height="4.17"/><rect fill="#4fa147" x="906.50" y="110.50" width="4.17" height="4.17"/><rect fill="#4c9d46" x="910.38" y="110.50" width="4.17" height="4.17"/><rect fill="#4a9f47" x="914.25" y="110.50" width="4.17" height="4.17"/><rect fill="#4ea147" x="918.13" y="110.50" width="4.17" height="4.17"/><rect fill="#4b9f47" x="860.00" y="114.38" width="4.17" height="4.17"/><rect fill="#4e9c46" x="863.88" y="114.38" width="4.17" height="4.17"/><rect fill="#4fa047" x="867.75" y="114.38" width="4.17" height="4.17"/><rect fill="#509c47" x="871.63" y="114.38" width="4.17" height="4.17"/><rect fill="#4e9f44" x="875.50" y="114.38" width="4.17" height="4.17"/><rect fill="#4c9e47" x="879.38" y="114.38" width="4.17" height="4.17"/><rect fill="#4b9d48" x="883.25" y="114.38" width="4.17" height="4.17"/><rect fill="#4aa044" x="887.13" y="114.38" width="4.17" height="4.17"/><rect fill="#4ba146" x="891.00" y="114.38" width="4.17" height="4.17"/><rect fill="#4e9b46" x="894.88" y="114.38" width="4.17" height="4.17"/><rect fill="#4aa148" x="898.75" y="114.38" width="4.17" height="4.17"/><rect fill="#4e9d47" x="902.63" y="114.38" width="4.17" height="4.17"/><rect fill="#4b9e48" x="906.50" y="114.38" width="4.17" height="4.17"/><rect fill="#4da246" x="910.38" y="114.38" width="4.17" height="4.17"/><rect fill="#509e43" x="914.25" y="114.38" width="4.17" height="4.17"/><rect fill="#4ba24d" x="918.13" y="114.38" width="4.17" height="4.17"/><rect fill="#4a9e47" x="860.00" y="118.25" width="4.17" height="4.17"/><rect fill="#4e9d45" x="863.88" y="118.25" width="4.17" height="4.17"/><rect fill="#4b9e49" x="867.75" y="118.25" width="4.17" height="4.17"/><rect fill="#4d9a4a" x="871.63" y="118.25" width="4.17" height="4.17"/><rect fill="#4ba04b" x="875.50" y="118.25" width="4.17" height="4.17"/><rect fill="#4f9a47" x="879.38" y="118.25" width="4.17" height="4.17"/><rect fill="#4fa047" x="883.25" y="118.25" width="4.17" height="4.17"/><rect fill="#4da045" x="887.13" y="118.25" width="4.17" height="4.17"/><rect fill="#509c44" x="891.00" y="118.25" width="4.17" height="4.17"/><rect fill="#509f4a" x="894.88" y="118.25" width="4.17" height="4.17"/><rect fill="#4c9d46" x="898.75" y="118.25" width="4.17" height="4.17"/><rect fill="#4c9e46" x="902.63" y="118.25" width="4.17" height="4.17"/><rect fill="#4e9a47" x="906.50" y="118.25" width="4.17" height="4.17"/><rect fill="#4d9f49" x="910.38" y="118.25" width="4.17" height="4.17"/><rect fill="#4d9c48" x="914.25" y="118.25" width="4.17" height="4.17"/><rect fill="#4c9b4a" x="918.13" y="118.25" width="4.17" height="4.17"/><rect fill="#4b9b49" x="860.00" y="122.13" width="4.17" height="4.17"/><rect fill="#4c9d45" x="863.88" y="122.13" width="4.17" height="4.17"/><rect fill="#529f47" x="867.75" y="122.13" width="4.17" height="4.17"/><rect fill="#4d9d44" x="871.63" y="122.13" width="4.17" height="4.17"/><rect fill="#49a04b" x="875.50" y="122.13" width="4.17" height="4.17"/><rect fill="#4b9e45" x="879.38" y="122.13" width="4.17" height="4.17"/><rect fill="#4ca043" x="883.25" y="122.13" width="4.17" height="4.17"/><rect fill="#4a9f48" x="887.13" y="122.13" width="4.17" height="4.17"/><rect fill="#4a9d47" x="891.00" y="122.13" width="4.17" height="4.17"/><rect fill="#51a147" x="894.88" y="122.13" width="4.17" height="4.17"/><rect fill="#4a9e4a" x="898.75" y="122.13" width="4.17" height="4.17"/><rect fill="#4ba048" x="902.63" y="122.13" width="4.17" height="4.17"/><rect fill="#4e9f47" x="906.50" y="122.13" width="4.17" height="4.17"/><rect fill="#4f9e4a" x="910.38" y="122.13" width="4.17" height="4.17"/><rect fill="#489944" x="914.25" y="122.13" width="4.17" height="4.17"/><rect fill="#4f9a48" x="918.13" y="122.13" width="4.17" height="4.17"/><rect class="m36-grid" x="860" y="64" width="62" height="62"/><text class="t sm" x="891" y="144" text-anchor="middle">16×16</text><text class="s" x="891" y="160" text-anchor="middle">langkah 10</text><text class="t big" x="830" y="101" text-anchor="middle">…</text></g>
+      <text class="s ink" x="420" y="236">skala 1, 2, 3, 4, 5, 6, 8, 10, 13, 16 → Σ p² = 680 token dalam 10 langkah</text>
+      <text class="s ink" x="420" y="254">semua token satu skala diprediksi sekaligus; tiap skala = koreksi residual</text>
+      <rect class="box" x="420" y="272" width="526" height="64" rx="9"/>
+      <text class="t sm" x="436" y="296">MaskGIT: ±8 langkah untuk 256 token</text>
+      <text class="s" x="436" y="314">semua token mulai tertutup;</text><text class="s" x="436" y="329">tiap langkah buka yang paling yakin</text>
+      <g data-tip="<b>MaskGIT</b><br>Tiap langkah memprediksi semua token tertutup dan membuka yang paling yakin (ilustrasi 4×4)."><rect class="m36-cell" x="700" y="282" width="11" height="11"/><rect class="m36-cell" x="711" y="282" width="11" height="11"/><rect class="m36-cell" x="722" y="282" width="11" height="11"/><rect class="m36-cell" x="733" y="282" width="11" height="11"/><rect class="m36-cell" x="700" y="293" width="11" height="11"/><rect class="m36-sky" x="711" y="293" width="11" height="11"/><rect class="m36-cell" x="722" y="293" width="11" height="11"/><rect class="m36-cell" x="733" y="293" width="11" height="11"/><rect class="m36-cell" x="700" y="304" width="11" height="11"/><rect class="m36-cell" x="711" y="304" width="11" height="11"/><rect class="m36-sky" x="722" y="304" width="11" height="11"/><rect class="m36-cell" x="733" y="304" width="11" height="11"/><rect class="m36-cell" x="700" y="315" width="11" height="11"/><rect class="m36-cell" x="711" y="315" width="11" height="11"/><rect class="m36-cell" x="722" y="315" width="11" height="11"/><rect class="m36-cell" x="733" y="315" width="11" height="11"/><rect class="m36-grid" x="700" y="282" width="44" height="44"/><path class="ln" d="M746 304H757"/><rect class="m36-sky" x="760" y="282" width="11" height="11"/><rect class="m36-cell" x="771" y="282" width="11" height="11"/><rect class="m36-cell" x="782" y="282" width="11" height="11"/><rect class="m36-cell" x="793" y="282" width="11" height="11"/><rect class="m36-cell" x="760" y="293" width="11" height="11"/><rect class="m36-sky" x="771" y="293" width="11" height="11"/><rect class="m36-sky" x="782" y="293" width="11" height="11"/><rect class="m36-cell" x="793" y="293" width="11" height="11"/><rect class="m36-cell" x="760" y="304" width="11" height="11"/><rect class="m36-sky" x="771" y="304" width="11" height="11"/><rect class="m36-sky" x="782" y="304" width="11" height="11"/><rect class="m36-cell" x="793" y="304" width="11" height="11"/><rect class="m36-cell" x="760" y="315" width="11" height="11"/><rect class="m36-cell" x="771" y="315" width="11" height="11"/><rect class="m36-cell" x="782" y="315" width="11" height="11"/><rect class="m36-grass" x="793" y="315" width="11" height="11"/><rect class="m36-grid" x="760" y="282" width="44" height="44"/><path class="ln" d="M806 304H817"/><rect class="m36-sky" x="820" y="282" width="11" height="11"/><rect class="m36-sky" x="831" y="282" width="11" height="11"/><rect class="m36-cell" x="842" y="282" width="11" height="11"/><rect class="m36-sun" x="853" y="282" width="11" height="11"/><rect class="m36-sky" x="820" y="293" width="11" height="11"/><rect class="m36-sky" x="831" y="293" width="11" height="11"/><rect class="m36-sky" x="842" y="293" width="11" height="11"/><rect class="m36-cell" x="853" y="293" width="11" height="11"/><rect class="m36-cell" x="820" y="304" width="11" height="11"/><rect class="m36-sky" x="831" y="304" width="11" height="11"/><rect class="m36-sky" x="842" y="304" width="11" height="11"/><rect class="m36-cell" x="853" y="304" width="11" height="11"/><rect class="m36-grass" x="820" y="315" width="11" height="11"/><rect class="m36-cell" x="831" y="315" width="11" height="11"/><rect class="m36-grass" x="842" y="315" width="11" height="11"/><rect class="m36-grass" x="853" y="315" width="11" height="11"/><rect class="m36-grid" x="820" y="282" width="44" height="44"/><path class="ln" d="M866 304H877"/><rect class="m36-sky" x="880" y="282" width="11" height="11"/><rect class="m36-sky" x="891" y="282" width="11" height="11"/><rect class="m36-sky" x="902" y="282" width="11" height="11"/><rect class="m36-sun" x="913" y="282" width="11" height="11"/><rect class="m36-sky" x="880" y="293" width="11" height="11"/><rect class="m36-sky" x="891" y="293" width="11" height="11"/><rect class="m36-sky" x="902" y="293" width="11" height="11"/><rect class="m36-sky" x="913" y="293" width="11" height="11"/><rect class="m36-sky" x="880" y="304" width="11" height="11"/><rect class="m36-sky" x="891" y="304" width="11" height="11"/><rect class="m36-sky" x="902" y="304" width="11" height="11"/><rect class="m36-sky" x="913" y="304" width="11" height="11"/><rect class="m36-grass" x="880" y="315" width="11" height="11"/><rect class="m36-grass" x="891" y="315" width="11" height="11"/><rect class="m36-grass" x="902" y="315" width="11" height="11"/><rect class="m36-grass" x="913" y="315" width="11" height="11"/><rect class="m36-grid" x="880" y="282" width="44" height="44"/></g>
+    </svg>
+    <figcaption><b>Gambar 36.3.</b> Kiri: urutan raster pada grid 8×8; sel yang disorot dan tetangga atasnya terpisah 8 langkah. Kanan: VAR memprediksi satu peta token per skala (lima skala pertama, lalu 16×16). Bawah: MaskGIT membuka token paralel. Diadaptasi dari Tian dkk. (2024), Gambar 2; angka skala dari kode resmi VAR (riset AI Image R16).</figcaption>
+  </figure>
+
+  <p>Jumlah langkah berurutan sama dengan jumlah token, karena setiap token butuh satu forward pass yang bergantung pada semua token sebelumnya. Janus-Pro 384×384 butuh 576 langkah; gambar 1024×1024 dengan f = 16 butuh 4.096 langkah. <span data-g="KV cache">KV cache</span> (<a href="../m13-gpt-dari-nol/index.html#s-kv-cache">M13</a>) membuat setiap langkah murah karena hanya satu token baru yang dihitung. Yang tidak bisa dihapus KV cache adalah urutannya: langkah ke-4.096 harus menunggu langkah ke-4.095. Bila satu langkah memakan 10 ms (angka ilustratif), 4.096 langkah memakan ±41 detik, berapa pun jumlah GPU-nya. Latensi sebanding dengan N.</p>
+
+  <h3>Mengubah satuan langkah: per skala dan paralel bertopeng</h3>
+  <p>VAR (Tian dkk., 2024) mengganti satuan autoregresi dari satu token menjadi satu <b>peta token</b> per skala:</p>
+  $$p(r_1, \dots, r_K) = \prod_{k=1}^{K} p(r_k \mid r_1, \dots, r_{k-1}),$$
+  <p>dengan \(r_k\) peta token skala ke-k dan K jumlah skala. Semua token dalam satu skala diprediksi sekaligus. Kode resmi VAR memakai skala 1, 2, 3, 4, 5, 6, 8, 10, 13, 16. Jumlah tokennya \(1 + 4 + 9 + 16 + 25 + 36 + 64 + 100 + 169 + 256 = 680\), lebih banyak dari 256 token raster 16×16, tetapi langkahnya hanya 10. Setiap skala menyimpan <b>koreksi residual</b> terhadap jumlah skala sebelumnya; VAR tidak membuat gambar kecil lalu memperbesarnya. Cara ini disebut <span data-g="Prediksi per skala">prediksi per skala</span>.</p>
+  <p>MaskGIT mengambil jalan lain. Semua token mulai tertutup; di setiap langkah model menebak semua token sekaligus lalu membuka yang paling yakin. Sekitar 8 langkah cukup untuk 256 token.</p>
+
+  <h3>Sampling dan temperature</h3>
+  <p>Distribusi \(p(q_i \mid \cdot)\) diambil sampelnya dengan alat yang sama seperti teks: <span data-g="Temperature">temperature</span>, top-k, top-p (<a href="../m26-decoding-sampling/index.html#s-sampling">M26</a>). Efeknya juga sama. Di Lab 36.3, mode konteks terbaik pada T = 0,5 menghasilkan 99 gambar sah dari 100, tetapi hanya 18 gambar yang berbeda: sampelnya seragam dan membosankan. Pada T = 1,5 hanya 26 yang sah, karena aturan dunia mulai dilanggar.</p>
+
+  <p>Lab berikut membangun model gambar autoregresif dari nol tanpa jaringan neural. Dunianya grid 8×8 dengan 6 token: langit, matahari, awan, rumput, dinding, atap. Dataset berisi 200 adegan acak. Model n-gram menghitung tabel "konteks → token berikutnya" dari 200 × 64 = 12.800 posisi, lalu menggambar dalam urutan raster.</p>
+
+  <div class="lab" id="lab-ar-gambar" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Menggambar Token demi Token</h3></div>
+    <p class="lab-goal">Yang harus disadari: mekanisme prediksi token berikutnya yang sama menghasilkan gambar. Mutu bergantung pada konteks yang dilihat model dan pada tokenizer, bukan pada mekanisme khusus.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid">
+          <canvas data-role="grid" aria-label="Grid 8 kali 8 yang terisi token demi token dalam urutan raster"></canvas>
+          <canvas data-role="dist" aria-label="Distribusi peluang 6 token untuk langkah aktif, token terpilih ditandai"></canvas>
+        </div>
+        <canvas data-role="galeri" aria-label="Contoh data dan dua belas sampel model untuk mode dan temperature terpilih, dengan tanda sah atau tidak"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Konteks model</span><select data-c="mode"><option value="bigram">bigram raster (1 token sebelumnya)</option><option value="trigram">trigram raster (2 token)</option><option value="9gram">9-gram raster (8 token)</option><option value="2d" selected>2D: atas + kiri</option><option value="2d_baris">2D + nomor baris</option></select></label>
+        <label class="ctrl"><span>Temperature T</span><output></output><input type="range" data-c="T" min="0.1" max="2" step="0.1" value="1" data-fmt="f1"></label>
+        <label class="ctrl"><span>Seed sampel</span><input type="number" data-c="seed" min="0" max="9999" step="1" value="7" aria-label="Seed sampel"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="step">Langkah</button><button class="btn primary sm" type="button" data-c="play">Putar</button><button class="btn sm" type="button" data-c="reset">Ulang</button></div>
+        <label class="toggle"><input type="checkbox" data-c="ctx" checked> Tunjukkan konteks</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pada T = 1 bandingkan "sah dari 100" antar mode: bigram 4, trigram 4, 9-gram 7, 2D 60, 2D + baris 85. Mekanisme sampling sama persis; hanya isi konteks yang berbeda.</li>
+        <li>Seed 7, mode bigram, klik Putar: atap muncul di baris paling atas. Bigram tidak tahu di baris mana ia berada dan tidak pernah melihat token di atasnya.</li>
+        <li>Seed 7, mode 2D + baris: gambar sah (log p −10,37), tetapi rumahnya selebar satu kolom dengan tiga baris dinding. Rumah seperti itu tidak ada di data. Kebaruan dan kesalahan datang dari mekanisme yang sama.</li>
+        <li>Mode 2D + baris, turunkan T ke 0,5: 99 sah tetapi hanya 18 unik. Naikkan ke 1,5: 26 sah. Turunkan ke 0,1 pada mode 2D: hampir greedy, gambarnya seragam dan tidak sah.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Yang ditunjukkan lab</h3>
+  <p>Dengan T = 1 dan 100 sampel, bigram raster hanya menghasilkan 4 gambar sah, konteks 2D (atas dan kiri) 60, dan konteks 2D ditambah nomor baris 85. Mekanismenya sama di ketiga mode: satu distribusi atas 6 token, satu bilangan acak, satu token. Yang berbeda hanya informasi yang boleh dilihat model.</p>
+  <p>9-gram raster sebenarnya bisa melihat token di atas, karena 8 token ke belakang mencakup tetangga atas. Masalahnya data: 9-gram punya 415 konteks berbeda dari hanya 200 gambar. Saat sampling, sebagian besar konteks belum pernah terlihat dan jatuh ke distribusi seragam, sehingga hanya 7 dari 100 sampel yang sah. Ini argumen data sparsity yang sama dengan <span data-g="N-gram">n-gram</span> teks (<a href="../m03-probabilitas-ngram/index.html#s-batas-ngram">M03</a>), dan alasan yang sama mengapa gambar sungguhan butuh Transformer dengan konteks panjang dan embedding posisi.</p>
+  <p>Satu hal lagi patut dicatat. Sampel 2D + baris dengan seed 7 sah menurut aturan, tetapi berisi rumah selebar satu kolom dengan tiga baris dinding. Rumah data selalu selebar 2–3 kolom dengan 2 baris dinding. Model menggabungkan pola lokal menjadi gambar yang belum pernah ada. Kebaruan dan kesalahan datang dari mekanisme yang sama.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "model AR gambar butuh mekanisme khusus".</b> Mekanismenya identik dengan LLM teks: distribusi atas kosakata, sampling, token berikutnya. Yang berbeda adalah tokenizer (apa arti satu token), urutan (raster, per skala, bertopeng), dan seberapa banyak konteks yang bisa dilihat model.</p>
+  </div>
+  <div class="code" data-lang="python" data-file="ar_token_gambar.py" data-verif="dijalankan" data-verif-note="CPU, ±1 detik untuk statistik penuh; model hanya tabel hitungan">
+<script type="text/plain">
+def konteks(gf, i, mode, n):              # gf = token rata (raster), i = posisi
+    y, x = divmod(i, G)
+    if mode in ("2d", "2db"):
+        atas = gf[i - G] if y > 0 else NOL   # tetangga atas = G langkah ke belakang
+        kiri = gf[i - 1] if x > 0 else NOL
+        return (atas, kiri) if mode == "2d" else (y, atas, kiri)
+    return tuple(gf[i - k] if i - k >= 0 else NOL for k in range(n - 1, 0, -1))
+
+def dist(tab, c, alpha=0.05, T=1.0):      # add-alpha atas 6 token, lalu temperature
+    cnt = tab.get(c, np.zeros(6)); p = (cnt + alpha) / (cnt.sum() + 6 * alpha)
+    if T != 1.0: q = p ** (1.0 / T); p = q / q.sum()
+    return p
+
+def pick(p, u):                           # indeks pertama dengan kumulatif > u * S
+    S = p.sum(); c = 0.0
+    for i, v in enumerate(p):
+        c += v
+        if c > u * S: return i
+    return len(p) - 1
+
+def sampel(tab, mode, n, T, r, alpha=0.05):
+    g = [0] * (G * G); lp = 0.0
+    for i in range(G * G):                # 64 langkah raster, satu uniform per token
+        p = dist(tab, konteks(g, i, mode, n), alpha, T)
+        k = pick(p, r.uniform()); g[i] = k; lp += math.log(p[k])
+    return g, lp
+</script>
+    <ol class="ann">
+      <li data-lines="3-6">Konteks 2D melihat langsung tetangga atas dan kiri; "2db" menambah nomor baris y. Di luar gambar dipakai token kosong (NOL = 6).</li>
+      <li data-lines="7">Konteks raster: n−1 token sebelumnya dalam urutan rata. Untuk bigram hanya token kiri (atau ujung baris sebelumnya).</li>
+      <li data-lines="9-12">Add-α (α = 0,05) mencegah peluang nol; konteks yang belum pernah terlihat menjadi seragam 1/6. Temperature \(p_T \propto p^{1/T}\).</li>
+      <li data-lines="14-19">Aturan pemilihan sama dengan sampler kursus (<code>LM.sample.pick</code>), jadi browser dan Python memilih token yang sama untuk bilangan acak yang sama.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python ar_token_gambar.py --statistik
+hitung token: langit 6586, matahari 140, awan 154, rumput 4672, dinding 832, atap 416 (total 12800); adegan sah 200/200
+konteks unik: bigram 7, trigram 26, 9gram 415, 2d 29, 2d_baris 73
+mode         T=0.5  sah/unik   T=1.0  sah/unik   T=1.5  sah/unik
+bigram         1 / 25            4 / 85            6 / 83
+trigram        0 / 31            4 / 92            3 / 89
+9gram          0 / 25            7 / 96            1 / 100
+2d            41 / 16           60 / 75           29 / 90
+2d_baris      99 / 18           85 / 96           26 / 100</pre>
+</section>
+
+<!-- =====================================================================
+     4 · KEPALA DIFFUSION
+     ===================================================================== -->
+<section class="sec" id="s-kepala-diffusion" data-title="Kepala diffusion">
+  <h2>Token kontinu dan kepala diffusion</h2>
+  <p>Pola (a) punya dua biaya yang sudah kita lihat: kuantisasi membuang informasi, dan raster butuh N langkah berurutan. Pola (b) menyerang biaya pertama. Idenya: biarkan token gambar tetap berupa vektor kontinu, misalnya laten VAE 16 kanal per petak, dan cari cara agar Transformer bisa "mengambil sampel" vektor kontinu. Ada dua masalah yang harus dipecahkan lebih dulu.</p>
+
+  <h3>Masalah 1: kuantisasi membuang informasi</h3>
+  <p>Ambil contoh paling sederhana: titik 2D di kotak \([-2, 2]^2\) yang dikuantisasi ke grid B×B. Lebar sel \(\Delta = 4/B\), dan setiap titik diganti pusat selnya \(c(x)\). Misalkan titik tersebar merata di dalam sel. Selisih per dimensi \(u = x - c(x)\) seragam di \([-\Delta/2, \Delta/2]\), sehingga galat kuadrat rata-ratanya:</p>
+  $$\mathbb E[u^2] = \frac{1}{\Delta}\int_{-\Delta/2}^{\Delta/2} u^2\, du = \frac{1}{\Delta}\left[\frac{u^3}{3}\right]_{-\Delta/2}^{\Delta/2} = \frac{1}{\Delta}\cdot\frac{2}{3}\cdot\frac{\Delta^3}{8} = \frac{\Delta^2}{12}.$$
+  <p>Titik 2D punya dua dimensi, jadi galat per titik \(\mathbb E\lVert x - c(x)\rVert^2 \approx 2\cdot\Delta^2/12 = \Delta^2/6\). Inilah <span data-g="Rugi kuantisasi">rugi kuantisasi</span>. Untuk memangkasnya setengah per dimensi, \(\Delta\) harus dikali \(1/\sqrt 2\). Jumlah kelas \(K = B^2 = (4/\Delta)^2\) lalu naik dua kali lipat, artinya \(\log_2 K\) naik satu: <b>setengah galat = satu bit lagi per titik</b>. Cek numerik: B = 32 memberi \(\Delta = 0{,}125\) dan \(\Delta^2/6 = 0{,}002604\); B = 64 memberi 0,000651, tepat seperempatnya, dengan 2 bit tambahan.</p>
+  <p>Di Lab 36.4 datanya campuran 8 Gaussian di lingkaran radius 1,5 dengan simpangan baku s = 0,09. Galat eksaknya bisa dihitung dengan momen parsial Gaussian, tanpa Monte Carlo:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>B</th><th>K = B²</th><th>bit</th><th>Δ</th><th>galat eksak per titik</th><th>Δ²/6</th><th>entropi kelas (bit)</th><th>sel terisi (&gt; 10⁻⁶)</th></tr></thead>
+      <tbody>
+        <tr><td>2</td><td>4</td><td>2</td><td>2,0</td><td>0,573070</td><td>0,666667</td><td>2,0000</td><td>4</td></tr>
+        <tr><td>4</td><td>16</td><td>4</td><td>1,0</td><td>0,271445</td><td>0,166667</td><td>3,7302</td><td>16</td></tr>
+        <tr><td>8</td><td>64</td><td>6</td><td>0,5</td><td>0,065210</td><td>0,041667</td><td>4,8115</td><td>32</td></tr>
+        <tr><td>16</td><td>256</td><td>8</td><td>0,25</td><td>0,010930</td><td>0,010417</td><td>4,9846</td><td>100</td></tr>
+        <tr><td>32</td><td>1.024</td><td>10</td><td>0,125</td><td>0,002604</td><td>0,002604</td><td>6,3614</td><td>276</td></tr>
+        <tr><td>64</td><td>4.096</td><td>12</td><td>0,0625</td><td>0,000651</td><td>0,000651</td><td>8,2032</td><td>960</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Pendekatan \(\Delta^2/6\) mengandaikan massa merata di dalam sel. Begitu sel tidak lebih lebar dari kira-kira 1,5s (B = 32, \(\Delta \approx 1{,}4s\)), pendekatan itu cocok sampai enam digit. Pada grid kasar massa menumpuk tidak merata di dalam sel, sehingga galat eksak bisa lebih besar (B = 4, 8, 16) atau justru lebih kecil (B = 2: 0,573 dibanding 0,667). Kolom terakhir juga penting: B = 64 punya 4.096 kelas, tetapi hanya 960 sel yang benar-benar berisi massa data. Kosakata besar yang sebagian besar tak terpakai adalah masalah yang sama dengan catatan MAGVIT-v2 di bagian tokenizer.</p>
+
+  <h3>Masalah 2: regresi langsung menghasilkan rata-rata</h3>
+  <p>Mengapa tidak menyuruh Transformer langsung memprediksi vektor kontinu dengan loss MSE? Karena prediksi terbaik untuk MSE adalah rata-rata. Untuk satu kondisi \(c\), loss \(\mathbb E[(x - a)^2 \mid c]\) diminimalkan oleh \(a\) yang turunannya nol: \(-2\,\mathbb E[x - a \mid c] = 0\), jadi \(a = \mathbb E[x \mid c]\). Bila sasaran bernilai +1 atau −1 dengan peluang sama, prediksi optimalnya 0, nilai yang tidak pernah muncul di data. Pada campuran 8 Gaussian, rata-ratanya (0, 0): titik di tengah lingkaran yang tidak punya massa data sama sekali.</p>
+  <div class="callout intuition">
+    <p>Bila separuh foto langit di data berwarna biru dan separuhnya jingga senja, model MSE akan melukis langit abu-abu kecokelatan, warna yang tidak pernah ada. Model generatif harus <b>memilih</b> salah satu bukit distribusi, bukan berdiri di lembah di antaranya. Softmax di pola (a) memilih dengan mengambil sampel kelas. Kepala diffusion memilih dengan mengambil sampel derau, lalu membiarkan proses denoising menariknya ke salah satu bukit.</p>
+  </div>
+
+  <h3>Solusi pola (b1): kepala diffusion per token</h3>
+  <p>MAR (Li, Tian, Li, Deng &amp; He, NeurIPS 2024) memisahkan dua pekerjaan. Transformer menghasilkan vektor kondisi \(z_i = f(x_{&lt;i})\) untuk posisi i. Sebuah <span data-g="Kepala diffusion">kepala diffusion</span> kecil \(\varepsilon_\theta\) memodelkan \(p(x_i \mid z_i)\) sebagai proses diffusion untuk satu token saja:</p>
+  $$\mathcal L(z_i, x_i) = \mathbb E_{\varepsilon, t}\left\lVert \varepsilon - \varepsilon_\theta(x_t \mid t, z_i) \right\rVert^2, \qquad x_t = \sqrt{\bar\alpha_t}\, x_i + \sqrt{1 - \bar\alpha_t}\, \varepsilon.$$
+  <dl class="eq-explain">
+    <dt>\(x_i\)</dt><dd>nilai token kontinu sasaran, mis. vektor laten 16 kanal</dd>
+    <dt>\(\varepsilon\)</dt><dd>derau Gaussian baku yang ditambahkan; kepala belajar menebaknya</dd>
+    <dt>\(t,\ \bar\alpha_t\)</dt><dd>timestep acak dan sisa sinyal pada timestep itu (schedule derau; teori di kursus AI Image M11)</dd>
+    <dt>\(z_i\)</dt><dd>keluaran Transformer di posisi i; gradien loss mengalir ke sini</dd>
+  </dl>
+  <p>Karena gradien mengalir ke \(z_i\), loss ini sekaligus melatih Transformer. Paper MAR menulis kepalanya sebagai MLP "consisting of a few residual blocks … By default, we use 3 blocks and a width of 1024 channels"; \(z\) ditambahkan ke embedding waktu dan masuk lewat AdaLN (adaptive LayerNorm: geser dan skala setelah LayerNorm dihitung dari kondisi, bukan parameter tetap), dan "Using 100 steps is sufficient to achieve a strong generation quality". Saat generasi, kepala dijalankan sekitar 100 langkah denoising untuk setiap token. MAR sendiri varian bertopeng: urutan token acak, dan default kodenya 64 langkah autoregresif untuk 256 token (perintah evaluasi model rilis di README resmi memakai 256 langkah).</p>
+  <p>Seberapa "kecil" kepala ini? Kode resmi <code>LTH14/mar</code> (dibaca 26 Des 2026) menunjukkan model yang dirilis memakai kepala lebih besar dari default paper: 6 blok × 1.024 untuk MAR-B, 8 × 1.280 untuk MAR-L, dan 12 × 1.536 untuk MAR-H. Dengan struktur kelas resmi <code>SimpleMLPAdaLN</code>, kepala MAR-H berisi 151.206.944 parameter, sekitar 16% dari total 943 juta; kepala default 3 × 1.024 berisi 20.261.920 (hitungan kita dari struktur kode resmi, lihat blok kode di bawah). Jadi kecil berarti sederhana: MLP per token tanpa attention antar-token. Struktur antar-token tetap dipikul Transformer.</p>
+
+  <figure class="fig wide" id="g36-4">
+    <svg class="dg" viewBox="0 0 960 345" role="img" aria-label="Kepala diffusion pada keluaran LLM: Transformer mengeluarkan z_i, MLP kecil men-denoise derau menjadi token kontinu dalam S langkah; sisipan menunjukkan regresi MSE jatuh ke rata-rata">
+      <defs><marker id="m36a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="m36a4g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker></defs>
+      <text class="t sm" x="200" y="40" text-anchor="middle">Transformer (backbone)</text>
+      <g data-tip="<b>Backbone Transformer</b><br>Memproses token teks dan token gambar kontinu sebelumnya. Keluaran di posisi i: vektor kondisi z_i.">
+        <rect class="box violet" x="40" y="52" width="320" height="40" rx="8"/><text class="s ink" x="200" y="77" text-anchor="middle">blok L</text>
+        <rect class="box violet" x="40" y="100" width="320" height="40" rx="8"/><text class="s ink" x="200" y="125" text-anchor="middle">⋮</text>
+        <rect class="box violet" x="40" y="148" width="320" height="40" rx="8"/><text class="s ink" x="200" y="173" text-anchor="middle">blok 1</text>
+      </g>
+      <g data-tip="<b>Urutan masukan</b><br>Token teks (kuning) lalu token gambar kontinu x₁ … x_{i−1} (hijau). Token gambar masuk lewat proyeksi linear, bukan lookup embedding.">
+        <rect class="box yellow" x="40" y="232" width="36" height="28" rx="6"/><text class="s m ink" x="58" y="251" text-anchor="middle">t1</text>
+        <rect class="box yellow" x="82" y="232" width="36" height="28" rx="6"/><text class="s m ink" x="100" y="251" text-anchor="middle">t2</text>
+        <rect class="box yellow" x="124" y="232" width="36" height="28" rx="6"/><text class="s m ink" x="142" y="251" text-anchor="middle">t3</text>
+        <rect class="box green" x="176" y="232" width="36" height="28" rx="6"/><text class="s m ink" x="194" y="251" text-anchor="middle">x1</text>
+        <rect class="box green" x="218" y="232" width="36" height="28" rx="6"/><text class="s m ink" x="236" y="251" text-anchor="middle">x2</text>
+        <rect class="box green" x="260" y="232" width="36" height="28" rx="6"/><text class="s m ink" x="278" y="251" text-anchor="middle">x3</text>
+        <rect class="box ghost" x="312" y="232" width="44" height="28" rx="6"/><text class="s m ink" x="334" y="251" text-anchor="middle">x_i ?</text>
+        <path class="ln" d="M58 230V192M100 230V192M142 230V192M194 230V192M236 230V192M278 230V192"/>
+      </g>
+      <text class="s" x="40" y="282">token teks · token gambar kontinu (vektor, bukan bilangan bulat)</text>
+      <path class="ln" d="M360 114H398" marker-end="url(#m36a4)"/>
+      <g data-tip="<b>z_i</b><br>Satu vektor per posisi (MAR: lebar decoder, 768–1.280)."><rect class="box cyan" x="400" y="96" width="56" height="36" rx="8"/><text class="t sm m" x="428" y="119" text-anchor="middle">z_i</text></g>
+      <path class="ln" d="M456 114H478" marker-end="url(#m36a4)"/>
+      <g data-tip="<b>Kepala diffusion</b><br>MLP residual dengan AdaLN. Default paper: 3 blok × 1.024. Dijalankan S kali per token."><rect class="box green" x="480" y="84" width="170" height="60" rx="10"/><text class="t sm" x="565" y="109" text-anchor="middle">MLP kecil</text><text class="s" x="565" y="127" text-anchor="middle">3 blok × 1.024 · AdaLN</text></g>
+      <path class="ln green thick" d="M530 84C530 58 600 58 600 82" marker-end="url(#m36a4g)"/>
+      <text class="s ink" x="565" y="56" text-anchor="middle">dijalankan S kali</text>
+      <path class="ln" d="M650 114H686" marker-end="url(#m36a4)"/>
+      <g data-tip="<b>Denoising satu token</b><br>Dari derau x_T ke vektor token x_0 (ilustrasi 4×4; nilai sebenarnya vektor 16 kanal)."><rect x="690" y="92" width="10" height="10" fill="#ececec"/><rect x="700" y="92" width="10" height="10" fill="#555555"/><rect x="710" y="92" width="10" height="10" fill="#393939"/><rect x="720" y="92" width="10" height="10" fill="#151515"/><rect x="690" y="102" width="10" height="10" fill="#3c3c3c"/><rect x="700" y="102" width="10" height="10" fill="#828282"/><rect x="710" y="102" width="10" height="10" fill="#141414"/><rect x="720" y="102" width="10" height="10" fill="#f8f8f8"/><rect x="690" y="112" width="10" height="10" fill="#9f9f9f"/><rect x="700" y="112" width="10" height="10" fill="#b0b0b0"/><rect x="710" y="112" width="10" height="10" fill="#c4c4c4"/><rect x="720" y="112" width="10" height="10" fill="#5e5e5e"/><rect x="690" y="122" width="10" height="10" fill="#bbbbbb"/><rect x="700" y="122" width="10" height="10" fill="#dfdfdf"/><rect x="710" y="122" width="10" height="10" fill="#878787"/><rect x="720" y="122" width="10" height="10" fill="#bebebe"/><rect class="m36-grid" x="690" y="92" width="40" height="40"/><rect x="742" y="92" width="10" height="10" fill="#717d8a"/><rect x="752" y="92" width="10" height="10" fill="#7e8a97"/><rect x="762" y="92" width="10" height="10" fill="#adb9c6"/><rect x="772" y="92" width="10" height="10" fill="#d2dfeb"/><rect x="742" y="102" width="10" height="10" fill="#dbe8f5"/><rect x="752" y="102" width="10" height="10" fill="#7a8794"/><rect x="762" y="102" width="10" height="10" fill="#626f7c"/><rect x="772" y="102" width="10" height="10" fill="#b7c3d0"/><rect x="742" y="112" width="10" height="10" fill="#475b46"/><rect x="752" y="112" width="10" height="10" fill="#a4b7a2"/><rect x="762" y="112" width="10" height="10" fill="#798c77"/><rect x="772" y="112" width="10" height="10" fill="#556954"/><rect x="742" y="122" width="10" height="10" fill="#6b7f6a"/><rect x="752" y="122" width="10" height="10" fill="#162a15"/><rect x="762" y="122" width="10" height="10" fill="#71846f"/><rect x="772" y="122" width="10" height="10" fill="#7b8f7a"/><rect class="m36-grid" x="742" y="92" width="40" height="40"/><rect x="794" y="92" width="10" height="10" fill="#a1bbd4"/><rect x="804" y="92" width="10" height="10" fill="#4c657f"/><rect x="814" y="92" width="10" height="10" fill="#a7c0da"/><rect x="824" y="92" width="10" height="10" fill="#738da6"/><rect x="794" y="102" width="10" height="10" fill="#6a839d"/><rect x="804" y="102" width="10" height="10" fill="#869fb9"/><rect x="814" y="102" width="10" height="10" fill="#47617a"/><rect x="824" y="102" width="10" height="10" fill="#8fa9c2"/><rect x="794" y="112" width="10" height="10" fill="#4b7348"/><rect x="804" y="112" width="10" height="10" fill="#6f966c"/><rect x="814" y="112" width="10" height="10" fill="#3a6238"/><rect x="824" y="112" width="10" height="10" fill="#a1c99f"/><rect x="794" y="122" width="10" height="10" fill="#94bc92"/><rect x="804" y="122" width="10" height="10" fill="#9dc59a"/><rect x="814" y="122" width="10" height="10" fill="#547c52"/><rect x="824" y="122" width="10" height="10" fill="#3f673d"/><rect class="m36-grid" x="794" y="92" width="40" height="40"/><rect x="846" y="92" width="10" height="10" fill="#8ab0d6"/><rect x="856" y="92" width="10" height="10" fill="#7fa6cc"/><rect x="866" y="92" width="10" height="10" fill="#648ab0"/><rect x="876" y="92" width="10" height="10" fill="#91b7dd"/><rect x="846" y="102" width="10" height="10" fill="#9dc3e9"/><rect x="856" y="102" width="10" height="10" fill="#6086ac"/><rect x="866" y="102" width="10" height="10" fill="#7ea5cb"/><rect x="876" y="102" width="10" height="10" fill="#99c0e6"/><rect x="846" y="112" width="10" height="10" fill="#67a263"/><rect x="856" y="112" width="10" height="10" fill="#5f9a5b"/><rect x="866" y="112" width="10" height="10" fill="#7ab576"/><rect x="876" y="112" width="10" height="10" fill="#4e894a"/><rect x="846" y="122" width="10" height="10" fill="#6ca768"/><rect x="856" y="122" width="10" height="10" fill="#528e4f"/><rect x="866" y="122" width="10" height="10" fill="#599455"/><rect x="876" y="122" width="10" height="10" fill="#68a364"/><rect class="m36-grid" x="846" y="92" width="40" height="40"/><rect x="898" y="92" width="10" height="10" fill="#80b3e6"/><rect x="908" y="92" width="10" height="10" fill="#80b3e6"/><rect x="918" y="92" width="10" height="10" fill="#80b3e6"/><rect x="928" y="92" width="10" height="10" fill="#80b3e6"/><rect x="898" y="102" width="10" height="10" fill="#80b3e6"/><rect x="908" y="102" width="10" height="10" fill="#80b3e6"/><rect x="918" y="102" width="10" height="10" fill="#80b3e6"/><rect x="928" y="102" width="10" height="10" fill="#80b3e6"/><rect x="898" y="112" width="10" height="10" fill="#4f9e4a"/><rect x="908" y="112" width="10" height="10" fill="#4f9e4a"/><rect x="918" y="112" width="10" height="10" fill="#4f9e4a"/><rect x="928" y="112" width="10" height="10" fill="#4f9e4a"/><rect x="898" y="122" width="10" height="10" fill="#4f9e4a"/><rect x="908" y="122" width="10" height="10" fill="#4f9e4a"/><rect x="918" y="122" width="10" height="10" fill="#4f9e4a"/><rect x="928" y="122" width="10" height="10" fill="#4f9e4a"/><rect class="m36-grid" x="898" y="92" width="40" height="40"/></g>
+      <text class="s ink" x="690" y="84">x_T (derau)</text><text class="s ink" x="938" y="84" text-anchor="end">x_0</text>
+      <text class="s" x="814" y="152" text-anchor="middle">S ≈ 100 langkah per token (MAR) · vektor 16 kanal</text>
+      <path class="ln acc dash" d="M918 160V210H334V230" marker-end="url(#m36a4)"/>
+      <text class="s ink" x="626" y="204" text-anchor="middle">x_i menjadi token berikutnya</text>
+      <g data-tip="<b>Tanpa kepala</b><br>Regresi MSE memprediksi rata-rata bersyarat. Untuk sasaran ±1 berpeluang sama, prediksinya 0: nilai yang tidak pernah muncul.">
+        <rect class="box" x="600" y="222" width="344" height="114" rx="10"/>
+        <text class="t sm" x="614" y="244">Tanpa kepala: regresi MSE → rata-rata</text>
+        <path class="ln" d="M624 318H920"/>
+        <path class="ln violet thick" d="M624 318C650 318 676 317 690 300C700 284 703 262 709 262C715 262 718 284 728 300C742 316 762 318 772 318C782 318 802 316 816 300C826 284 829 262 835 262C841 262 844 284 854 300C868 317 894 318 920 318"/>
+        <circle class="f-red" cx="772" cy="318" r="5"/>
+        <text class="s ink" x="772" y="296" text-anchor="middle">prediksi MSE = 0</text>
+        <text class="s" x="709" y="332" text-anchor="middle">−1</text><text class="s" x="835" y="332" text-anchor="middle">+1</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 36.4.</b> Kepala diffusion pada keluaran LLM. Transformer mengeluarkan \(z_i\); MLP kecil men-denoise derau menjadi token kontinu dalam S langkah; hasilnya menjadi token berikutnya. Sisipan: tanpa kepala, regresi MSE jatuh ke lembah di antara dua bukit. Strip derau digambar ilustratif. Diadaptasi dari Li dkk. (2024), Gambar 1 (arXiv 2406.11838).</figcaption>
+  </figure>
+
+  <p>Blok berikut menulis ulang kepala itu di PyTorch dengan struktur yang mengikuti kelas resmi, lalu mengecek dua hal tanpa melatih apa pun: shape keluaran, dan bahwa gradien loss diffusion benar-benar sampai ke backbone.</p>
+  <div class="code" data-lang="python" data-file="kepala_diffusion_torch.py" data-verif="introspeksi" data-verif-note="bobot acak, satu forward dan satu backward untuk cek shape dan aliran gradien; tidak ada training">
+<script type="text/plain">
+class BlokAdaLN(nn.Module):
+    def __init__(self, w):
+        super().__init__()
+        self.ln = nn.LayerNorm(w, eps=1e-6)
+        self.mlp = nn.Sequential(nn.Linear(w, w), nn.SiLU(), nn.Linear(w, w))
+        self.ada = nn.Sequential(nn.SiLU(), nn.Linear(w, 3 * w))      # shift, scale, gate
+
+    def forward(self, x, y):
+        shift, scale, gate = self.ada(y).chunk(3, dim=-1)
+        return x + gate * self.mlp(self.ln(x) * (1 + scale) + shift)
+
+class KepalaDiffusion(nn.Module):
+    def __init__(self, C=16, d_z=1024, w=1024, blok=3):
+        super().__init__()
+        self.C = C
+        self.t_emb = nn.Sequential(nn.Linear(256, w), nn.SiLU(), nn.Linear(w, w))
+        self.z_emb = nn.Linear(d_z, w)
+        self.inp = nn.Linear(C, w)
+        self.blok = nn.ModuleList(BlokAdaLN(w) for _ in range(blok))
+        self.ln_akhir = nn.LayerNorm(w, elementwise_affine=False, eps=1e-6)
+        self.ada_akhir = nn.Sequential(nn.SiLU(), nn.Linear(w, 2 * w))
+        self.out = nn.Linear(w, 2 * C)                                  # [derau | varians]
+
+    def forward(self, x_t, t, z):
+        y = self.t_emb(sinus(t)) + self.z_emb(z)       # z DITAMBAHKAN ke embedding waktu
+        h = self.inp(x_t)
+        for b in self.blok:
+            h = b(h, y)
+        shift, scale = self.ada_akhir(y).chunk(2, dim=-1)
+        return self.out(self.ln_akhir(h) * (1 + scale) + shift)
+
+def loss_diffusion(kepala, z, x0, acp):
+    t = torch.randint(0, len(acp), (x0.shape[0],))
+    eps = torch.randn_like(x0)
+    a, b = acp[t].sqrt()[:, None], (1 - acp[t]).sqrt()[:, None]
+    x_t = a * x0 + b * eps
+    return ((eps - kepala(x_t, t, z)[:, :kepala.C]) ** 2).mean()
+</script>
+    <ol class="ann">
+      <li data-lines="6,9-10">AdaLN: kondisi \(y\) menghasilkan geser, skala, dan gerbang untuk setiap blok. Di sinilah \(z_i\) memengaruhi kepala.</li>
+      <li data-lines="16-17,25">\(z_i\) diproyeksikan lalu <b>ditambahkan</b> ke embedding waktu, persis seperti deskripsi paper.</li>
+      <li data-lines="22">Keluaran 2C: C untuk derau, C untuk varians yang dipelajari kode resmi lewat suku VLB. Sketsa ini hanya memakai MSE derau.</li>
+      <li data-lines="32-37">Loss diffusion per token: timestep acak, tambah derau, tebak derau. Satu baris ini menggantikan cross-entropy pola (a).</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python kepala_diffusion_torch.py
+z: (32, 64)  x0: (32, 16)  keluaran kepala: (32, 32)
+loss awal (bobot acak) = 1.3172
+gradien sampai ke backbone: True, norma = 0.1059
+parameter kepala mini (lebar 128, 3 blok): 345,504
+default paper/skrip (MAR-L)  z 1024, lebar 1024,  3 blok:   20,261,920 parameter
+MAR-B rilis                  z  768, lebar 1024,  6 blok:   35,749,920 parameter
+MAR-L rilis                  z 1024, lebar 1280,  8 blok:   72,230,432 parameter
+MAR-H rilis                  z 1280, lebar 1536, 12 blok:  151,206,944 parameter</pre>
+  <div class="fn-ref" data-fns="torch.nn.Linear,torch.nn.SiLU,torch.nn.LayerNorm,torch.nn.Sequential,torch.nn.ModuleList,torch.Tensor.chunk,torch.randint,torch.randn_like"></div>
+
+  <h3>Varian flow dan mengapa satu langkah tidak cukup</h3>
+  <p>Kepala yang sama bisa dilatih dengan <span data-g="Flow matching">flow matching</span>: \(x_t = (1-t)\,x_0 + t\,\varepsilon\), sasaran velocity \(v = \varepsilon - x_0\), dan sampling dengan ODE dari t = 1 (derau) ke t = 0 (data). NextStep-1 (StepFun, 2025) memakai backbone autoregresif 14 miliar parameter dengan kepala flow matching 157 juta parameter atas token kontinu 16 kanal. Rumus di paragraf ini dan penurunan berikut sudah memuat inti flow matching yang dibutuhkan modul ini; penurunan lengkapnya ada di kursus AI Image (M14), dan pemakaiannya untuk <span data-g="Action chunking">potongan aksi</span> robot di <a href="../m37-world-model-vla/index.html#s-action-expert">M37</a>.</p>
+  <p>Mengapa kepala butuh beberapa langkah? Pakai velocity eksak \(v(x, t) = \mathbb E[\varepsilon - x_0 \mid x_t = x]\) dan satu langkah Euler dari t = 1 ke t = 0:</p>
+  $$x_0^{(1\ \text{langkah})} = x_1 - v(x_1, 1) = x_1 - \big(x_1 - \mathbb E[x_0]\big) = \mathbb E[x_0].$$
+  <p>Langkah tengahnya: di t = 1, \(x_1 = \varepsilon\) adalah derau murni, sehingga \(\mathbb E[\varepsilon \mid x_1] = x_1\) dan \(\mathbb E[x_0 \mid x_1] = \mathbb E[x_0]\), karena derau tidak membawa informasi tentang data. Untuk campuran 8 Gaussian hasilnya (0, 0). Kepala diffusion dengan satu langkah jatuh kembali ke masalah 2. Dengan lebih banyak langkah, titik bergerak ke salah satu mode. Dari \(x_1 = (0{,}5;\ -0{,}3)\): S = 2 memberi (0,511; −0,307), S = 5 memberi (1,069; −0,908), S = 100 memberi (1,046; −0,950), berjarak 0,111 dari pusat mode terdekat (1,061; −1,061). Langkah pertama memutuskan arah, langkah berikutnya mempertajam.</p>
+  <div class="code" data-lang="python" data-file="kepala_diffusion_mainan.py" data-verif="dijalankan" data-verif-note="CPU, ±2 detik; velocity eksak dari Gaussian mixture, tidak ada jaringan yang dilatih">
+<script type="text/plain">
+def x0_post(x, a, b):                    # E[x0 | x_t = x] untuk x_t = a*x0 + b*eps
+    v = a*a*S_*S_ + b*b
+    lr = np.log(W_) - np.log(2*math.pi*v) - ((x[0]-a*MU[:,0])**2 + (x[1]-a*MU[:,1])**2)/(2*v)
+    r = np.exp(lr - lr.max()); r /= r.sum()
+    return (r[:, None] * (MU + (a*S_*S_/v) * (x[None, :] - a*MU))).sum(0)
+
+def vel(x, t):                           # velocity eksak: E[eps - x0 | x_t]
+    a, b = 1 - t, t
+    if b < 1e-6: return -x
+    x0 = x0_post(x, a, b)
+    return (x - a*x0)/b - x0
+
+def flow_euler(x, steps):                # ODE Euler dari t = 1 (derau) ke t = 0 (data)
+    x = np.array(x, float)
+    for i in range(steps):
+        t = 1 - i/steps; u = 1 - (i+1)/steps
+        x = x + (u - t) * vel(x, t)
+    return x
+</script>
+    <ol class="ann">
+      <li data-lines="1-5">Untuk campuran Gaussian, rata-rata posterior \(\mathbb E[x_0 \mid x_t]\) bisa dihitung persis: tanggung jawab tiap komponen (softmax log-densitas), lalu rata-rata berbobot. Fungsi ini identik dengan <code>gmm.x0</code> di <code>gen.js</code> yang dipakai lab.</li>
+      <li data-lines="7-11">Velocity dari rumus \(x_t = a x_0 + b\varepsilon\): \(\varepsilon = (x_t - a x_0)/b\), lalu \(v = \varepsilon - x_0\). Di t = 1 (a = 0, b = 1) hasilnya \(x - \mathbb E[x_0]\).</li>
+      <li data-lines="13-17">Euler dengan langkah seragam, sama dengan <code>GEN.flow</code> metode <code>euler</code>, shift 1.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python kepala_diffusion_mainan.py
+(B) kepala flow, velocity eksak, Euler t: 1 -> 0
+dari (0.5, -0.3): S=1: (0.000000, 0.000000)  S=2: (0.511219, -0.306732)  S=5: (1.068519, -0.907565)  S=20: (1.044399, -0.953409)  S=100: (1.045930, -0.950481)  | jarak ke pusat mode terdekat (S=100) 0.111160
+dari (-1.2, 0.8): S=1: (0.000000, 0.000000)  S=2: (-0.901339, 0.601154)  S=5: (-1.079501, 1.023295)  S=20: (-1.114855, 1.035248)  S=100: (-1.130286, 1.040954)  | jarak ke pusat mode terdekat (S=100) 0.072361
+DDIM (linear 1.000, trailing), timestep S=5: [999, 799, 599, 399, 199]
+dari (0.5, -0.3): S=1: (0.003599, -0.002160)  S=5: (0.870340, -0.522318)  S=50: (1.049249, -0.969031)
+
+energy distance terhadap 400 sampel data (Rng(12)); derau awal Rng(11)
+flow  : S=1: 1.04957  S=2: 0.41808  S=5: 0.10438  S=10: 0.09058  S=20: 0.08651  S=50: 0.08537
+diskret: B=4: 0.26411  B=8: 0.19763  B=16: 0.12387  B=32: 0.10188
+data vs data (Rng(13) vs Rng(12)): 0.06514</pre>
+  <div class="fn-ref" data-fns="numpy.exp,numpy.log"></div>
+  <p>Potongan keluaran (tabel galat kuantisasi di awal keluaran sama dengan tabel di atas). Energy distance mengukur seberapa jauh 400 titik hasil dari 400 sampel data; dua sampel data yang berbeda pun berjarak 0,065. Flow dengan 5 langkah (0,104) sudah lebih dekat ke data daripada grid 8×8 (0,198) dan setara grid 32×32 (0,102), yang butuh 10 bit per titik.</p>
+
+  <p>Lab berikut membandingkan kedua jalan pada data yang sama. Panel kiri mendiskretkan titik ke grid lalu memilih kelas sesuai peluang eksaknya. Panel kanan menjalankan kepala flow (atau DDIM) dari derau dengan velocity eksak.</p>
+
+  <div class="lab" id="lab-kepala-diffusion" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Token Diskret vs Kepala Diffusion</h3></div>
+    <p class="lab-goal">Yang harus disadari: kepala diffusion menghindari rugi kuantisasi dengan bayaran beberapa langkah tambahan. Dengan satu langkah ia jatuh ke rata-rata.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid">
+          <canvas data-role="A" aria-label="Panel A: grid kuantisasi, peluang tiap sel sebagai warna, dan 400 sampel di pusat sel"></canvas>
+          <canvas data-role="B" aria-label="Panel B: 400 titik hasil kepala flow dari derau, dengan lintasan 30 titik pertama"></canvas>
+        </div>
+        <canvas data-role="chart" aria-label="Energy distance terhadap biaya: bit untuk diskret, langkah untuk kepala diffusion; garis putus-putus data versus data"></canvas>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>A · grid B × B</span><div class="seg" data-c="B"><button type="button" data-value="2">2</button><button type="button" data-value="4">4</button><button type="button" data-value="8" class="on">8</button><button type="button" data-value="16">16</button><button type="button" data-value="32">32</button><button type="button" data-value="64">64</button></div></div>
+        <div class="ctrl"><span>B · langkah S</span><div class="seg" data-c="S"><button type="button" data-value="1">1</button><button type="button" data-value="2">2</button><button type="button" data-value="3">3</button><button type="button" data-value="5" class="on">5</button><button type="button" data-value="10">10</button><button type="button" data-value="20">20</button><button type="button" data-value="50">50</button><button type="button" data-value="100">100</button></div></div>
+        <div class="ctrl"><span>B · sampler</span><div class="seg" data-c="met"><button type="button" data-value="flow" class="on">flow-Euler</button><button type="button" data-value="ddim">DDIM</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="traj" checked> Lintasan 30 titik</label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="seed">Acak ulang derau</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pilih S = 1: semua titik B runtuh ke (0, 0), rata-rata data, dan energy distance melonjak ke 1,04957. Satu langkah = regresi MSE.</li>
+        <li>S = 2 → 0,41808; S = 5 → 0,10438; S = 50 → 0,08537. Garis putus-putus 0,06514 adalah jarak antara dua sampel data, batas bawah praktis.</li>
+        <li>Di panel A naikkan B: galat kuantisasi eksak turun cepat (B = 8: 0,065210; B = 16: 0,010930; B = 32: 0,002604; dari B = 32 ke atas tepat 4× per penggandaan), tetapi energy distance B = 32 (0,10188) baru menyamai flow S = 5 (0,10438).</li>
+        <li>B = 64: 4.096 kelas, tetapi hanya 960 sel yang bermassa lebih dari 10⁻⁶. Kosakata besar yang sebagian besar kosong.</li>
+        <li>Ganti sampler ke DDIM dan lihat panel titik uji: S = 5 memberi (0,8703; −0,5223) untuk titik awal (0,5; −0,3), sedangkan flow-Euler memberi (1,0685; −0,9076). Pada data ini DDIM dengan schedule linear lebih lambat mendekati mode.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Varian b2: diffusion di dalam Transformer yang sama</h3>
+  <p>Varian kedua tidak memakai kepala terpisah. Transfusion (Zhou dkk., 2024) melatih satu Transformer dengan dua loss sekaligus, \(\mathcal L = \mathcal L_{\text{LM}} + \lambda\,\mathcal L_{\text{DDPM}}\) dengan \(\lambda = 5\). Patch laten VAE masuk sebagai vektor kontinu, dan keluaran di posisi patch adalah prediksi derau. Kuncinya ada di masker attention: kausal untuk teks, tetapi <b>dua arah di dalam satu gambar</b>, karena seluruh gambar didenoise bersamaan, bukan token demi token. Aturannya satu baris: <code>boleh[i, j] = (j &lt;= i) or (blok[i] == blok[j] and blok[i] adalah gambar)</code>.</p>
+  <div class="code" data-lang="python" data-file="masker_transfusion.py" data-verif="dijalankan" data-verif-note="instan, NumPy">
+<script type="text/plain">
+TOKEN = ["t1", "t2", "t3", "<img>", "p1", "p2", "p3", "p4", "</img>", "t4"]
+BLOK = np.array([-1, -1, -1, -1, 1, 1, 1, 1, -1, -1])   # -1 = bukan gambar; 1 = gambar pertama
+
+def masker(blok, dua_arah_gambar=True):
+    n = len(blok)
+    i = np.arange(n)[:, None]; j = np.arange(n)[None, :]
+    kausal = j <= i
+    if not dua_arah_gambar:
+        return kausal                                    # Chameleon, Emu3: kausal penuh
+    sama_gambar = (blok[:, None] == blok[None, :]) & (blok[:, None] >= 0)
+    return kausal | sama_gambar                          # Transfusion, BAGEL
+</script>
+    <ol class="ann">
+      <li data-lines="6-7">Masker kausal dari broadcasting indeks baris dan kolom.</li>
+      <li data-lines="10-11">Patch di dalam gambar yang sama boleh saling melihat ke dua arah; teks tetap kausal.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python masker_transfusion.py
+baris = query (yang melihat), kolom = key (yang dilihat)
+#  = boleh di masker kausal   +  = tambahan dua arah di dalam gambar   .  = ditutup
+
+       t1 t2 t3 &lt;i p1 p2 p3 p4 &lt;/ t4
+    t1  #  .  .  .  .  .  .  .  .  .
+    t2  #  #  .  .  .  .  .  .  .  .
+    t3  #  #  #  .  .  .  .  .  .  .
+ &lt;img&gt;  #  #  #  #  .  .  .  .  .  .
+    p1  #  #  #  #  #  +  +  +  .  .
+    p2  #  #  #  #  #  #  +  +  .  .
+    p3  #  #  #  #  #  #  #  +  .  .
+    p4  #  #  #  #  #  #  #  #  .  .
+&lt;/img&gt;  #  #  #  #  #  #  #  #  #  .
+    t4  #  #  #  #  #  #  #  #  #  #
+
+pasangan boleh: kausal 55, Transfusion 61 (+6 di dalam gambar)
+p1 melihat: ['t1', 't2', 't3', '&lt;img&gt;', 'p1', 'p2', 'p3', 'p4']
+t4 melihat: ['t1', 't2', 't3', '&lt;img&gt;', 'p1', 'p2', 'p3', 'p4', '&lt;/img&gt;', 't4']</pre>
+  <div class="fn-ref" data-fns="numpy.arange"></div>
+  <p>BAGEL (ByteDance Seed, 2025) dan HunyuanImage 3.0 (Tencent, 2025) mengikuti keluarga ini. BAGEL memakai Mixture-of-Transformers dengan 7 miliar parameter aktif dari ±14 miliar dan rectified flow di laten VAE FLUX. HunyuanImage 3.0 memakai <span data-g="Mixture of Experts">MoE</span> 64 expert dengan 8 aktif, lebih dari 80 miliar parameter total dan 13 miliar aktif. Judul laporannya menyebut "native autoregressive", tetapi yang autoregresif adalah teksnya; gambarnya dibuat dengan diffusion di dalam LLM. Judul bukan arsitektur.</p>
+
+  <h3>Hitungan: berapa langkah untuk ketiga pola</h3>
+  <p>Sekarang ketiga pola bisa dibandingkan dengan satuan yang sama: berapa kali jaringan besar dijalankan berurutan, dan apa yang terjadi di setiap langkah.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pola</th><th>Contoh</th><th>Token gambar</th><th>Forward backbone berurutan</th><th>Evaluasi tambahan</th></tr></thead>
+      <tbody>
+        <tr><td>(a) raster</td><td>1024², f16 (Emu3.5)</td><td>4.096</td><td>4.096 (1 token per langkah, dengan KV cache)</td><td>—</td></tr>
+        <tr><td>(a) per skala</td><td>VAR 256²</td><td>680</td><td>10</td><td>—</td></tr>
+        <tr><td>(a) bertopeng</td><td>MaskGIT 256²</td><td>256</td><td>±8</td><td>—</td></tr>
+        <tr><td>(b) kepala kecil</td><td>MAR 256²</td><td>256</td><td>64 langkah AR (default kode)</td><td>100 langkah kepala per token → 25.600 evaluasi MLP</td></tr>
+        <tr><td>(b2) di dalam LLM</td><td>Transfusion, BAGEL</td><td>seluruh patch gambar</td><td>S langkah denoising, tiap langkah memproses semua patch</td><td>—</td></tr>
+        <tr><td>(c) diffusion terpisah</td><td>MMDiT 1024², f8 + patch 2</td><td>4.096</td><td>1 forward encoder LLM + S forward DiT (mis. 50; ×2 bila CFG)</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="arXiv 2406.11838 dan kode LTH14/mar (MAR), riset AI Image R16 (VAR, MaskGIT), R14 (MMDiT); hitungan R36" data-tanggal="24–26 Des 2026"></p>
+  <p>Cara membaca: (a) raster murah per langkah tetapi panjang. (c) punya sedikit langkah, tetapi setiap langkah memproses semua token, sehingga biaya per langkah besar. (b) memindahkan keacakan kontinu ke kepala kecil sehingga backbone tidak perlu kuantisasi, dan membayar dengan evaluasi kepala yang banyak tetapi murah. Lab 36.1 menghitung tabel ini untuk resolusi dan S pilihanmu.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "kepala diffusion sama dengan model diffusion besar".</b> Kepala MAR adalah MLP per token tanpa attention; ia hanya memodelkan distribusi satu vektor 16 kanal yang dikondisikan \(z_i\). Hubungan antar-petak, seperti posisi rumah terhadap horizon, tetap dipikul Transformer. Yang dipindahkan ke kepala hanyalah pilihan nilai kontinu per token.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     5 · LLM SEBAGAI TEXT ENCODER
+     ===================================================================== -->
+<section class="sec" id="s-llm-sebagai-encoder" data-title="LLM sebagai encoder">
+  <h2>LLM sebagai text encoder</h2>
+  <p>Pola (c) membalik pembagian kerja. Model diffusion tetap membuat gambar, tetapi ia perlu tahu apa yang diminta. Pekerjaan memahami prompt diserahkan ke model bahasa beku: prompt → hidden state per token → kondisi bagi denoiser, lewat cross-attention atau digabung ke urutan yang sama dalam MMDiT. Di pola ini LLM tidak mengambil sampel token apa pun dan dijalankan sekali per gambar. Itulah <span data-g="LLM sebagai text encoder">LLM sebagai text encoder</span>.</p>
+  <p>Asal temuannya Imagen (Saharia dkk., 2022), yang memakai "a frozen T5-XXL encoder to map input text into a sequence of embeddings". Abstraknya menulis: "Our key discovery is that generic large language models (e.g. T5), pretrained on text-only corpora, are surprisingly effective at encoding text for image synthesis: increasing the size of the language model in Imagen boosts both sample fidelity and image-text alignment much more than increasing the size of the image diffusion model." <span data-g="T5">T5</span> sendiri dibahas di <a href="../m14-pretraining-keluarga/index.html#s-t5">M14</a>.</p>
+
+  <h3>Pergeseran 2024–2026: dari CLIP ke T5 ke LLM/VLM</h3>
+  <p>Tabel berikut dibaca dari <code>config.json</code> resmi oleh riset kursus AI Image. Arahnya jelas: encoder teks khusus (<span data-g="CLIP">CLIP</span>, T5) digantikan LLM atau <span data-g="Vision–language model">VLM</span> serbaguna, dan beberapa model mengambil lebih dari satu lapis.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>Text encoder</th><th>Dimensi kondisi</th><th>Denoiser (juta parameter)</th></tr></thead>
+      <tbody>
+        <tr><td>SD3 Medium</td><td>CLIP-L + CLIP-bigG + T5-XXL</td><td>4.096</td><td>2.028,33</td></tr>
+        <tr><td>FLUX.1 [dev]</td><td>T5-XXL (+ CLIP-L pooled 768)</td><td>4.096</td><td>11.901,41</td></tr>
+        <tr><td>FLUX.2 [dev]</td><td>Mistral Small 3, 3 lapis digabung</td><td>15.360</td><td>32.223,28</td></tr>
+        <tr><td>FLUX.2 [klein] 4B</td><td>Qwen3-4B, 3 lapis</td><td>7.680</td><td>3.875,54</td></tr>
+        <tr><td>FLUX 3 Image Klein</td><td>Qwen3-VL-4B, 8 lapis</td><td>20.480</td><td>5.548,68</td></tr>
+        <tr><td>Qwen-Image</td><td>Qwen2.5-VL-7B</td><td>3.584</td><td>20.430,40</td></tr>
+        <tr><td>Qwen-Image-2.1</td><td>Qwen3-VL-8B</td><td>4.096</td><td>7.115,12</td></tr>
+        <tr><td>Z-Image / Turbo</td><td>Qwen3-4B</td><td>2.560</td><td>6.154,91</td></tr>
+        <tr><td>SANA 1.6B</td><td>Gemma 2</td><td>2.304</td><td>1.604,46</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi tiap model, dibaca riset kursus AI Image R14 §3" data-tanggal="24 Des 2026"></p>
+  <p>Qwen-Image menulis arsitekturnya "built upon three core components": MLLM sebagai "condition encoder", VAE sebagai "image tokenizer", dan MMDiT sebagai "backbone diffusion model" (arXiv 2508.02324 §2.1). Perhatikan istilahnya. <span data-g="Condition encoder">Condition encoder</span> adalah nama lain untuk LLM sebagai text encoder, dan VAE pun disebut <i>tokenizer</i> walaupun keluarannya kontinu. Kata "tokenizer gambar" di makalah 2025–2026 tidak selalu berarti token diskret.</p>
+
+  <h3>Hitungan bentuk: Qwen-Image pada 1024×1024</h3>
+  <ol class="steps">
+    <li><b>Prompt.</b> L token teks → Qwen2.5-VL-7B (beku) → hidden state \(L \times 3.584\), lalu diproyeksikan ke lebar MMDiT 3.072.</li>
+    <li><b>Laten awal.</b> VAE f = 8 dengan 16 kanal: \(1024/8 = 128\), jadi derau berbentuk 128 × 128 × 16.</li>
+    <li><b>Patchify 2×2.</b> \(128/2 = 64\), jadi \(64^2 = 4.096\) token gambar; tiap token berisi \(2\cdot 2\cdot 16 = 64\) angka, lalu diproyeksikan ke 3.072.</li>
+    <li><b>MMDiT.</b> 60 blok double-stream, 24 head, joint attention atas \(L + 4.096\) token, 20.430,40 juta parameter.</li>
+    <li><b>Sampler.</b> Flow ODE dengan S langkah. Untuk S = 50 dengan CFG: 100 forward MMDiT, sedangkan text encoder hanya 1 forward.</li>
+    <li><b>Decoder VAE.</b> 128 × 128 × 16 → 1024 × 1024 × 3.</li>
+  </ol>
+  <p>Bandingkan dengan pola (a) pada resolusi yang sama: 4.096 forward berurutan, masing-masing satu token. Pola (c) melakukan 100 forward, masing-masing atas 4.096 + L token. Jumlah tokennya sama; bedanya, pola (c) memproses semuanya sekaligus di setiap langkah.</p>
+
+  <h3>Lapis mana yang diambil, dan masalah attention kausal</h3>
+  <p>Lapis akhir LLM terspesialisasi untuk memprediksi token berikutnya, sedangkan lapis tengah sering lebih kaya makna. FLUX.2 mengambil tiga lapis Mistral Small 3 dan menggabungkannya; pipeline diffusers menulis <code>text_encoder_out_layers=(10, 20, 30)</code>, dan \(3 \times 5.120 = 15.360\) adalah dimensi kondisinya. Ini fakta konfigurasi. Alasan desainnya tidak dijelaskan resmi oleh BFL dalam sumber yang dibuka riset.</p>
+  <p>Ada masalah kedua. LLM decoder-only memakai attention kausal (<a href="../m10-self-attention/index.html#s-mask">M10</a>): token awal prompt tidak pernah melihat token akhir. HunyuanVideo (Tencent, 2024) memakai MLLM decoder-only dan menulis: "MLLM is based on causal attention while T5-XXL utilizes bidirectional attention that produces better text guidance for diffusion models. Therefore, we follow [55] to introduce an extra bidirectional token refiner". Token akhir CLIP-Large dipakai sebagai panduan global. Wan (Alibaba, 2025) justru memilih umT5 dan menulis "umT5 outperforms other unidirectional attention mechanism LLMs in composition". Dua tim, dua keputusan berlawanan: "LLM terbesar = encoder terbaik" bukan hukum.</p>
+  <div class="callout industry">
+    <p><b>Kapan pola (c) dipilih.</b> Kelebihannya modular: tiap komponen bisa diganti dan dilatih terpisah, denoiser bisa kecil dan cepat (Z-Image 6,15 miliar parameter), dan pipeline bisa didistilasi ke sedikit langkah untuk throughput tinggi. Kekurangannya, LLM tidak pernah melihat gambar yang dihasilkan. Edit percakapan multi-giliran dan penalaran visual harus diatur sistem di luar model: penulisan ulang prompt, agent, atau LLM perencana seperti GLM-Image, yang menjembatani pola (a) dan (c).</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     6 · KATA VENDOR
+     ===================================================================== -->
+<section class="sec" id="s-kata-vendor" data-title="Kata vendor">
+  <h2>Apa yang benar-benar diungkap vendor</h2>
+  <p>Untuk model terbuka, pertanyaan "pola apa?" dijawab laporan teknis dan kode. Untuk model tertutup, satu-satunya sumber yang sah adalah dokumen vendor. Semua yang lain, seperti blog pengamat, analisis kebocoran, atau kesan "kelihatannya autoregresif", adalah dugaan. Kursus ini memakai tiga label untuk setiap kalimat tentang model tertutup: <span class="claim" data-claim="resmi"></span> untuk kutipan dokumen vendor bertanggal, <span class="claim" data-claim="terukur"></span> untuk pengukuran sendiri atau pihak independen seperti papan voting dan benchmark, dan <span class="claim" data-claim="spekulasi"></span> untuk dugaan dari bukti tidak langsung. Kata kerjanya ikut label: "OpenAI menyatakan …" berbeda dengan "beberapa pengamat menduga …".</p>
+
+  <h3>Yang dinyatakan resmi</h3>
+  <p>Semua dokumen berikut dibuka riset pada 24 Des 2026.</p>
+  <ul>
+    <li><b>OpenAI, 4o image generation</b> (<i>Addendum to GPT-4o System Card: Native image generation</i>, 25 Mar 2025): "Unlike DALL·E, which operates as a diffusion model, 4o image generation is an autoregressive model natively embedded within ChatGPT", dan "because it is embedded natively, deep in the architecture of our omnimodal GPT-4o model" <span class="claim" data-claim="resmi"></span>. Tidak disebut: tokenizer, ukuran, ada tidaknya decoder diffusion tambahan.</li>
+    <li><b>OpenAI, ChatGPT Images 2.0</b> (system card, 21 Apr 2026): "The new thinking mode capability introduced along with the model adds reasoning and tool use to the image generation process, allowing the system to integrate live web search data, generate multiple images from a single prompt …" <span class="claim" data-claim="resmi"></span>. Tidak ada pernyataan arsitektur. API GPT Image 2.6 menambah parameter <code>complexity</code>, yaitu seberapa banyak model merencanakan sebelum merender (dokumentasi API, dicek riset AI Image R16) <span class="claim" data-claim="resmi"></span>; itu pun bukan arsitektur.</li>
+    <li><b>Google, Gemini 1.0</b> (laporan teknis, arXiv 2312.11805): model "are multimodal from the beginning and can natively output images using discrete image tokens" <span class="claim" data-claim="resmi"></span>. Pernyataan ini tentang Gemini 1.0, bukan Nano Banana 3.</li>
+    <li><b>Google, Nano Banana 3</b> (blog, 8 Des 2026): "our best and most precise image model yet", dengan kemampuan objek terpisah, layer, latar transparan, serta SynthID dan C2PA Content Credentials <span class="claim" data-claim="resmi"></span>. Tanpa arsitektur.</li>
+    <li><b>Google, Gemini Omni</b> (blog I/O 2026 oleh Koray Kavukcuoglu, 19 Mei 2026): "Omni is our new model that can create anything from any input — starting with video", "In time we will support output modalities like image and audio", dan "From the start we built Gemini to be natively multimodal from the ground up" <span class="claim" data-claim="resmi"></span>. Tanpa arsitektur.</li>
+    <li><b>Google DeepMind, Veo 3</b> (Veo 3 Tech Report; model card terbit 23 Mei 2025, diperbarui 13 Jan 2026): "Veo 3 uses latent diffusion, in which the diffusion process is applied jointly to the temporal audio latents, and the spatio-temporal video latents. … During training, a transformer-based denoising network is optimized to remove noise from noisy latent vectors." <span class="claim" data-claim="resmi"></span></li>
+    <li><b>OpenAI, Sora</b> (laporan teknis 2024, <i>Video generation models as world simulators</i>): "we train text-conditional diffusion models jointly on videos and images of variable durations, resolutions and aspect ratios. We leverage a transformer architecture that operates on spacetime patches of video and image latent codes", serta "Model and implementation details are not included in this report." <span class="claim" data-claim="resmi"></span></li>
+    <li><b>Anthropic, Claude</b> (dokumentasi vision): "Claude is an image understanding model only. It can interpret and analyze images, but it cannot generate, produce, edit, manipulate, or create images." <span class="claim" data-claim="resmi"></span> Karena itu contoh "LLM yang menggambar" di kursus ini tidak pernah memakai Claude.</li>
+  </ul>
+  <p>Yang tidak diungkap per 24 Des 2026: arsitektur GPT Image 2, 2.5, dan 2.6; Nano Banana di semua versi; Gemini Omni; Veo 3.1 di luar rujukan ke kartu Veo 3; Sora 2; Midjourney; Seedream 4.5 ke atas; MAI-Image; Muse Image; Grok Imagine; Kling. Pencarian riset tidak menemukan dokumen resmi tentang itu; ketiadaan temuan itu bukan bukti bahwa dokumennya tidak ada.</p>
+
+  <figure class="fig wide" id="g36-5">
+    <svg class="dg" viewBox="0 0 960 612" role="img" aria-label="Tabel dipublikasikan versus tidak untuk model gambar dan video tertutup per 24 Desember 2026">
+      <text class="t" x="14" y="22">Model gambar dan video tertutup: dipublikasikan vs tidak</text>
+      <rect class="box acc" x="834" y="6" width="118" height="22" rx="11"/><text class="s b ink" x="893" y="21" text-anchor="middle">per 24 Des 2026</text>
+      <rect class="m36-row" x="0" y="36" width="960" height="34" rx="6"/>
+      <text class="t sm" x="14" y="58">Model · vendor · tanggal</text><text class="t sm" x="212" y="58">Pernyataan resmi (dikutip)</text><text class="t sm" x="596" y="58">Yang tidak diungkap</text><text class="t sm" x="818" y="58">Label</text>
+      <g data-tip="<b>4o image generation</b><br>Addendum GPT-4o System Card, 25 Mar 2025."><rect class="m36-row2" x="0" y="74" width="960" height="56"/><text class="t sm" x="14" y="96">4o image generation</text><text class="s" x="14" y="114">OpenAI · 25 Mar 2025</text><text class="s ink" x="212" y="96">“an autoregressive model natively embedded within</text><text class="s ink" x="212" y="114">ChatGPT” (addendum system card GPT-4o)</text><text class="s ink" x="596" y="96">tokenizer, ukuran, ada tidaknya</text><text class="s ink" x="596" y="114">decoder tambahan</text><circle class="m36-ok" cx="830" cy="102" r="9"/><text x="830" y="106" text-anchor="middle" style="font-size:11px;font-weight:800;fill:#06140d">✓</text><text class="s b ink" x="846" y="106">resmi</text></g>
+      <g data-tip="<b>GPT Image 2 / 2.5 / 2.6</b><br>System card ChatGPT Images 2.0 (21 Apr 2026); 2.5 dan 2.6 menurut riset AI Image R16."><rect class="m36-row" x="0" y="130" width="960" height="56"/><text class="t sm" x="14" y="152">GPT Image 2 / 2.5 / 2.6</text><text class="s" x="14" y="170">OpenAI · Apr–Nov 2026</text><text class="s ink" x="212" y="152">thinking mode: penalaran + tool use (system card</text><text class="s ink" x="212" y="170">Images 2.0, 21 Apr 2026); parameter complexity (2.6)</text><text class="s ink" x="596" y="152">arsitektur: tidak ada</text><text class="s ink" x="596" y="170">pernyataan</text><circle class="m36-q" cx="830" cy="158" r="9"/><text x="830" y="162" text-anchor="middle" style="font-size:11px;font-weight:800;fill:#0b0d12">?</text><text class="s b ink" x="846" y="162">tidak diungkap</text></g>
+      <g data-tip="<b>Gemini 1.0</b><br>Laporan teknis arXiv 2312.11805. Berlaku untuk Gemini 1.0 saja."><rect class="m36-row2" x="0" y="186" width="960" height="56"/><text class="t sm" x="14" y="208">Gemini 1.0</text><text class="s" x="14" y="226">Google · Des 2023</text><text class="s ink" x="212" y="208">“can natively output images using discrete</text><text class="s ink" x="212" y="226">image tokens” (laporan teknis Gemini 1.0)</text><text class="s ink" x="596" y="208">berlaku untuk Gemini 1.0; jangan</text><text class="s ink" x="596" y="226">diperluas ke Nano Banana</text><circle class="m36-ok" cx="830" cy="214" r="9"/><text x="830" y="218" text-anchor="middle" style="font-size:11px;font-weight:800;fill:#06140d">✓</text><text class="s b ink" x="846" y="218">resmi</text></g>
+      <g data-tip="<b>Nano Banana 3</b><br>Blog Google, 8 Des 2026."><rect class="m36-row" x="0" y="242" width="960" height="56"/><text class="t sm" x="14" y="264">Nano Banana 3</text><text class="s" x="14" y="282">Google · 8 Des 2026</text><text class="s ink" x="212" y="264">kemampuan: edit per objek, layer, latar transparan;</text><text class="s ink" x="212" y="282">SynthID + C2PA (blog peluncuran)</text><text class="s ink" x="596" y="264">arsitektur</text><circle class="m36-q" cx="830" cy="270" r="9"/><text x="830" y="274" text-anchor="middle" style="font-size:11px;font-weight:800;fill:#0b0d12">?</text><text class="s b ink" x="846" y="274">tidak diungkap</text></g>
+      <g data-tip="<b>Gemini Omni</b><br>Blog I/O 2026, 19 Mei 2026."><rect class="m36-row2" x="0" y="298" width="960" height="56"/><text class="t sm" x="14" y="320">Gemini Omni</text><text class="s" x="14" y="338">Google · 19 Mei 2026</text><text class="s ink" x="212" y="320">“create anything from any input — starting with</text><text class="s ink" x="212" y="338">video”; keluaran gambar dan audio “in time”</text><text class="s ink" x="596" y="320">arsitektur, komposisi internal</text><circle class="m36-q" cx="830" cy="326" r="9"/><text x="830" y="330" text-anchor="middle" style="font-size:11px;font-weight:800;fill:#0b0d12">?</text><text class="s b ink" x="846" y="330">tidak diungkap</text></g>
+      <g data-tip="<b>Veo 3</b><br>Veo 3 Tech Report; model card 23 Mei 2025, diperbarui 13 Jan 2026."><rect class="m36-row" x="0" y="354" width="960" height="56"/><text class="t sm" x="14" y="376">Veo 3</text><text class="s" x="14" y="394">Google DeepMind · 23 Mei 2025</text><text class="s ink" x="212" y="376">latent diffusion; laten audio dan video didenoise</text><text class="s ink" x="212" y="394">bersama oleh denoiser berbasis Transformer</text><text class="s ink" x="596" y="376">ukuran, data, rincian</text><text class="s ink" x="596" y="394">autoencoder</text><circle class="m36-ok" cx="830" cy="382" r="9"/><text x="830" y="386" text-anchor="middle" style="font-size:11px;font-weight:800;fill:#06140d">✓</text><text class="s b ink" x="846" y="378">resmi</text><text class="s" x="846" y="394">(tingkat tinggi)</text></g>
+      <g data-tip="<b>Sora (2024)</b><br>Laporan teknis Video generation models as world simulators."><rect class="m36-row2" x="0" y="410" width="960" height="56"/><text class="t sm" x="14" y="432">Sora (2024)</text><text class="s" x="14" y="450">OpenAI · 2024</text><text class="s ink" x="212" y="432">diffusion Transformer atas “spacetime patches of</text><text class="s ink" x="212" y="450">video and image latent codes”</text><text class="s ink" x="596" y="432">“Model and implementation details</text><text class="s ink" x="596" y="450">are not included in this report”</text><circle class="m36-ok" cx="830" cy="438" r="9"/><text x="830" y="442" text-anchor="middle" style="font-size:11px;font-weight:800;fill:#06140d">✓</text><text class="s b ink" x="846" y="434">resmi</text><text class="s" x="846" y="450">(tingkat tinggi)</text></g>
+      <g data-tip="<b>Claude</b><br>Dokumentasi vision Claude API."><rect class="m36-row" x="0" y="466" width="960" height="56"/><text class="t sm" x="14" y="488">Claude (semua model)</text><text class="s" x="14" y="506">Anthropic · dicek 24 Des 2026</text><text class="s ink" x="212" y="488">“an image understanding model only … cannot</text><text class="s ink" x="212" y="506">generate … images” (dokumentasi vision)</text><text class="s ink" x="596" y="488">— (tidak menghasilkan gambar)</text><circle class="m36-ok" cx="830" cy="494" r="9"/><text x="830" y="498" text-anchor="middle" style="font-size:11px;font-weight:800;fill:#06140d">✓</text><text class="s b ink" x="846" y="498">resmi</text></g>
+      <g data-tip="<b>Model tertutup lain</b><br>Tidak ada dokumen arsitektur resmi yang ditemukan riset (R16, R19 kursus AI Image)."><rect class="m36-row2" x="0" y="522" width="960" height="56"/><text class="s b ink" x="14" y="540">Midjourney, Seedream ≥ 4.5,</text><text class="s b ink" x="14" y="555">MAI-Image, Muse Image,</text><text class="s b ink" x="14" y="570">Grok Imagine, Kling</text><text class="s ink" x="212" y="544">tidak ada pernyataan arsitektur yang ditemukan</text><text class="s ink" x="212" y="562">(pencarian riset R16 dan R19 kursus AI Image)</text><text class="s ink" x="596" y="544">arsitektur</text><circle class="m36-q" cx="830" cy="550" r="9"/><text x="830" y="554" text-anchor="middle" style="font-size:11px;font-weight:800;fill:#0b0d12">?</text><text class="s b ink" x="846" y="554">tidak diungkap</text></g>
+      <path class="m36-grid" d="M204 74V578M588 74V578M810 74V578"/>
+      <text class="s" x="14" y="600">✓ dinyatakan resmi (kutipan dokumen vendor)   ? tidak diungkap   Kolom "spekulasi pihak ketiga" sengaja tidak ada: dugaan bukan fakta.</text>
+    </svg>
+    <figcaption><b>Gambar 36.5.</b> Dipublikasikan vs tidak, per 24 Des 2026. "Resmi (tingkat tinggi)" berarti vendor menyebut keluarga arsitektur tanpa rincian ukuran, data, atau komponen. Sumber: dokumen vendor yang dikutip di bagian ini (riset R36 §2.6).</figcaption>
+  </figure>
+
+  <h3>Cara menulis tentang arsitektur yang tidak dipublikasikan</h3>
+  <ol class="steps">
+    <li><b>Mulai dari kalimat resmi terakhir beserta tanggalnya, dan jangan memperluasnya.</b> "4o image generation adalah autoregresif" (Maret 2025) tidak berarti "GPT Image 2.6 adalah autoregresif".</li>
+    <li><b>Bila menyebut dugaan, sebut siapa yang menduga dan apa dasarnya,</b> lalu beri label spekulasi.</li>
+    <li><b>Perilaku yang teramati bukan bukti arsitektur.</b> Gambar yang muncul bertahap dari atas ke bawah di aplikasi bisa berupa pratinjau dari proses apa pun; API OpenAI bahkan punya parameter <code>partial_images</code> untuk pratinjau parsial <span class="claim" data-claim="resmi"></span>.</li>
+    <li><b>Jawab pertanyaan yang bisa dijawab tanpa arsitektur:</b> harga, latensi, provenance (SynthID, C2PA), batas kebijakan. Keputusan produk biasanya membutuhkan itu, bukan arsitektur.</li>
+    <li><b>Salin nama dan ID model dari dokumentasi resmi pada hari itu.</b> Contoh: <code>gemini-3.1-flash-image</code> dan <code>gemini-nano-banana-2.1</code> adalah dua ID API yang berbeda (dokumentasi Gemini API, dicek riset AI Image R16) <span class="claim" data-claim="resmi"></span>. Memetakan nama pemasaran ke salah satu ID tanpa sumber adalah tebakan.</li>
+  </ol>
+
+  <h3>Yang bisa diukur: mutu dan harga</h3>
+  <p>Arsitektur model tertutup tidak diketahui, tetapi keluarannya bisa diukur. Tabel berikut memadukan papan Arena text-to-image, yang dibangun dari voting berpasangan manusia, dengan harga daftar per gambar <span class="claim" data-claim="terukur"></span>:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>Pola (dinyatakan)</th><th>Arena T2I</th><th>Harga per gambar 1K (pengaturan bawaan)</th></tr></thead>
+      <tbody>
+        <tr><td>GPT Image 2.5 Sunburst (OpenAI)</td><td>tidak diungkap</td><td>1428</td><td>$0,2107 (kualitas max)</td></tr>
+        <tr><td>GPT Image 2.6 Sunburst (OpenAI)</td><td>tidak diungkap</td><td>1415</td><td>$0,2107 (max); medium $0,0435</td></tr>
+        <tr><td>Nano Banana 3 (Google)</td><td>tidak diungkap</td><td>1341</td><td>$0,0336</td></tr>
+        <tr><td>Qwen-Image-2.1 (terbuka, nonkomersial)</td><td>(c)</td><td>1227</td><td>—</td></tr>
+        <tr><td>HunyuanImage 3.0 (terbuka)</td><td>(b2)</td><td>1152</td><td>—</td></tr>
+        <tr><td>FLUX.2 [dev] (terbuka, nonkomersial)</td><td>(c)</td><td>1145</td><td>$0,0120</td></tr>
+        <tr><td>Qwen-Image-2512 (terbuka, Apache-2.0)</td><td>(c)</td><td>1124</td><td>—</td></tr>
+        <tr><td>GLM-Image (terbuka, MIT)</td><td>hibrida AR + DiT</td><td>1012</td><td>$0,015 (API Z.ai)</td></tr>
+        <tr><td>BAGEL (terbuka, Apache-2.0)</td><td>(b2)</td><td>897</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Arena (arena.ai) papan text-to-image dan halaman harga resmi vendor, dikumpulkan riset kursus AI Image R16 §5.1–5.2" data-tanggal="skor 16 Des 2026 · harga 24 Des 2026"></p>
+  <p>Cara membaca skor Elo: selisih Δ diubah menjadi peluang menang \(1/(1 + 10^{-\Delta/400})\). GPT Image 2.5 Sunburst (1428) dibanding Qwen-Image-2.1 (1227): Δ = 201, peluang menang \(1/(1 + 10^{-0{,}5025}) = 1/1{,}3144 \approx 0{,}76\). Skor dari papan yang berbeda, misalnya Arena dan Artificial Analysis, tidak boleh dibandingkan langsung. Papan seperti ini mengukur preferensi voting pada prompt pengunjung, bukan arsitektur. Tiga model teratas di tabel justru yang arsitekturnya tidak diungkap.</p>
+</section>
+
+<!-- =====================================================================
+     7 · VIDEO GENERATIF
+     ===================================================================== -->
+<section class="sec" id="s-video-generatif" data-title="Video generatif">
+  <h2>Video: token kali token kali waktu</h2>
+  <p>Video adalah tensor \(F\times H\times W\times 3\) dengan redundansi waktu yang sangat besar. Model video modern mengompres ruang <b>dan</b> waktu ke ruang laten, memotong laten itu menjadi patch ruang-waktu, lalu menjalankan diffusion atau flow Transformer atas token-token itu. Laporan Sora menyebut potongan itu <span data-g="Spacetime patch">spacetime patch</span>; Veo 3, Wan, dan HunyuanVideo bekerja dengan cara serupa. Model autoregresif diskret juga ada (Emu3), dengan jumlah token yang jauh lebih banyak.</p>
+  <div class="callout intuition">
+    <p>Pada 24 fps, dua frame berurutan terpisah 1/24 detik, ±42 ms. Dalam waktu sesingkat itu hampir semua piksel sama dengan frame sebelumnya. Menyimpan tiap frame utuh seperti menulis ulang satu halaman buku setiap kali satu kata berubah. Kompresi temporal menyimpan perubahan yang berarti saja.</p>
+  </div>
+
+  <h3>VAE causal dan rumus jumlah token</h3>
+  <p>VAE video mengubah klip menjadi <span data-g="Latent video">latent video</span>. Pada <span data-g="VAE causal">VAE causal</span>, konvolusi temporal hanya melihat masa lalu: frame pertama dikodekan sendiri, lalu setiap \(r_t\) frame berikutnya menjadi satu frame laten. Jumlah frame yang sah berbentuk \(F = r_t k + 1\), dan:</p>
+  $$T = \frac{F - 1}{r_t} + 1, \qquad N = T\cdot\frac{H}{r_s\, p}\cdot\frac{W}{r_s\, p}.$$
+  <dl class="eq-explain">
+    <dt>\(F,\ T\)</dt><dd>jumlah frame piksel dan frame laten</dd>
+    <dt>\(r_t\)</dt><dd><span data-g="Kompresi temporal">kompresi temporal</span> VAE, mis. 4</dd>
+    <dt>\(r_s\)</dt><dd>kompresi spasial VAE, mis. 8</dd>
+    <dt>\(p\)</dt><dd>ukuran patch DiT di ruang (diasumsikan 1 di sumbu waktu, seperti Wan dan HunyuanVideo)</dd>
+    <dt>\(N\)</dt><dd>jumlah token ruang-waktu yang diproses Transformer di setiap langkah</dd>
+  </dl>
+
+  <h3>Hitungan: klip 5 detik</h3>
+  <ol class="steps">
+    <li><b>Wan 2.1 720p.</b> Konfigurasi resmi menulis <code>sample_fps = 16</code>; klip 81 frame ≈ 5,06 detik. Dengan \(r_s = 8\), \(p = 2\), \(r_t = 4\): \(T = (81 - 1)/4 + 1 = 21\), \(h = 720/16 = 45\), \(w = 1280/16 = 80\), sehingga \(N = 21\cdot 45\cdot 80 = 75.600\) token.</li>
+    <li><b>5 detik 720p pada 24 fps</b>, konfigurasi sama: \(5\cdot 24 = 120\) frame, dibulatkan ke bentuk \(4k+1\) menjadi 121, sehingga \(T = 31\) dan \(N = 31\cdot 45\cdot 80 = 111.600\).</li>
+    <li><b>Tanpa kompresi temporal</b> (\(r_t = 1\)): 120 frame laten, \(N = 120\cdot 45\cdot 80 = 432.000\), atau 3,87× lebih banyak.</li>
+    <li><b>f = 16 dengan patch 1</b> (gaya HunyuanVideo-1.5): token per frame sama dengan f = 8 + patch 2, jadi tetap 111.600. Yang menentukan adalah hasil kali \(r_s p\).</li>
+    <li><b>Gaya LTX-2</b> (\(r_s = 32\), \(r_t = 8\), patch 1), 512×768, 121 frame: \(T = 16\), \(N = 16\cdot 16\cdot 24 = 6.144\).</li>
+    <li><b>Gaya Emu3</b> (token diskret AR, kompresi 4×8×8, kelompok 4 frame), 512×512, 120 frame: \(T = 30\), \(N = 30\cdot 64\cdot 64 = 122.880\) token, artinya 122.880 langkah AR berurutan.</li>
+  </ol>
+
+  <figure class="fig wide" id="g36-6">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Latent video spasio-temporal: 121 frame dikompres VAE causal menjadi laten 31 kali 90 kali 160, lalu dipatch menjadi 111.600 token; tanpa kompresi temporal 432.000 token">
+      <defs><marker id="m36a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Klip piksel</b><br>5 detik × 24 fps = 120 frame, dibulatkan ke 121 (bentuk 4k + 1) untuk VAE causal.">
+        <rect class="box" x="20" y="150" width="100" height="56" rx="3"/><rect class="box" x="25" y="145" width="100" height="56" rx="3"/><rect class="box" x="30" y="140" width="100" height="56" rx="3"/><rect class="box" x="35" y="135" width="100" height="56" rx="3"/><rect class="box" x="40" y="130" width="100" height="56" rx="3"/><rect class="box" x="45" y="125" width="100" height="56" rx="3"/><rect class="box" x="50" y="120" width="100" height="56" rx="3"/><rect class="box" x="55" y="115" width="100" height="56" rx="3"/><rect class="box" x="60" y="110" width="100" height="56" rx="3"/><rect class="box" x="65" y="105" width="100" height="56" rx="3"/><rect class="box" x="70" y="100" width="100" height="56" rx="3"/>
+        <rect class="m36-sky" x="75" y="95" width="100" height="38"/><rect class="m36-grass" x="75" y="133" width="100" height="18"/><rect class="m36-wall" x="96" y="118" width="20" height="15"/><rect class="m36-roof" x="94" y="111" width="24" height="7"/><circle class="m36-sun" cx="156" cy="106" r="6"/><rect class="m36-grid" x="75" y="95" width="100" height="56"/>
+        <text class="t sm" x="98" y="232" text-anchor="middle">121 frame</text><text class="s" x="98" y="248" text-anchor="middle">720 × 1280 · 24 fps · 5 s</text>
+      </g>
+      <path class="ln" d="M184 150H246" marker-end="url(#m36a6)"/><text class="s ink" x="215" y="126" text-anchor="middle">VAE causal</text><text class="s" x="216" y="141" text-anchor="middle">r_t = 4, r_s = 8</text>
+      <g data-tip="<b>Latent video</b><br>T × 90 × 160 × 16 dengan T = (121 − 1)/4 + 1 = 31. Frame pertama dikodekan sendiri.">
+        <path class="m36-face cyan" d="M254 120l40-30h104l-40 30z"/><path class="m36-face cyan" d="M358 120l40-30v60l-40 30z"/>
+        <path class="m36-grid" d="M264.7 112h104M275.3 104h104M286 96h104"/>
+        <path class="m36-face acc" d="M254 120h104v60h-104z"/>
+        <text class="s b ink" x="306" y="154" text-anchor="middle">frame 1</text>
+        <text class="t sm" x="326" y="208" text-anchor="middle">31 × 90 × 160 × 16</text>
+        <text class="s" x="326" y="224" text-anchor="middle">frame 1 dikodekan sendiri:</text><text class="s m" x="326" y="240" text-anchor="middle">T = (121 − 1)/4 + 1 = 31</text>
+      </g>
+      <path class="ln" d="M410 140H466" marker-end="url(#m36a6)"/><text class="s ink" x="438" y="130" text-anchor="middle">patch</text><text class="s m" x="438" y="158" text-anchor="middle">1 × 2 × 2</text>
+      <g data-tip="<b>Token ruang-waktu</b><br>31 × 45 × 80 = 111.600 token. Dengan attention penuh, setiap token melihat semua token lain di semua frame laten.">
+        <path class="m36-face green" d="M478 110l56-42h160l-56 42z"/><path class="m36-face green" d="M638 110l56-42v90l-56 42z"/>
+        <path class="m36-grid" d="M487.3 103h160M496.7 96h160M506 89h160M515.3 82h160M524.7 75h160"/>
+        <path class="m36-face green" d="M478 110h160v90h-160z"/>
+        <path class="m36-grid" d="M498 110v90M518 110v90M538 110v90M558 110v90M578 110v90M598 110v90M618 110v90M478 128h160M478 146h160M478 164h160M478 182h160"/>
+        <rect class="m36-cell on" x="538" y="146" width="20" height="18"/>
+        <path class="ln acc" d="M548 155L590 82M548 155L640 96M548 155L667 89M548 155L616 128M548 155L508 182"/>
+        <text class="t sm" x="560" y="226" text-anchor="middle">31 × 45 × 80 = 111.600 token</text><text class="s" x="560" y="242" text-anchor="middle">attention penuh ruang-waktu: 4N²d per lapis</text>
+      </g>
+      <g data-tip="<b>Tanpa kompresi temporal</b><br>120 frame laten × 45 × 80 = 432.000 token: 3,87× token dan (432.000/111.600)² = 14,98× biaya attention.">
+        <rect class="box" x="728" y="36" width="220" height="222" rx="10"/>
+        <text class="t sm" x="838" y="58" text-anchor="middle">Tanpa kompresi temporal</text>
+        <path class="m36-face red" d="M748 150l118-70h56l-118 70z" style="fill:var(--red-soft);stroke:var(--red)"/><path class="m36-face" d="M804 150l118-70v40l-118 70z" style="fill:var(--red-soft);stroke:var(--red)"/><path class="m36-face" d="M748 150h56v40h-56z" style="fill:var(--red-soft);stroke:var(--red)"/>
+        <text class="t sm" x="838" y="216" text-anchor="middle">120 × 45 × 80 = 432.000</text><text class="s ink" x="838" y="234" text-anchor="middle">3,87× token · ±15× attention</text>
+      </g>
+      <g data-tip="<b>Laten audio</b><br>Veo 3 (resmi) dan LTX-2 (terbuka) mendenoise laten audio bersama laten video.">
+        <rect class="box" x="254" y="270" width="468" height="30" rx="8"/>
+        <path class="ln violet" d="M266 285q6-9 12 0t12 0 12 0 12 0 12 0 12 0 12 0 12 0 12 0 12 0"/>
+        <text class="s ink" x="400" y="290">laten audio temporal (Veo 3, LTX-2): didenoise bersama video</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 36.6.</b> Latent video spasio-temporal untuk klip 5 detik 720p pada 24 fps. Kiri ke kanan: frame piksel, laten VAE causal, token ruang-waktu; sisipan: tanpa kompresi temporal. Diadaptasi dari laporan teknis Sora (2024) dan konfigurasi Wan 2.1; angka dihitung (riset R36 §2.7).</figcaption>
+  </figure>
+
+  <h3>Biaya attention: kuadrat jumlah token</h3>
+  <p>Satu lapis self-attention penuh atas N token berdimensi d butuh ±\(4N^2d\) FLOP. \(QK^\top\) adalah \(N^2\) dot product sepanjang d, masing-masing d perkalian-penjumlahan atau 2d FLOP, jadi \(2N^2d\); perkalian bobot attention dengan V menambah \(2N^2d\) lagi. Rumus ini dicocokkan dengan <code>FlopCounterMode</code> oleh riset AI Image R19. Untuk d = 5.120 (lebar model Wan 2.1 14B):</p>
+  $$4\cdot 111.600^2\cdot 5.120 = 2{,}55\cdot 10^{14}\ \text{FLOP} = 255{,}07\ \text{TFLOP per lapis},$$
+  $$4\cdot 432.000^2\cdot 5.120 = 3{,}82\cdot 10^{15}\ \text{FLOP} = 3.822\ \text{TFLOP per lapis}.$$
+  <p>Rasionya \((432.000/111.600)^2 = 3{,}871^2 = 14{,}98\). Mengurangi token 3,87× memangkas attention ±15×, sedangkan bagian linear (Q, K, V, O, dan FFN) yang sebanding dengan N hanya turun 3,87×. Itulah alasan utama kompresi temporal. Dengan FFN 4× generik, bagian linear per lapis = \(24Nd^2\), sehingga attention memakan 78% FLOP per lapis pada 111.600 token dan 93% pada 432.000 token.</p>
+  <div class="callout industry">
+    <p><b>Biaya video didominasi attention pada resolusi tinggi.</b> Riset AI Image R19 menghitung attention ±76% FLOP per lapis Wan 14B pada 720p dengan FFN aslinya (13.824); kalkulator lab memakai FFN 4× generik sehingga memberi 71%. Ada tiga tuas: kurangi token (VAE lebih kuat, kompresi temporal), kurangi langkah (distilasi ke sedikit langkah), dan hapus CFG (separuh forward). Ketiganya dipakai bersamaan di produk.</p>
+  </div>
+
+  <h3>Audio bersama</h3>
+  <p>Veo 3 mendenoise laten audio temporal dan laten video spasio-temporal <b>bersama</b> <span class="claim" data-claim="resmi"></span>. LTX-2 (Lightricks, Januari 2026, berbobot terbuka) memakai dua aliran, video dan audio, yang saling cross-attention. Akibatnya gerak bibir dan bunyi bisa selaras tanpa model audio terpisah yang disambung belakangan.</p>
+
+  <h3>Konsistensi waktu adalah inti kesulitannya</h3>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "video hanyalah banyak gambar".</b> Bila tiap frame dibuat sendiri-sendiri, objek berubah bentuk, warna berkedip, dan gerak tidak masuk akal. Riset kursus AI Image (R19) melatih model video mini di CPU: tanpa attention temporal setiap frame benar (100%), tetapi 0% lintasan yang lurus; dengan attention penuh 85–93% (satu seed per varian). Konsistensi waktu dibayar dengan token ruang-waktu yang saling melihat, dan biaya itulah yang dihitung kuadrat di atas.</p>
+  </div>
+
+  <p>Kalkulator berikut memakai rumus yang sama dengan skrip <code>hitung_token_video.py</code>. Coba tiga preset, lalu geser kompresi temporal.</p>
+
+  <div class="lab" id="lab-anggaran-video" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Anggaran Token Video</h3></div>
+    <p class="lab-goal">Yang harus disadari: kompresi temporal memangkas token secara linear dan attention secara kuadratik; model AR diskret membayar jumlah token yang sama dalam langkah berurutan.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="blok" aria-label="Balok token ruang-waktu T kali h kali w yang mengecil saat kompresi temporal naik, dengan angka utama"></canvas>
+        <div class="stage-grid">
+          <canvas data-role="kurva" aria-label="Jumlah token terhadap durasi klip untuk kompresi temporal 1, 4, dan 8, skala log"></canvas>
+          <canvas data-role="porsi" aria-label="Batang bertumpuk FLOP attention dan linear per lapis, konfigurasi ini dibanding tanpa kompresi temporal"></canvas>
+        </div>
+      </div>
+      <div class="lab-controls">
+        <div class="btn-row"><button class="btn sm" type="button" data-c="pDef">5 s 720p 24 fps</button><button class="btn sm" type="button" data-c="pWan">Wan 2.1 720p</button><button class="btn sm" type="button" data-c="pLtx">LTX-2</button><button class="btn sm" type="button" data-c="pEmu">gaya Emu3</button></div>
+        <label class="ctrl"><span>Durasi</span><output></output><input type="range" data-c="dur" min="1" max="60" step="1" value="5" data-suffix=" s"></label>
+        <label class="ctrl"><span>Resolusi (tinggi × lebar)</span><select data-c="res"><option value="480x832">480 × 832</option><option value="512x512">512 × 512</option><option value="512x768">512 × 768</option><option value="720x1280" selected>720 × 1280</option><option value="1080x1920">1080 × 1920</option></select></label>
+        <div class="ctrl"><span>Kompresi temporal r<sub>t</sub></span><div class="seg" data-c="rt"><button type="button" data-value="1">1</button><button type="button" data-value="2">2</button><button type="button" data-value="4" class="on">4</button><button type="button" data-value="8">8</button></div></div>
+        <div class="ctrl"><span>Mode</span><div class="seg" data-c="mode"><button type="button" data-value="dif" class="on">diffusion laten</button><button type="button" data-value="ar">AR diskret</button></div></div>
+        <details class="m36-lanjut">
+          <summary>Pengaturan lanjut</summary>
+          <div class="ctrl"><span>Laju frame</span><div class="seg" data-c="fps"><button type="button" data-value="8">8</button><button type="button" data-value="12">12</button><button type="button" data-value="16">16</button><button type="button" data-value="24" class="on">24</button><button type="button" data-value="30">30</button></div></div>
+          <div class="ctrl"><span>Kompresi spasial r<sub>s</sub></span><div class="seg" data-c="rs"><button type="button" data-value="4">4</button><button type="button" data-value="8" class="on">8</button><button type="button" data-value="16">16</button><button type="button" data-value="32">32</button></div></div>
+          <div class="ctrl"><span>Patch p</span><div class="seg" data-c="p"><button type="button" data-value="1">1</button><button type="button" data-value="2" class="on">2</button></div></div>
+          <label class="ctrl"><span>Lebar model d</span><select data-c="d"><option value="1536">1.536</option><option value="2048">2.048</option><option value="3072">3.072</option><option value="4096">4.096</option><option value="5120" selected>5.120</option></select></label>
+          <label class="ctrl" data-role="Sw"><span>Langkah diffusion S</span><output></output><input type="range" data-c="S" min="1" max="100" step="1" value="50"></label>
+          <label class="toggle" data-role="cfgw"><input type="checkbox" data-c="cfg" checked> CFG (2 forward per langkah)</label>
+        </details>
+        <div class="m36-warn" data-role="warn"></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Preset Wan 2.1 720p (5 s pada 16 fps → 81 frame): T = 21, grid 45 × 80, N = 75.600, attention 117,05 TFLOP per lapis, porsi attention 0,71.</li>
+        <li>Klik preset "5 s 720p 24 fps": N = 111.600 dan attention 255,07 TFLOP. Ganti r<sub>t</sub> ke 1: N = 432.000 (3,87×) dan attention 3.822,06 TFLOP (14,98×).</li>
+        <li>Preset LTX-2: hanya 6.144 token, dan attention cuma 0,20 dari FLOP per lapis. Pada token sesedikit ini, bagian linear yang dominan.</li>
+        <li>Preset gaya Emu3: 122.880 token yang harus dibuat satu per satu (122.880 langkah berurutan), dibanding 100 langkah diffusion dengan S = 50 dan CFG.</li>
+        <li>Pilih 1080 × 1920: 1080/(8 · 2) = 67,5 tidak bulat, sehingga tinggi grid dipotong ke 67 dan peringatan muncul.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="code" data-lang="python" data-file="hitung_token_video.py" data-verif="dijalankan" data-verif-note="instan, aritmetika murni">
+<script type="text/plain">
+def video(detik, fps, H, W, rs, rt, p=1, causal=True, d=None, langkah=50, cfg=2):
+    F = int(round(detik * fps))
+    if causal:                          # VAE causal: F berbentuk rt*k + 1
+        F = rt * math.ceil((F - 1) / rt) + 1 if rt > 1 else F
+        T = (F - 1) // rt + 1
+    else:                               # kelompok rt frame -> 1 frame laten (gaya Emu3)
+        T = math.ceil(F / rt)
+    h, w = H // (rs * p), W // (rs * p)
+    N = T * h * w
+    o = dict(frame=F, T_laten=T, h=h, w=w, token=N, langkah_diffusion=langkah * cfg, langkah_AR=N)
+    if d:
+        o["attn_flop_per_lapis"] = 4 * N * N * d
+        o["linear_flop_per_lapis_ffn4"] = 2 * (4 * N * d * d + 2 * N * d * 4 * d)   # = 24 N d^2
+    return o
+</script>
+    <ol class="ann">
+      <li data-lines="3-5">VAE causal: jumlah frame dibulatkan <b>ke atas</b> ke bentuk \(r_t k + 1\), lalu \(T = (F-1)/r_t + 1\).</li>
+      <li data-lines="6-7">Mode AR diskret gaya Emu3 mengelompokkan \(r_t\) frame tanpa frame pertama tersendiri.</li>
+      <li data-lines="8">Pembagian bulat ke bawah: resolusi yang tidak habis dibagi \(r_s p\) dipotong.</li>
+      <li data-lines="12-13">Attention \(4N^2d\); linear = Q, K, V, O (\(4Nd^2\) perkalian) + FFN 4× (\(8Nd^2\)), dikali 2 FLOP per perkalian-penjumlahan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python hitung_token_video.py --tabel
+konfigurasi                                    frame    T   h   w   token  attn FLOP/lapis (d)
+Wan 2.1 720p, 81 f @16 fps, rs8 p2 rt4            81   21  45  80   75600  1.1705e+14 (5120)
+Wan 2.1 480x832, 81 f                             81   21  30  52   32760  2.1979e+13 (5120)
+5 s @24 fps 720p, rs8 p2 rt4                     121   31  45  80  111600  2.5507e+14 (5120)
+5 s @24 fps 720p, rs8 p2 rt1                     120  120  45  80  432000  3.8221e+15 (5120)
+5 s @24 fps 720p, rs16 p1 rt4                    121   31  45  80  111600  1.0203e+14 (2048)
+5 s @24 fps 512x768, rs32 p1 rt8 (gaya LTX-2)    121   16  16  24    6144  6.1848e+11 (4096)
+5 s @24 fps 512x512, rs8 rt4 diskret (Emu3)      120   30  64  64  122880  - (122880 langkah AR)</pre>
+  <div class="fn-ref" data-fns="math.ceil"></div>
+
+  <h3>Model video terbuka per Desember 2026</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tanggal</th><th>Model</th><th>Ukuran</th><th>Durasi / resolusi</th><th>Audio</th><th>Lisensi</th><th>Pola</th></tr></thead>
+      <tbody>
+        <tr><td>2024-12-03</td><td>HunyuanVideo</td><td>12,8 miliar</td><td>720×1280, 129 frame</td><td>—</td><td>Tencent Community</td><td>(c): MLLM + refiner dua arah</td></tr>
+        <tr><td>2025-02-25 (HF)</td><td>Wan 2.1</td><td>1,42 / 14,29 miliar</td><td>480p/720p, 81 frame pada 16 fps</td><td>—</td><td>Apache-2.0</td><td>(c): umT5</td></tr>
+        <tr><td>2025-07-28</td><td>Wan 2.2</td><td>2 × 14,3 miliar (MoE derau tinggi/rendah); 5 miliar</td><td>720p 24 fps (5B)</td><td>varian S2V</td><td>Apache-2.0</td><td>(c)</td></tr>
+        <tr><td>2025-11</td><td>HunyuanVideo-1.5</td><td>8,33 miliar</td><td>480p/720p, 121 frame</td><td>—</td><td>Tencent Community</td><td>(c)</td></tr>
+        <tr><td>2026-01-06</td><td>LTX-2</td><td>18,9 miliar</td><td>512×768 bawaan, 24 fps, 1–20 s</td><td>ya, bersama</td><td>LTX-2 Community</td><td>(c), dua aliran audio–video</td></tr>
+        <tr><td>2026-07-23 (HF)</td><td>LTX-2.5</td><td>22 miliar</td><td>multi-shot</td><td>ya</td><td>LTX-2.x Community</td><td>(c)</td></tr>
+        <tr><td>2026-07-28 (HF)</td><td>MiniMax H3</td><td>33,1 miliar</td><td>768p dasar, 4–15 s, 24 fps</td><td>ya, stereo 32 kHz</td><td>MiniMax H3 Community</td><td>(c)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="riset kursus AI Image R19 §6.2–6.4 (kartu model dan repositori resmi); kolom pola ditambahkan riset R36" data-tanggal="24 Des 2026"></p>
+  <p>Semua model video terbuka di tabel memakai pola (c). Wan 2.5, 2.6, 2.7, dan 3.0 <b>tidak</b> punya bobot publik; klaim "Wan 2.7 Apache 2.0" di beberapa situs keliru menurut pemeriksaan riset AI Image. Model video tertutup akhir 2026 umumnya menghasilkan 30 detik ke atas dengan audio (Seedance 2.5 sampai 30 s, Kling 4.5 Preview sampai 45 s, menurut blog dan siaran pers vendor) <span class="claim" data-claim="resmi"></span>, sedangkan yang terbuka 15–20 s. <span data-g="World model">World model</span> interaktif seperti LingBot-World, Cosmos 3, dan HY-World 2.0 dibahas di <a href="../m37-world-model-vla/index.html#s-world-model">M37</a>.</p>
+</section>
+
+<!-- =====================================================================
+     8 · ANY-TO-ANY
+     ===================================================================== -->
+<section class="sec" id="s-any-to-any" data-title="Any-to-any">
+  <h2>Any-to-any: janji dan batasnya</h2>
+  <p>Model <span data-g="Any-to-any">any-to-any</span> menerima dan menghasilkan beberapa modalitas, misalnya teks, gambar, audio, dan video, di dalam <b>satu</b> model, bukan lewat rangkaian alat yang disambung. Secara arsitektur ini perluasan pola (a) atau (b): setiap modalitas mendapat tokenizer atau kepala sendiri, tetapi backbone-nya satu. <span data-g="Model terpadu">Model terpadu</span> teks-gambar seperti Janus-Pro atau BAGEL adalah kasus khususnya.</p>
+
+  <h3>Status per 24 Desember 2026</h3>
+  <ul>
+    <li><b>Tertutup.</b> Gemini Omni (Google, diumumkan di I/O 2026 pada 19 Mei 2026) "can create anything from any input — starting with video"; keluaran gambar dan audio dijanjikan "in time" <span class="claim" data-claim="resmi"></span>. Blog yang sama menyebut Gemini Omni Flash mulai digulirkan hari itu, dan semua video Omni diberi SynthID. Klaim yang beredar bahwa Omni Flash membuat klip ±10 detik dengan audio tidak ditemukan di blog resmi, jadi tidak dipakai di sini. 4o image generation (Maret 2025) adalah contoh resmi model omnimodal yang keluaran gambarnya disebut "natively embedded" <span class="claim" data-claim="resmi"></span>.</li>
+    <li><b>Terbuka.</b> HyperCLOVA X 8B Omni (NAVER Cloud, arXiv 2601.01792, v1 5 Jan 2026) "supports text, audio, and vision as both inputs and outputs", lewat "a shared next-token prediction interface over an interleaved multimodal sequence, while vision and audio encoders inject continuous embeddings". Dynin-Omni (arXiv 2604.00007) menyebut dirinya "an open-source 8B-scale native omnimodal masked-diffusion model" untuk teks, gambar, dan suara: any-to-any tanpa autoregresi, memakai <span data-g="Masked diffusion">masked diffusion</span> (<a href="../m21-arsitektur-alternatif/index.html#s-diffusion-lm">M21</a>). Lisensi keduanya belum dibaca riset.</li>
+    <li><b>Model terpadu gambar</b> (Janus-Pro, BAGEL, Show-o2, Emu3.5) memahami dan membuat, tetapi keluarannya hanya teks dan gambar. <span data-g="Model omni">Model omni</span> untuk suara dengan desain <span data-g="Thinker–Talker">Thinker–Talker</span> dibahas di <a href="../m35-audio-omni/index.html#s-thinker-talker">M35</a>; keluaran gambarnya tidak ada.</li>
+  </ul>
+
+  <h3>Batasnya pada tanggal riset</h3>
+  <p>Tiga aturan praktis bisa disarikan dari data di modul ini. Pertama, model any-to-any terbuka masih berskala ±8 miliar parameter dan tidak muncul di puncak papan mutu gambar. Kedua, model tertutup terdepan pun meluncurkan modalitas keluaran bertahap: Gemini Omni mulai dari video. Ketiga, bukti publik tentang manfaat "satu model untuk semua" masih berupa demo kemampuan seperti edit percakapan dan konsistensi karakter, bukan perbandingan terkontrol terhadap pipeline terpisah dengan anggaran yang sama.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "model terpadu selalu lebih baik daripada pipeline terpisah".</b> Pada papan Arena text-to-image 16 Des 2026, model terpadu terbuka tertinggal dari pipeline terpisah terbuka: HunyuanImage 3.0 1152, GLM-Image 1012, BAGEL 897, sedangkan Qwen-Image-2.1 (pola c) 1227 <span class="claim" data-claim="terukur"></span>. Keunggulan yang diklaim model terpadu ada di edit percakapan dan penalaran visual, bukan di text-to-image murni.</p>
+  </div>
+  <p>Langkah berikutnya dari model yang menghasilkan video adalah model yang menghasilkan video sebagai respons terhadap aksi: world model interaktif seperti Genie 4 dan Cosmos 3. Di sana "token berikutnya" menjadi "keadaan dunia berikutnya" dan aksi menjadi bagian dari urutan. Itu topik <a href="../m37-world-model-vla/index.html#s-world-model">M37</a>.</p>
+</section>
+
+<!-- =====================================================================
+     PRAKTIK INDUSTRI
+     ===================================================================== -->
+<section class="sec" id="s-praktik" data-title="Praktik industri">
+  <h2>Praktik industri</h2>
+  <div class="grid-3">
+    <div class="card"><h4>Pilih pola menurut produk</h4><p>Edit percakapan multi-giliran dan teks di dalam gambar yang butuh pemahaman condong ke model terpadu atau sistem dengan LLM perencana. Throughput tinggi dan biaya rendah condong ke pola (c) yang bisa didistilasi ke 4–8 langkah.</p></div>
+    <div class="card"><h4>Hitung token dulu</h4><p>Sebelum memilih model video, hitung N dengan \(T\cdot\frac{H}{r_s p}\cdot\frac{W}{r_s p}\). Attention tumbuh \(N^2\): menggandakan durasi menggandakan N dan menaikkan attention ±4×; menggandakan sisi resolusi menaikkan N 4× dan attention ±16×.</p></div>
+    <div class="card"><h4>Jangan menebak arsitektur</h4><p>Untuk model tertutup, putuskan berdasarkan hal yang bisa diukur: mutu pada promptmu sendiri, harga, latensi, provenance. Arsitektur yang tidak diungkap tidak boleh masuk dokumen keputusan sebagai fakta.</p></div>
+  </div>
+  <div class="callout industry">
+    <p><b>Provenance wajib dipikirkan sejak awal.</b> OpenAI menyematkan metadata C2PA pada semua aset 4o image generation ("C2PA metadata on all assets", addendum 25 Mar 2025), dan Google menyematkan SynthID (Nano Banana 3: SynthID dan C2PA; Gemini Omni: SynthID) <span class="claim" data-claim="resmi"></span>. Bobot terbuka yang dijalankan sendiri tidak otomatis memberi watermark; tim yang men-deploy-nya yang harus menambahkan. Keamanan dan penyalahgunaan konten generatif dibahas di <a href="../m43-safety-regulasi/index.html#s-peta-risiko">M43</a>.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 36.1 — Codebook yang harus menggeneralisasi</h3>
+    <div class="meta">±30 menit · Python, CPU kurang dari 5 detik</div>
+    <p>Ubah <code>code/vq_gambar_mainan.py</code>: bangkitkan 12 gambar dengan <code>seed = 36 … 47</code>, dan geser posisi matahari serta rumah dengan <code>rng.int</code> agar gambarnya berbeda. Latih codebook K = 16, p = 4 pada 10 gambar pertama (640 patch), lalu ukur MSE pada 2 gambar sisanya tanpa melatih ulang. Bandingkan dengan MSE "latih = uji" 0,002417.</p>
+    <p>Pertanyaan: mengapa MSE uji lebih besar? Mengapa codebook model sungguhan dilatih pada jutaan gambar, dan apa hubungannya dengan baris p = 8, K = 16 yang MSE-nya 0?</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel MSE latih dan uji untuk K = 4, 16, 64, plus satu paragraf penjelasan.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 36.2 — Konteks dan urutan lain untuk n-gram gambar</h3>
+    <div class="meta">±30 menit · Python</div>
+    <p>Tambahkan dua mode di <code>code/ar_token_gambar.py</code>: konteks (atas, kiri, kiri-atas), dan urutan <b>kolom</b> (atas ke bawah, lalu kiri ke kanan) dengan konteks bigram. Ukur sah/unik pada 100 sampel dengan T = 1.</p>
+    <p>Tulis prediksimu dulu: apakah urutan kolom membuat horizon mudah atau sulit dijaga? Petunjuk: pada urutan kolom, tetangga kiri yang menentukan tinggi horizon menjadi 8 langkah ke belakang.</p>
+    <div class="accept"><b>Kriteria selesai:</b> angka sah/unik kedua mode, dibandingkan dengan tabel lab, dan penjelasan mengapa prediksimu benar atau salah.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 36.3 — Anggaran klip 10 detik</h3>
+    <div class="meta">±20 menit · <code>hitung_token_video.py</code> atau Lab 36.5</div>
+    <p>Cari konfigurasi \((r_s, p, r_t)\) yang membuat klip 10 detik 1080×1920 pada 24 fps berada di bawah 120.000 token. Laporkan N, attention per lapis untuk d = 3.072, dan rasionya terhadap gambar 1024² (4.096 token).</p>
+    <p>Diskusikan apa yang dikorbankan tiap pilihan: detail spasial (r<sub>s</sub>, p besar) atau gerak cepat (r<sub>t</sub> besar).</p>
+    <div class="accept"><b>Kriteria selesai:</b> dua konfigurasi berbeda yang lolos batas, masing-masing dengan angka dan satu kalimat tentang kompromi.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>"LLM yang bisa menggambar" berarti salah satu dari tiga rancangan: (a) token diskret AR, (b) AR dengan kepala diffusion atau flow, (c) LLM sebagai text encoder bagi diffusion terpisah. Pembedanya: apa yang dikeluarkan LLM, lewat loss apa, dan berapa langkah.</li>
+      <li>Tokenizer gambar mengganti tiap petak dengan indeks codebook: \(N = (H/f)(W/f)\) token, \(\log_2 K\) bit per token. Chameleon: 512² → 1.024 token × 13 bit = 13.312 bit (472,6× lebih kecil dari mentah). Token bukan piksel.</li>
+      <li>Generasi AR atas token gambar memakai mekanisme prediksi token berikutnya yang sama dengan teks. Raster butuh N langkah berurutan (4.096 untuk 1024², f = 16); VAR 10 langkah untuk 680 token; mutu ditentukan konteks dan tokenizer.</li>
+      <li>Kuantisasi membuang informasi (±\(\Delta^2/6\) per titik 2D; setengah galat = satu bit lagi), dan regresi MSE jatuh ke rata-rata. Kepala diffusion menghindari keduanya dengan bayaran beberapa langkah; dengan satu langkah ia juga jatuh ke rata-rata.</li>
+      <li>Varian b2 (Transfusion, BAGEL, HunyuanImage 3.0) menjalankan diffusion di dalam Transformer yang sama dengan masker kausal untuk teks dan dua arah di dalam gambar.</li>
+      <li>Model gambar terbuka 2025–2026 paling banyak memakai pola (c), dengan encoder yang bergeser dari CLIP ke T5 ke LLM/VLM; "LLM terbesar = encoder terbaik" bukan hukum.</li>
+      <li>Untuk model tertutup tulis hanya yang dinyatakan resmi: 4o image generation autoregresif (Mar 2025), Veo 3 latent diffusion dengan denoiser Transformer, Sora (2024) diffusion Transformer atas spacetime patch. GPT Image 2.x, Nano Banana, dan Gemini Omni tidak diungkap. Claude tidak menghasilkan gambar.</li>
+      <li>Video: \(N = T\cdot\frac{H}{r_s p}\cdot\frac{W}{r_s p}\). Klip 5 detik 720p 24 fps = 111.600 token; tanpa kompresi temporal 432.000 token dan ±15× biaya attention. Konsistensi waktu adalah inti kesulitannya.</li>
+      <li>Any-to-any per Desember 2026 baru dipenuhi sebagian, dan model terpadu tidak otomatis lebih bermutu daripada pipeline terpisah.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Enam soal adalah soal hitungan. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Judul, kanal, dan durasi dicek dengan <code>tools/yt-verify.mjs</code> (24 dan 26 Des 2026). Tidak ditemukan video berbahasa Indonesia yang layak untuk topik ini.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Lima sumber pertama diberi catatan cara membaca. Teori VQ dan VAE, diffusion, flow matching, DiT, dan model video secara rinci ada di kursus tetangga AI Image (M09, M11–M14, M16, M19).</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/img.js"></script>
+<script src="../../assets/js/lib/gen.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="../../assets/models/tabel-generasi.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

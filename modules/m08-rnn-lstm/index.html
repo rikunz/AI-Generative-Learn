@@ -1,0 +1,1540 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M08 · Neural Language Model, RNN, LSTM &amp; GRU — Generative AI Engineering</title>
+<meta name="description" content="Bagaimana jaringan mengingat kata-kata sebelumnya dan mengapa ingatannya memudar: neural language model Bengio 2003, RNN dan backprop through time, hasil kali Jacobian dan vanishing gradient, LSTM dan GRU gate demi gate persis seperti PyTorch, char-RNN, ELMo, dan batas model rekuren yang membuka jalan bagi attention.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  /* gaya kecil khusus M08 */
+  .dg .ln.red { stroke: var(--red); } .dg .ah.red { fill: var(--red); } .dg .ah.cyan { fill: var(--cyan); } .dg .ah.green { fill: var(--green); } .dg .ah.violet { fill: var(--violet); }
+  .dg .ln.thick { stroke-width: 2.4; } .dg .ln.belt { stroke: var(--cyan); stroke-width: 7; opacity: .55; } .dg .ln.w3 { stroke-width: 3.2; } .dg .ln.w2 { stroke-width: 2; } .dg .ln.w1 { stroke-width: 1.1; }
+  .dg .ln.ink { stroke: var(--ink-2); } .dg .ln.yellow { stroke: var(--yellow); } .dg .ln.orange { stroke: var(--orange); }
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .op { fill: var(--panel); stroke: var(--ink-2); stroke-width: 1.4; }
+  .dg .f-orange { fill: var(--orange); } .dg .f-panel { fill: var(--panel-2); }
+  .dg .t.sm { font-size: 12px; } .dg .s.lg { font-size: 12.5px; } .dg .s.ink { fill: var(--ink-2); }
+  .dg .bar-c { fill: var(--cyan); opacity: .85; } .dg .bar-o { fill: var(--orange); opacity: .85; } .dg .bar-a { fill: var(--accent); opacity: .85; }
+  .m08-num td, .m08-num th { font-variant-numeric: tabular-nums; }
+  .lab .info-panel table { width: 100%; border-collapse: collapse; }
+  .lab .info-panel code { font-size: 12px; overflow-wrap: anywhere; }
+  .lab .info-panel .mono { font-family: var(--font-mono); font-size: 12.5px; }
+  .m08-seq { display: flex; flex-wrap: wrap; gap: 4px; }
+  .m08-seq .btn { min-width: 40px; }
+  .m08-samples { display: grid; gap: 6px; }
+  .m08-samples div { font: 500 12.5px/1.45 var(--font-mono); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; overflow-wrap: anywhere; color: var(--ink-2); }
+  .m08-samples b { color: var(--accent); font-weight: 650; margin-right: 6px; }
+  .m08-neuron { font: 500 13px/1.75 var(--font-mono); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; overflow-wrap: anywhere; word-break: break-all; }
+  .m08-neuron span { border-radius: 2px; color: var(--ink); }
+  .m08-toks { display: flex; flex-wrap: wrap; gap: 4px; font: 500 13px var(--font-mono); }
+  .m08-toks span { padding: 3px 7px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); }
+  .m08-toks span.subj { border-color: var(--cyan); background: var(--cyan-soft); }
+  .m08-toks span.adj { border-color: var(--yellow); background: var(--yellow-soft); }
+  .m08-toks span.ans { border-color: var(--accent); background: var(--accent-soft); }
+  .m08-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 2px 8px; }
+  .m08-checks .toggle { font-size: 13px; min-height: 28px; }
+  .lab .stage-note { font-size: 12.5px; color: var(--muted); margin: 6px 2px 0; }
+  .m08-answer { font: 700 17px var(--font-mono); }
+  .m08-answer.ok { color: var(--green); } .m08-answer.bad { color: var(--red); } .m08-answer.idk { color: var(--yellow); }
+  .m08-busy { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body class="course" data-module="m08" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M08</span><span data-mod-part></span></div>
+      <h1>Neural Language Model, RNN, LSTM &amp; GRU</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> bagaimana jaringan mengingat kata-kata sebelumnya, dan mengapa ingatannya memudar? Model n-gram hanya melihat beberapa kata terakhir dan tidak tahu bahwa "kucing" mirip "anjing". Modul ini menelusuri tiga jawaban berurutan: <span data-g="Neural language model">neural language model</span> jendela tetap yang memberi setiap kata sebuah vektor, <span data-g="RNN">RNN</span> yang memeras seluruh masa lalu ke satu <span data-g="Hidden state">hidden state</span>, lalu <span data-g="LSTM">LSTM</span> dan <span data-g="GRU">GRU</span> yang memberi gradien jalan pintas. Tiap langkah memperpanjang ingatan, dan tiap langkah punya batas yang bisa diukur.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-pembuka">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-nplm">Langsung ke lab</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m08"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan neural language model jendela tetap (embedding + MLP + softmax) dan mengapa ia menggeneralisasi lebih baik daripada n-gram pada konteks yang belum pernah dilihat.</li>
+            <li>Menulis persamaan RNN, membentangkannya sepanjang waktu, dan menghitung jumlah parameternya.</li>
+            <li>Menurunkan backprop through time dan menunjukkan bahwa gradien melewati hasil kali Jacobian yang bisa mengecil atau meledak.</li>
+            <li>Menuliskan persamaan LSTM lengkap, menjelaskan peran tiap gate, dan mengapa jalur cell state yang aditif menjaga gradien.</li>
+            <li>Menjelaskan GRU dan membandingkannya dengan LSTM dari sisi parameter dan perilaku.</li>
+            <li>Memakai <code>nn.LSTM</code> dengan benar: <code>batch_first</code>, bentuk keluaran <code>(output, (h_n, c_n))</code>, dan sekuens ber-padding.</li>
+            <li>Menjelaskan apa yang dipelajari neuron char-RNN dan bagaimana ELMo menghasilkan embedding kontekstual.</li>
+            <li>Menyebut tiga batas model rekuren (serial, memori terbatas, jalur panjang) yang dijawab attention.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-mixer seg-embedding ring-training"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<section class="sec" id="s-pembuka" data-title="Dari n-gram ke jaringan">
+  <h2>Dari n-gram ke jaringan: tiga batas yang harus dijawab</h2>
+  <p>Di M03 kamu membangun <span data-g="Language model">language model</span> n-gram: hitung berapa kali sebuah kata muncul sesudah n − 1 kata tertentu, lalu bagi dengan total hitungan konteks itu. Modul itu ditutup dengan <a href="../m03-probabilitas-ngram/index.html#s-batas-ngram">tiga batas</a> yang menjadi titik berangkat modul ini.</p>
+  <ol class="steps">
+    <li><b>Sparsity.</b> Sebagian besar konteks panjang tidak pernah muncul di data latih, jadi hitungannya nol dan model harus mundur ke konteks pendek.</li>
+    <li><b>Tidak ada generalisasi antar kata.</b> Hitungan untuk "kucing yang makan …" tidak membantu "anjing yang makan …". Bagi n-gram, kata adalah simbol atomik tanpa kemiripan.</li>
+    <li><b>Konteks pendek.</b> Untuk awalan "kucing yang makan nasi itu ___", jawaban benar Bahasa Mini adalah "mengeong" dengan peluang 1. <span data-g="Kneser–Ney">Kneser–Ney</span> orde 4 hanya memberi 0,20, karena tiga token terakhirnya ("makan nasi itu") tidak memuat "kucing".</li>
+  </ol>
+  <p>Modul ini menjawab ketiga batas itu secara bertahap. Setiap jawaban membuka batas baru, dan batas terakhir menjadi alasan lahirnya <span data-g="Attention">attention</span> di M09 dan M10.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Langkah</th><th>Gagasan</th><th>Yang dijawab</th><th>Batas baru</th></tr></thead>
+      <tbody>
+        <tr><td>NPLM (Bengio dkk. 2003)</td><td>setiap kata punya vektor yang dipelajari</td><td>generalisasi antar kata</td><td>jendela konteks tetap</td></tr>
+        <tr><td>RNN</td><td>satu hidden state yang diperbarui dengan bobot sama di setiap langkah</td><td>panjang konteks tidak lagi dipatok</td><td>gradien memudar sepanjang waktu</td></tr>
+        <tr><td>LSTM, GRU</td><td>jalur aditif yang diatur gate</td><td>gradien bisa bertahan puluhan langkah</td><td>tetap serial, memori tetap berukuran h</td></tr>
+        <tr><td>Attention (M09–M10)</td><td>jalur langsung antar dua posisi mana pun</td><td>jalur panjang dan komputasi serial</td><td>biaya tumbuh kuadrat terhadap panjang</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Peta anatomi di atas menyorot <b>mixer urutan</b>, yaitu bagian model yang mencampur informasi antar posisi. Pada Transformer bagian itu adalah attention. Pada model rekuren, perannya dipegang sel rekuren itu sendiri. <span data-g="Embedding">Embedding</span> ikut disorot karena NPLM memulai dari lookup vektor kata, dan masukan one-hot yang dikalikan matriks masukan RNN setara dengan lookup yang sama (<a href="../m07-embedding-kata/index.html#s-distribusional">M07</a>).</p>
+  <p>Hampir semua percobaan memakai Bahasa Mini v1 dari M03: bahasa sintetis 88 token yang distribusinya diketahui eksak, dengan lantai <span data-g="Perplexity">perplexity</span> 2,921. Karena jawaban sempurnanya diketahui, setiap model bisa dibandingkan dengan kebenaran, bukan hanya dengan model lain.</p>
+  <div class="callout intuition">
+    <p>Sepanjang modul, ajukan satu pertanyaan kepada setiap model: <b>di mana ia menyimpan masa lalu?</b> n-gram menyimpannya di tabel hitungan. NPLM menyimpannya di jendela beberapa vektor kata. RNN memerasnya ke satu vektor berisi h angka. LSTM menambah satu vektor lagi, cell state, yang dijaga gate. Jawaban atas pertanyaan itu langsung menjelaskan apa yang bisa dan tidak bisa diingat model.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-nplm" data-title="Neural LM Bengio 2003">
+  <h2>Neural language model jendela tetap (Bengio dkk. 2003)</h2>
+  <p>n-gram memperlakukan setiap kata sebagai simbol tanpa sifat. Akibatnya, semua yang dipelajari tentang "kucing" tidak berlaku untuk "anjing". Bengio, Ducharme, Vincent, dan Jauvin (2003) mengusulkan jalan keluarnya: beri setiap kata sebuah vektor berisi m angka yang ikut dipelajari, lalu biarkan jaringan saraf memetakan deretan vektor konteks ke distribusi kata berikutnya. Model seperti ini disebut <span data-g="Neural language model">neural language model</span>; versi Bengio sering disingkat NPLM (<i>neural probabilistic language model</i>).</p>
+  <p>Gagasannya sederhana. Kata yang muncul di konteks serupa akan didorong training ke vektor yang serupa. Bila "kucing" dan "anjing" punya vektor berdekatan, kalimat yang belum pernah terlihat dengan "anjing" tetap memberi aktivasi yang mirip kalimat dengan "kucing" yang sudah dikenal. Generalisasi berpindah dari tabel hitungan ke geometri ruang vektor (<span data-g="Distributional hypothesis">hipotesis distribusional</span>, <a href="../m07-embedding-kata/index.html#s-distribusional">M07</a>).</p>
+
+  <h3>Definisi: lookup, gabung, tanh, softmax</h3>
+  <p>Untuk konteks n − 1 kata \(w_{t-n+1},\dots,w_{t-1}\), persamaan (1) di paper berbunyi:</p>
+  $$x = \big(C(w_{t-1}),\, C(w_{t-2}),\, \dots,\, C(w_{t-n+1})\big) \in \mathbb{R}^{(n-1)m}$$
+  $$y = b + Wx + U\tanh(d + Hx), \qquad \hat P(w_t = i \mid \text{konteks}) = \frac{e^{y_i}}{\sum_j e^{y_j}}$$
+  <dl class="eq-explain">
+    <dt>\(C\)</dt><dd>tabel embedding berukuran \(|V|\times m\): satu baris per kata. Tabel yang <b>sama</b> dipakai untuk setiap posisi konteks.</dd>
+    <dt>\(x\)</dt><dd>gabungan (konkatenasi) n − 1 vektor kata, panjang \((n-1)m\). Urutan posisi tetap, jadi "kucing yang" dan "yang kucing" memberi x berbeda.</dd>
+    <dt>\(H, d\)</dt><dd>bobot dan bias lapisan tersembunyi berukuran \(h\times(n-1)m\) dan \(h\); aktivasinya tanh.</dd>
+    <dt>\(U, b\)</dt><dd>lapisan keluaran \(|V|\times h\) dan bias \(|V|\): satu <span data-g="Logit">logit</span> per kata.</dd>
+    <dt>\(W\)</dt><dd>"direct connections" dari embedding langsung ke keluaran, berukuran \(|V|\times(n-1)m\). Opsional; \(W = 0\) bila tidak dipakai, seperti di lab dan kode modul ini.</dd>
+  </dl>
+  <p>Loss-nya cross-entropy biasa (<a href="../m03-probabilitas-ngram/index.html#s-softmax">M03</a>): rata-rata \(-\ln \hat P(w_t)\) atas posisi latih. Gradien mengalir ke U, H, dan juga ke baris-baris C yang dipakai konteks, jadi vektor kata belajar bersama jaringan.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Arsitektur neural language model Bengio: tiga kata konteks, satu tabel embedding, gabungan vektor, lapisan tanh, dan softmax">
+      <defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah acc"/></marker></defs>
+      <text class="s" x="80" y="30" text-anchor="middle">konteks n − 1 = 3 token</text>
+      <g data-tip="<b>Indeks token</b><br>Konteks berupa 3 indeks kata, bentuk <code>(B, 3)</code>."><rect class="box yellow" x="20" y="44" width="120" height="34" rx="8"/><text class="t" x="80" y="66" text-anchor="middle">kucing</text><rect class="box yellow" x="20" y="104" width="120" height="34" rx="8"/><text class="t" x="80" y="126" text-anchor="middle">yang</text><rect class="box yellow" x="20" y="164" width="120" height="34" rx="8"/><text class="t" x="80" y="186" text-anchor="middle">makan</text></g>
+      <path class="ln" d="M140 61H194" marker-end="url(#ah-g1)"/><path class="ln" d="M140 121H194" marker-end="url(#ah-g1)"/><path class="ln" d="M140 181H194" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Tabel C</b><br>Satu baris per kata (88 × m). Tiga posisi memakai tabel yang sama, jadi &quot;kucing&quot; di posisi mana pun mendapat vektor yang sama."><rect class="box cyan" x="196" y="40" width="130" height="166" rx="10"/><text class="t" x="261" y="104" text-anchor="middle">tabel C</text><text class="s m" x="261" y="124" text-anchor="middle">88 × m</text><text class="s" x="261" y="146" text-anchor="middle">satu tabel untuk</text><text class="s" x="261" y="161" text-anchor="middle">semua posisi</text></g>
+      <path class="ln cyan" d="M326 61H370" marker-end="url(#ah-g1)"/><path class="ln cyan" d="M326 121H370" marker-end="url(#ah-g1)"/><path class="ln cyan" d="M326 181H370" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Tiga vektor kata</b><br>Bentuk <code>(B, 3, m)</code>; lab memakai m = 8."><rect class="box cyan" x="372" y="51" width="84" height="20" rx="4"/><text class="s m" x="414" y="65" text-anchor="middle">C(kucing)</text><rect class="box cyan" x="372" y="111" width="84" height="20" rx="4"/><text class="s m" x="414" y="125" text-anchor="middle">C(yang)</text><rect class="box cyan" x="372" y="171" width="84" height="20" rx="4"/><text class="s m" x="414" y="185" text-anchor="middle">C(makan)</text></g>
+      <path class="ln cyan" d="M456 61C478 61 476 121 496 121"/><path class="ln cyan" d="M456 121H496"/><path class="ln cyan" d="M456 181C478 181 476 121 496 121"/>
+      <g data-tip="<b>Gabungan x</b><br>Konkatenasi tiga vektor: <code>(B, 3m)</code> = (B, 24). Posisi kata menentukan blok bobot H mana yang dipakai."><rect class="box cyan" x="498" y="98" width="104" height="46" rx="8"/><text class="t" x="550" y="118" text-anchor="middle">x</text><text class="s m" x="550" y="136" text-anchor="middle">3m = 24</text></g>
+      <path class="ln" d="M602 121H636" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Lapisan tersembunyi</b><br><code>tanh(d + Hx)</code>, h = 64 unit: 24·64 + 64 = 1.600 parameter."><rect class="box green" x="638" y="98" width="118" height="46" rx="8"/><text class="t sm" x="697" y="117" text-anchor="middle">tanh(d + Hx)</text><text class="s m" x="697" y="135" text-anchor="middle">h = 64</text></g>
+      <path class="ln" d="M756 121H790" marker-end="url(#ah-g1)"/>
+      <g data-tip="<b>Keluaran</b><br>Logit <code>y = b + Wx + U·tanh(…)</code>, lalu softmax atas 88 token: 64·88 + 88 = 5.720 parameter (W = 0)."><rect class="box acc" x="792" y="98" width="156" height="46" rx="8"/><text class="t sm" x="870" y="117" text-anchor="middle">b + Wx + U·tanh(…)</text><text class="s" x="870" y="135" text-anchor="middle">softmax → P(w | konteks)</text></g>
+      <path class="ln dash" d="M550 96C600 34 820 34 868 96" marker-end="url(#ah-g1)"/><text class="s" x="709" y="40" text-anchor="middle">direct connections W (opsional; lab: W = 0)</text>
+      <text class="s m" x="80" y="222" text-anchor="middle">(3)</text><text class="s m" x="414" y="210" text-anchor="middle">(3, m)</text><text class="s m" x="550" y="160" text-anchor="middle">(3m)</text><text class="s m" x="697" y="160" text-anchor="middle">(h)</text>
+      <path class="ln acc" d="M870 144V158" marker-end="url(#ah-g1a)"/>
+      <text class="s" x="800" y="172">peluang benar (V)</text>
+      <g data-tip="<b>Distribusi eksak Bahasa Mini</b><br>Sesudah &quot;kucing yang makan&quot; hanya lima makanan yang mungkin, masing-masing 0,2 (dihitung dengan <code>TXT.mini.nextDist</code>).">
+        <text class="s m" x="842" y="189" text-anchor="end">nasi</text><rect class="bar-a" x="848" y="179" width="60" height="12" rx="2"/><text class="s m" x="914" y="189">0,2</text>
+        <text class="s m" x="842" y="206" text-anchor="end">roti</text><rect class="bar-a" x="848" y="196" width="60" height="12" rx="2"/><text class="s m" x="914" y="206">0,2</text>
+        <text class="s m" x="842" y="223" text-anchor="end">pisang</text><rect class="bar-a" x="848" y="213" width="60" height="12" rx="2"/><text class="s m" x="914" y="223">0,2</text>
+        <text class="s m" x="842" y="240" text-anchor="end">sate</text><rect class="bar-a" x="848" y="230" width="60" height="12" rx="2"/><text class="s m" x="914" y="240">0,2</text>
+        <text class="s m" x="842" y="257" text-anchor="end">ikan</text><rect class="bar-a" x="848" y="247" width="60" height="12" rx="2"/><text class="s m" x="914" y="257">0,2</text>
+      </g>
+      <rect class="box" x="20" y="246" width="560" height="70" rx="10"/>
+      <text class="s ink" x="34" y="268">Konfigurasi lab (V = 88, konteks 3, m = 8, h = 64, W = 0):</text>
+      <text class="s m ink" x="34" y="287">88·8 + (24·64 + 64) + (64·88 + 88) = 704 + 1.600 + 5.720 = 8.024 parameter</text>
+      <text class="s ink" x="34" y="306">Konfigurasi AP News di paper (|V| = 17.964, n = 6, m = 100, h = 60, dengan W): 11.904.264</text>
+    </svg>
+    <figcaption><b>Gambar 8.1.</b> Neural language model Bengio dengan bentuk tensor di setiap panah. Tiga kata konteks memakai satu tabel C yang sama; vektornya digabung, dilewatkan ke tanh, lalu ke softmax atas seluruh vocabulary. Diadaptasi dari Bengio dkk. 2003, Gambar 1.</figcaption>
+  </figure>
+
+  <h3>Menghitung parameternya</h3>
+  <p>Paper menulis jumlah parameter sebagai \(|V|(1 + nm + h) + h(1 + (n-1)m)\). Rumus itu bisa diturunkan blok demi blok:</p>
+  <ol class="steps">
+    <li>Tabel \(C\): \(|V|\cdot m\). Direct connections \(W\): \(|V|\cdot(n-1)m\). Bias keluaran \(b\): \(|V|\). Keluaran \(U\): \(|V|\cdot h\).</li>
+    <li>Jumlahkan keempatnya: \(|V|\big(m + (n-1)m + 1 + h\big) = |V|(1 + nm + h)\).</li>
+    <li>Lapisan tersembunyi: \(H\) memberi \(h(n-1)m\), bias \(d\) memberi \(h\), total \(h(1 + (n-1)m)\).</li>
+  </ol>
+  <p>Konfigurasi AP News di paper (|V| = 17.964, n = 6, m = 100, h = 60, dengan direct connections) memberi 17.964 · 661 + 60 · 501 = 11.874.204 + 30.060 = <b>11.904.264</b> parameter. Hampir semuanya ada di suku yang dikalikan |V|: biaya utama model ini ada di lapisan keluaran dan direct connections, bukan di lapisan tanh berisi 60 unit. Pola yang sama kamu temui di M04: matriks keluaran yang menghadap vocabulary hampir selalu yang terbesar.</p>
+  <p>Konfigurasi lab jauh lebih kecil (Gambar 8.1): 8.024 parameter, dan 5.720 di antaranya ada di lapisan keluaran.</p>
+
+  <h3>Hasil di paper: 8–24% lebih baik dari n-gram</h3>
+  <p>Tabel 1 dan 2 paper melaporkan perplexity uji pada dua korpus:</p>
+  <div class="table-wrap">
+    <table class="m08-num">
+      <thead><tr><th>Korpus</th><th>Model neural terbaik</th><th>n-gram pembanding</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>Brown (latih 800.000 kata; |V| = 16.383)</td><td>252 (MLP10: n = 5, h = 100, m = 30, dicampur trigram)</td><td>312 (class-based back-off, 500 kelas); KN back-off orde 5: 321; trigram interpolasi: 336</td><td>tanpa campuran trigram: 268 (MLP1) dan 276 (MLP9)</td></tr>
+        <tr><td>AP News (latih 13.994.528 kata; |V| = 17.964)</td><td>109 (n = 6, h = 60, m = 100, direct, dicampur trigram)</td><td>117 (KN back-off orde 5)</td><td>5 epoch, "over 3 weeks using 40 CPUs"</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Paper menyebut selisihnya "about 24% on Brown and about 8% on AP News". Angka itu dihitung relatif terhadap perplexity model neural: (312 − 252)/252 ≈ 24%. Bila dihitung sebagai penurunan dari perplexity n-gram, besarnya 19% (Brown) dan 7% (AP News). Keduanya benar asal acuannya disebut. Paper juga mencatat bahwa jaringan bisa memanfaatkan konteks yang lebih panjang: pada Brown, menambah konteks dari 2 ke 4 kata membantu jaringan, tetapi tidak membantu n-gram.</p>
+  <p class="src-date" data-sumber="Bengio dkk. 2003, JMLR 3:1137–1155, Tabel 1–2 dan §4 (PDF dibuka riset R08)" data-tanggal="24 Des 2026"></p>
+
+  <h3>Di Bahasa Mini: setara secara keseluruhan, unggul di konteks baru</h3>
+  <p>Riset modul ini melatih NPLM pada Bahasa Mini dengan resep yang sama persis dengan lab di bawah: latih 20.000 kalimat (142.615 token terprediksi), uji 2.000 kalimat lain (14.229 token), batch 128, Adam lr 0,01, h = 64, 1.500 langkah. Pembandingnya Kneser–Ney berorde konteks + 1 dari M03.</p>
+  <div class="table-wrap">
+    <table class="m08-num">
+      <thead><tr><th>Konteks (token)</th><th>m</th><th>Parameter</th><th>PPL uji NPLM</th><th>PPL uji KN orde konteks + 1</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>8</td><td>7.000</td><td>4,810</td><td>4,583</td></tr>
+        <tr><td>2</td><td>8</td><td>7.512</td><td>3,796</td><td>3,572</td></tr>
+        <tr><td>3</td><td>8</td><td>8.024</td><td>3,584</td><td>3,396</td></tr>
+        <tr><td>4</td><td>8</td><td>8.536</td><td>3,402</td><td>3,245</td></tr>
+        <tr><td>6</td><td>8</td><td>9.560</td><td>3,182</td><td>3,095</td></tr>
+        <tr><td>6</td><td>16 (h 128, lr 0,005, 2.000 langkah)</td><td>25.176</td><td>3,091</td><td>3,095</td></tr>
+        <tr><td colspan="3">lantai eksak (entropy rate Bahasa Mini v1)</td><td colspan="2">2,921</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Secara keseluruhan NPLM tidak mengalahkan Kneser–Ney. Bahasa Mini kecil dan padat: 20.000 kalimat sudah menutup sebagian besar konteks pendek, sehingga hitungan KN cukup akurat. Keunggulan embedding baru terlihat di dua tempat.</p>
+  <p><b>Konteks yang belum pernah muncul.</b> Dengan konteks 6 token, 745 dari 14.229 posisi uji (5,24%) punya konteks yang tidak pernah muncul di data latih. Di posisi-posisi itu NPLM mencapai perplexity <b>1,576</b>, KN orde 7 <b>1,965</b>, dan kebenaran eksak <b>1,475</b>. KN harus mundur (back-off) ke konteks pendek karena hitungan konteks panjangnya nol. NPLM tetap memakai keenam token: kata-kata dalam konteks baru itu punya vektor yang dekat dengan kata sekelasnya, sehingga aktivasi tersembunyinya mirip konteks yang sudah dikenal. Dengan konteks 3, hanya 16 posisi (0,11%) yang konteksnya baru, terlalu sedikit untuk dipamerkan.</p>
+  <p><b>Data sedikit.</b> Bila data latih hanya 2.000 kalimat (konteks 6, m = 8), NPLM mencapai 3,333 pada langkah 1.000, sedangkan KN orde 7 3,482. Sesudah langkah 1.000 perplexity uji NPLM naik lagi (3,474 pada langkah 3.000): model mulai menghafal data latih. Itu sinyal untuk <span data-g="Early stopping">early stopping</span> (<a href="../m05-backprop-optimisasi/index.html#s-generalisasi">M05</a>).</p>
+  <p><b>Embedding yang terbentuk.</b> Model tidak pernah diberi tahu kelas kata, tetapi sesudah training (konteks 3, m = 8) cosine rata-rata antar kata sekelas adalah 0,956 untuk SUARA, 0,663 NAMA, 0,653 TEMPAT, 0,580 ANGKA, 0,513 HEWAN, dan 0,481 BENDA. Pasangan HEWAN × ANGKA rata-rata −0,088. Dua komponen utama menjelaskan 48% varians tabel C. Pengelompokan ini muncul karena kata sekelas muncul di konteks yang sama.</p>
+
+  <div class="lab" id="lab-nplm" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Neural LM Jendela Tetap</h3></div>
+    <p class="lab-goal">Yang harus disadari: model menebak konteks yang belum pernah muncul karena kata serupa punya vektor serupa. NPLM dilatih di browser dengan resep riset (Bahasa Mini 20.000 kalimat, batch 128, Adam lr 0,01). Kiri: perplexity uji terhadap lantai eksak dan Kneser–Ney. Kanan: tabel embedding C yang terbentuk, diproyeksikan ke 2D, tanpa label kelas apa pun selama training.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="kurva" aria-label="Kurva perplexity uji NPLM terhadap langkah training, dengan garis lantai eksak dan Kneser–Ney"></canvas><canvas data-role="peta" aria-label="Peta dua dimensi tabel embedding C, titik diwarnai menurut kelas kata"></canvas></div>
+        <p class="stage-cap"><b>Kiri:</b> sumbu y logaritmik; garis putus-putus tipis = rekaman PyTorch riset untuk konfigurasi yang sama. <b>Kanan:</b> PCA dua komponen dari C (langsung tanpa PCA bila m = 2); arahkan kursor ke titik untuk melihat katanya.</p>
+        <div class="info-panel" data-role="baru"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Panjang konteks (token)</span><output></output><input type="range" data-c="ctx" min="1" max="6" step="1" value="3"></label>
+        <label class="ctrl"><span>Dimensi embedding m</span><select data-c="m"><option value="2">2 (peta tanpa PCA)</option><option value="4">4</option><option value="8" selected>8</option><option value="16">16</option></select></label>
+        <label class="ctrl"><span>Data latih</span><select data-c="data"><option value="20000">20.000 kalimat</option><option value="2000">2.000 kalimat</option></select></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Latih 1.500 langkah</button><button class="btn sm" type="button" data-c="step">+1 langkah</button><button class="btn sm" type="button" data-c="reset">Reset</button></div>
+        <p class="stage-note">Training tidak mulai sendiri, berhenti saat lab keluar layar, dan bisa dilanjutkan. Panel konteks baru dihitung sesudah training berhenti.</p>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="dihitung di browser (NN.mlp + tabel C, TXT.mini v1, TXT.ngram); garis rekaman dan nilai KN dari riset R08 (PyTorch 2.16, Python)" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Klik <b>Latih</b> dengan pengaturan awal (konteks 3, m = 8). Perplexity uji turun dari ±88 (tebakan seragam atas 88 token) ke ±3,58 pada langkah 1.500, di atas KN orde 4 (3,396). NPLM tidak menang secara keseluruhan.</li>
+        <li>Ubah konteks ke 6 lalu latih lagi. Perplexity akhir ±3,18. Panel konteks baru menghitung 745 posisi uji (5,24%) yang konteksnya tidak pernah muncul di data latih: NPLM ±1,58, KN orde 7 1,965, kebenaran eksak 1,475.</li>
+        <li>Pilih data 2.000 kalimat (konteks 6). Kurva mencapai titik terendah ±3,31 sekitar langkah 800 (3,33 pada langkah 1.000), di bawah KN orde 7 (3,482), lalu naik lagi ke ±3,39 pada langkah 1.500: overfitting. Latih 1.500 langkah lagi untuk melihatnya naik ke ±3,47.</li>
+        <li>Pilih m = 2. Peta langsung menampilkan C tanpa PCA, dan kelompok kata (angka, suara hewan, nama) tetap terlihat. Harganya: perplexity lebih buruk (±3,83 pada konteks 3).</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Batas jendela tetap</h3>
+  <p>NPLM menjawab batas kedua n-gram, tetapi tidak menyentuh batas ketiga. Ada tiga masalah yang melekat pada jendela tetap:</p>
+  <ol class="steps">
+    <li><b>Kata di luar jendela tidak terlihat sama sekali.</b> Dengan jendela 3, kalimat "kucing yang makan nasi itu ___" dilihat sebagai "makan nasi itu ___", persis seperti KN orde 4.</li>
+    <li><b>Bobot H berbeda untuk tiap posisi jendela.</b> "kucing" di posisi 1 dan di posisi 2 dikalikan blok kolom H yang berbeda, jadi pola yang sama harus dipelajari ulang per posisi.</li>
+    <li><b>Memperlebar jendela tidak menyelesaikan masalah.</b> Setiap kata tambahan menambah \(h\cdot m\) parameter, dan jendela tetap berhenti di suatu tempat.</li>
+  </ol>
+  <p>Lab uji jarak jauh di akhir modul memperlihatkan akibatnya dengan jelas: NPLM jendela 6 menjawab sempurna selama subjek masih di dalam jendela, lalu jatuh ke tebakan acak tepat satu langkah sesudahnya.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "NPLM selalu mengalahkan n-gram."</b> Pada korpus nyata (Brown, AP News) selisihnya 8–24%, dan itu dengan model yang dicampur trigram. Pada Bahasa Mini dengan 20.000 kalimat keduanya setara, dan KN sedikit lebih baik secara keseluruhan. Keunggulan embedding terlihat di konteks yang belum pernah muncul dan saat data sedikit. Laporkan perbandingan beserta kondisinya.</p>
+  </div>
+
+  <h3>Kode: NPLM di PyTorch</h3>
+  <p>Kode pendamping memakai korpus, inisialisasi, dan urutan batch yang sama dengan lab, jadi kurva PyTorch dan kurva browser berimpit sampai digit ketiga: perplexity uji 4,262 / 3,850 / 3,798 pada langkah 100 / 200 / 300 di keduanya. Setiap blok kode modul ini diberi label tingkat verifikasi:</p>
+  <div class="verif-legend">
+    <span class="verif v-dijalankan">dijalankan</span><span>kode dan keluaran nyata dari mesin pembuat kursus</span>
+    <span class="verif v-smoke">smoke ≤ 60 dtk</span><span>uji singkat pada model mainan, membuktikan kode benar dan loss turun</span>
+    <span class="verif v-introspeksi">introspeksi</span><span>impor dan signature dicek di venv, tidak dijalankan penuh</span>
+    <span class="verif v-tidak-dijalankan">tidak dijalankan</span><span>training di luar smoke test atau butuh sumber daya besar; alasannya disebut</span>
+  </div>
+  <div class="code" data-lang="python" data-file="code/nplm.py" data-verif="smoke" data-verif-note="300 langkah pada model mainan 8.024 parameter, 4–8 detik (satu mesin, beban paralel)">
+<script type="text/plain">
+class NPLM(nn.Module):                         # Bengio 2003 tanpa direct connections (W = 0)
+    def __init__(self, V, ctx, m, H):
+        super().__init__()
+        self.C = nn.Embedding(V, m)            # tabel C: satu baris per kata, dipakai untuk semua posisi
+        self.hid = nn.Linear(ctx * m, H)       # H dan d
+        self.out = nn.Linear(H, V)             # U dan b
+
+    def forward(self, X):                      # X: (B, ctx) indeks token
+        x = self.C(X).flatten(1)               # (B, ctx*m)
+        return self.out(torch.tanh(self.hid(x)))   # logit (B, V)
+
+model = NPLM(88, 3, 8, 64)
+init_seperti_lab(model, seed=8)                # C ~ N(0,1)·0,5; Linear xavier normal; bias 0
+opt = torch.optim.Adam(model.parameters(), lr=0.01)
+for st in range(1, steps + 1):
+    idx = torch.tensor([math.floor(rb.uniform() * n) for _ in range(128)])   # rb = Rng(seed + 2)
+    loss = F.cross_entropy(model(Xtr[idx]), Ytr[idx])
+    opt.zero_grad(set_to_none=True)
+    loss.backward()
+    opt.step()
+</script>
+    <ol class="ann">
+      <li data-lines="4">Satu <code>nn.Embedding</code> melayani ketiga posisi konteks: inilah "tabel yang sama" di Gambar 8.1.</li>
+      <li data-lines="9">Gabungan dilakukan dengan <code>flatten(1)</code>: (B, 3, 8) → (B, 24). Urutan posisi terkunci di sini.</li>
+      <li data-lines="16">Indeks batch diambil dengan mulberry32 (<code>llm_mini.rng.Rng</code>), kembar <code>IMG.rng</code> di browser, sehingga lab dan kode memakai batch yang sama.</li>
+    </ol>
+  </div>
+  <pre class="code-out">NPLM konteks 3, m = 8, H = 64: 8,024 parameter
+loss uji awal 4.4765 (ln 88 = 4.4773), PPL 87.922
+langkah   100: PPL uji 4.262
+langkah   200: PPL uji 3.850
+langkah   300: PPL uji 3.798
+lantai eksak Bahasa Mini v1: 2.921
+smoke OK
+waktu 3.9 s</pre>
+  <p>Loss awal 4,4765 hampir tepat \(\ln 88 = 4{,}4773\): sebelum belajar, model memberi peluang hampir seragam ke 88 token. Pemeriksaan ini (<a href="../m05-backprop-optimisasi/index.html#s-debug-training">M05</a>) menangkap inisialisasi lapisan keluaran yang terlalu besar sebelum kamu membuang waktu melatih.</p>
+</section>
+
+<section class="sec" id="s-rnn" data-title="RNN dan hidden state">
+  <h2>RNN: satu hidden state, bobot yang sama di setiap langkah</h2>
+  <p>Jendela tetap gagal karena ukurannya dipatok. <span data-g="RNN">Recurrent neural network</span> (RNN) membuang jendela itu. Teks dibaca satu token per langkah, dan model menyimpan satu vektor memori \(h_t\), yaitu <span data-g="Hidden state">hidden state</span>. Di setiap langkah, memori lama dicampur dengan token baru memakai <b>matriks yang sama</b>. Karena aturan pembaruannya sama di setiap langkah, model bisa membaca teks sepanjang apa pun tanpa menambah parameter.</p>
+
+  <h3>Definisi (persamaan <code>nn.RNN</code>)</h3>
+  <p>PyTorch menyebut <code>nn.RNN</code> sebagai "multi-layer Elman RNN" (nama dari Elman 1990). Docstring torch 2.16 menuliskan satu langkahnya sebagai:</p>
+  $$h_t = \tanh\big(W_{ih}x_t + b_{ih} + W_{hh}h_{t-1} + b_{hh}\big), \qquad h_0 = 0$$
+  <dl class="eq-explain">
+    <dt>\(x_t\)</dt><dd>vektor masukan langkah t berukuran d: <span data-g="One-hot">one-hot</span> token, atau embedding token (M07).</dd>
+    <dt>\(h_{t-1}, h_t\)</dt><dd>hidden state sebelum dan sesudah langkah t, masing-masing berisi h angka.</dd>
+    <dt>\(W_{ih}, W_{hh}\)</dt><dd>bobot masukan (h × d) dan bobot rekuren (h × h). Keduanya <b>sama</b> untuk semua t.</dd>
+    <dt>\(b_{ih}, b_{hh}\)</dt><dd>dua vektor bias berukuran h. Secara matematis cukup satu, tetapi PyTorch menyimpan keduanya.</dd>
+  </dl>
+  <p>Untuk language model, tambahkan lapisan keluaran di setiap langkah: \(o_t = W_{hy}h_t + b_y\), \(p_t = \mathrm{softmax}(o_t)\), dan loss \(L = \sum_t -\ln p_t[x_{t+1}]\), yaitu <span data-g="Cross-entropy">cross-entropy</span> prediksi token berikutnya yang dijumlahkan sepanjang kalimat.</p>
+
+  <h3>Unrolling: dua gambar untuk objek yang sama</h3>
+  <p>Gambar terlipat menampilkan satu sel dengan panah yang kembali ke dirinya sendiri. Gambar terbentang menampilkan rantai T salinan sel, satu per langkah. <span data-g="Unrolling">Unrolling</span> (membentangkan) tidak mengubah model: rantai itu adalah jaringan feedforward sedalam T yang bobotnya <b>diikat</b>, karena semua salinan memakai \(W_{ih}\) dan \(W_{hh}\) yang sama. Gambar terbentang berguna untuk dua hal: menghitung forward langkah demi langkah, dan melihat jalur yang ditempuh gradien saat backward (bagian berikutnya).</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="RNN terlipat (satu sel dengan panah melingkar) sama dengan RNN terbentang (rantai empat sel berbobot sama)">
+      <defs><marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g2v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah violet"/></marker></defs>
+      <text class="s" x="140" y="20" text-anchor="middle">terlipat</text>
+      <g data-tip="<b>Keluaran</b><br><code>o_t = W_hy h_t + b_y</code> lalu softmax: tebakan token berikutnya."><rect class="box acc" x="110" y="34" width="60" height="28" rx="6"/><text class="t sm" x="140" y="53" text-anchor="middle">yₜ</text></g>
+      <path class="ln" d="M140 118V64" marker-end="url(#ah-g2)"/><text class="s m" x="148" y="94">W_hy</text>
+      <g data-tip="<b>Sel RNN</b><br><code>h_t = tanh(W_ih x_t + b_ih + W_hh h_(t−1) + b_hh)</code>"><rect class="box violet" x="80" y="120" width="120" height="56" rx="10"/><text class="t" x="140" y="146" text-anchor="middle">sel RNN</text><text class="s m" x="140" y="164" text-anchor="middle">hₜ</text></g>
+      <path class="ln violet thick" d="M200 136C252 136 252 162 202 162" marker-end="url(#ah-g2v)"/><text class="s m" x="250" y="152">W_hh</text>
+      <path class="ln" d="M140 228V178" marker-end="url(#ah-g2)"/><text class="s m" x="148" y="206">W_ih</text>
+      <rect class="box yellow" x="110" y="230" width="60" height="28" rx="6"/><text class="t sm" x="140" y="249" text-anchor="middle">xₜ</text>
+      <text class="t big" x="300" y="156" text-anchor="middle">=</text>
+      <text class="s" x="640" y="20" text-anchor="middle">terbentang sepanjang waktu (teacher forcing: masukan = token asli)</text>
+      <rect class="box" x="340" y="128" width="58" height="40" rx="8"/><text class="s m ink" x="369" y="152" text-anchor="middle">h₀ = 0</text>
+      <path class="ln violet thick" d="M398 148H426" marker-end="url(#ah-g2v)"/>
+      <g data-tip="<b>Langkah 1</b><br>Masukan &quot;kucing&quot;; target &quot;yang&quot;."><rect class="box violet" x="428" y="120" width="90" height="56" rx="10"/><text class="t sm" x="473" y="152" text-anchor="middle">h₁</text></g>
+      <path class="ln violet thick" d="M518 148H546" marker-end="url(#ah-g2v)"/><text class="s m" x="532" y="140" text-anchor="middle">W_hh</text>
+      <g data-tip="<b>Langkah 2</b><br>Masukan &quot;yang&quot;; target &quot;makan&quot;."><rect class="box violet" x="548" y="120" width="90" height="56" rx="10"/><text class="t sm" x="593" y="152" text-anchor="middle">h₂</text></g>
+      <path class="ln violet thick" d="M638 148H666" marker-end="url(#ah-g2v)"/><text class="s m" x="652" y="140" text-anchor="middle">W_hh</text>
+      <g data-tip="<b>Langkah 3</b><br>Masukan &quot;makan&quot;; target &quot;nasi&quot;."><rect class="box violet" x="668" y="120" width="90" height="56" rx="10"/><text class="t sm" x="713" y="152" text-anchor="middle">h₃</text></g>
+      <path class="ln violet thick" d="M758 148H786" marker-end="url(#ah-g2v)"/><text class="s m" x="772" y="140" text-anchor="middle">W_hh</text>
+      <g data-tip="<b>Langkah 4</b><br>Masukan &quot;nasi&quot;; target &quot;itu&quot;."><rect class="box violet" x="788" y="120" width="90" height="56" rx="10"/><text class="t sm" x="833" y="152" text-anchor="middle">h₄</text></g>
+      <text class="s m" x="412" y="140" text-anchor="middle">W_hh</text>
+      <path class="ln dash" d="M878 148H930"/><text class="s" x="934" y="152">…</text>
+      <g class="s m">
+        <rect class="box yellow" x="433" y="232" width="80" height="26" rx="6"/><text class="s m ink" x="473" y="249" text-anchor="middle">kucing</text>
+        <rect class="box yellow" x="553" y="232" width="80" height="26" rx="6"/><text class="s m ink" x="593" y="249" text-anchor="middle">yang</text>
+        <rect class="box yellow" x="673" y="232" width="80" height="26" rx="6"/><text class="s m ink" x="713" y="249" text-anchor="middle">makan</text>
+        <rect class="box yellow" x="793" y="232" width="80" height="26" rx="6"/><text class="s m ink" x="833" y="249" text-anchor="middle">nasi</text>
+        <rect class="box acc" x="433" y="40" width="80" height="26" rx="6"/><text class="s m ink" x="473" y="57" text-anchor="middle">→ yang</text>
+        <rect class="box acc" x="553" y="40" width="80" height="26" rx="6"/><text class="s m ink" x="593" y="57" text-anchor="middle">→ makan</text>
+        <rect class="box acc" x="673" y="40" width="80" height="26" rx="6"/><text class="s m ink" x="713" y="57" text-anchor="middle">→ nasi</text>
+        <rect class="box acc" x="793" y="40" width="80" height="26" rx="6"/><text class="s m ink" x="833" y="57" text-anchor="middle">→ itu</text>
+      </g>
+      <path class="ln" d="M473 230V178" marker-end="url(#ah-g2)"/><path class="ln" d="M593 230V178" marker-end="url(#ah-g2)"/><path class="ln" d="M713 230V178" marker-end="url(#ah-g2)"/><path class="ln" d="M833 230V178" marker-end="url(#ah-g2)"/>
+      <path class="ln" d="M473 118V68" marker-end="url(#ah-g2)"/><path class="ln" d="M593 118V68" marker-end="url(#ah-g2)"/><path class="ln" d="M713 118V68" marker-end="url(#ah-g2)"/><path class="ln" d="M833 118V68" marker-end="url(#ah-g2)"/>
+      <text class="s m" x="481" y="210">W_ih</text><text class="s m" x="481" y="98">W_hy</text>
+      <text class="s lg ink" x="640" y="288" text-anchor="middle">Bobot sama di setiap langkah: jumlah parameter h(d + h) + 2h tidak bergantung pada panjang teks T.</text>
+    </svg>
+    <figcaption><b>Gambar 8.2.</b> RNN terlipat dan terbentang adalah objek yang sama. Semua panah ungu memakai \(W_{hh}\) yang sama dan semua panah masukan memakai \(W_{ih}\) yang sama. Saat training, masukan setiap langkah adalah token asli dan targetnya token berikutnya.</figcaption>
+  </figure>
+
+  <h3>Jumlah parameter tidak bergantung pada panjang teks</h3>
+  <p>\(W_{ih}\) memberi \(h\cdot d\) parameter, \(W_{hh}\) memberi \(h\cdot h\), dan dua bias memberi \(2h\). Totalnya \(h(d + h) + 2h\). Untuk <code>nn.RNN(10, 20)</code>: 200 + 400 + 40 = <b>640</b>. Angka ini sama untuk kalimat 5 token maupun buku 500.000 token. Bandingkan dengan NPLM: jendela 6 butuh \(6\cdot m\cdot h\) bobot masukan, jendela 10 butuh \(10\cdot m\cdot h\).</p>
+  <div class="code" data-lang="python" data-file="code/rnn_dasar.py" data-verif="dijalankan">
+<script type="text/plain">
+rnn = nn.RNN(10, 20)
+print("parameter nn.RNN(10, 20):", sum(p.numel() for p in rnn.parameters()))
+print([(k, tuple(v.shape)) for k, v in rnn.named_parameters()])
+out, h_n = rnn(torch.randn(7, 3, 10))                   # (L, N, d), batch_first=False
+print("output", tuple(out.shape), "h_n", tuple(h_n.shape), "| output[-1] == h_n[0]?", torch.allclose(out[-1], h_n[0]))
+</script>
+    <ol class="ann">
+      <li data-lines="3">Dua bias disimpan terpisah: <code>bias_ih_l0</code> dan <code>bias_hh_l0</code>. Keduanya ikut terhitung.</li>
+      <li data-lines="4">Default PyTorch adalah (L, N, d): panjang sekuens dulu, batch kedua. <code>batch_first=True</code> membalik dua sumbu pertama input dan output, tetapi tidak menyentuh <code>h_n</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">parameter nn.RNN(10, 20): 640
+[('weight_ih_l0', (20, 10)), ('weight_hh_l0', (20, 20)), ('bias_ih_l0', (20,)), ('bias_hh_l0', (20,))]
+output (7, 3, 20) h_n (1, 3, 20) | output[-1] == h_n[0]? True</pre>
+  <div class="fn-ref" data-fns="torch.nn.RNN"></div>
+
+  <h3>Contoh hitung: RNN kecil membaca kalimat Bahasa Mini</h3>
+  <p>Ambil RNN dengan h = 6 yang membaca token one-hot dari 88 token Bahasa Mini. Bobotnya acak tetap (tanpa training) dari <code>IMG.rng(80)</code>: \(W_{ih}\) = 0,8 × normal, \(W_{hh}\) = (0,9/√6) × normal, bias nol. Dengan one-hot, \(W_{ih}x_t\) cukup diganti mengambil kolom token itu.</p>
+  <ol class="steps">
+    <li>Langkah 1, "kucing": \(h_0 = 0\), jadi \(h_1 = \tanh(W_{ih}[:, \text{kucing}])\) = [−0,259; 0,923; 0,792; 0,710; −0,216; −0,345].</li>
+    <li>Langkah 2, "yang": \(h_2 = \tanh(W_{hh}h_1 + W_{ih}[:, \text{yang}])\) = [0,722; 0,282; −0,980; 0,891; 0,715; 0,781].</li>
+    <li>Langkah berikutnya memakai \(W_{hh}\) yang sama. Yang berubah hanya \(h_{t-1}\) dan kolom masukan.</li>
+  </ol>
+  <p>Sekarang ganti token pertama "kucing" dengan "anjing" (kalimat kembar "anjing yang makan nasi itu menggonggong ."). Jarak \(\lVert h_t - h_t'\rVert\) antara dua hidden state menyusut 1,82 → 1,03 → 0,40 → 0,12 → 0,05 dalam lima langkah. Pada token "itu", jejak kata pertama hampir hilang. Jarak naik lagi ke 1,34 di langkah 6 hanya karena token keenam memang berbeda ("mengeong" vs "menggonggong"). Padahal justru di langkah 6 model perlu tahu subjeknya.</p>
+
+  <div class="lab" id="lab-rnn-unroll-3d" data-tags="3D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">RNN Dibentangkan Sepanjang Waktu</h3></div>
+    <p class="lab-goal">Yang harus disadari: matriks yang sama dipakai di setiap langkah, dan seluruh masa lalu harus muat di satu vektor berisi 6 angka. Setiap kotak ungu adalah satu langkah; enam batang di atasnya adalah \(h_t\) (tinggi = |nilai|, cyan positif, jingga negatif). Klik sebuah kotak untuk melihat hitungan langkah itu. Bobot acak tetap, tanpa training.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="selisih" aria-label="Jarak antara hidden state kalimat asli dan kalimat kembar di setiap langkah"></canvas>
+        <div class="info-panel" data-role="hitung"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Kalimat</span><select data-c="kal"><option value="0">kucing yang makan nasi itu mengeong .</option><option value="1">budi membaca buku di sekolah .</option><option value="2">tiga tambah empat sama dengan tujuh .</option><option value="3">acak dari Bahasa Mini</option></select></label>
+        <label class="ctrl"><span>Langkah aktif</span><output></output><input type="range" data-c="t" min="1" max="7" step="1" value="1"></label>
+        <label class="ctrl"><span>Skala W_hh</span><output></output><input type="range" data-c="s" min="0.5" max="2" step="0.1" value="1"></label>
+        <label class="toggle"><input type="checkbox" data-c="kembar" checked> Bandingkan kalimat kembar (token pertama diganti)</label>
+        <label class="toggle"><input type="checkbox" data-c="lipat"> Lipat menjadi satu sel</label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="acak">Kalimat acak lain</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="dihitung di browser; bobot IMG.rng(80) sesuai resep riset R08 §7.2, dicek terhadap nn.RNN (code/rnn_dasar.py)" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Langkah aktif 1: panel hitungan menunjukkan \(W_{hh}h_0 = 0\), jadi pra-aktivasi sama dengan kolom \(W_{ih}\) untuk "kucing", dan \(h_1\) = [−0,259; 0,923; 0,792; 0,710; −0,216; −0,345].</li>
+        <li>Grafik di bawah adegan 3D adalah \(\lVert h_t - h_t'\rVert\) terhadap kalimat kembar "anjing … menggonggong .": 1,82; 1,03; 0,40; 0,12; 0,05, lalu 1,34 di langkah 6. Jejak kata pertama hilang sebelum ia dibutuhkan.</li>
+        <li>Geser skala \(W_{hh}\) ke 2,0. Banyak batang menempel di tinggi 1 (tanh jenuh) dan \(\sigma_{\max}\) naik ke 3,11. Ke 0,5: hidden state hampir hanya ditentukan token saat itu.</li>
+        <li>Nyalakan "Lipat menjadi satu sel": rantai menyusut menjadi satu sel dengan panah melingkar. Hitungannya tidak berubah; hanya gambarnya.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Teacher forcing saat training, sampling saat generasi</h3>
+  <p>Saat training, masukan langkah t adalah token <b>asli</b> dari data, bukan tebakan model (Gambar 8.2). Cara ini disebut <span data-g="Teacher forcing">teacher forcing</span>; istilahnya lazim dirujuk ke Williams &amp; Zipser (1989). Keuntungannya praktis: semua T prediksi dihitung dalam satu lintasan, dan loss membandingkan setiap prediksi dengan token asli berikutnya. Kesalahan di langkah 3 tidak merusak masukan langkah 4.</p>
+  <p>Saat generasi tidak ada token asli. Token yang di-sample model dimasukkan kembali sebagai masukan berikutnya, satu per langkah (<span data-g="Autoregresif">autoregresif</span>, M03). Model yang hanya pernah melihat masukan sempurna kini harus membaca tebakannya sendiri, termasuk yang salah. Ketidakcocokan dua kondisi ini disebut <span data-g="Exposure bias">exposure bias</span> dan dibahas di <a href="../m09-seq2seq-attention/index.html#s-seq2seq">M09</a>.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Teacher forcing dipakai saat membangkitkan teks."</b> Teacher forcing hanya ada saat training, karena hanya saat training token aslinya tersedia. Kode <code>sample()</code> di <code>char_rnn.py</code> memperlihatkan bentuk generasi yang benar: token hasil <code>torch.multinomial</code> menjadi masukan langkah berikutnya.</p>
+  </div>
+
+  <h3>RNN sebagai language model</h3>
+  <p>Mikolov dkk. (2010) menunjukkan bahwa RNN LM praktis untuk pengenalan suara. Abstraknya melaporkan "around 50% reduction of perplexity by using mixture of several RNN LMs, compared to a state of the art backoff language model". Pada tabel WSJ di paper (data latih 6,4 juta kata), KN5 memberi perplexity 221 dan KN5 + RNN 156; word error rate turun dari 13,5 ke 11,7. Di Penn Treebank, RNN 124,7 melawan KN-5 141,2 (tabel di akhir modul).</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Hidden state bisa menyimpan konteks sepanjang apa pun."</b> Secara matematis \(h_t\) bergantung pada seluruh masa lalu. Isinya tetap hanya h angka: informasi lama harus bersaing dengan informasi baru, dan jejaknya menyusut seperti pada contoh kucing/anjing di atas. Bagian berikutnya menunjukkan bahwa gradien untuk mengajarkan penyimpanan jarak jauh juga memudar.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-bptt" data-title="Backprop through time">
+  <h2>Backprop through time dan versi terpotongnya</h2>
+  <p>Setelah dibentangkan, RNN hanyalah jaringan dalam yang bobotnya diikat. <span data-g="Backpropagation">Backpropagation</span> biasa (<a href="../m05-backprop-optimisasi/index.html#s-backprop">M05</a>) tinggal dijalankan pada graf terbentang itu. Namanya <span data-g="BPTT">backpropagation through time</span> (BPTT; rujukan klasiknya Werbos 1990). Satu hal yang berbeda: \(W_{hh}\) dipakai di setiap langkah, jadi gradiennya adalah <b>jumlah</b> kontribusi semua langkah. Ini aturan percabangan dari M05: bila satu nilai mengalir ke beberapa cabang, gradien dari cabang-cabang itu dijumlahkan.</p>
+
+  <h3>Penurunan langkah demi langkah</h3>
+  <p>Tulis pra-aktivasi \(a_t = W_{ih}x_t + W_{hh}h_{t-1} + b\) (dua bias digabung menjadi b), \(h_t = \tanh(a_t)\), keluaran \(o_t = W_{hy}h_t\), dan loss total \(L = \sum_{t=1}^{T}L_t\).</p>
+  <ol class="steps">
+    <li><b>Gradien di keluaran langkah t.</b> Untuk softmax + cross-entropy, \(\partial L_t/\partial o_t = p_t - y_t\) (\(y_t\) one-hot target), hasil yang diturunkan di M05.</li>
+    <li><b>Gradien di \(h_t\) datang dari dua jalur:</b> keluaran langkah t, dan masa depan lewat \(a_{t+1}\):
+      $$\delta_t \equiv \frac{\partial L}{\partial h_t} = W_{hy}^\top(p_t - y_t) + W_{hh}^\top\frac{\partial L}{\partial a_{t+1}}, \qquad \frac{\partial L}{\partial a_t} = (1 - h_t^2)\odot\delta_t$$
+      dengan \(\partial L/\partial a_{T+1} = 0\). Karena \(\delta_t\) butuh \(\delta_{t+1}\), backward berjalan dari t = T mundur ke t = 1.</li>
+    <li><b>Gradien bobot dijumlah atas waktu:</b>
+      $$\frac{\partial L}{\partial W_{hh}} = \sum_{t=1}^{T}\frac{\partial L}{\partial a_t}\,h_{t-1}^\top, \qquad \frac{\partial L}{\partial W_{ih}} = \sum_{t=1}^{T}\frac{\partial L}{\partial a_t}\,x_t^\top, \qquad \frac{\partial L}{\partial b} = \sum_{t=1}^{T}\frac{\partial L}{\partial a_t}$$</li>
+    <li><b>Bentuk terbuka</b> (Pascanu, Mikolov &amp; Bengio 2013) memperlihatkan dari mana masalah datang:
+      $$\frac{\partial L}{\partial W_{hh}} = \sum_{t}\sum_{k\le t}\frac{\partial L_t}{\partial h_t}\,\frac{\partial h_t}{\partial h_k}\,\frac{\partial^+ h_k}{\partial W_{hh}}$$
+      \(\partial^+\) adalah turunan "langsung" di langkah k, dengan \(h_{k-1}\) dianggap konstan. Faktor tengah \(\partial h_t/\partial h_k\) adalah hasil kali t − k matriks Jacobian (matriks berisi semua turunan parsial satu vektor terhadap vektor lain; di sini satu Jacobian per langkah, \(\partial h_m/\partial h_{m-1}\)). Bagian berikutnya membedahnya.</li>
+  </ol>
+  <dl class="eq-explain">
+    <dt>\(\delta_t\)</dt><dd>gradien loss total terhadap hidden state langkah t; menampung jalur keluaran dan jalur masa depan.</dd>
+    <dt>\(1 - h_t^2\)</dt><dd>turunan tanh di titik \(a_t\), karena \(\tanh'(a) = 1 - \tanh^2(a)\). Nilainya 0–1, kecil bila neuron jenuh (|h| dekat 1).</dd>
+    <dt>\(\odot\)</dt><dd>perkalian elemen demi elemen.</dd>
+  </dl>
+
+  <h3>Contoh skalar tiga langkah</h3>
+  <figure class="fig" id="video-gradien-memudar">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-gradien-memudar.jpg" src="../../videos/v-gradien-memudar.mp4" aria-label="Video: Gradien memudar: kenapa RNN lupa kata yang jauh"></video>
+    <figcaption><b>Video 187 detik, bernarasi.</b> Pesan koreksi berjalan mundur di RNN satu unit dan dikali di tiap langkah: tinggal 84%, lalu 24%, lalu 9%. Setelah itu diperpanjang sampai enam puluh langkah, dengan pengali 0,9 dan 1,1. Angka tiga langkahnya sama dengan contoh di bawah ini. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Ambil RNN satu unit: \(h_t = \tanh(w h_{t-1} + u x_t)\) dengan w = 0,9, u = 1, masukan x = (1; 0,5; −1), dan \(h_0 = 0\).</p>
+  <ol class="steps">
+    <li>\(h_1 = \tanh(1) = 0{,}761594\); \(h_2 = \tanh(0{,}9\cdot 0{,}761594 + 0{,}5) = 0{,}829158\); \(h_3 = \tanh(0{,}9\cdot 0{,}829158 - 1) = -0{,}248448\).</li>
+    <li>Faktor lokal \(\partial h_k/\partial h_{k-1} = w(1 - h_k^2)\): 0,377977 (k = 1), 0,281248 (k = 2), 0,844446 (k = 3).</li>
+    <li>\(\partial h_3/\partial h_1 = 0{,}281248\times 0{,}844446 = 0{,}237499\), lalu \(\partial h_3/\partial h_0 = 0{,}237499\times 0{,}377977 = 0{,}089769\).</li>
+  </ol>
+  <p>Setiap langkah mundur mengalikan satu faktor yang lebih kecil dari 1. Sesudah tiga langkah, sinyal tinggal 9%. Pada neuron yang jenuh (\(h_2\) = 0,83), faktornya hanya 0,28.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 320" role="img" aria-label="Jalur gradien BPTT: gradien dari tiap loss turun ke hidden state lalu mengalir ke kiri, dikalikan faktor lokal yang mengecil">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g3r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker></defs>
+      <rect class="box" x="30" y="132" width="80" height="44" rx="8"/><text class="t sm" x="70" y="159" text-anchor="middle">h₀ = 0</text>
+      <g data-tip="<b>h₁ = 0,761594</b><br>Faktor lokal w(1 − h₁²) = 0,377977."><rect class="box violet" x="190" y="128" width="100" height="52" rx="10"/><text class="t" x="240" y="152" text-anchor="middle">h₁</text><text class="s m" x="240" y="169" text-anchor="middle">0,762</text></g>
+      <g data-tip="<b>h₂ = 0,829158</b><br>Jenuh: faktor lokal hanya 0,281248."><rect class="box violet" x="390" y="128" width="100" height="52" rx="10"/><text class="t" x="440" y="152" text-anchor="middle">h₂</text><text class="s m" x="440" y="169" text-anchor="middle">0,829</text></g>
+      <g data-tip="<b>h₃ = −0,248448</b><br>Faktor lokal w(1 − h₃²) = 0,844446."><rect class="box violet" x="590" y="128" width="100" height="52" rx="10"/><text class="t" x="640" y="152" text-anchor="middle">h₃</text><text class="s m" x="640" y="169" text-anchor="middle">−0,248</text></g>
+      <path class="ln ink" d="M110 146H188" marker-end="url(#ah-g3)"/><path class="ln ink" d="M290 146H388" marker-end="url(#ah-g3)"/><path class="ln ink" d="M490 146H588" marker-end="url(#ah-g3)"/>
+      <text class="s" x="150" y="138" text-anchor="middle">forward</text>
+      <rect class="box acc" x="205" y="30" width="70" height="30" rx="7"/><text class="t sm" x="240" y="50" text-anchor="middle">L₁</text>
+      <rect class="box acc" x="405" y="30" width="70" height="30" rx="7"/><text class="t sm" x="440" y="50" text-anchor="middle">L₂</text>
+      <rect class="box acc" x="605" y="30" width="70" height="30" rx="7"/><text class="t sm" x="640" y="50" text-anchor="middle">L₃</text>
+      <path class="ln ink" d="M232 126V62" marker-end="url(#ah-g3)"/><path class="ln ink" d="M432 126V62" marker-end="url(#ah-g3)"/><path class="ln ink" d="M632 126V62" marker-end="url(#ah-g3)"/>
+      <path class="ln red dash" d="M250 62V124" marker-end="url(#ah-g3r)"/><path class="ln red dash" d="M450 62V124" marker-end="url(#ah-g3r)"/><path class="ln red dash" d="M650 62V124" marker-end="url(#ah-g3r)"/>
+      <path class="ln red dash w3" d="M588 198H494" marker-end="url(#ah-g3r)"/><path class="ln red dash w2" d="M388 198H294" marker-end="url(#ah-g3r)"/><path class="ln red dash w1" d="M188 198H114" marker-end="url(#ah-g3r)"/>
+      <text class="s m" x="540" y="220" text-anchor="middle">× 0,844</text><text class="s m" x="340" y="220" text-anchor="middle">× 0,281</text><text class="s m" x="150" y="220" text-anchor="middle">× 0,378</text>
+      <text class="s" x="540" y="236" text-anchor="middle">∂h₃/∂h₂ = 0,844</text><text class="s" x="340" y="236" text-anchor="middle">∂h₃/∂h₁ = 0,237</text><text class="s" x="150" y="236" text-anchor="middle">∂h₃/∂h₀ = 0,090</text>
+      <text class="s lg ink" x="340" y="262" text-anchor="middle">tiap panah ke kiri: × W_hhᵀ diag(1 − h²)  (skalar: × w(1 − h_k²))</text>
+      <rect class="box yellow" x="215" y="282" width="50" height="24" rx="6"/><text class="s m ink" x="240" y="298" text-anchor="middle">x₁ = 1</text>
+      <rect class="box yellow" x="410" y="282" width="60" height="24" rx="6"/><text class="s m ink" x="440" y="298" text-anchor="middle">x₂ = 0,5</text>
+      <rect class="box yellow" x="610" y="282" width="60" height="24" rx="6"/><text class="s m ink" x="640" y="298" text-anchor="middle">x₃ = −1</text>
+      <path class="ln dash" d="M340 96V250"/><text class="s" x="346" y="108">potong di sini</text><text class="s" x="346" y="122">(truncated BPTT)</text>
+      <g data-tip="<b>Gradien bobot</b><br>Satu W_hh dipakai di semua langkah, jadi kontribusi semua langkah dijumlahkan."><rect class="box green" x="730" y="110" width="210" height="96" rx="10"/><text class="t sm" x="835" y="134" text-anchor="middle">gradien bobot = jumlah</text><text class="s m ink" x="835" y="158" text-anchor="middle">∂L/∂W_hh = Σₜ (∂L/∂aₜ) hₜ₋₁ᵀ</text><text class="s m ink" x="835" y="178" text-anchor="middle">∂L/∂aₜ = (1 − hₜ²) ⊙ δₜ</text><text class="s" x="835" y="196" text-anchor="middle">backward: t = T, T−1, …, 1</text></g>
+    </svg>
+    <figcaption><b>Gambar 8.3.</b> Jalur gradien pada BPTT untuk contoh skalar di atas. Panah merah putus-putus adalah gradien; ketebalannya mengikuti faktor kumulatif 0,844 → 0,237 → 0,090. Garis "potong di sini" menandai batas truncated BPTT: gradien dari \(L_2\) dan \(L_3\) tidak lagi mencapai \(h_1\) dan \(h_0\), walau state tetap mengalir maju.</figcaption>
+  </figure>
+
+  <h3>Kode: BPTT manual, diperiksa autograd</h3>
+  <p>Penurunan di atas ditulis langsung sebagai kode, lalu dibandingkan dengan autograd PyTorch dan dengan <code>torch.autograd.gradcheck</code> (beda hingga numerik, kartunya di <a href="../m05-backprop-optimisasi/index.html#s-autograd">M05</a>) pada RNN acak T = 6, d = 3, h = 4, V = 5 dalam float64.</p>
+  <div class="code" data-lang="python" data-file="code/rnn_dari_nol.py" data-verif="dijalankan">
+<script type="text/plain">
+def bptt_manual(X, h0, Wxh, Whh, b, Wy, targets):
+    hs = rnn_forward(X, h0, Wxh, Whh, b)               # list h_0..h_T
+    dWxh, dWhh, db, dWy = [torch.zeros_like(W) for W in (Wxh, Whh, b, Wy)]
+    dh_next = torch.zeros_like(h0)                     # gradien yang datang dari langkah t+1
+    for t in range(len(targets), 0, -1):
+        p = torch.softmax(Wy @ hs[t], 0)
+        dlogits = p.clone()
+        dlogits[targets[t - 1]] -= 1.0                 # p - y
+        dWy += torch.outer(dlogits, hs[t])
+        dh = Wy.T @ dlogits + dh_next                  # dua jalur bertemu di h_t: keluaran + masa depan
+        da = (1 - hs[t] ** 2) * dh                     # turunan tanh
+        dWxh += torch.outer(da, X[t - 1])
+        dWhh += torch.outer(da, hs[t - 1])             # dijumlah atas semua langkah
+        db += da
+        dh_next = Whh.T @ da                           # diteruskan ke h_{t-1}: kali W_hh^T diag(1 - h^2)
+    return dWxh, dWhh, db, dWy, dh_next
+</script>
+    <ol class="ann">
+      <li data-lines="5">Loop berjalan mundur, dari t = T ke 1, karena \(\delta_t\) butuh gradien dari langkah t + 1.</li>
+      <li data-lines="10">Baris inti BPTT: <code>dh_next</code> membawa \(W_{hh}^\top\,\partial L/\partial a_{t+1}\) dari masa depan.</li>
+      <li data-lines="13">Kontribusi tiap langkah ditambahkan (<code>+=</code>) ke satu gradien \(W_{hh}\): bobot terikat.</li>
+    </ol>
+  </div>
+  <pre class="code-out">Wxh: maks |manual - autograd| = 5.55e-16
+Whh: maks |manual - autograd| = 1.11e-16
+b: maks |manual - autograd| = 4.44e-16
+Wy: maks |manual - autograd| = 1.39e-16
+gradcheck: True
+loss: 10.34799795881217
+nn.RNN vs manual h_T: 0.0
+skalar h_1..h_3: [0.761594, 0.829158, -0.248448]
+faktor w(1 - h_k^2): [0.377977, 0.281248, 0.844446]
+dh3/dh1 = 0.237499  dh3/dh0 = 0.089769</pre>
+  <p>Selisih manual dan autograd berada di orde \(10^{-16}\), batas presisi float64. Baris terakhir adalah contoh skalar di atas, dihitung oleh skrip yang sama.</p>
+  <div class="fn-ref" data-fns="torch.outer"></div>
+
+  <h3>Truncated BPTT: state diteruskan, gradien dipotong</h3>
+  <p>Teks panjang tidak dibentangkan seluruhnya; memori untuk menyimpan semua \(h_t\) akan tumbuh O(T). <span data-g="Truncated BPTT">Truncated BPTT</span> memotong teks menjadi segmen K langkah. State akhir segmen diteruskan sebagai state awal segmen berikutnya, jadi forward tetap kontinu. Gradien hanya dirambatkan K langkah ke belakang: di PyTorch, <code>h = h.detach()</code> memutus graf di batas segmen. Memori turun menjadi O(K).</p>
+  <p>Harganya jelas dari Gambar 8.3: model tidak bisa <b>belajar</b> ketergantungan yang lebih panjang dari K lewat gradien, walaupun state membawa informasi lebih jauh dari itu. Contoh nyata: Zaremba dkk. (2014) membentangkan LSTM 35 langkah dan memakai state akhir minibatch sebagai state awal minibatch berikutnya. Mikolov dkk. (2010) menyebut pelatihan model statisnya "truncated backpropagation through time with τ = 1".</p>
+  <div class="code" data-lang="python" data-file="code/api_rnn.py" data-verif="dijalankan">
+<script type="text/plain">
+rnn = nn.RNN(4, 8)
+h = None
+for seg in range(2):
+    x = torch.randn(5, 1, 4)
+    out, h = rnn(x, h)                     # h dari segmen sebelumnya masih tersambung ke graf lama
+    loss = out.pow(2).mean()
+    try:
+        loss.backward()
+        print(f"segmen {seg}: backward OK")
+    except RuntimeError as e:
+        print(f"segmen {seg}: RuntimeError: {str(e)[:70]}...")
+h = None
+for seg in range(2):
+    x = torch.randn(5, 1, 4)
+    out, h = rnn(x, h)
+    out.pow(2).mean().backward()
+    h = h.detach()                         # state diteruskan, gradien diputus
+    print(f"dengan h.detach(): segmen {seg} backward OK")
+</script>
+  </div>
+  <pre class="code-out">segmen 0: backward OK
+segmen 1: RuntimeError: Trying to backward through the graph a second time (or directly access...
+dengan h.detach(): segmen 0 backward OK
+dengan h.detach(): segmen 1 backward OK</pre>
+  <p>Tanpa <code>detach</code>, backward segmen kedua mencoba menembus graf segmen pertama yang sudah dibebaskan. Untuk LSTM, putus keduanya: <code>h, c = h.detach(), c.detach()</code>.</p>
+</section>
+
+<section class="sec" id="s-gradien-memudar" data-title="Gradien yang memudar">
+  <h2>Hasil kali Jacobian: mengapa gradien memudar atau meledak</h2>
+  <p><span data-g="Vanishing gradient">Vanishing</span> dan <span data-g="Exploding gradient">exploding gradient</span> sudah kamu temui di <a href="../m05-backprop-optimisasi/index.html#s-inisialisasi">M05</a> sebagai masalah sepanjang <b>kedalaman</b> jaringan. Pada RNN, fenomena yang sama terjadi sepanjang <b>waktu</b>, dan kedalamannya sama dengan jarak antara dua token. Kalimat 50 token berarti jaringan sedalam 50.</p>
+
+  <h3>Penurunan</h3>
+  <p>Dari \(h_k = \tanh(W_{hh}h_{k-1} + W_{ih}x_k + b)\), turunan satu langkah adalah matriks n × n (n = jumlah unit hidden state):</p>
+  $$\frac{\partial h_k}{\partial h_{k-1}} = \mathrm{diag}\big(1 - h_k^2\big)\,W_{hh}$$
+  <p>Baris i matriks ini berisi \((1 - h_{k,i}^2)\) kali baris i dari \(W_{hh}\): unit i hanya meneruskan perubahan sebesar kemiringan tanh-nya. Chain rule menyambung langkah-langkah itu menjadi hasil kali berurutan (konvensi kolom, faktor k = T paling kiri):</p>
+  $$\frac{\partial h_T}{\partial h_t} = \prod_{k=t+1}^{T}\mathrm{diag}\big(1 - h_k^2\big)\,W_{hh} = \mathrm{diag}(1-h_T^2)W_{hh}\cdots\mathrm{diag}(1-h_{t+1}^2)W_{hh}$$
+  <p>Sekarang batasi normanya dengan tiga fakta aljabar linear (M02):</p>
+  <ol class="steps">
+    <li>Norma spektral bersifat submultiplikatif: \(\lVert AB\rVert_2 \le \lVert A\rVert_2\lVert B\rVert_2\).</li>
+    <li>Norma matriks diagonal adalah elemen terbesarnya: \(\lVert\mathrm{diag}(1-h_k^2)\rVert_2 = \max_i(1 - h_{k,i}^2) \le 1\), karena \(|\tanh'| \le 1\).</li>
+    <li>\(\lVert W_{hh}\rVert_2 = \sigma_{\max}(W_{hh})\), nilai singular terbesarnya.</li>
+  </ol>
+  <p>Ketiganya digabung menjadi:</p>
+  $$\Big\lVert\frac{\partial h_T}{\partial h_t}\Big\rVert_2 \;\le\; \sigma_{\max}(W_{hh})^{\,T-t}$$
+  <dl class="eq-explain">
+    <dt>\(\sigma_{\max}(W_{hh})\)</dt><dd>nilai singular terbesar: faktor peregangan maksimum yang bisa diberikan \(W_{hh}\) pada vektor apa pun.</dd>
+    <dt>\(T - t\)</dt><dd>jarak antara token yang memengaruhi (langkah t) dan tempat loss dihitung (langkah T).</dd>
+  </dl>
+  <ul>
+    <li>Bila \(\sigma_{\max} &lt; 1\), norma <b>pasti</b> turun eksponensial terhadap jarak. Ini syarat cukup untuk vanishing.</li>
+    <li>Bila \(\sigma_{\max} &gt; 1\), norma <b>bisa</b> tumbuh. Ini syarat perlu untuk exploding, bukan syarat cukup, karena saturasi tanh (\(1 - h^2\) kecil) ikut mengecilkan setiap faktor.</li>
+  </ul>
+  <p>Pascanu, Mikolov &amp; Bengio (2013) menulis syarat umumnya dengan \(\gamma\), batas atas \(|\sigma'|\) aktivasi: vanishing cukup bila \(\lambda_1 &lt; 1/\gamma\), exploding perlu \(\lambda_1 &gt; 1/\gamma\); untuk tanh \(\gamma = 1\), untuk sigmoid \(\gamma = 1/4\). Paper menyebut \(\lambda_1\) "largest eigenvalue", tetapi pembuktiannya memakai norma matriks, yaitu nilai singular terbesar. Untuk matriks tak-simetris keduanya berbeda: pada matriks Gaussian di lab bawah, radius spektral (eigenvalue terbesar dalam nilai mutlak) hanya 0,60 kali \(\sigma_{\max}\). Modul ini memakai nilai singular, sesuai pembuktiannya; radius spektral menentukan laju jangka panjang.</p>
+
+  <div class="callout intuition">
+    <p>Kalikan 0,9 dengan dirinya sendiri 60 kali: hasilnya 0,0018. Pada RNN dengan \(\sigma_{\max}(W_{hh}) = 0{,}9\), setiap langkah mundur dalam BPTT mengecilkan gradien dengan faktor paling besar 0,9, dan biasanya lebih kecil lagi karena tanh yang jenuh ikut memotongnya. Pada contoh skalar di bagian BPTT, satu unit yang jenuh (h = 0,83) sudah memangkas faktor menjadi 0,28. Jarak waktu bekerja seperti bunga majemuk yang negatif: kecil per langkah, besar setelah puluhan langkah.</p>
+  </div>
+
+  <h3>Eksperimen: norma terhadap jarak, dihitung sungguhan</h3>
+  <p>RNN tanh dengan n = 16 unit membaca 60 langkah masukan acak (skala 1). \(W_{hh} = s\cdot Q\) dengan Q ortogonal, sehingga semua nilai singularnya tepat s. Tabel berisi \(\lVert\partial h_T/\partial h_t\rVert_2\) untuk beberapa jarak:</p>
+  <div class="table-wrap">
+    <table class="m08-num">
+      <thead><tr><th>s</th><th>jarak 1</th><th>5</th><th>10</th><th>20</th><th>40</th><th>60</th><th>catatan</th></tr></thead>
+      <tbody>
+        <tr><td>0,5 (tanh)</td><td>0,490</td><td>5,5·10⁻³</td><td>1,7·10⁻⁵</td><td>1,4·10⁻¹⁰</td><td>1,4·10⁻¹⁹</td><td>7,3·10⁻²⁹</td><td>di bawah batas 0,5ᵏ</td></tr>
+        <tr><td>0,9 (tanh)</td><td>0,898</td><td>0,053</td><td>3,0·10⁻³</td><td>1,0·10⁻⁵</td><td>2,1·10⁻¹⁰</td><td>7,9·10⁻¹⁵</td><td>jauh di bawah 0,9ᵏ (0,9⁶⁰ = 1,8·10⁻³)</td></tr>
+        <tr><td>1,0 (tanh)</td><td>1,000</td><td>0,082</td><td>6,9·10⁻³</td><td>6,7·10⁻⁵</td><td>6,3·10⁻⁹</td><td>5,5·10⁻¹³</td><td>s = 1 pun memudar karena saturasi</td></tr>
+        <tr><td>1,5 (tanh)</td><td>1,50</td><td>0,863</td><td>0,459</td><td>0,060</td><td>3,8·10⁻³</td><td>9,9·10⁻⁵</td><td>s &gt; 1 belum tentu meledak</td></tr>
+        <tr><td>3,0 (tanh)</td><td>2,45</td><td>10,5</td><td>21,8</td><td>212</td><td>1.721</td><td>8,0·10⁴</td><td>meledak</td></tr>
+        <tr><td>1,1 (linear)</td><td>1,10</td><td>1,61</td><td>2,59</td><td>6,73</td><td>45,3</td><td>304</td><td>tepat 1,1ᵏ</td></tr>
+        <tr><td>0,9 (linear)</td><td>0,900</td><td>0,590</td><td>0,349</td><td>0,122</td><td>0,015</td><td>1,8·10⁻³</td><td>tepat 0,9ᵏ</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Tiga hal terbaca dari tabel. Pertama, tanpa nonlinearitas (baris linear), normanya tepat \(s^k\): batasnya tercapai karena Q ortogonal. Kedua, dengan tanh, norma jatuh jauh di bawah batas, bahkan untuk s = 1, karena setiap unit yang jenuh memotong faktornya. Ketiga, s = 1,5 tidak meledak pada masukan skala 1, tetapi meledak ke 568 pada jarak 60 bila masukan diperkecil ke skala 0,1: tanh tidak lagi jenuh. Laju pudarnya bergantung pada bobot <b>dan</b> isi state. Nilai singular memberi batas, bukan ramalan pasti.</p>
+
+  <div class="lab" id="lab-gradien-memudar" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Gradien yang Memudar</h3></div>
+    <p class="lab-goal">Yang harus disadari: pada RNN biasa pengaruh token lama turun eksponensial; pada LSTM pengaruhnya bisa dijaga, tetapi hanya bila forget gate dekat 1. Kurva adalah norma spektral \(\lVert\partial h_T/\partial h_t\rVert_2\) (RNN) atau \(\lVert\partial c_T/\partial c_t\rVert_2\) (LSTM) terhadap jarak T − t, dihitung eksak dalam float64 untuk satu sekuens acak tetap (n = 16, T = 60).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="plot" aria-label="Norma hasil kali Jacobian terhadap jarak, sumbu y logaritmik"></canvas>
+        <p class="stage-cap"><b>Garis tebal:</b> konfigurasi aktif. <b>Garis putus-putus:</b> batas \(s^{\text{jarak}}\) (RNN) atau "jalur aditif saja" \(\max_j\prod_k f_{k,j}\) (LSTM). <b>Garis tipis:</b> kurva yang disematkan untuk perbandingan.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Model</span><div class="seg" data-c="model"><button type="button" data-value="rnn" class="on">RNN tanh</button><button type="button" data-value="lstm">LSTM</button></div></div>
+        <label class="ctrl" data-only="rnn"><span>Skala bobot s</span><output></output><input type="range" data-c="s" min="0.5" max="3" step="0.1" value="0.9"></label>
+        <label class="ctrl" data-only="rnn"><span>Skala masukan</span><output></output><input type="range" data-c="xs" min="0" max="2" step="0.1" value="1"></label>
+        <label class="ctrl" data-only="rnn"><span>Bentuk W_hh</span><select data-c="mode"><option value="orto">ortogonal × s (semua nilai singular = s)</option><option value="gauss">Gaussian, dinormalkan σ_max = s</option></select></label>
+        <label class="toggle" data-only="rnn"><input type="checkbox" data-c="lin"> Linear (tanpa tanh)</label>
+        <label class="ctrl" data-only="lstm"><span>Bias forget gate b_f</span><output></output><input type="range" data-c="bf" min="-3" max="6" step="0.5" value="0"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="pin">Sematkan kurva</button><button class="btn sm" type="button" data-c="unpin">Hapus sematan</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="dihitung di browser (float64, SVD Jacobi IMG.la.svd); resep dan vektor uji riset R08 §7.3, dicek dengan code/jacobian_norma.py" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pengaturan awal (RNN, ortogonal, s = 0,9): norma 3,0·10⁻³ pada jarak 10 dan 7,9·10⁻¹⁵ pada jarak 60, jauh di bawah batas 0,9⁶⁰ = 1,8·10⁻³.</li>
+        <li>Nyalakan "Linear" dan geser s ke 1,1: kurva menempel tepat pada batas dan mencapai 304 pada jarak 60. Kembali ke tanh dengan s = 1,5: hanya 9,9·10⁻⁵. Kecilkan skala masukan ke 0,1: kurva naik ke 568.</li>
+        <li>Pilih LSTM dengan b_f = 0: rata-rata forget gate ±0,51 dan norma 1,4·10⁻¹⁰ pada jarak 60, hampir secepat RNN. Naikkan ke b_f = 3: norma tetap di sekitar 1 (antara 0,77 dan 1,18) sampai jarak 60, sedangkan jalur aditif saja tinggal 0,073.</li>
+        <li>b_f = 5: norma tumbuh ke 12,3 pada jarak 60. LSTM masih bisa meledak, jadi gradient clipping tetap dipakai. Sematkan beberapa kurva untuk membandingkan.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Akibatnya bagi belajar</h3>
+  <p>Kontribusi token berjarak k ke gradien \(W_{hh}\) dikalikan norma di atas (bentuk terbuka di bagian BPTT). Pada jarak 20 dengan s = 0,9, sinyal dari token jauh hanya 10⁻⁵ kali sinyal dari token terdekat. Sinyal sekecil itu tenggelam di antara kontribusi jarak pendek, jadi bobot hampir tidak pernah diarahkan untuk menyimpan informasi selama 20 langkah. Bengio, Simard &amp; Frasconi (1994) menganalisis kesulitan ini untuk ketergantungan jangka panjang.</p>
+
+  <h3>Obat yang ada, dan yang tidak ada</h3>
+  <ul>
+    <li><b>Exploding:</b> <span data-g="Gradient clipping">gradient clipping</span> norma, diusulkan untuk RNN oleh Pascanu dkk. (2013); rumus dan kodenya di <a href="../m05-backprop-optimisasi/index.html#s-schedule">M05</a>.</li>
+    <li><b>Vanishing:</b> clipping tidak membantu, karena ia hanya memotong gradien yang terlalu besar. Yang membantu adalah jalur aditif (LSTM, GRU: dua bagian berikutnya), inisialisasi yang menjaga norma seperti matriks ortogonal (aturan praktis), dan jalur yang lebih pendek (attention, M09).</li>
+  </ul>
+  <div class="code" data-lang="python" data-file="code/jacobian_norma.py" data-verif="dijalankan">
+<script type="text/plain">
+def rnn_norms(s, linear=False, xs=1.0):
+    W = s * Q                                         # Q ortogonal: semua nilai singular W = s
+    h = np.zeros(N)
+    H = [h]
+    for t in range(T):
+        a = W @ h + Wx @ (xs * X[t])
+        h = a if linear else np.tanh(a)
+        H.append(h)
+    G = np.eye(N)
+    out = []
+    for k in range(T, 0, -1):                         # faktor k = T paling kiri
+        Dk = np.ones(N) if linear else 1 - H[k] ** 2
+        G = G @ (Dk[:, None] * W)                     # G = dh_T / dh_{k-1}
+        out.append(np.linalg.norm(G, 2))              # norma spektral = nilai singular terbesar
+    return np.array(out), np.mean(np.abs(H[1:]))
+</script>
+    <ol class="ann">
+      <li data-lines="13">Mengalikan dari kanan: sesudah iterasi untuk langkah k, G berisi \(\partial h_T/\partial h_{k-1}\). <code>Dk[:, None] * W</code> sama dengan \(\mathrm{diag}(D_k)W\) tanpa membentuk matriks diagonal.</li>
+      <li data-lines="14">Indeks 0 dari <code>out</code> adalah jarak 1. Skrip juga memeriksa satu titik dengan <code>torch.autograd.functional.jacobian</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">W0[0,:2] = [-1.3607075 -1.3639989], sigma_max(W0) = 7.1757082, Q[0,:2] = [-0.5764975 -0.2503893]
+RNN s=0.9 tanh        |h| rata2 0.5933  d1: 0.898323  d2: 0.526084  d5: 0.0529929  d10: 0.0030008  d30: 5.99303e-08  d60: 7.88931e-15
+RNN s=1.0 tanh        |h| rata2 0.6037  d1: 0.999951  d2: 0.612194  d5: 0.0818691  d10: 0.00693821  d30: 8.0681e-07  d60: 5.49157e-13
+RNN s=1.5 tanh        |h| rata2 0.6659  d1: 1.49851  d2: 1.63378  d5: 0.862772  d10: 0.459021  d30: 0.0180494  d60: 9.90424e-05
+RNN s=1.1 linear      |h| rata2 65.2463  d1: 1.1  d2: 1.21  d5: 1.61051  d10: 2.59374  d30: 17.4494  d60: 304.482
+RNN s=1.5 tanh x0.1   |h| rata2 0.5025  d1: 1.49982  d2: 2.07381  d5: 3.66625  d10: 4.93643  d30: 8.79306  d60: 567.995
+cek autograd RNN s=0.9 jarak 10: 0.0030008 (manual 0.0030008)</pre>
+  <div class="fn-ref" data-fns="torch.autograd.functional.jacobian"></div>
+  <div class="callout warn">
+    <p><b>Dua miskonsepsi yang berpasangan.</b> "Gradient clipping menyelesaikan vanishing gradient": tidak, clipping hanya memotong yang terlalu besar. "Nilai singular di atas 1 pasti meledak": tidak, itu hanya syarat perlu; dengan tanh dan s = 1,5 normanya tetap memudar ke 9,9·10⁻⁵ pada jarak 60.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-lstm" data-title="LSTM gate demi gate">
+  <h2>LSTM: cell state, empat komponen, dan jalur aditif</h2>
+  <p><span data-g="LSTM">Long short-term memory</span> (LSTM) memisahkan dua peran yang pada RNN dipegang satu vektor. <span data-g="Cell state">Cell state</span> \(c_t\) adalah memori jangka panjang yang berjalan seperti ban berjalan dari langkah ke langkah. Hidden state \(h_t\) adalah keluaran yang terlihat oleh langkah berikutnya dan oleh lapisan keluaran. Di antara keduanya ada tiga <span data-g="Gate">gate</span>: sakelar lunak bernilai 0–1 yang dihitung dari \(x_t\) dan \(h_{t-1}\) di setiap langkah.</p>
+  <ul>
+    <li><span data-g="Forget gate">Forget gate</span> \(f_t\) memilih berapa bagian memori lama yang dipertahankan.</li>
+    <li><span data-g="Input gate">Input gate</span> \(i_t\) memilih berapa bagian kandidat baru \(g_t\) yang ditulis.</li>
+    <li><span data-g="Output gate">Output gate</span> \(o_t\) memilih berapa bagian memori yang ditampilkan sebagai \(h_t\).</li>
+  </ul>
+
+  <h3>Persamaan persis seperti <code>nn.LSTM</code></h3>
+  <p>Docstring <code>nn.LSTM</code> (torch 2.16) menulis satu langkah sebagai berikut. Bobot keempat komponen disimpan bertumpuk dalam satu matriks dengan urutan blok <b>i, f, g, o</b>.</p>
+  $$\begin{aligned}
+  i_t &= \sigma(W_{ii}x_t + b_{ii} + W_{hi}h_{t-1} + b_{hi}) & f_t &= \sigma(W_{if}x_t + b_{if} + W_{hf}h_{t-1} + b_{hf})\\
+  g_t &= \tanh(W_{ig}x_t + b_{ig} + W_{hg}h_{t-1} + b_{hg}) & o_t &= \sigma(W_{io}x_t + b_{io} + W_{ho}h_{t-1} + b_{ho})\\
+  c_t &= f_t\odot c_{t-1} + i_t\odot g_t & h_t &= o_t\odot\tanh(c_t)
+  \end{aligned}$$
+  <dl class="eq-explain">
+    <dt>\(\sigma\)</dt><dd>sigmoid, \(1/(1+e^{-z})\): memetakan ke (0, 1), cocok sebagai "berapa persen yang lewat".</dd>
+    <dt>\(g_t\)</dt><dd>kandidat memori di rentang (−1, 1); dokumentasi PyTorch menyebutnya "cell gate".</dd>
+    <dt>\(c_t\)</dt><dd>cell state baru: memori lama yang dipertahankan ditambah kandidat yang ditulis. Tidak ada perkalian matriks di persamaan ini.</dd>
+    <dt>\(h_t\)</dt><dd>versi tersaring dari memori: \(\tanh(c_t)\) dikalikan output gate.</dd>
+  </dl>
+  <p>Implementasi manual dengan <code>chunk(4)</code> dalam urutan i, f, g, o cocok dengan <code>nn.LSTM</code> sampai 2,8·10⁻¹⁷ dalam float64 (<code>code/api_rnn.py</code>). Urutan inilah jebakan pertama saat membaca bobot LSTM PyTorch: baris h sampai 2h dari <code>weight_ih_l0</code> adalah forget gate.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Sel LSTM: ban berjalan cell state dengan operasi kali dan tambah, empat komponen i f g o, dan keluaran h">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g4c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah cyan"/></marker></defs>
+      <rect class="box" x="150" y="36" width="680" height="284" rx="18" opacity=".55"/>
+      <path class="ln belt" d="M40 78H906"/><path class="ln cyan thick" d="M40 78H912" marker-end="url(#ah-g4c)"/>
+      <text class="t" x="40" y="64">cₜ₋₁</text><text class="s m ink" x="40" y="100">c₀ = 0,8</text>
+      <text class="t" x="890" y="64" text-anchor="end">cₜ</text><text class="s m ink" x="912" y="100" text-anchor="end">c₁ = 1,085</text>
+      <text class="s lg ink" x="590" y="56" text-anchor="middle">jalur aditif: ∂cₜ/∂cₜ₋₁ = diag(fₜ), tanpa perkalian matriks</text>
+      <g data-tip="<b>× f_t</b><br>Memori lama dikalikan forget gate: 0,8 × 0,880797 = 0,704638."><circle class="op" cx="330" cy="78" r="15"/><text class="t" x="330" y="83" text-anchor="middle">×</text></g>
+      <g data-tip="<b>+ i_t·g_t</b><br>0,704638 + 0,5 × 0,761594 = 1,085435."><circle class="op" cx="437" cy="78" r="15"/><text class="t" x="437" y="83" text-anchor="middle">+</text></g>
+      <g data-tip="<b>i_t · g_t</b><br>Kandidat yang benar-benar ditulis: 0,5 × 0,761594 = 0,380797."><circle class="op" cx="437" cy="146" r="14"/><text class="t" x="437" y="151" text-anchor="middle">×</text></g>
+      <path class="ln" d="M330 194V95" marker-end="url(#ah-g4)"/>
+      <path class="ln" d="M223 194V146H421" marker-end="url(#ah-g4)"/>
+      <path class="ln" d="M437 194V162" marker-end="url(#ah-g4)"/>
+      <path class="ln" d="M437 131V95" marker-end="url(#ah-g4)"/>
+      <path class="ln cyan" d="M742 78V116" marker-end="url(#ah-g4)"/>
+      <g data-tip="<b>tanh(c_t)</b><br>tanh(1,085435) = 0,795206."><rect class="box cyan" x="704" y="118" width="76" height="34" rx="8"/><text class="t sm" x="742" y="140" text-anchor="middle">tanh</text></g>
+      <path class="ln" d="M742 152V199" marker-end="url(#ah-g4)"/>
+      <g data-tip="<b>h_t = o_t · tanh(c_t)</b><br>0,5 × 0,795206 = 0,397603."><circle class="op" cx="742" cy="216" r="15"/><text class="t" x="742" y="221" text-anchor="middle">×</text></g>
+      <path class="ln" d="M686 216H725" marker-end="url(#ah-g4)"/>
+      <path class="ln thick" d="M757 216H908" marker-end="url(#ah-g4)"/><text class="t" x="890" y="206" text-anchor="end">hₜ</text><text class="s m ink" x="908" y="236" text-anchor="end">h₁ = 0,398</text>
+      <g data-tip="<b>Input gate i</b><br>σ(W_ii x + W_hi h + b): seberapa banyak kandidat ditulis. Contoh: a_i = 1 − 2·0,5 = 0 → i = 0,5."><rect class="box violet" x="180" y="196" width="86" height="40" rx="8"/><text class="t sm" x="223" y="214" text-anchor="middle">i (σ)</text><text class="s m" x="223" y="230" text-anchor="middle">0,5</text></g>
+      <g data-tip="<b>Forget gate f</b><br>σ(W_if x + W_hf h + b): f ≈ 1 berarti simpan. Contoh: a_f = 1 + 2·0,5 = 2 → f = 0,880797."><rect class="box violet" x="287" y="196" width="86" height="40" rx="8"/><text class="t sm" x="330" y="214" text-anchor="middle">f (σ)</text><text class="s m" x="330" y="230" text-anchor="middle">0,881</text></g>
+      <g data-tip="<b>Kandidat g</b><br>tanh(W_ig x + W_hg h + b), rentang (−1, 1). Contoh: a_g = 1 → g = 0,761594."><rect class="box green" x="394" y="196" width="86" height="40" rx="8"/><text class="t sm" x="437" y="214" text-anchor="middle">g (tanh)</text><text class="s m" x="437" y="230" text-anchor="middle">0,762</text></g>
+      <g data-tip="<b>Output gate o</b><br>σ(W_io x + W_ho h + b): seberapa banyak memori ditampilkan. Contoh: a_o = 1 − 2·0,5 = 0 → o = 0,5."><rect class="box violet" x="600" y="196" width="86" height="40" rx="8"/><text class="t sm" x="643" y="214" text-anchor="middle">o (σ)</text><text class="s m" x="643" y="230" text-anchor="middle">0,5</text></g>
+      <path class="ln" d="M40 284H690"/><text class="t" x="40" y="274">hₜ₋₁</text><text class="s m ink" x="40" y="302">h₀ = 0,5</text>
+      <path class="ln" d="M120 340V286" marker-end="url(#ah-g4)"/><text class="t" x="128" y="336">xₜ = 1</text>
+      <path class="ln" d="M223 284V238" marker-end="url(#ah-g4)"/><path class="ln" d="M330 284V238" marker-end="url(#ah-g4)"/><path class="ln" d="M437 284V238" marker-end="url(#ah-g4)"/><path class="ln" d="M643 284V238" marker-end="url(#ah-g4)"/>
+      <text class="s" x="520" y="304" text-anchor="middle">urutan blok bobot PyTorch: i, f, g, o</text>
+      <text class="s" x="820" y="304" text-anchor="end">nn.LSTM tanpa peephole</text>
+    </svg>
+    <figcaption><b>Gambar 8.4.</b> Sel LSTM dengan empat komponennya dan angka contoh satu langkah di bawah (x = 1, \(h_0\) = 0,5, \(c_0\) = 0,8). Garis tebal di atas adalah jalur cell state: hanya dikali f dan ditambah i·g. Digambar ulang; diadaptasi dari Olah (2015) dan persamaan dokumentasi PyTorch 2.16.</figcaption>
+  </figure>
+
+  <h3>Penurunan: \(\partial c_t/\partial c_{t-1} = \mathrm{diag}(f_t)\)</h3>
+  <p>Dalam satu langkah, \(f_t\), \(i_t\), dan \(g_t\) bergantung pada \(x_t\) dan \(h_{t-1}\), tidak langsung pada \(c_{t-1}\) (tidak ada peephole). Jadi turunan parsial cell state terhadap cell state sebelumnya, dengan \(h_{t-1}\) tetap, tepat:</p>
+  $$\frac{\partial c_t}{\partial c_{t-1}} = \mathrm{diag}(f_t) \quad\Longrightarrow\quad \frac{\partial c_T}{\partial c_t}\Big|_{\text{jalur aditif}} = \prod_{k=t+1}^{T}\mathrm{diag}(f_k)$$
+  <p>Bandingkan dengan RNN. Di jalur ini tidak ada perkalian dengan matriks \(W_{hh}\) dan tidak ada turunan tanh. Bila \(f_k \approx 1\), hasil kalinya ≈ 1 dan sinyal bertahan. Inilah gagasan <span data-g="Constant error carousel">constant error carousel</span> LSTM asli (Hochreiter &amp; Schmidhuber 1997); abstrak xLSTM menyebut constant error carousel dan gating sebagai "central ideas" LSTM.</p>
+  <p>Dua catatan supaya penurunannya tidak disalahpahami. Pertama, Jacobian <b>penuh</b> dari \(c_T\) terhadap \(c_t\) juga memuat jalur lewat \(h_t\), yang memengaruhi gate langkah berikutnya. Asumsi "gate dianggap tetap" baru diperlukan bila jalur itu diabaikan, dan Jacobian penuh bisa lebih besar atau lebih kecil dari \(\prod f\). Kedua, pada LSTM ber-<span data-g="Peephole connection">peephole</span>, gate membaca \(c_{t-1}\) langsung, sehingga \(\partial c_t/\partial c_{t-1}\) mendapat suku tambahan.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan semua gate diam: i = 0 dan f = 1. Persamaannya menjadi \(c_t = c_{t-1}\): memori tersalin persis, sepanjang apa pun sekuensnya, dan turunannya tepat 1. RNN biasa tidak punya pilihan diam seperti itu. \(h_t\) selalu dihitung ulang sebagai \(\tanh(W_{hh}h_{t-1} + \dots)\), jadi informasi lama selalu diaduk matriks dan dipotong tanh di setiap langkah.</p>
+  </div>
+
+  <h3>Eksperimen: Jacobian penuh untuk berbagai bias forget</h3>
+  <p>LSTM n = 16, masukan acak 60 langkah, bobot \(N(0,1)/\sqrt{\text{fan-in}}\), semua bias 0 kecuali bias forget \(b_f\). Tabel berisi norma Jacobian penuh \(\lVert\partial c_T/\partial c_t\rVert_2\) / hasil kali jalur aditif \(\max_j\prod_k f_{k,j}\):</p>
+  <div class="table-wrap">
+    <table class="m08-num">
+      <thead><tr><th>\(b_f\)</th><th>rata-rata f</th><th>jarak 10</th><th>jarak 30</th><th>jarak 60</th></tr></thead>
+      <tbody>
+        <tr><td>−2</td><td>0,155</td><td>1,5·10⁻⁵ / 2,8·10⁻⁹</td><td>1,6·10⁻¹⁵ / 6,7·10⁻²⁷</td><td>1,0·10⁻²⁹ / 7,6·10⁻⁵⁴</td></tr>
+        <tr><td>0</td><td>0,507</td><td>9,7·10⁻³ / 9,1·10⁻⁴</td><td>7,2·10⁻⁶ / 1,9·10⁻⁹</td><td>1,4·10⁻¹⁰ / 3,1·10⁻¹⁹</td></tr>
+        <tr><td>1</td><td>0,707</td><td>0,198 / 0,036</td><td>0,012 / 9,7·10⁻⁵</td><td>2,0·10⁻⁴ / 4,1·10⁻⁹</td></tr>
+        <tr><td>3</td><td>0,934</td><td>0,981 / 0,684</td><td>1,050 / 0,254</td><td>1,081 / 0,073</td></tr>
+        <tr><td>5</td><td>0,989</td><td>1,682 / 0,943</td><td>3,326 / 0,855</td><td>12,29 / 0,732</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ol class="steps">
+    <li>LSTM <b>bisa</b> menjaga gradien, tetapi hanya bila forget gate dekat 1. Nilai itu harus dipelajari atau dipasang lewat inisialisasi.</li>
+    <li>Dengan \(b_f \le 0\), LSTM memudar hampir secepat RNN (1,4·10⁻¹⁰ pada jarak 60).</li>
+    <li>Dengan \(b_f = 5\), normanya tumbuh ke 12,3. LSTM masih bisa meledak, jadi clipping tetap dipakai.</li>
+  </ol>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "LSTM menghapus masalah vanishing gradient."</b> LSTM menyediakan jalur yang <b>bisa</b> menjaga gradien bila forget gate terbuka. Tabel di atas menunjukkan LSTM dengan \(b_f\) = 0 tetap memudar, dan lab uji jarak jauh menunjukkan LSTM mulai salah di luar jarak yang pernah dilatih. Tulis "mengurangi", bukan "menghilangkan".</p>
+  </div>
+
+  <h3>Contoh hitung satu langkah</h3>
+  <p>LSTM satu unit dengan x = 1, \(h_0\) = 0,5, \(c_0\) = 0,8. Bobot masukan \(W_{i\cdot}\) = [1; 1; 1; 1] dan bobot rekuren \(W_{h\cdot}\) = [−2; 2; 0; −2] untuk (i, f, g, o), semua bias 0.</p>
+  <ol class="steps">
+    <li>Pra-aktivasi: \(a_i = 1 - 2(0{,}5) = 0\); \(a_f = 1 + 2(0{,}5) = 2\); \(a_g = 1 + 0 = 1\); \(a_o = 1 - 2(0{,}5) = 0\).</li>
+    <li>Gate: \(i = \sigma(0) = 0{,}5\); \(f = \sigma(2) = 0{,}880797\); \(g = \tanh(1) = 0{,}761594\); \(o = 0{,}5\).</li>
+    <li>Cell state: \(c_1 = 0{,}880797\cdot 0{,}8 + 0{,}5\cdot 0{,}761594 = 0{,}704638 + 0{,}380797 = 1{,}085435\).</li>
+    <li>Hidden state: \(h_1 = 0{,}5\cdot\tanh(1{,}085435) = 0{,}5\cdot 0{,}795206 = 0{,}397603\).</li>
+    <li>\(\partial c_1/\partial c_0 = f = 0{,}8808\): 88% jejak memori lama terbawa, apa pun isi kandidatnya.</li>
+  </ol>
+  <div class="code" data-lang="python" data-file="code/api_rnn.py" data-verif="dijalankan">
+<script type="text/plain">
+cell = nn.LSTMCell(1, 1, dtype=F64)
+with torch.no_grad():
+    cell.weight_ih.copy_(torch.tensor([[1.0], [1.0], [1.0], [1.0]]))    # (i, f, g, o)
+    cell.weight_hh.copy_(torch.tensor([[-2.0], [2.0], [0.0], [-2.0]]))
+    cell.bias_ih.zero_()
+    cell.bias_hh.zero_()
+    h1, c1 = cell(torch.tensor([[1.0]], dtype=F64), (torch.tensor([[0.5]], dtype=F64), torch.tensor([[0.8]], dtype=F64)))
+print(f"x = 1, h0 = 0,5, c0 = 0,8 -> c1 = {c1.item():.6f}, h1 = {h1.item():.6f}")
+</script>
+  </div>
+  <pre class="code-out">x = 1, h0 = 0,5, c0 = 0,8 -> c1 = 1.085435, h1 = 0.397603</pre>
+  <div class="fn-ref" data-fns="torch.nn.LSTMCell"></div>
+
+  <h3>LSTM rancangan tangan: mengingat simbol pertama</h3>
+  <p>Cara terbaik memahami gate adalah merancangnya sendiri. Tugasnya: sekuens dimulai dengan A atau B, diikuti pengecoh dari {A, B, x, y}, lalu tanda <code>]</code>. Pada <code>]</code>, model harus menjawab simbol <b>pertama</b>. Pengecoh A dan B sengaja ada supaya model harus mengabaikan A/B yang datang belakangan. Cukup dua unit: unit m (memori) dan unit s (bendera "sudah mulai"). Semua bobot lain nol, <code>bias_hh</code> nol.</p>
+  <div class="table-wrap">
+    <table class="m08-num">
+      <thead><tr><th>Baris (gate, unit)</th><th><code>weight_ih</code> [A, B, x, y, ]]</th><th><code>weight_hh</code> [m, s]</th><th><code>bias_ih</code></th><th>Peran</th></tr></thead>
+      <tbody>
+        <tr><td>i, m</td><td>0 0 0 0 0</td><td>0, −21</td><td>8</td><td>tulis memori hanya saat bendera s = 0 (langkah pertama)</td></tr>
+        <tr><td>i, s</td><td>0 0 0 0 0</td><td>0, 0</td><td>8</td><td>selalu tulis bendera</td></tr>
+        <tr><td>f, m</td><td>0 0 0 0 0</td><td>0, 0</td><td>10</td><td>simpan memori (f = 0,99995)</td></tr>
+        <tr><td>f, s</td><td>0 0 0 0 0</td><td>0, 0</td><td>−8</td><td>bendera ditulis ulang tiap langkah</td></tr>
+        <tr><td>g, m</td><td>5 −5 0 0 0</td><td>0, 0</td><td>0</td><td>kandidat +1 (A), −1 (B), 0 (lainnya)</td></tr>
+        <tr><td>g, s</td><td>0 0 0 0 0</td><td>0, 0</td><td>8</td><td>kandidat bendera ≈ 1</td></tr>
+        <tr><td>o, m</td><td>0 0 0 0 16</td><td>0, 0</td><td>−8</td><td>tampilkan memori hanya pada <code>]</code></td></tr>
+        <tr><td>o, s</td><td>0 0 0 0 0</td><td>0, 0</td><td>8</td><td>bendera selalu tampil</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Penalarannya: pada langkah pertama \(h_s = 0\), jadi \(i_m = \sigma(8) = 0{,}99966\) dan memori menerima ±1. Mulai langkah kedua \(h_s = 0{,}7613\), pra-aktivasi \(i_m = 8 - 21\cdot 0{,}7613 = -7{,}99\), dan \(i_m = 3{,}4\cdot 10^{-4}\): pintu tulis tertutup. \(f_m = \sigma(10)\) menjaga memori. Pada <code>]</code>, \(o_m = \sigma(8)\) membuka keluaran, sehingga \(h_m = 0{,}99966\cdot\tanh(c_m) \approx \pm 0{,}761\). Aturan baca: "A" bila \(h_m &gt; 0{,}01\), "B" bila \(h_m &lt; -0{,}01\), selain itu "tidak tahu".</p>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-lstm-gate.png" src="../../videos/v-lstm-gate.mp4" aria-label="Video: LSTM rancangan tangan membaca A x B y B ] gate demi gate"></video>
+    <figcaption><b>Video 94 detik, bernarasi.</b> LSTM dua unit di atas membaca “A x B y B ]” langkah demi langkah dengan persamaan <code>nn.LSTM</code>. Pada A, gerbang tulis i = 0,99966 dan memori naik ke 0,9996. Mulai x, bendera s menutup i ke 0,00034, sementara f = 0,99995 menahan memori. Pengecoh B hanya menurunkan memori ke 0,9991. Pada ], output gate o = 0,99966 menampilkan h_m = 0,761, jadi jawabannya A. Penutupnya merangkum peran f, i, dan o. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-lstm-gate" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Inspektur Gate LSTM</h3></div>
+    <p class="lab-goal">Yang harus disadari: forget gate dekat 1 menahan informasi; input gate memilih kapan menulis; output gate memilih kapan memori ditampilkan. LSTM dua unit di atas dihitung langkah demi langkah dengan persamaan <code>nn.LSTM</code>. Susun sekuens dengan tombol, lalu baca peta panas gate dan cell state per langkah.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="peta" aria-label="Peta panas nilai gate, cell state, dan hidden state per langkah untuk dua unit LSTM"></canvas>
+        <canvas data-role="cm" aria-label="Cell state unit memori terhadap langkah"></canvas>
+        <div class="info-panel" data-role="jawab"></div>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Tambah token</span><div class="m08-seq"><button class="btn sm" type="button" data-tok="A">A</button><button class="btn sm" type="button" data-tok="B">B</button><button class="btn sm" type="button" data-tok="x">x</button><button class="btn sm" type="button" data-tok="y">y</button><button class="btn sm" type="button" data-tok="]">]</button><button class="btn sm" type="button" data-c="hapus">⌫ hapus</button></div></div>
+        <label class="ctrl"><span>Jumlah pengecoh L</span><output></output><input type="range" data-c="L" min="0" max="300" step="1" value="20"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="acak">Acak: A/B + L pengecoh</button><button class="btn sm" type="button" data-c="ax">A + L × x</button><button class="btn sm" type="button" data-c="awal">AxByB]</button></div>
+        <label class="ctrl"><span>Kasus terburuk: A lalu k × B</span><output></output><input type="range" data-c="k" min="1" max="4000" step="1" value="2000"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="buruk">A + k × B</button></div>
+        <label class="ctrl"><span>K2: bias forget memori</span><output></output><input type="range" data-c="K2" min="0" max="10" step="0.5" value="10"></label>
+        <label class="ctrl"><span>K1: bias input memori</span><output></output><input type="range" data-c="K1" min="2" max="12" step="0.5" value="8"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="desain">Kembalikan desain</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="dihitung di browser (float64, persamaan nn.LSTM); bobot dan vektor uji riset R08 §7.4, dicek dengan code/lstm_gate_inspect.py (torch 2.16)" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Sekuens awal "AxByB]": di langkah A, \(i_m\) = 0,99966 dan \(c_m\) naik ke 0,99957; sesudahnya \(i_m\) = 0,00034 sehingga dua B hanya menurunkan \(c_m\) ke 0,99871 (0,99867 di <code>]</code>). Pada <code>]</code>, \(o_m\) terbuka dan \(h_m\) = 0,761: jawaban A.</li>
+        <li>Ketik "BAAA]": \(h_m\) = −0,761, jawaban B. Tiga A yang datang belakangan diabaikan karena pintu tulis sudah tertutup.</li>
+        <li>Kasus terburuk dengan k = 2.000: \(h_m\) = 0,258, masih A. Naikkan k: pintu tulis bocor ±3,4·10⁻⁴ per langkah, jadi jawabannya "tidak tahu" untuk k = 2.736–2.794 dan salah (B) mulai k = 2.795.</li>
+        <li>Rusak desainnya: turunkan K2 ke 2 (forget gate σ(2) = 0,88), set L = 20, lalu klik "A + L × x". Memori bocor tiap langkah dan \(h_m\) tinggal 0,069. Dengan L = 50 tinggal 0,0015: "tidak tahu".</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Desain ini diuji di PyTorch dengan <code>nn.LSTM</code> sungguhan pada 6.020 sekuens acak (20 per panjang pengecoh 0–300): nol salah, dengan \(|h_m|\) minimum 0,7509. Batasnya juga terukur: pintu tulis tidak tertutup rapat (\(i_m \approx 3{,}4\cdot 10^{-4}\)), jadi setiap B yang datang menggeser memori sedikit. Kasus terburuk "A lalu B berulang" berhenti menjawab A mulai 2.736 pengecoh.</p>
+  <div class="code" data-lang="python" data-file="code/lstm_gate_inspect.py" data-verif="dijalankan">
+<script type="text/plain">
+def make_lstm(dtype=torch.float64):
+    m = nn.LSTM(5, 2, dtype=dtype)                   # unit 0 = memori m, unit 1 = bendera s
+    Wih = torch.zeros(8, 5)
+    Whh = torch.zeros(8, 2)
+    b = torch.zeros(8)
+    # baris: 0 i_m, 1 i_s, 2 f_m, 3 f_s, 4 g_m, 5 g_s, 6 o_m, 7 o_s  (urutan blok PyTorch i, f, g, o)
+    b[0] = K1; Whh[0, 1] = WIS                       # i_m terbuka hanya bila bendera s masih 0
+    b[1] = KS                                        # i_s selalu terbuka
+    b[2] = K2                                        # f_m ~ 1: simpan memori
+    b[3] = -KS                                       # f_s ~ 0: bendera ditulis ulang tiap langkah
+    Wih[4, 0], Wih[4, 1] = K3, -K3                   # g_m: +1 untuk A, -1 untuk B, 0 untuk lainnya
+    b[5] = KS                                        # g_s ~ +1
+    Wih[6, 4], b[6] = 2 * K4, -K4                    # o_m terbuka hanya pada ']'
+    b[7] = KS                                        # o_s selalu terbuka
+    with torch.no_grad():
+        m.weight_ih_l0.copy_(Wih)
+        m.weight_hh_l0.copy_(Whh)
+        m.bias_ih_l0.copy_(b)
+        m.bias_hh_l0.zero_()
+    return m
+</script>
+    <ol class="ann">
+      <li data-lines="6">Baris 0–1 adalah blok i, 2–3 blok f, 4–5 blok g, 6–7 blok o. Salah urutan di sini membuat LSTM rancangan tidak bekerja sama sekali.</li>
+      <li data-lines="7">K1 = 8 dan bobot rekuren −21 dari bendera s ke input gate memori: begitu bendera menyala, pintu tulis tertutup.</li>
+      <li data-lines="13">K4 = 8: pra-aktivasi \(o_m\) = 16·[token = <code>]</code>] − 8, jadi ±8 di luar dan di <code>]</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">Jejak 'AxByB]' ([unit m, unit s]):
+A i [0.99966, 0.99966] f [0.99995, 0.00034] g [0.99991, 1.0] o [0.00034, 0.99966] c [0.99957, 0.99966] h [0.00026, 0.7612]
+x i [0.00034, 0.99966] f [0.99995, 0.00034] g [0.0, 1.0] o [0.00034, 0.99966] c [0.99953, 1.0] h [0.00026, 0.76134]
+B i [0.00034, 0.99966] f [0.99995, 0.00034] g [-0.99991, 1.0] o [0.00034, 0.99966] c [0.99914, 1.0] h [0.00026, 0.76134]
+y i [0.00034, 0.99966] f [0.99995, 0.00034] g [0.0, 1.0] o [0.00034, 0.99966] c [0.9991, 1.0] h [0.00026, 0.76134]
+B i [0.00034, 0.99966] f [0.99995, 0.00034] g [-0.99991, 1.0] o [0.00034, 0.99966] c [0.99871, 1.0] h [0.00026, 0.76134]
+] i [0.00034, 0.99966] f [0.99995, 0.00034] g [0.0, 1.0] o [0.99966, 0.99966] c [0.99867, 1.0] h [0.76078, 0.76134]
+jejak manual vs nn.LSTM (float32): selisih maks 0.0e+00
+jejak manual vs nn.LSTM (float64): selisih maks 0.0e+00
+BAAA]  -> h_m = -0.76066 -> B
+A]     -> h_m = +0.76114 -> A
+B]     -> h_m = -0.76114 -> B
+x]     -> h_m = +0.00000 -> tidak tahu
+uji acak: 6020 sekuens (pengecoh 0..300), salah 0, |h_m| minimum 0.7509
+A + 1000 x B -> h_m = +0.55333 -> A
+A + 2000 x B -> h_m = +0.25797 -> A
+A + 2735 x B -> h_m = +0.01007 -> A
+A + 2736 x B -> h_m = +0.00973 -> tidak tahu
+A + 2764 x B -> h_m = +0.00023 -> tidak tahu
+A + 2765 x B -> h_m = -0.00011 -> tidak tahu
+A + 2794 x B -> h_m = -0.00994 -> tidak tahu
+A + 2795 x B -> h_m = -0.01028 -> B
+waktu 10.4 s</pre>
+
+  <h3>Sejarah yang sering keliru: forget gate datang belakangan</h3>
+  <p>LSTM versi 1997 belum punya forget gate. Gate itu ditambahkan Gers, Schmidhuber &amp; Cummins (2000) dalam "Learning to Forget: Continual Prediction with LSTM" (Neural Computation 12(10):2451–2471). Greff dkk. (2017) menyebut "vanilla LSTM" yang umum dipakai menggabungkan perubahan Gers dkk. ke LSTM asli, termasuk peephole connections. <code>nn.LSTM</code> PyTorch tidak punya peephole, seperti terlihat dari persamaannya. Greff dkk. menjalankan 5.400 percobaan (±15 tahun CPU) dan menyimpulkan tidak ada varian yang nyata lebih baik dari LSTM standar; forget gate dan fungsi aktivasi keluaran adalah komponen paling kritis.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Forget gate bernilai 1 berarti melupakan."</b> Kebalikannya: f ≈ 1 berarti <b>simpan</b>, f ≈ 0 berarti hapus. Nama "forget" menyesatkan; baca saja sebagai "keep gate" saat menghitung.</p>
+  </div>
+
+  <h3>Bias forget 1 dan inisialisasi PyTorch</h3>
+  <p>Jozefowicz, Zaremba &amp; Sutskever (2015) mengevaluasi lebih dari sepuluh ribu arsitektur RNN dan menulis: "adding a bias of 1 to the LSTM's forget gate closes the gap between the LSTM and the GRU". PyTorch tidak melakukannya secara default. Semua bobot dan bias diinisialisasi seragam \(U(-1/\sqrt{h}, 1/\sqrt{h})\), jadi bias forget awal ≈ 0 dan rata-rata forget gate awal ≈ 0,5, persis baris \(b_f = 0\) yang memudar di tabel Jacobian.</p>
+  <div class="code" data-lang="python" data-file="code/api_rnn.py" data-verif="dijalankan">
+<script type="text/plain">
+torch.manual_seed(0)
+m = nn.LSTM(10, 64)
+w = torch.cat([q.flatten() for q in m.parameters()])
+print(f"h = 64: batas 1/sqrt(h) = {1 / math.sqrt(64):.3f}, min {w.min().item():.4f}, maks {w.max().item():.4f}, "
+      f"varians {w.var().item():.5f} (teori {(1 / 64) / 3:.5f})")
+h = m.hidden_size
+with torch.no_grad():
+    m.bias_ih_l0[h:2 * h].fill_(1.0)                                 # blok forget = baris h..2h-1
+    m.bias_hh_l0[h:2 * h].zero_()
+print("bias forget efektif (rata-rata) sesudah dipasang:", (m.bias_ih_l0[h:2 * h] + m.bias_hh_l0[h:2 * h]).mean().item())
+</script>
+    <ol class="ann">
+      <li data-lines="8-9">Dua bias dijumlahkan di dalam sel, jadi isi satu dan nolkan yang lain. Blok forget adalah baris h sampai 2h − 1 karena urutan i, f, g, o.</li>
+    </ol>
+  </div>
+  <pre class="code-out">h = 64: batas 1/sqrt(h) = 0.125, min -0.1250, maks 0.1250, varians 0.00520 (teori 0.00521)
+bias forget efektif (rata-rata) sesudah dipasang: 1.0</pre>
+  <div class="callout industry">
+    <p>Resep LSTM yang tahan lama: bias forget 1 saat inisialisasi, gradient clipping norma, dan pantau rata-rata forget gate per layer saat debugging. Bila rata-ratanya ±0,5 setelah ribuan langkah, model belum belajar menyimpan apa pun.</p>
+  </div>
+
+  <h3>Jumlah parameter dan <code>proj_size</code></h3>
+  <p>Per layer per arah, LSTM punya empat salinan bobot RNN: \(4[h(d+h) + 2h]\). <code>nn.LSTM(10, 20)</code> = 4 × 640 = <b>2.560</b>. Dengan <code>proj_size = p</code> (LSTMP, Sak dkk. 2014, yang dirujuk dokumentasi PyTorch), hidden state diproyeksikan ke p dimensi, \(h_t = W_{hr}h_t\): <code>weight_hh_l0</code> menjadi (4h, p) dan muncul <code>weight_hr_l0</code> (p, h). Totalnya \(4h(d+p) + 8h + ph\); <code>nn.LSTM(10, 20, proj_size=5)</code> = <b>1.460</b>. Nilai <code>proj_size</code> ≥ <code>hidden_size</code> memicu <code>ValueError: proj_size has to be smaller than hidden_size</code>, dan di CPU torch 2.16 muncul peringatan "LSTM with projections is not supported with oneDNN. Using default implementation."</p>
+  <div class="fn-ref" data-fns="torch.nn.LSTM,torch.Tensor.chunk"></div>
+</section>
+
+<section class="sec" id="s-gru" data-title="GRU, dua arah, bertumpuk">
+  <h2>GRU, RNN dua arah, RNN bertumpuk, dan sekuens ber-padding</h2>
+  <p><span data-g="GRU">Gated recurrent unit</span> (GRU) berasal dari Cho dkk. (2014); nama "GRU" dan perbandingan sistematisnya dengan LSTM berasal dari Chung dkk. (2014). GRU membuang cell state terpisah dan output gate, lalu menggabungkan forget gate dan input gate menjadi satu <span data-g="Update gate">update gate</span>.</p>
+
+  <h3>Persamaan persis seperti <code>nn.GRU</code></h3>
+  <p>Urutan blok bobot PyTorch adalah r, z, n:</p>
+  $$\begin{aligned}
+  r_t &= \sigma(W_{ir}x_t + b_{ir} + W_{hr}h_{t-1} + b_{hr}) & z_t &= \sigma(W_{iz}x_t + b_{iz} + W_{hz}h_{t-1} + b_{hz})\\
+  n_t &= \tanh\big(W_{in}x_t + b_{in} + r_t\odot(W_{hn}h_{t-1} + b_{hn})\big) & h_t &= (1 - z_t)\odot n_t + z_t\odot h_{t-1}
+  \end{aligned}$$
+  <dl class="eq-explain">
+    <dt>\(r_t\)</dt><dd><span data-g="Reset gate">reset gate</span>: seberapa banyak state lama dipakai saat menghitung kandidat.</dd>
+    <dt>\(z_t\)</dt><dd>update gate: bobot untuk state lama. Nilai z besar = simpan; 1 − z = bobot kandidat baru.</dd>
+    <dt>\(n_t\)</dt><dd>kandidat state baru di rentang (−1, 1).</dd>
+  </dl>
+  <p>Satu gate z mengerjakan dua tugas LSTM sekaligus: simpan sebanyak z, tulis sebanyak 1 − z. Jalur aditifnya terlihat dari turunan \(\partial h_t/\partial h_{t-1}\), yang memuat suku \(\mathrm{diag}(z_t)\): bila z ≈ 1, state lewat hampir tanpa perubahan, persis seperti forget gate dekat 1 pada LSTM.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 362" role="img" aria-label="Sel GRU: reset gate dan update gate, kandidat n dengan reset dikalikan sesudah W_hn, dan pencampur update gate">
+      <defs><marker id="ah-g5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g5c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah cyan"/></marker></defs>
+      <path class="ln cyan thick" d="M60 262V58H905V118" marker-end="url(#ah-g5c)"/><text class="s lg ink" x="480" y="50" text-anchor="middle">hₜ₋₁ menuju pencampur: jalur aditif lewat z (∂hₜ/∂hₜ₋₁ memuat diag(zₜ))</text>
+      <path class="ln" d="M40 262H480"/><text class="t" x="40" y="252">hₜ₋₁</text>
+      <path class="ln" d="M40 300H660"/><text class="t" x="40" y="322">xₜ</text>
+      <path class="ln" d="M215 262V238" marker-end="url(#ah-g5)"/><path class="ln" d="M245 300V238" marker-end="url(#ah-g5)"/>
+      <path class="ln" d="M325 262V238" marker-end="url(#ah-g5)"/><path class="ln" d="M355 300V238" marker-end="url(#ah-g5)"/>
+      <path class="ln" d="M470 262V238" marker-end="url(#ah-g5)"/><path class="ln" d="M600 300V238" marker-end="url(#ah-g5)"/>
+      <g data-tip="<b>Reset gate r</b><br>σ(W_ir x + b_ir + W_hr h + b_hr)."><rect class="box violet" x="190" y="196" width="80" height="40" rx="8"/><text class="t sm" x="230" y="221" text-anchor="middle">r (σ)</text></g>
+      <g data-tip="<b>Update gate z</b><br>σ(W_iz x + b_iz + W_hz h + b_hz). z besar = simpan state lama."><rect class="box violet" x="300" y="196" width="80" height="40" rx="8"/><text class="t sm" x="340" y="221" text-anchor="middle">z (σ)</text></g>
+      <g data-tip="<b>W_hn h + b_hn</b><br>Perkalian matriks dengan h_(t−1) dihitung LEBIH DULU; reset dikalikan ke hasilnya."><rect class="box green" x="410" y="196" width="120" height="40" rx="8"/><text class="t sm" x="470" y="221" text-anchor="middle">W_hn h + b_hn</text></g>
+      <g data-tip="<b>W_in x + b_in</b><br>Bagian masukan kandidat."><rect class="box yellow" x="550" y="196" width="100" height="40" rx="8"/><text class="t sm" x="600" y="221" text-anchor="middle">W_in x + b_in</text></g>
+      <path class="ln" d="M230 194V150H453" marker-end="url(#ah-g5)"/>
+      <path class="ln" d="M470 194V166" marker-end="url(#ah-g5)"/>
+      <g data-tip="<b>r ⊙ (W_hn h + b_hn)</b><br>Reset diterapkan SESUDAH matriks (PyTorch)."><circle class="op" cx="470" cy="150" r="14"/><text class="t" x="470" y="155" text-anchor="middle">×</text></g>
+      <text class="s" x="470" y="124" text-anchor="middle">reset sesudah matriks</text>
+      <path class="ln" d="M484 150H584" marker-end="url(#ah-g5)"/>
+      <path class="ln" d="M600 194V166" marker-end="url(#ah-g5)"/>
+      <circle class="op" cx="600" cy="150" r="14"/><text class="t" x="600" y="155" text-anchor="middle">+</text>
+      <path class="ln" d="M614 150H644" marker-end="url(#ah-g5)"/>
+      <g data-tip="<b>Kandidat n</b><br>tanh(W_in x + b_in + r ⊙ (W_hn h + b_hn))."><rect class="box green" x="646" y="130" width="96" height="40" rx="8"/><text class="t sm" x="694" y="155" text-anchor="middle">n = tanh(·)</text></g>
+      <path class="ln" d="M742 150H778" marker-end="url(#ah-g5)"/>
+      <path class="ln" d="M340 194V96H820V118" marker-end="url(#ah-g5)"/><text class="s m" x="580" y="90" text-anchor="middle">z</text>
+      <g data-tip="<b>Pencampur</b><br>h_t = (1 − z) ⊙ n + z ⊙ h_(t−1): satu gate menggantikan forget dan input gate LSTM."><rect class="box acc" x="780" y="120" width="150" height="60" rx="10"/><text class="t sm" x="855" y="144" text-anchor="middle">(1 − z)·n + z·hₜ₋₁</text><text class="s" x="855" y="164" text-anchor="middle">pencampur (update gate)</text></g>
+      <path class="ln thick" d="M930 150H955" marker-end="url(#ah-g5)"/><text class="t" x="944" y="200" text-anchor="middle">hₜ</text>
+      <rect class="box dash" x="680" y="230" width="262" height="72" rx="10"/>
+      <text class="s ink" x="692" y="250">GRU asli Cho dkk. 2014:</text>
+      <text class="s m ink" x="692" y="268">ñ = φ(W x + U (r ⊙ hₜ₋₁))</text>
+      <text class="s ink" x="692" y="290">reset dikalikan ke h SEBELUM matriks U</text>
+      <text class="s lg ink" x="40" y="354">3 blok bobot (r, z, n) vs 4 blok LSTM (i, f, g, o): GRU(10, 20) = 1.920 vs LSTM(10, 20) = 2.560 parameter</text>
+    </svg>
+    <figcaption><b>Gambar 8.5.</b> Sel GRU seperti <code>nn.GRU</code> PyTorch. Reset gate menempel sesudah kotak \(W_{hn}h + b_{hn}\); kotak putus-putus menunjukkan formulasi asli Cho dkk. (2014) yang mengalikan reset sebelum matriks. Tidak ada cell state terpisah dan tidak ada output gate.</figcaption>
+  </figure>
+
+  <h3>GRU PyTorch tidak persis sama dengan GRU Cho 2014</h3>
+  <p>Persamaan (5)–(8) Cho dkk. (2014) menulis kandidat sebagai \(\tilde h_t = \phi\big(Wx + U(r\odot h_{t-1})\big)\), tanpa bias: reset dikalikan ke \(h_{t-1}\) <b>sebelum</b> matriks U. PyTorch mengalikannya ke \((W_{hn}h_{t-1} + b_{hn})\) <b>sesudah</b> matriks; docstring <code>nn.GRU</code> sendiri mencatat varian aslinya. Dengan bobot yang sama, enam langkah masukan acak memberi \(h_6\) yang berbeda hingga 0,296. Rumus dokumentasi cocok dengan <code>nn.GRU</code> sampai 2,8·10⁻¹⁷. Akibat praktisnya: bobot hasil training dari satu formulasi tidak bisa dipindah begitu saja ke formulasi lain.</p>
+  <div class="code" data-lang="python" data-file="code/api_rnn.py" data-verif="dijalankan">
+<script type="text/plain">
+Wir, Wiz, Win = gru.weight_ih_l0.chunk(3)                           # urutan blok r, z, n
+Whr, Whz, Whn = gru.weight_hh_l0.chunk(3)
+bir, biz, bin_ = gru.bias_ih_l0.chunk(3)
+bhr, bhz, bhn = gru.bias_hh_l0.chunk(3)
+with torch.no_grad():
+    hp = torch.zeros(4, dtype=F64)       # rumus dokumentasi PyTorch: r * (W_hn h + b_hn)
+    hc = torch.zeros(4, dtype=F64)       # varian Cho 2014: W_hn (r * h)
+    for t in range(6):
+        xt = x[t, 0]
+        r = torch.sigmoid(Wir @ xt + bir + Whr @ hp + bhr)
+        z = torch.sigmoid(Wiz @ xt + biz + Whz @ hp + bhz)
+        n = torch.tanh(Win @ xt + bin_ + r * (Whn @ hp + bhn))
+        hp = (1 - z) * n + z * hp
+        r2 = torch.sigmoid(Wir @ xt + bir + Whr @ hc + bhr)
+        z2 = torch.sigmoid(Wiz @ xt + biz + Whz @ hc + bhz)
+        n2 = torch.tanh(Win @ xt + bin_ + Whn @ (r2 * hc) + bhn)
+        hc = (1 - z2) * n2 + z2 * hc
+</script>
+    <ol class="ann">
+      <li data-lines="12">PyTorch: <code>r * (Whn @ hp + bhn)</code>.</li>
+      <li data-lines="16">Cho 2014: <code>Whn @ (r2 * hc)</code>. Satu tanda kurung berpindah, hasilnya berbeda.</li>
+    </ol>
+  </div>
+  <pre class="code-out">maks |rumus dokumentasi - nn.GRU| = 2.8e-17
+maks |varian Cho 2014 - nn.GRU| pada h_6 = 0.296</pre>
+
+  <h3>Parameter: GRU 3×, LSTM 4×</h3>
+  <p>Per layer per arah, GRU punya tiga salinan bobot RNN: \(3[h(d+h) + 2h]\). <code>nn.GRU(10, 20)</code> = <b>1.920</b>, 75% dari LSTM berukuran sama. Contoh lain yang dicek dengan <code>sum(p.numel())</code>: untuk d = 88, h = 64, RNN 9.856, GRU 29.568, LSTM 39.424.</p>
+  <div class="table-wrap">
+    <table class="m08-num">
+      <thead><tr><th>Modul (per layer per arah)</th><th>Rumus</th><th>d = 10, h = 20</th><th>d = 88, h = 64</th><th>d = 300, h = 512</th></tr></thead>
+      <tbody>
+        <tr><td><code>nn.RNN</code></td><td>\(h(d+h) + 2h\)</td><td>640</td><td>9.856</td><td>416.768</td></tr>
+        <tr><td><code>nn.GRU</code></td><td>\(3[h(d+h) + 2h]\)</td><td>1.920</td><td>29.568</td><td>1.250.304</td></tr>
+        <tr><td><code>nn.LSTM</code></td><td>\(4[h(d+h) + 2h]\)</td><td>2.560</td><td>39.424</td><td>1.667.072</td></tr>
+        <tr><td><code>nn.LSTM(proj_size=p)</code></td><td>\(4h(d+p) + 8h + ph\)</td><td>p = 5: 1.460</td><td>—</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Mana yang lebih baik? Chung dkk. (2014) menemukan unit bergerbang (GRU, LSTM) lebih baik dari unit tanh biasa, dan "we found GRU to be comparable to LSTM". Pilihan antara keduanya biasanya ditentukan percobaan pada tugasnya. Pada uji jarak jauh di akhir modul, GRU dan LSTM berukuran h = 32 sama-sama sempurna sampai jarak 20, sedangkan RNN biasa sangat bergantung konfigurasi.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "GRU PyTorch sama persis dengan GRU Cho 2014."</b> Letak reset gate berbeda (selisih 0,296 pada uji di atas). Bila membaca kode atau bobot dari framework lain, cek dulu formulasi mana yang dipakai.</p>
+  </div>
+
+  <h3>RNN dua arah</h3>
+  <p><span data-g="Bidirectional RNN">RNN dua arah</span> (Schuster &amp; Paliwal 1997) menjalankan satu RNN dari kiri ke kanan dan satu lagi dari kanan ke kiri, lalu menggabungkan keluarannya per posisi, sehingga <code>output</code> berdimensi 2h. Representasi tiap token kini memuat konteks kiri dan kanan. Karena arah mundur melihat masa depan, model ini <b>tidak bisa</b> dipakai sebagai language model kiri-ke-kanan untuk generasi; ia dipakai sebagai encoder (<a href="../m09-seq2seq-attention/index.html#s-seq2seq">M09</a>).</p>
+  <p>Di PyTorch, <code>h_n</code> berisi state akhir arah maju dan arah mundur. Untuk arah mundur, state "akhir" adalah state sesudah membaca token pertama, jadi letaknya di <b>posisi 0</b> pada <code>output</code>, bukan di posisi terakhir.</p>
+
+  <h3>RNN bertumpuk</h3>
+  <p><code>num_layers = L</code> menumpuk L RNN: masukan layer l adalah \(h^{(l-1)}_t\), keluaran layer di bawahnya. Parameter layer ke-2 dan seterusnya memakai d = h (atau 2h bila dua arah). <code>dropout = p</code> hanya dipasang pada keluaran setiap layer <b>kecuali yang terakhir</b>; dengan <code>num_layers = 1</code> PyTorch memberi peringatan dan dropout tidak berefek.</p>
+
+  <h3>Bentuk tensor yang menjebak</h3>
+  <div class="code" data-lang="python" data-file="code/api_rnn.py" data-verif="dijalankan">
+<script type="text/plain">
+x = torch.randn(3, 11, 5)                                           # (N, L, d)
+lstm = nn.LSTM(5, 7, num_layers=2, batch_first=True)
+out, (hn, cn) = lstm(x)
+print("LSTM(5, 7, num_layers=2, batch_first=True), input", tuple(x.shape), "-> output", tuple(out.shape), "h_n", tuple(hn.shape), "c_n", tuple(cn.shape))
+print("satu arah: output[:, -1] == h_n[-1]?", torch.allclose(out[:, -1], hn[-1]))
+bl = nn.LSTM(5, 7, batch_first=True, bidirectional=True)
+out, (hn, cn) = bl(x)
+print("dua arah: output", tuple(out.shape), "h_n", tuple(hn.shape))
+print("  output[:, -1, 7:] == h_n[1]?", torch.allclose(out[:, -1, 7:], hn[1]), "| output[:, 0, 7:] == h_n[1]?", torch.allclose(out[:, 0, 7:], hn[1]))
+o_u, h_u = nn.GRU(5, 7)(torch.randn(11, 5))
+print("GRU tanpa batch, input (11, 5) -> output", tuple(o_u.shape), "h_n", tuple(h_u.shape))
+</script>
+    <ol class="ann">
+      <li data-lines="4">Dengan <code>batch_first=True</code>, <code>output</code> berbentuk (N, L, H), tetapi <code>h_n</code> dan <code>c_n</code> tetap (num_layers·D, N, H) = (2, 3, 7).</li>
+      <li data-lines="9">State akhir arah mundur ada di <code>output[:, 0, 7:]</code>. Untuk klasifikasi kalimat dengan model dua arah, gabungkan <code>h_n[-2]</code> dan <code>h_n[-1]</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">LSTM(5, 7, num_layers=2, batch_first=True), input (3, 11, 5) -> output (3, 11, 7) h_n (2, 3, 7) c_n (2, 3, 7)
+satu arah: output[:, -1] == h_n[-1]? True
+dua arah: output (3, 11, 14) h_n (2, 3, 7)
+  output[:, -1, 7:] == h_n[1]? False | output[:, 0, 7:] == h_n[1]? True
+GRU tanpa batch, input (11, 5) -> output (11, 7) h_n (1, 7)</pre>
+
+  <h3>Sekuens berbeda panjang: padding dan packing</h3>
+  <p>Batch berisi kalimat berbeda panjang dipadatkan dengan <code>pad_sequence</code>. Tanpa packing, RNN tetap memproses token padding, sehingga <code>h_n</code> adalah state <b>sesudah</b> padding: ringkasan kalimat ikut tercemar token kosong. Dengan <code>pack_padded_sequence</code>, RNN berhenti di panjang asli tiap kalimat; <code>h_n</code> adalah state di token sah terakhir, dan <code>pad_packed_sequence</code> mengembalikan keluaran ber-padding dengan posisi kosong diisi <code>padding_value</code>.</p>
+  <div class="code" data-lang="python" data-file="code/api_rnn.py" data-verif="dijalankan">
+<script type="text/plain">
+seqs = [torch.tensor([1, 2, 3]), torch.tensor([4, 5]), torch.tensor([6])]
+print("pad_sequence (default, T x B):", pad_sequence(seqs).tolist())
+print("pad_sequence(batch_first=True, padding_side='left'):", pad_sequence(seqs, batch_first=True, padding_side="left").tolist())
+x = pad_sequence([torch.tensor([[1.0], [2.0]]), torch.tensor([[3.0], [4.0], [5.0]])], batch_first=True)   # (2, 3, 1), panjang 2 dan 3
+try:
+    pack_padded_sequence(x, [2, 3], batch_first=True)
+except RuntimeError as e:
+    print("enforce_sorted=True, panjang [2, 3] ->", "RuntimeError:", str(e)[:60], "...")
+p = pack_padded_sequence(x, torch.tensor([2, 3]), batch_first=True, enforce_sorted=False)
+print("PackedSequence: data", p.data.flatten().tolist(), "batch_sizes", p.batch_sizes.tolist(), "sorted_indices", p.sorted_indices.tolist())
+rnn = nn.GRU(1, 2, batch_first=True)
+out_p, hn_p = rnn(p)
+padded, lens = pad_packed_sequence(out_p, batch_first=True)
+out_u, hn_u = rnn(x)
+print("pad_packed_sequence: lengths", lens.tolist(), "| isi posisi padding", padded[0, 2].tolist())
+print("h_n dengan packing == output tanpa packing di token sah terakhir (t=1)?", torch.allclose(hn_p[0, 0], out_u[0, 1]))
+print("h_n tanpa packing == output di posisi padding (t=2)?", torch.allclose(hn_u[0, 0], out_u[0, 2]))
+</script>
+    <ol class="ann">
+      <li data-lines="2">Default <code>pad_sequence</code> adalah (T, B): kolom = anggota batch. Ini sering tertukar.</li>
+      <li data-lines="9">Panjang tidak urut menurun butuh <code>enforce_sorted=False</code>. <code>lengths</code> berupa tensor harus di CPU.</li>
+      <li data-lines="16-17">Inti masalahnya: tanpa packing, <code>h_n</code> kalimat pendek adalah state sesudah token padding.</li>
+    </ol>
+  </div>
+  <pre class="code-out">pad_sequence (default, T x B): [[1, 4, 6], [2, 5, 0], [3, 0, 0]]
+pad_sequence(batch_first=True, padding_side='left'): [[1, 2, 3], [0, 4, 5], [0, 0, 6]]
+enforce_sorted=True, panjang [2, 3] -> RuntimeError: `lengths` array must be sorted in decreasing order when `enf ...
+PackedSequence: data [3.0, 1.0, 4.0, 2.0, 5.0] batch_sizes [2, 2, 1] sorted_indices [1, 0]
+pad_packed_sequence: lengths [2, 3] | isi posisi padding [0.0, 0.0]
+h_n dengan packing == output tanpa packing di token sah terakhir (t=1)? True
+h_n tanpa packing == output di posisi padding (t=2)? True</pre>
+  <p><code>batch_sizes</code> [2, 2, 1] adalah cara <span data-g="PackedSequence">PackedSequence</span> menyimpan data: dua sekuens aktif di langkah 1 dan 2, satu di langkah 3. RNN memproses kolom demi kolom dan tidak pernah menyentuh posisi kosong.</p>
+  <div class="callout industry">
+    <p>Untuk batch kalimat berbeda panjang, pakai packing (state akhir benar, komputasi tidak terbuang) atau setidaknya mask loss dengan <code>ignore_index</code>. Kesalahan ini tidak memicu error apa pun: model tetap belajar, hanya lebih buruk, dan penyebabnya sulit dilacak.</p>
+  </div>
+  <div class="fn-ref" data-fns="torch.nn.GRU,torch.nn.utils.rnn.pad_sequence,torch.nn.utils.rnn.pack_padded_sequence,torch.nn.utils.rnn.pad_packed_sequence"></div>
+</section>
+
+<section class="sec" id="s-char-rnn" data-title="char-RNN">
+  <h2>char-RNN: apa yang dipelajari sebuah RNN dari huruf demi huruf</h2>
+  <p>Pada 21 Mei 2015, Andrej Karpathy menerbitkan tulisan "The Unreasonable Effectiveness of Recurrent Neural Networks". Isinya sederhana: latih RNN atau LSTM untuk memprediksi <b>karakter</b> berikutnya, lalu sample darinya untuk menulis. Model seperti ini disebut <span data-g="char-RNN">char-RNN</span>. Vocabulary-nya kecil (puluhan karakter), tetapi sekuensnya panjang, jadi model harus menyimpan informasi lebih lama dari model tingkat kata. Contoh di tulisan itu: esai Paul Graham, Shakespeare, Wikipedia (data Hutter Prize 100 MB), sumber LaTeX tentang geometri aljabar, dan kode sumber Linux.</p>
+  <p>Dua pengamatan dari tulisan itu menjadi dasar lab di bawah:</p>
+  <ul>
+    <li><b>Urutan belajar.</b> "The model first discovers the general word-space structure and then rapidly starts to learn the words; First starting with the short words and then eventually the longer ones." Pada 300 iterasi model mulai mengenal tanda kutip dan titik.</li>
+    <li><b>Neuron yang bisa ditafsirkan.</b> Pada model Wikipedia ada neuron yang menyala di dalam URL dan mati di luarnya; neuron yang menyala di dalam lingkungan markdown <code>[[ ]]</code> (dan baru menyala setelah "[" kedua); neuron yang nilainya berubah hampir linear sepanjang lingkup <code>[[ ]]</code>; dan neuron yang padam tepat sesudah "w" pertama di "www". Karpathy sendiri mengingatkan bahwa kesimpulan ini "slightly hand-wavy", karena representasinya sangat terdistribusi.</li>
+  </ul>
+  <p>Karpathy, Johnson &amp; Fei-Fei (2015) kemudian memeriksanya secara sistematis dan menemukan "interpretable cells that keep track of long-range dependencies such as line lengths, quotes and brackets". Perbandingan dengan n-gram di paper itu menelusuri keunggulan LSTM ke ketergantungan struktural jarak jauh seperti pasangan kurung.</p>
+
+  <h3>Versi kecil pada teks Indonesia: UU No. 28/2014</h3>
+  <p>Lab di bawah memakai teks Undang-Undang No. 28 Tahun 2014 tentang Hak Cipta (aset <code>teks-uu28-2014</code> dari M03; menurut Pasal 42 undang-undang itu, tidak ada hak cipta atas peraturan perundang-undangan). Teks dibuat huruf kecil, ganti baris menjadi spasi, dan tanda kutip lurus menjadi kutip penutup, sehingga tersisa 48 karakter berbeda: spasi, tanda baca, angka, huruf a–z, dan dua tanda kutip. 90% awal (98.924 karakter) untuk latih, 10% akhir (10.992 karakter) untuk validasi. Entropi unigram teks latih 4,239 bit per karakter: itulah skor model yang hanya tahu frekuensi huruf.</p>
+  <p>Riset modul ini melatih GRU 48 unit + lapisan Linear (16.464 parameter) di PyTorch dengan batch 8 potongan × 32 karakter, Adam lr 0,01, clipping 1,0. Skornya dalam bit per karakter (bpc) validasi, yaitu cross-entropy dibagi \(\ln 2\). Sampel di bawah dibangkitkan dengan temperature 0,8 dari awalan "pasal ":</p>
+  <div class="table-wrap">
+    <table class="m08-num">
+      <thead><tr><th>Langkah</th><th>bpc validasi</th><th>Sampel (temperature 0,8)</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>5,600</td><td><code>pasal  m9zql,“j9kh1o”-y:5ek xw41mlhx95m98…</code></td></tr>
+        <tr><td>100</td><td>3,205</td><td><code>pasal perama yankarsia kent duk mehak mertanyanga di pertana…</code></td></tr>
+        <tr><td>200</td><td>2,750</td><td><code>pasal perbelurunkaronan tek dutum hakntaran yanga di pasta…</code></td></tr>
+        <tr><td>400</td><td>2,192</td><td><code>pasal 63 (1) harkar, ayat (2) kemehak molaktar, atas sebagai…</code></td></tr>
+        <tr><td>600</td><td>1,931</td><td><code>pasal 6 tampu peneronesi di putum hak toral yang dal mahi lamp pasal 13 (1)…</code></td></tr>
+        <tr><td>1.000</td><td>1,787</td><td><code>pasal 76 dalam pasal 66 5 (tau pelanggaran tali perluan paling dimaksud…</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="rekaman run mainan riset R08 (PyTorch 2.16, CPU, satu seed; [smoke] ≤ 60 detik)" data-tanggal="24 Des 2026"></p>
+  <p>Polanya sama dengan yang dilaporkan Karpathy. Mula-mula huruf acak (5,6 bpc, dekat \(\log_2 48 = 5{,}585\), tebakan seragam). Sesudah 100 langkah muncul spasi dengan panjang kata yang masuk akal dan kata fungsi pendek ("di", "dan"). Sesudah 400 langkah muncul struktur dokumen: "pasal N (1) … ayat (2)". Kata panjang yang benar ("pelanggaran", "dimaksud", "pidana denda") baru muncul menjelang langkah 1.000.</p>
+
+  <div class="lab" id="lab-char-rnn" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">char-RNN Menulis</h3></div>
+    <p class="lab-goal">Yang harus disadari: ejaan dan struktur kata muncul bertahap dari huruf acak. GRU 48 unit (16.464 parameter, persamaan persis <code>nn.GRU</code>) dilatih di browser pada teks UU No. 28/2014 dengan resep riset: batch 8 × 32 karakter, Adam lr 0,01, clipping 1,0, 1.000 langkah. Tiap 100 langkah lab menghitung bpc validasi dan membangkitkan satu sampel berawalan "pasal ".</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="kurva" aria-label="Kurva bit per karakter validasi terhadap langkah training"></canvas>
+        <div class="m08-samples" data-role="sampel"></div>
+        <p class="stage-note" data-role="neuronlabel"></p>
+        <div class="m08-neuron" data-role="neuron"></div>
+      </div>
+      <div class="lab-controls">
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Mulai training</button><button class="btn sm" type="button" data-c="reset">Reset</button></div>
+        <label class="ctrl"><span>Temperature sampel</span><output></output><input type="range" data-c="T" min="0.2" max="2" step="0.1" value="0.8"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="resample">Sampel baru</button></div>
+        <label class="ctrl"><span>Neuron yang ditampilkan</span><output></output><input type="range" data-c="unit" min="0" max="47" step="1" value="0"></label>
+        <label class="ctrl"><span>Fitur untuk dicari</span><select data-c="fitur"><option value="kurung">di dalam kurung</option><option value="huruf">huruf vs bukan huruf</option><option value="angka">angka</option></select></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="cari">Cari neuron</button></div>
+        <p class="stage-note">Training tidak mulai sendiri, bisa dijeda, dan berhenti saat lab keluar layar. Waktu bergantung perangkat (±10–20 detik untuk 1.000 langkah di mesin pembuat kursus, satu mesin, beban paralel).</p>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="dilatih di browser (GRU + BPTT di labs.js, paritas dengan PyTorch di selftest); teks: aset teks-uu28-2014 (M03); garis putus-putus = rekaman PyTorch riset R08" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Sebelum training, sampelnya huruf acak dan bpc validasi ±5,58, dekat \(\log_2 48\) = 5,585. Klik <b>Mulai training</b>: pada langkah 100 bpc ±3,2 dan sampel sudah berbentuk kata-kata semu dengan spasi wajar.</li>
+        <li>Antara langkah 200 dan 600 (±2,7 → ±1,9 bpc) muncul nomor pasal dan ayat dalam kurung ("pasal 9 … (1) … (2)", "pasal 6 ayat (17 …") dan potongan "hak cipta". Pada langkah 1.000 bpc ±1,79, jauh di bawah garis entropi unigram 4,239, dan sampelnya memuat kata utuh seperti "dilakukan pencipta". Kurva browser berimpit dengan rekaman PyTorch dalam ±0,05.</li>
+        <li>Sesudah training, geser temperature ke 0,3: teks rapi tetapi berulang ("pengadilan pengadilan pengadilan …"). Ke 1,5: kata pecah menjadi huruf acak lagi. Model yang sama, hanya cara sampling-nya yang berubah.</li>
+        <li>Sesudah 1.000 langkah, pilih fitur "huruf vs bukan huruf" lalu klik <b>Cari neuron</b>: lab memilih unit dengan korelasi terbesar (unit 41, r = 0,57) dan mewarnainya di atas teks: cyan di huruf, jingga di spasi. Coba "di dalam kurung": korelasi terbaik run browser hanya 0,17, jauh di bawah run PyTorch riset (0,41). Neuron yang mudah ditafsirkan tidak dijamin muncul di setiap run.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Neuron model kecil: bisa ditafsirkan, tetapi tidak setajam contoh Karpathy</h3>
+  <p>Pada run PyTorch riset, korelasi terbaik antara aktivasi satu unit dan fitur sederhana di teks validasi adalah r = −0,41 untuk "di dalam kurung" (unit 12), r = −0,52 untuk "huruf vs bukan huruf" (unit 9), dan r = +0,34 untuk "angka" (unit 47). Tanda negatif hanya berarti unit itu turun saat fiturnya ada. Model 16 ribu parameter menghasilkan neuron yang <b>cukup</b> bisa ditafsirkan, tidak setajam neuron URL atau neuron kutip pada model Karpathy yang jauh lebih besar. Nomor unitnya berbeda di setiap run, termasuk run di browser, karena tidak ada yang memaksa fitur tertentu jatuh ke unit tertentu.</p>
+
+  <h3>Temperature saat sampling</h3>
+  <p>Rumus softmax bertemperatur ada di <a href="../m03-probabilitas-ngram/index.html#s-softmax">M03</a>, dan kenop decoding lengkapnya di M26. Pada model 1.000 langkah riset: temperature 0,3 memberi teks rapi tetapi berulang ("… dimaksud pada ayat (1) dilakukan pengadilan … pengadilan"); 0,8 memberi keseimbangan; 1,5 memberi teks kacau ("pasal hadalah dana rkusut menjading …"). Sampel greedy yang berulang tidak berarti model rusak.</p>
+
+  <h3>Kode: loop training lengkap</h3>
+  <div class="code" data-lang="python" data-file="code/char_rnn.py" data-verif="smoke" data-verif-note="200 langkah pada GRU mainan 16.464 parameter, 5–11 detik (satu mesin, beban paralel); run 1.000 langkah tidak dijalankan builder">
+<script type="text/plain">
+class CharGRU(nn.Module):
+    def __init__(self, V, H):
+        super().__init__()
+        self.V = V
+        self.gru = nn.GRU(V, H, batch_first=True)
+        self.out = nn.Linear(H, V)
+
+    def forward(self, idx, h=None):            # idx: (B, T) indeks karakter
+        o, h = self.gru(F.one_hot(idx, self.V).float(), h)
+        return self.out(o), h, o               # logit (B, T, V), state (1, B, H), aktivasi (B, T, H)
+
+for st in range(steps):
+    starts = [math.floor(rb.uniform() * (ntr - T - 1)) for _ in range(B)]
+    x = torch.stack([train_d[s:s + T] for s in starts])          # (B, T)
+    y = torch.stack([train_d[s + 1:s + T + 1] for s in starts])  # target = karakter berikutnya (teacher forcing)
+    logits, _, _ = model(x)
+    loss = F.cross_entropy(logits.reshape(-1, V), y.reshape(-1))
+    opt.zero_grad(set_to_none=True)
+    loss.backward()
+    nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+    opt.step()
+</script>
+    <ol class="ann">
+      <li data-lines="9">Masukan one-hot (48 dimensi) langsung ke <code>nn.GRU</code>; tidak ada embedding karena vocabulary-nya kecil.</li>
+      <li data-lines="15">Target adalah masukan yang digeser satu karakter: teacher forcing. Gradien dirambatkan 32 langkah (truncated BPTT dengan state awal nol per potongan).</li>
+      <li data-lines="20">Clipping norma 1,0 menjaga lonjakan gradien yang biasa terjadi pada RNN.</li>
+    </ol>
+  </div>
+  <pre class="code-out">109,916 karakter, V = 48, latih 98,924, validasi 10,992
+langkah    0: validasi 5.600 bit/karakter | 'pasal  m9zql,“j9kh1o”-y:5ek xw41mlhx95m98lhty-0:d .lfs7 “//68pi9)8vwrq3qn0ha7pn9'
+loss latih awal 3.8806 (ln 48 = 3.8712)
+langkah  100: validasi 3.205 bit/karakter | 'pasal perama yankarsia kent duk mehak mertanyanga di pertana penguptan pengayan '
+langkah  200: validasi 2.750 bit/karakter | 'pasal perbelurunkaronan tek dutum hakntaran yanga di pasta dalipan cipta penyang'
+parameter 16,464
+smoke OK
+waktu 5.5 s</pre>
+  <p>Smoke test ini mereproduksi tiga baris pertama rekaman riset persis (5,600; 3,205; 2,750), karena seed dan urutan batch-nya sama. Run lengkap 1.000 langkah ditulis tetapi tidak dijalankan di mesin pembuat kursus:</p>
+  <div class="code" data-lang="bash" data-file="perintah" data-verif="tidak-dijalankan" data-verif-note="training 1.000 langkah melebihi batas smoke test kebijakan kursus; angka 1.000 langkah dari rekaman R08 dan dari lab di browser">
+<script type="text/plain">
+# [tidak dijalankan: training 1.000 langkah melebihi batas smoke test; angka di halaman dari rekaman riset R08]
+../../.work/venv/Scripts/python.exe code/char_rnn.py --steps 1000
+</script>
+  </div>
+  <div class="fn-ref" data-fns="torch.stack"></div>
+  <p class="small muted">Fungsi lain di kode modul ini dijelaskan di modul pemiliknya: <a href="../m06-tokenisasi/index.html#fn-torch-nn-functional-one-hot"><code>torch.nn.functional.one_hot</code></a> (M06), <a href="../m07-embedding-kata/index.html#fn-torch-nn-embedding"><code>torch.nn.Embedding</code></a> (M07), <a href="../m04-neuron-mlp/index.html#fn-torch-nn-linear"><code>torch.nn.Linear</code></a> (M04), <a href="../m03-probabilitas-ngram/index.html#fn-torch-nn-functional-cross-entropy"><code>torch.nn.functional.cross_entropy</code></a> dan <a href="../m03-probabilitas-ngram/index.html#fn-torch-multinomial"><code>torch.multinomial</code></a> (M03), serta <a href="../m05-backprop-optimisasi/index.html#fn-torch-optim-adam"><code>torch.optim.Adam</code></a>, <a href="../m05-backprop-optimisasi/index.html#fn-torch-nn-utils-clip-grad-norm"><code>clip_grad_norm_</code></a>, <a href="../m05-backprop-optimisasi/index.html#fn-torch-autograd-gradcheck"><code>gradcheck</code></a>, dan <a href="../m05-backprop-optimisasi/index.html#fn-torch-tensor-detach"><code>detach</code></a> (M05).</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "char-RNN memahami hukum."</b> Sampel "pasal 76 dalam pasal 66 … pidana denda" terdengar seperti bahasa undang-undang, tetapi isinya acak. Model meniru pola karakter dan struktur permukaan; ia tidak menyimpan aturan apa pun tentang hak cipta.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-elmo" data-title="ELMo">
+  <h2>ELMo: embedding kontekstual dari dua language model</h2>
+  <p><span data-g="Embedding statis">Embedding statis</span> dari M07 memberi satu vektor per kata. Bahasa Mini sengaja menaruh "ikan" di dua kelas: hewan ("kucing mengejar ikan") dan makanan ("budi makan ikan"). <span data-g="word2vec">Word2vec</span> memberi kedua "ikan" itu vektor yang sama. Padahal sebuah language model rekuren yang sudah membaca "kucing mengejar …" berada di state yang berbeda dari LM yang sudah membaca "budi makan …". ELMo memanfaatkan perbedaan itu: vektor sebuah token diambil dari <b>state internal language model</b> yang sudah membaca kalimatnya. Hasilnya <span data-g="Embedding kontekstual">embedding kontekstual</span>: kata yang sama mendapat vektor berbeda di konteks berbeda.</p>
+
+  <h3>Definisi (Peters dkk. 2018)</h3>
+  <p>Dua LM dilatih pada teks mentah: LM maju memodelkan \(p(t_k \mid t_1,\dots,t_{k-1})\), LM mundur memodelkan \(p(t_k \mid t_{k+1},\dots,t_N)\). Pasangan ini disebut <span data-g="biLM">biLM</span>. Untuk token k, biLM berlapis L memberi 2L + 1 representasi: representasi token tanpa konteks \(h_{k,0}\), dan untuk tiap layer j gabungan state maju dan mundur \(h_{k,j}\). Model untuk tugas lain (misalnya klasifikasi kalimat) lalu mempelajari kombinasi berbobotnya (persamaan 1 paper):</p>
+  $$\mathrm{ELMo}_k^{task} = \gamma^{task}\sum_{j=0}^{L} s_j^{task}\, h_{k,j}^{LM}$$
+  <dl class="eq-explain">
+    <dt>\(h_{k,j}^{LM}\)</dt><dd>representasi token k dari layer j biLM; j = 0 adalah representasi tanpa konteks dari CNN karakter.</dd>
+    <dt>\(s_j^{task}\)</dt><dd>bobot per layer yang dinormalisasi softmax ("softmax-normalized weights"), dipelajari per tugas.</dd>
+    <dt>\(\gamma^{task}\)</dt><dd>skala keseluruhan; menurut paper (lampiran A.2) penting untuk membantu optimisasi.</dd>
+  </dl>
+  <p>Pengantar paper melaporkan pembagian kerja antar layer: state LSTM yang lebih tinggi menangkap makna yang bergantung konteks (bisa dipakai untuk word sense disambiguation), sedangkan state yang lebih rendah memodelkan sintaks (bisa dipakai untuk part-of-speech tagging). Bobot \(s_j\) membiarkan setiap tugas memilih campurannya sendiri.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="ELMo: CNN karakter, dua layer LSTM maju dan dua layer LSTM mundur, lalu kombinasi berbobot representasi token ikan">
+      <defs><marker id="ah-g6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g6a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah acc"/></marker></defs>
+      <text class="s" x="20" y="125">LSTM mundur 2</text><text class="s" x="20" y="155">LSTM maju 2</text>
+      <text class="s" x="20" y="207">LSTM mundur 1</text><text class="s" x="20" y="237">LSTM maju 1</text>
+      <text class="s" x="20" y="287">CNN karakter</text>
+      <g>
+        <rect class="box violet" x="125" y="110" width="70" height="22" rx="5"/><rect class="box violet" x="235" y="110" width="70" height="22" rx="5"/><rect class="box violet" x="345" y="110" width="70" height="22" rx="5"/><rect class="box violet" x="455" y="110" width="70" height="22" rx="5"/>
+        <path class="ln violet" d="M455 121H197" marker-end="url(#ah-g6)"/>
+        <rect class="box violet" x="125" y="140" width="70" height="22" rx="5"/><rect class="box violet" x="235" y="140" width="70" height="22" rx="5"/><rect class="box violet" x="345" y="140" width="70" height="22" rx="5"/><rect class="box violet" x="455" y="140" width="70" height="22" rx="5"/>
+        <path class="ln violet" d="M195 151H453" marker-end="url(#ah-g6)"/>
+        <rect class="box violet" x="125" y="192" width="70" height="22" rx="5"/><rect class="box violet" x="235" y="192" width="70" height="22" rx="5"/><rect class="box violet" x="345" y="192" width="70" height="22" rx="5"/><rect class="box violet" x="455" y="192" width="70" height="22" rx="5"/>
+        <path class="ln violet" d="M455 203H197" marker-end="url(#ah-g6)"/>
+        <rect class="box violet" x="125" y="222" width="70" height="22" rx="5"/><rect class="box violet" x="235" y="222" width="70" height="22" rx="5"/><rect class="box violet" x="345" y="222" width="70" height="22" rx="5"/><rect class="box violet" x="455" y="222" width="70" height="22" rx="5"/>
+        <path class="ln violet" d="M195 233H453" marker-end="url(#ah-g6)"/>
+        <rect class="box green" x="125" y="272" width="70" height="24" rx="5"/><rect class="box green" x="235" y="272" width="70" height="24" rx="5"/><rect class="box green" x="345" y="272" width="70" height="24" rx="5"/><rect class="box green" x="455" y="272" width="70" height="24" rx="5"/>
+        <text class="s m" x="160" y="288" text-anchor="middle">CNN</text><text class="s m" x="270" y="288" text-anchor="middle">CNN</text><text class="s m" x="380" y="288" text-anchor="middle">CNN</text><text class="s m" x="490" y="288" text-anchor="middle">CNN</text>
+      </g>
+      <path class="ln" d="M160 270V246M270 270V246M380 270V246M490 270V246"/><path class="ln" d="M160 190V164M270 190V164M380 190V164M490 190V164"/>
+      <rect class="box yellow" x="125" y="318" width="70" height="26" rx="6"/><text class="t sm" x="160" y="336" text-anchor="middle">budi</text>
+      <rect class="box yellow" x="235" y="318" width="70" height="26" rx="6"/><text class="t sm" x="270" y="336" text-anchor="middle">makan</text>
+      <rect class="box yellow" x="345" y="318" width="70" height="26" rx="6"/><text class="t sm" x="380" y="336" text-anchor="middle">ikan</text>
+      <rect class="box yellow" x="455" y="318" width="70" height="26" rx="6"/><text class="t sm" x="490" y="336" text-anchor="middle">.</text>
+      <path class="ln" d="M160 316V298M270 316V298M380 316V298M490 316V298"/>
+      <rect class="ln dash" x="336" y="102" width="88" height="200" rx="10"/>
+      <text class="s m" x="380" y="96" text-anchor="middle">token k = "ikan"</text>
+      <g data-tip="<b>Tiga representasi token &quot;ikan&quot;</b><br>h_k,0 dari CNN karakter; h_k,1 dan h_k,2 = gabungan state maju dan mundur layer 1 dan 2.">
+        <path class="ln acc" d="M424 136H566" marker-end="url(#ah-g6a)"/><path class="ln acc" d="M424 218H566" marker-end="url(#ah-g6a)"/><path class="ln acc" d="M424 284H566" marker-end="url(#ah-g6a)"/>
+        <rect class="box acc" x="568" y="124" width="70" height="24" rx="6"/><text class="s m ink" x="603" y="141" text-anchor="middle">hₖ,₂</text>
+        <rect class="box acc" x="568" y="206" width="70" height="24" rx="6"/><text class="s m ink" x="603" y="223" text-anchor="middle">hₖ,₁</text>
+        <rect class="box acc" x="568" y="272" width="70" height="24" rx="6"/><text class="s m ink" x="603" y="289" text-anchor="middle">hₖ,₀</text>
+      </g>
+      <path class="ln" d="M638 136C672 136 676 205 690 210" marker-end="url(#ah-g6)"/><path class="ln" d="M638 218H688" marker-end="url(#ah-g6)"/><path class="ln" d="M638 284C672 284 676 230 690 226" marker-end="url(#ah-g6)"/>
+      <text class="s m" x="660" y="160">× s₂</text><text class="s m" x="650" y="212">× s₁</text><text class="s m" x="660" y="268">× s₀</text>
+      <circle class="op" cx="704" cy="218" r="15"/><text class="t" x="704" y="223" text-anchor="middle">Σ</text>
+      <path class="ln" d="M719 218H744" marker-end="url(#ah-g6)"/>
+      <rect class="box" x="746" y="204" width="48" height="28" rx="6"/><text class="s m ink" x="770" y="222" text-anchor="middle">× γ</text>
+      <path class="ln" d="M794 218H816" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>ELMo(ikan)</b><br>γ · Σ_j s_j h_k,j: vektor yang bergantung pada seluruh kalimat."><rect class="box acc" x="818" y="200" width="124" height="36" rx="8"/><text class="t sm" x="880" y="223" text-anchor="middle">ELMo(ikan)</text></g>
+      <text class="s ink" x="560" y="40">L = 2 layer biLSTM, 4.096 unit, proyeksi 512,</text>
+      <text class="s ink" x="560" y="56">residual layer 1 → 2; CNN karakter 2.048 filter,</text>
+      <text class="s ink" x="560" y="72">2 highway, proyeksi 512. 10 epoch 1B Word</text>
+      <text class="s ink" x="560" y="88">Benchmark; PPL rata-rata maju–mundur 39,7.</text>
+      <rect class="box" x="700" y="256" width="246" height="88" rx="8"/>
+      <text class="s" x="712" y="273">ilustrasi (bukan hasil hitungan)</text>
+      <circle class="f-orange" cx="740" cy="320" r="5"/><text class="s m ink" x="750" y="324">ikan · budi makan ikan</text>
+      <circle class="f-green" cx="716" cy="294" r="5"/><text class="s m ink" x="726" y="298">ikan · kucing mengejar ikan</text>
+      <text class="s" x="20" y="40">Panah ungu: arah baca tiap LSTM.</text>
+      <text class="s" x="20" y="56">Maju membaca kiri → kanan, mundur kanan → kiri.</text>
+    </svg>
+    <figcaption><b>Gambar 8.6.</b> ELMo: CNN karakter memberi \(h_{k,0}\); dua layer LSTM maju dan dua layer LSTM mundur membaca kalimat ke arah berlawanan. Untuk token "ikan", representasi tiap layer dicampur dengan bobot softmax \(s_j\) dan skala \(\gamma\). Panel kanan bawah hanya ilustrasi: kalimat lain memberi vektor "ikan" yang berbeda. Diadaptasi dari Peters dkk. 2018.</figcaption>
+  </figure>
+
+  <h3>Arsitektur dan hasil yang dilaporkan</h3>
+  <p>biLM ELMo memakai L = 2 layer biLSTM dengan 4.096 unit dan proyeksi 512 dimensi, dengan koneksi residual dari layer pertama ke kedua. Representasi token tanpa konteks berasal dari 2.048 filter konvolusi n-gram karakter, dua highway layer, dan proyeksi ke 512. Model dilatih 10 epoch pada 1B Word Benchmark; rata-rata perplexity maju dan mundur 39,7 (pembanding di paper: 30,0 untuk CNN-BIG-LSTM arah maju). Menambahkan ELMo ke model yang sudah ada memperbaiki state of the art di enam tugas, "including up to 20% relative error reductions".</p>
+  <p class="src-date" data-sumber="Peters dkk. 2018, arXiv 1802.05365 (abstrak, pengantar, bagian biLM; dibuka riset R08)" data-tanggal="24 Des 2026"></p>
+
+  <h3>Mengapa penting di cerita kursus</h3>
+  <p><span data-g="ELMo">ELMo</span> (Februari 2018) adalah salah satu titik awal pola "pretrain dulu pada teks mentah, lalu pakai representasinya untuk tugas lain". Beberapa bulan kemudian GPT-1 dan BERT memakai Transformer untuk gagasan yang sama (<a href="../m14-pretraining-keluarga/index.html#s-transfer">M14</a>). Embedding kontekstual modern untuk pencarian dibahas di <a href="../m28-embedding-vector-search/index.html#s-kata-ke-kalimat">M28</a>.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "RNN dua arah bisa dipakai untuk menulis teks kiri ke kanan."</b> Tidak bisa: arah mundur sudah melihat kata-kata yang belum ditulis. ELMo melatih dua LM terarah secara <b>terpisah</b>, masing-masing jujur terhadap arahnya, lalu menggabungkan representasinya hanya untuk tugas lain seperti klasifikasi atau penjawab pertanyaan.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-batas-rnn" data-title="Batas model rekuren">
+  <h2>Batas model rekuren dan jalan menuju attention</h2>
+  <p>LSTM dan GRU memperpanjang ingatan jauh melampaui RNN biasa. Tiga batas tetap melekat karena semuanya berasal dari bentuk dasar \(h_t = f(h_{t-1}, x_t)\).</p>
+  <ol class="steps">
+    <li><b>Serial.</b> \(h_t\) baru bisa dihitung sesudah \(h_{t-1}\). Training satu sekuens butuh T langkah berurutan, dan GPU tidak bisa memparalelkan sepanjang waktu. <span data-g="Attention">Attention</span> menghitung semua posisi sekaligus saat training.</li>
+    <li><b>Memori berukuran tetap.</b> Seluruh masa lalu diperas ke h angka (ditambah h angka cell state pada LSTM). Attention menyimpan representasi setiap token (KV cache yang tumbuh, M17) dan bisa melihat ke belakang langsung.</li>
+    <li><b>Jalur panjang.</b> Informasi dari token t ke token T melewati T − t transformasi nonlinear, dan gradiennya melewati hasil kali Jacobian sepanjang itu. Attention memberi jalur sepanjang O(1) antara dua posisi mana pun.</li>
+  </ol>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Komputasi serial RNN di sepanjang waktu dibanding komputasi paralel attention dengan jalur langsung dari posisi 8 ke posisi lain">
+      <defs><marker id="ah-g7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah violet"/></marker></defs>
+      <text class="t" x="20" y="83">RNN</text>
+      <g>
+        <rect class="box violet" x="110" y="60" width="70" height="36" rx="7"/><rect class="box violet" x="210" y="60" width="70" height="36" rx="7"/><rect class="box violet" x="310" y="60" width="70" height="36" rx="7"/><rect class="box violet" x="410" y="60" width="70" height="36" rx="7"/><rect class="box violet" x="510" y="60" width="70" height="36" rx="7"/><rect class="box violet" x="610" y="60" width="70" height="36" rx="7"/><rect class="box violet" x="710" y="60" width="70" height="36" rx="7"/><rect class="box violet" x="810" y="60" width="70" height="36" rx="7"/>
+        <path class="ln violet" d="M180 78H208" marker-end="url(#ah-g7)"/><path class="ln violet" d="M280 78H308" marker-end="url(#ah-g7)"/><path class="ln violet" d="M380 78H408" marker-end="url(#ah-g7)"/><path class="ln violet" d="M480 78H508" marker-end="url(#ah-g7)"/><path class="ln violet" d="M580 78H608" marker-end="url(#ah-g7)"/><path class="ln violet" d="M680 78H708" marker-end="url(#ah-g7)"/><path class="ln violet" d="M780 78H808" marker-end="url(#ah-g7)"/>
+        <text class="s m" x="145" y="83" text-anchor="middle">h₁</text><text class="s m" x="245" y="83" text-anchor="middle">h₂</text><text class="s m" x="345" y="83" text-anchor="middle">h₃</text><text class="s m" x="445" y="83" text-anchor="middle">h₄</text><text class="s m" x="545" y="83" text-anchor="middle">h₅</text><text class="s m" x="645" y="83" text-anchor="middle">h₆</text><text class="s m" x="745" y="83" text-anchor="middle">h₇</text><text class="s m" x="845" y="83" text-anchor="middle">h₈</text>
+        <text class="s" x="145" y="114" text-anchor="middle">langkah 1</text><text class="s" x="245" y="114" text-anchor="middle">2</text><text class="s" x="345" y="114" text-anchor="middle">3</text><text class="s" x="445" y="114" text-anchor="middle">4</text><text class="s" x="545" y="114" text-anchor="middle">5</text><text class="s" x="645" y="114" text-anchor="middle">6</text><text class="s" x="745" y="114" text-anchor="middle">7</text><text class="s" x="845" y="114" text-anchor="middle">8</text>
+      </g>
+      <text class="s lg ink" x="495" y="40" text-anchor="middle">8 langkah berurutan; jalur token 1 → token 8 melewati 7 sel</text>
+      <text class="t" x="20" y="233">Attention</text>
+      <g>
+        <rect class="box violet dash" x="110" y="210" width="70" height="36" rx="7"/><rect class="box violet dash" x="210" y="210" width="70" height="36" rx="7"/><rect class="box violet dash" x="310" y="210" width="70" height="36" rx="7"/><rect class="box violet dash" x="410" y="210" width="70" height="36" rx="7"/><rect class="box violet dash" x="510" y="210" width="70" height="36" rx="7"/><rect class="box violet dash" x="610" y="210" width="70" height="36" rx="7"/><rect class="box violet dash" x="710" y="210" width="70" height="36" rx="7"/><rect class="box violet" x="810" y="210" width="70" height="36" rx="7"/>
+        <path class="ln violet" d="M845 208Q495 120 147 208" marker-end="url(#ah-g7)"/><path class="ln violet" d="M845 208Q545 135 247 208" marker-end="url(#ah-g7)"/><path class="ln violet" d="M845 208Q595 148 347 208" marker-end="url(#ah-g7)"/><path class="ln violet" d="M845 208Q645 160 447 208" marker-end="url(#ah-g7)"/><path class="ln violet" d="M845 208Q695 170 547 208" marker-end="url(#ah-g7)"/><path class="ln violet" d="M845 208Q745 180 647 208" marker-end="url(#ah-g7)"/><path class="ln violet" d="M845 208Q795 190 747 208" marker-end="url(#ah-g7)"/>
+        <text class="s m" x="145" y="233" text-anchor="middle">1</text><text class="s m" x="245" y="233" text-anchor="middle">2</text><text class="s m" x="345" y="233" text-anchor="middle">3</text><text class="s m" x="445" y="233" text-anchor="middle">4</text><text class="s m" x="545" y="233" text-anchor="middle">5</text><text class="s m" x="645" y="233" text-anchor="middle">6</text><text class="s m" x="745" y="233" text-anchor="middle">7</text><text class="s m" x="845" y="233" text-anchor="middle">8</text>
+        <text class="s" x="495" y="264" text-anchor="middle">semua posisi dihitung bersamaan di "langkah 1" saat training; posisi 8 membaca posisi 1–7 langsung (jalur 1 langkah)</text>
+      </g>
+      <rect class="box" x="110" y="280" width="770" height="44" rx="8"/>
+      <text class="s ink" x="124" y="298">Vaswani dkk. 2017, Tabel 1 (n = panjang, d = dimensi):</text>
+      <text class="s m ink" x="124" y="316">operasi berurutan O(n) vs O(1) · panjang jalur maksimum O(n) vs O(1) · kompleksitas per lapisan O(n·d²) vs O(n²·d)</text>
+    </svg>
+    <figcaption><b>Gambar 8.7.</b> Komputasi serial RNN vs komputasi paralel attention pada sumbu waktu. Atas: setiap hidden state menunggu yang sebelumnya. Bawah: semua posisi dihitung sekaligus, dan posisi 8 terhubung langsung ke setiap posisi sebelumnya.</figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Lapisan</th><th>Kompleksitas per lapisan</th><th>Operasi berurutan minimum</th><th>Panjang jalur maksimum</th></tr></thead>
+      <tbody>
+        <tr><td>Self-attention</td><td>\(O(n^2\cdot d)\)</td><td>\(O(1)\)</td><td>\(O(1)\)</td></tr>
+        <tr><td>Rekuren</td><td>\(O(n\cdot d^2)\)</td><td>\(O(n)\)</td><td>\(O(n)\)</td></tr>
+        <tr><td>Konvolusi</td><td>\(O(k\cdot n\cdot d^2)\)</td><td>\(O(1)\)</td><td>\(O(\log_k n)\)</td></tr>
+        <tr><td>Self-attention terbatas (lingkungan r)</td><td>\(O(r\cdot n\cdot d)\)</td><td>\(O(1)\)</td><td>\(O(n/r)\)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Vaswani dkk. 2017, arXiv 1706.03762, Tabel 1 (dibuka riset R08)" data-tanggal="24 Des 2026"></p>
+  <p>Ada sisi yang menguntungkan RNN, dan sisi itu justru penting di bagian akhir modul. Saat <b>inferensi</b>, RNN hanya memperbarui state berukuran tetap per token: biaya dan memorinya konstan terhadap panjang konteks. Attention penuh harus membaca seluruh KV cache yang terus tumbuh. Abstrak xLSTM 7B menyebut "linear compute scaling with sequence length and constant memory usage" sebagai alasan memakai arsitektur rekuren untuk inferensi cepat.</p>
+
+  <h3>Uji jarak jauh: setiap generasi memperpanjang jangkauan</h3>
+  <p>Lab terakhir menguji semua model modul ini pada satu tugas <span data-g="Long-range dependency">ketergantungan jarak jauh</span>: suara di akhir kalimat harus cocok dengan hewan di awal ("kucing … mengeong", "anjing … menggonggong"). Templat T3 Bahasa Mini v1 hanya memberi jarak 5 atau 6, jadi lab memakai tugas turunan "T3 diperpanjang": objek diberi j kata SIFAT tambahan, sehingga jaraknya 5 + j. Model dilatih pada 5.000 kalimat dengan j seragam 0–10 (jarak 5–15) dan diuji pada 400 kalimat per j sampai j = 20 (jarak 25). Akurasi diukur sebagai argmax model di antara lima kata suara; tebakan acak = 20%.</p>
+
+  <div class="lab" id="lab-ketergantungan-panjang" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Uji Ketergantungan Jarak Jauh</h3></div>
+    <p class="lab-goal">Yang harus disadari: setiap generasi model memperpanjang jangkauan, tetapi tidak ada yang bebas dari batas. Tugas "HEWAN yang KERJA OBJEK [SIFAT × j] itu SUARA ." adalah turunan T3 (resep RNG riset R08 §7.6) dan <b>bukan bagian Bahasa Mini v1</b>. Kneser–Ney dihitung di browser; model neural adalah rekaman praterhitung (PyTorch, model mainan).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="plot" aria-label="Akurasi tiap model terhadap jarak subjek ke suara hewan, dengan pita rentang jarak latih dan garis tebakan acak"></canvas>
+        <div class="m08-toks" data-role="contoh"></div>
+        <div class="info-panel" data-role="konfig"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>SIFAT tambahan j (jarak = 5 + j)</span><output></output><input type="range" data-c="j" min="0" max="20" step="1" value="5"></label>
+        <div class="ctrl"><span>Model yang ditampilkan</span><div class="m08-checks" data-role="checks"></div></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="contoh">Contoh kalimat lain</button></div>
+        <label class="toggle"><input type="checkbox" data-c="konfig"> Tampilkan konfigurasi rekaman</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="KN orde 3–9 dihitung di browser (TXT.ngram, d = 0,75); NPLM, RNN, GRU, LSTM = rekaman run mainan riset R08 (PyTorch 2.16, satu seed, ≤ 60 detik CPU per model)" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>KN orde 7 (konteks 6): 0,93 pada jarak 5, tetapi sudah 0,49 pada jarak 6 dan ±0,20 sesudahnya. KN orde 9 tidak lebih baik: konteks persis 6–8 token terlalu jarang di 5.000 kalimat, jadi KN mundur ke konteks pendek (sparsity, bukan hanya panjang jendela).</li>
+        <li>NPLM jendela 6 sempurna sampai jarak 6, jendela 10 hampir sempurna (≥ 0,97) sampai jarak 10, lalu langsung jatuh ke ±0,20: fungsi tangga tepat di batas jendela.</li>
+        <li>RNN biasa sangat bergantung konfigurasi: h = 32 dengan lr 0,005 setara tebakan acak di semua jarak; lr 0,01 memberi ±0,6 sampai jarak 17 lalu turun ke ±0,3; h = 64 turun dari 0,98 (jarak 5) ke ±0,56 (jarak 20). Jangan disimpulkan "RNN tidak bisa".</li>
+        <li>GRU (h = 32) bertahan 1,00 sampai jarak 25. LSTM 1,00 sampai jarak 20 lalu turun ke 0,90 pada jarak 25, padahal hanya dilatih sampai jarak 15 (pita abu-abu).</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Satu run tambahan riset memperlihatkan bahwa kegagalan di luar jarak latih bisa lebih buruk dari lupa. RNN h = 32 yang dilatih hanya pada j = 0–2 menjawab sempurna sampai jarak 7, lalu akurasinya turun ke 0,02–0,10 untuk j = 8–19: <b>di bawah</b> tebakan acak. Model itu memakai aturan yang salah, bukan sekadar kehilangan informasi.</p>
+
+  <h3>Perplexity historis: dari Kneser–Ney ke Transformer</h3>
+  <p>Tabel berikut adalah peta lima tahun riset language model di Penn Treebank (versi praproses Mikolov, vocabulary 10.000; 929.590 / 73.761 / 82.431 token latih / validasi / uji). Semua baris kecuali dua terakhir disalin dari Tabel 1 Merity, Keskar &amp; Socher (2017, AWD-LSTM); tanda ‡ pada kolom parameter disalin dari tabel asli.</p>
+  <div class="table-wrap">
+    <table class="m08-num">
+      <thead><tr><th>Tahun</th><th>Model</th><th>Parameter</th><th>PPL validasi</th><th>PPL uji</th></tr></thead>
+      <tbody>
+        <tr><td>2012 (Mikolov &amp; Zweig)</td><td>KN-5</td><td>2M‡</td><td>−</td><td>141,2</td></tr>
+        <tr><td>2012</td><td>KN5 + cache</td><td>2M‡</td><td>−</td><td>125,7</td></tr>
+        <tr><td>2012</td><td>RNN</td><td>6M‡</td><td>−</td><td>124,7</td></tr>
+        <tr><td>2012</td><td>RNN-LDA</td><td>7M‡</td><td>−</td><td>113,7</td></tr>
+        <tr><td>2012</td><td>RNN-LDA + KN-5 + cache</td><td>9M‡</td><td>−</td><td>92,0</td></tr>
+        <tr><td>2014 (Zaremba dkk.)</td><td>LSTM medium (2 layer, dropout)</td><td>20M</td><td>86,2</td><td>82,7</td></tr>
+        <tr><td>2014</td><td>LSTM large</td><td>66M</td><td>82,2</td><td>78,4</td></tr>
+        <tr><td>2016 (Gal &amp; Ghahramani)</td><td>Variational LSTM large</td><td>66M</td><td>77,9 ± 0,3</td><td>75,2 ± 0,2</td></tr>
+        <tr><td>2016 (Inan dkk.)</td><td>Variational LSTM (tied) + augmented loss</td><td>51M</td><td>71,1</td><td>68,5</td></tr>
+        <tr><td>2016 (Zilly dkk.)</td><td>Variational RHN (tied)</td><td>23M</td><td>67,9</td><td>65,4</td></tr>
+        <tr><td>2016 (Zoph &amp; Le)</td><td>NAS Cell (tied)</td><td>54M</td><td>−</td><td>62,4</td></tr>
+        <tr><td>2017 (Melis dkk.)</td><td>4-layer skip connection LSTM (tied)</td><td>24M</td><td>60,9</td><td>58,3</td></tr>
+        <tr><td>2017 (Merity dkk.)</td><td>AWD-LSTM 3 layer (tied)</td><td>24M</td><td>60,0</td><td>57,3</td></tr>
+        <tr><td>2017</td><td>AWD-LSTM + continuous cache pointer</td><td>24M</td><td>53,9</td><td>52,8</td></tr>
+        <tr><td>2019 (Dai dkk.)</td><td>Transformer-XL (tanpa finetuning; abstrak paper)</td><td>—</td><td>—</td><td>54,5</td></tr>
+        <tr><td colspan="5"><i>Protokol berbeda, jangan dibandingkan langsung:</i></td></tr>
+        <tr><td>2019 (Radford dkk.)</td><td>GPT-2 1542M, <b>zero-shot</b> (Tabel 3 paper GPT-2)</td><td>1.542M</td><td>—</td><td>35,76</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Merity dkk. 2017 (arXiv 1708.02182) Tabel 1; Dai dkk. 2019 (arXiv 1901.02860) abstrak; Radford dkk. 2019 Tabel 3; statistik token: Merity dkk. 2016 (arXiv 1609.07843)" data-tanggal="24 Des 2026"></p>
+  <p>Cara membaca tabel ini: (1) baris "cache" memakai memori tambahan saat evaluasi, jadi bukan perbandingan arsitektur murni; (2) regularisasi berperan besar: di tabel Zaremba dkk. sendiri, LSTM tanpa regularisasi memberi 114,5 pada data uji dan LSTM medium dengan dropout 82,7, lalu AWD-LSTM yang memakai sel LSTM standar dengan regularisasi lebih banyak (57,3) mengalahkan sel hasil pencarian arsitektur (NAS Cell 62,4); (3) GPT-2 <b>tidak dilatih</b> pada PTB. Ia dilatih di WebText dan dievaluasi zero-shot dengan detokenizer yang dapat dibalik, jadi angkanya tidak setara dengan baris lain. Di WikiText-103 (Tabel Transformer-XL), LSTM + neural cache mencapai 40,8, QRNN (151M) 33,0, dan Transformer-XL Large (257M) 18,3.</p>
+
+  <h3>RNN tidak mati: riset 2024–2026</h3>
+  <p>Beck dkk. (2024, arXiv 2405.04517) memperkenalkan xLSTM: exponential gating dengan normalisasi dan stabilisasi, sLSTM (memori skalar dengan memory mixing baru), dan mLSTM (memori matriks dengan aturan update kovarians, sepenuhnya paralel saat training). xLSTM 7B (arXiv 2503.13427, 17 Maret 2025) mengklaim performa setara LLM 7B sejenis dengan inferensi lebih cepat dan efisien daripada model berbasis Llama dan Mamba; bobot dan kodenya terbuka. Feng dkk. (2024, arXiv 2410.01201, "Were RNNs All We Needed?") menyederhanakan LSTM dan GRU menjadi minLSTM dan minGRU: gate tidak lagi bergantung pada \(h_{t-1}\), sehingga training bisa diparalelkan, dengan parameter lebih sedikit dan klaim performa yang kompetitif.</p>
+  <p>Pada 2026 garis xLSTM berlanjut di riset, bukan sebagai flagship baru. Hauzenberger dkk. (arXiv 2603.15590, Maret 2026) mendistilasi LLM berbasis attention (keluarga Llama, Qwen, Olmo) ke model hibrida berbasis xLSTM dan melaporkan siswa yang memulihkan sebagian besar performa guru. Hartl dkk. (arXiv 2606.12364, Juni 2026) membandingkan xLSTM, Mamba-2, dan Gated DeltaNet pada pretraining model kode, distilasi, dan model deret waktu, lalu menyimpulkan xLSTM paling kuat secara keseluruhan; itu klaim penulis dari kelompok yang sama dengan pembuat xLSTM. Gagasan "state berukuran tetap yang diperbarui berulang" juga hidup di linear attention berbasis delta rule yang dipasang hibrida di model terbuka 2026 (<a href="../m18-attention-sejuta-token/index.html#s-linear-delta">M18</a>) dan di state-space model (<a href="../m21-arsitektur-alternatif/index.html#s-rnn-baru">M21</a>). Pencarian riset modul ini (24 Des 2026) tidak menemukan rilis xLSTM skala LLM yang lebih baru dari xLSTM 7B.</p>
+  <p class="src-date" data-sumber="halaman abstrak arXiv 2405.04517, 2410.01201, 2503.13427, 2603.15590, 2606.12364 (dibuka riset R08)" data-tanggal="24 Des 2026"></p>
+  <div class="callout industry">
+    <p>Bobot xLSTM 7B di Hugging Face (<code>NX-AI/xLSTM-7b</code>) berlisensi NXAI Community License, yang berbasis Llama 3 Community License dengan Bagian 2 "Additional Commercial Terms" yang berbeda. "Bobot terbuka" tidak otomatis berarti bebas dipakai komersial: baca berkas LICENSE sebelum memakai model terbuka mana pun di produk (M20).</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "RNN sudah tidak relevan."</b> Keunggulan RNN saat inferensi (state tetap, biaya per token konstan) adalah alasan kebangkitannya: xLSTM 7B berbobot terbuka (2025), minGRU/minLSTM (2024), riset xLSTM 2026, dan RNN berstate matriks yang hidup sebagai linear attention hibrida dan state-space model. Yang ditinggalkan adalah RNN sebagai arsitektur utama LLM pada 2018–2024, bukan gagasannya.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 8.1 — Hitung parameter, lalu verifikasi</h3>
+    <div class="meta">±20 menit · kertas lalu Python</div>
+    <p>Tulis rumus parameter RNN, GRU, LSTM, dan LSTM dengan <code>proj_size</code>. Hitung dengan tangan untuk (d, h) = (300, 512), (88, 64), dan untuk konfigurasi 2 layer dua arah (d = 10, h = 20). Ingat: layer kedua menerima 2h masukan bila dua arah. Cocokkan dengan <code>sum(p.numel() for p in m.parameters())</code>, atau jalankan <code>code/hitung_parameter.py</code>.</p>
+    <div class="accept"><b>Kriteria selesai:</b> (300, 512) memberi 416.768 / 1.250.304 / 1.667.072; 2 layer dua arah memberi 3.760 / 11.280 / 15.040; semua angka tangan sama dengan <code>numel</code>.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 8.2 — Ukur gradien yang memudar dengan autograd</h3>
+    <div class="meta">±30 menit · Python</div>
+    <p>Ubah <code>code/jacobian_norma.py</code> supaya menghitung \(\lVert\partial h_T/\partial h_t\rVert_2\) untuk semua jarak memakai <code>torch.autograd.functional.jacobian</code>, bukan hasil kali manual, untuk s ∈ {0,9; 1,0; 1,5}. Bandingkan dengan batas \(s^{T-t}\) dan dengan tabel di bagian gradien memudar. Lalu ulangi dengan bobot \(W_{hh}\) Gaussian (bukan ortogonal) yang dinormalkan ke \(\sigma_{\max}\) = s.</p>
+    <div class="accept"><b>Kriteria selesai:</b> selisih autograd vs manual di bawah 10⁻¹² untuk s = 0,9; kamu bisa menjelaskan mengapa kurva Gaussian turun lebih cepat dari batas \(s^k\) (radius spektralnya hanya ±0,60 kali \(\sigma_{\max}\)).</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 8.3 — Rancang LSTM yang mengingat simbol terakhir</h3>
+    <div class="meta">±45 menit · Python, mulai dari <code>code/lstm_gate_inspect.py</code></div>
+    <p>Ubah bobot rancangan supaya model menjawab simbol A/B <b>terakhir</b> sebelum <code>]</code>, bukan yang pertama. Petunjuk: input gate memori harus terbuka setiap kali A atau B datang (dan tertutup untuk x, y), dan forget gate memori harus turun ke ±0 pada saat yang sama supaya memori lama terhapus. Bendera s tidak lagi diperlukan.</p>
+    <div class="accept"><b>Kriteria selesai:</b> nol salah pada 1.000 sekuens acak dengan 0–100 pengecoh; peta panas di lab (dengan bobotmu ditulis ulang) memperlihatkan i dan f bergerak berlawanan di setiap A/B.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li><b>NPLM</b> (Bengio dkk. 2003) = lookup embedding → gabung → tanh → softmax. Embedding membuat konteks yang belum pernah dilihat tetap bisa ditebak (Bahasa Mini, konteks baru: 1,58 vs KN 1,97), tetapi jendelanya tetap. Secara keseluruhan di Bahasa Mini NPLM hanya setara KN.</li>
+      <li><b>RNN</b>: \(h_t = \tanh(W_{ih}x_t + b_{ih} + W_{hh}h_{t-1} + b_{hh})\) dengan bobot sama di setiap langkah; parameter \(h(d+h)+2h\), tidak bergantung pada panjang teks. Seluruh masa lalu harus muat di h angka.</li>
+      <li><b>Teacher forcing</b> hanya saat training; saat generasi model membaca token hasil sampling-nya sendiri.</li>
+      <li><b>BPTT</b> = backprop pada graf terbentang; gradien bobot dijumlah atas waktu. <b>Truncated BPTT</b> memotong gradien di K langkah (<code>h.detach()</code>) sehingga ketergantungan lebih panjang dari K tidak bisa dipelajari lewat gradien.</li>
+      <li>\(\partial h_T/\partial h_t = \prod\mathrm{diag}(1-h_k^2)W_{hh}\), normanya \(\le\sigma_{\max}(W_{hh})^{T-t}\). σ_max &lt; 1 pasti memudar; σ_max &gt; 1 hanya <i>bisa</i> meledak. Clipping mengobati exploding, bukan vanishing.</li>
+      <li><b>LSTM</b>: urutan gate PyTorch i, f, g, o; \(c_t = f_t\odot c_{t-1} + i_t\odot g_t\), sehingga \(\partial c_t/\partial c_{t-1} = \mathrm{diag}(f_t)\). Jalur aditif ini <i>bisa</i> menjaga gradien bila f ≈ 1 (bias forget 1), tetapi tidak otomatis. LSTM mengurangi vanishing gradient, tidak menghilangkannya.</li>
+      <li><b>GRU</b>: reset dan update gate, 3 blok bobot (LSTM 4); di PyTorch reset dikalikan sesudah \(W_{hn}h + b_{hn}\), berbeda dari Cho 2014. Kinerjanya sebanding dengan LSTM.</li>
+      <li><code>batch_first</code> tidak berlaku untuk <code>h_n</code>/<code>c_n</code>; state akhir arah mundur ada di <code>output[:, 0]</code>; pakai packing untuk batch berbeda panjang.</li>
+      <li><b>char-RNN</b> belajar spasi dulu, lalu kata pendek, lalu struktur dokumen; neuronnya sebagian bisa ditafsirkan. <b>ELMo</b> mengambil state biLM sebagai embedding kontekstual dan membuka era "pretrain lalu pakai".</li>
+      <li>Tiga batas rekuren (serial, memori tetap, jalur panjang) dijawab attention (M09–M10). Keunggulan RNN saat inferensi membuat gagasannya hidup lagi di xLSTM, minGRU, linear attention, dan SSM.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Tujuh dari dua belas soal berupa hitungan atau soal PyTorch yang bisa dicek dengan kode di modul ini.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Judul, kanal, dan durasi dicek ulang dengan <code>tools/yt-verify.mjs</code> pada 25 Des 2026. Semua berbahasa Inggris; riset modul ini tidak menemukan video berbahasa Indonesia yang membahas RNN dan LSTM sedalam ini. Dua kuliah Stanford tidak bisa diputar tersemat dan dibuka di YouTube.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Lima paper diberi catatan cara membaca. Angka di modul ini disalin dari tabel paper atau dihitung ulang di mesin pembuat kursus (24–25 Des 2026).</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/nn.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/js/lib/vec.js"></script>
+<script src="../../assets/js/lib/img.js"></script>
+<script src="../../assets/models/teks-uu28-2014.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

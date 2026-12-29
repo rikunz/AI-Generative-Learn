@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M37 · World Model &amp; Vision-Language-Action — Generative AI Engineering</title>
+<meta name="description" content="Dari token ke tindakan: world model yang memprediksi keadaan dunia berikutnya, model vision-language-action yang mengeluarkan aksi robot, token aksi vs action expert flow matching, arsitektur dua sistem, data robot, dan status bidang ini per Desember 2026.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  /* warna aksi modul ini: token aksi = oranye, potongan kontinu (action expert) = teal */
+  :root { --m37-tok: var(--orange); --m37-exp: #2dd4bf; --m37-exp-soft: rgb(45 212 191 / .14); --m37-ext: #8da6d8; --m37-ext-soft: rgb(141 166 216 / .14); }
+  :root[data-theme=light] { --m37-exp: #0f766e; --m37-exp-soft: rgb(15 118 110 / .10); --m37-ext: #3f5f99; --m37-ext-soft: rgb(63 95 153 / .10); }
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .box.teal { fill: var(--m37-exp-soft); stroke: var(--m37-exp); }
+  .dg .box.ext { fill: var(--m37-ext-soft); stroke: var(--m37-ext); }
+  .dg .box.faint { opacity: .55; }
+  .dg .ln.red { stroke: var(--red); } .dg .ln.orange { stroke: var(--orange); } .dg .ln.teal { stroke: var(--m37-exp); } .dg .ln.ext { stroke: var(--m37-ext); } .dg .ln.yellow { stroke: var(--yellow); }
+  .dg .ln.thick { stroke-width: 2.6; } .dg .ln.thin { stroke-width: 1; }
+  .dg .ah.red { fill: var(--red); } .dg .ah.orange { fill: var(--orange); } .dg .ah.teal { fill: var(--m37-exp); } .dg .ah.cyan { fill: var(--cyan); } .dg .ah.violet { fill: var(--violet); } .dg .ah.green { fill: var(--green); } .dg .ah.ext { fill: var(--m37-ext); }
+  .dg .f-orange { fill: var(--orange); } .dg .f-teal { fill: var(--m37-exp); } .dg .f-ext { fill: var(--m37-ext); }
+  .dg .t.red { fill: var(--red); } .dg .t.orange { fill: var(--orange); } .dg .t.teal { fill: var(--m37-exp); } .dg .t.violet { fill: var(--violet); } .dg .t.cyan { fill: var(--cyan); } .dg .t.green { fill: var(--green); } .dg .t.muted { fill: var(--muted); }
+  .dg .m37-band { stroke: none; }
+  .dg .m37-tick { stroke-width: 2; }
+  /* kotak "cara membaca klaim" */
+  .m37-klaim ol { margin: .4em 0 0; padding-left: 1.3em; }
+  .m37-klaim li { margin: .25em 0; }
+  /* Lab 37.5: tabel model embodied */
+  .m37-tab { max-height: 470px; overflow: auto; }
+  .m37-tab table { font-size: 13px; min-width: 760px; width: 100%; }
+  .m37-tab td, .m37-tab th { padding: 6px 8px; }
+  .m37-tab th { position: sticky; top: 0; z-index: 1; }
+  .m37-tab td.ke { min-width: 180px; }
+  .m37-tab td.li { min-width: 110px; font-size: 12.5px; overflow-wrap: anywhere; }
+  .m37-tab td.uk { min-width: 72px; }
+  .m37-tab .org { display: block; font-weight: 400; font-size: 12px; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+  .m37-tab.m37-compact table { min-width: 0; }
+  .m37-tab.m37-compact td:first-child { width: 62%; }
+  .m37-tab .b-terbuka { color: var(--green); font-weight: 650; }
+  .m37-tab .b-tertutup { color: var(--red); font-weight: 650; }
+  .m37-tab .b-terbatas { color: var(--orange); font-weight: 650; }
+  .m37-tab .b-lain { color: var(--muted); font-weight: 650; }
+  .m37-tab td.nm { font-weight: 650; white-space: nowrap; }
+  .m37-tab td.tg { font-family: var(--font-mono); font-size: 12px; white-space: nowrap; }
+  .m37-searchrow input[type=text] { width: 100%; }
+</style>
+</head>
+<body class="course" data-module="m37" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M37</span><span data-mod-part></span></div>
+      <h1>World Model &amp; Vision-Language-Action</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> jika model bisa memprediksi token berikutnya, bisakah ia memprediksi keadaan dunia berikutnya, dan memilih tindakan untuk mengubahnya? Jawabannya ya, lewat dua jalan. <span data-g="World model">World model</span> memprediksi keadaan berikutnya bila sebuah aksi dijalankan. Model <span data-g="Vision-language-action">vision-language-action</span> (VLA) membaca gambar kamera dan instruksi, lalu menulis aksi robot. Modul ini peta, bukan kursus robotika: kita membawa gagasan "segala sesuatu adalah token" sampai ke tindakan, lalu menghitung di mana gagasan itu tersandung. Dua angka sebagai bekal: world model yang 81% benar bisa menghasilkan rencana yang gagal, dan aksi 7 dimensi pada 50 Hz berarti 350 token per detik.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-dari-token-ke-aksi">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-world-model-grid">Langsung ke lab dunia kotak</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m37"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan world model: model yang memprediksi pengamatan atau keadaan berikutnya bersyarat tindakan, dan kegunaannya untuk perencanaan dan simulasi.</li>
+            <li>Menurunkan dan menghitung galat bertumpuk pada rollout panjang.</li>
+            <li>Membedakan prediksi di ruang piksel dari prediksi di ruang laten.</li>
+            <li>Menjelaskan model vision-language-action: VLM yang keluarannya tindakan.</li>
+            <li>Membandingkan dua cara mengeluarkan aksi: token aksi diskret dan action expert kontinu berbasis flow matching.</li>
+            <li>Menghitung anggaran waktu arsitektur dua sistem: perencana lambat dan pengendali cepat.</li>
+            <li>Menjelaskan dari mana data robot berasal dan mengapa ia langka.</li>
+            <li>Membaca status bidang ini dengan jujur: apa yang sudah bekerja, apa yang masih demo.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-logit seg-token ring-pemakaian"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<section class="sec" id="s-dari-token-ke-aksi" data-title="Dari teks ke tindakan">
+  <h2>Dari teks ke tindakan</h2>
+  <p>Di M31 model sudah "bertindak": ia menulis JSON pemanggilan tool, lalu aplikasi yang menjalankan fungsinya. <a href="../m31-tool-use-mcp/index.html#s-tool-bawaan"><span data-g="Computer use">Computer use</span></a> melangkah lebih jauh: model menerima screenshot dan menulis koordinat klik atau ketikan, lalu aplikasi yang menggerakkan mouse. Robot adalah ujung spektrum yang sama. Model menerima gambar kamera dan menulis vektor aksi, lalu pengendali motor yang menggerakkan sendi.</p>
+  <p>Definisi yang dipakai modul ini sederhana: <b>aksi</b> adalah keluaran model yang mengubah lingkungan. Di ketiga kasus, model tetap memprediksi keluaran berikutnya dari konteks. Yang berubah adalah arti keluaran itu, seberapa sering ia harus dikirim, dan siapa yang mengeksekusinya. AI yang bertindak lewat tubuh fisik atau tubuh simulasi disebut <span data-g="Embodied AI">embodied AI</span>.</p>
+
+  <figure class="fig wide" id="g-spektrum">
+    <svg class="dg" viewBox="0 0 960 420" role="img" aria-label="Spektrum aksi dari tool call, computer use, sampai robot">
+      <defs>
+        <marker id="ah37a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <linearGradient id="gr37a" x1="0" x2="1" y1="0" y2="0"><stop offset="0" style="stop-color:var(--cyan);stop-opacity:.25"/><stop offset="1" style="stop-color:var(--red);stop-opacity:.35"/></linearGradient>
+      </defs>
+      <text class="t big" x="160" y="26" text-anchor="middle">1 · Tool call</text>
+      <text class="t big" x="480" y="26" text-anchor="middle">2 · Computer use</text>
+      <text class="t big" x="800" y="26" text-anchor="middle">3 · Robot</text>
+      <!-- panel 1 -->
+      <g data-tip="<b>Masukan</b><br>Giliran pengguna berupa teks."><rect class="box yellow" x="40" y="44" width="240" height="40" rx="9"/><text class="s" x="160" y="69" text-anchor="middle">"Cuaca Bandung besok?"</text></g>
+      <g data-tip="<b>Model</b><br>LLM yang sudah dilatih memanggil tool (M31)."><rect class="box acc" x="100" y="106" width="120" height="38" rx="9"/><text class="t" x="160" y="130" text-anchor="middle">LLM</text></g>
+      <g data-tip="<b>Aksi = teks terstruktur</b><br>Nama fungsi + argumen JSON. Bisa divalidasi skema sebelum dijalankan."><rect class="box yellow" x="28" y="166" width="264" height="58" rx="9"/><text class="s m" x="44" y="190">{"name": "cari_cuaca",</text><text class="s m" x="44" y="210"> "arguments": {"kota": "Bandung"}}</text></g>
+      <g data-tip="<b>Eksekutor</b><br>Aplikasi menjalankan fungsi lalu mengirim hasilnya kembali ke model."><rect class="box ext" x="60" y="246" width="200" height="40" rx="9"/><text class="s" x="160" y="271" text-anchor="middle">aplikasi menjalankan fungsi</text></g>
+      <path class="ln" d="M160 84V104" marker-end="url(#ah37a)"/><path class="ln" d="M160 144V164" marker-end="url(#ah37a)"/><path class="ln" d="M160 224V244" marker-end="url(#ah37a)"/>
+      <text class="s" x="160" y="312" text-anchor="middle">aksi = teks terstruktur</text>
+      <text class="s" x="160" y="330" text-anchor="middle">sekali per giliran</text>
+      <text class="s" x="160" y="348" text-anchor="middle">bisa dicek sebelum dijalankan</text>
+      <!-- panel 2 -->
+      <g data-tip="<b>Masukan</b><br>Screenshot layar dikirim aplikasi ke model."><rect class="box cyan" x="380" y="44" width="200" height="40" rx="9"/><rect class="box" x="396" y="52" width="46" height="24" rx="3"/><rect class="box" x="402" y="57" width="34" height="4" rx="1"/><rect class="box" x="402" y="65" width="22" height="4" rx="1"/><text class="s" x="510" y="69" text-anchor="middle">screenshot</text></g>
+      <g data-tip="<b>Model</b><br>Model multimodal yang membaca gambar layar (M34)."><rect class="box acc" x="420" y="106" width="120" height="38" rx="9"/><text class="t" x="480" y="130" text-anchor="middle">LLM + visi</text></g>
+      <g data-tip="<b>Aksi = koordinat</b><br>Klik, ketik, gulir dengan koordinat piksel; beberapa aksi per putaran screenshot."><rect class="box yellow" x="366" y="166" width="228" height="58" rx="9"/><text class="s m" x="384" y="190">klik(412, 230)</text><text class="s m" x="384" y="210">ketik("laporan Q4")</text></g>
+      <g data-tip="<b>Eksekutor</b><br>Aplikasi menggerakkan mouse dan keyboard virtual."><rect class="box ext" x="380" y="246" width="200" height="40" rx="9"/><path class="f-ink" d="M398 254l0 20 5-5 4 9 3-1-4-9 7 0z"/><text class="s" x="492" y="271" text-anchor="middle">aplikasi menggerakkan mouse</text></g>
+      <path class="ln" d="M480 84V104" marker-end="url(#ah37a)"/><path class="ln" d="M480 144V164" marker-end="url(#ah37a)"/><path class="ln" d="M480 224V244" marker-end="url(#ah37a)"/>
+      <text class="s" x="480" y="312" text-anchor="middle">aksi = koordinat + ketikan</text>
+      <text class="s" x="480" y="330" text-anchor="middle">beberapa per putaran screenshot</text>
+      <text class="s" x="480" y="348" text-anchor="middle">sebagian bisa dibatalkan</text>
+      <!-- panel 3 -->
+      <g data-tip="<b>Masukan</b><br>1–3 gambar kamera (kepala, pergelangan), instruksi bahasa, sering juga sudut sendi (proprioception)."><rect class="box cyan" x="690" y="44" width="220" height="40" rx="9"/><rect class="box" x="704" y="55" width="22" height="16" rx="3"/><circle class="f-cyan" cx="715" cy="63" r="4"/><text class="s" x="818" y="69" text-anchor="middle">kamera + "taruh cangkir di rak"</text></g>
+      <g data-tip="<b>Model</b><br>VLA: VLM yang dilatih ulang pada trajektori robot."><rect class="box acc" x="740" y="106" width="120" height="38" rx="9"/><text class="t" x="800" y="130" text-anchor="middle">VLA</text></g>
+      <g data-tip="<b>Aksi = vektor kontinu</b><br>Perubahan pose ujung lengan 6 dimensi + gripper, dikirim berulang kali per detik."><rect class="box orange" x="680" y="166" width="240" height="58" rx="9"/><text class="s m" x="696" y="190">[Δx, Δy, Δz, Δroll,</text><text class="s m" x="696" y="210"> Δpitch, Δyaw, gripper]</text></g>
+      <g data-tip="<b>Eksekutor</b><br>Pengendali motor menggerakkan sendi. Tidak ada tombol batal."><rect class="box ext" x="700" y="246" width="200" height="40" rx="9"/><path class="ln teal thick" d="M716 282l8-14 10 4 6-10"/><circle class="f-teal" cx="740" cy="262" r="2.6"/><text class="s" x="822" y="271" text-anchor="middle">motor menggerakkan sendi</text></g>
+      <path class="ln" d="M800 84V104" marker-end="url(#ah37a)"/><path class="ln" d="M800 144V164" marker-end="url(#ah37a)"/><path class="ln" d="M800 224V244" marker-end="url(#ah37a)"/>
+      <text class="s" x="800" y="312" text-anchor="middle">aksi = vektor kontinu</text>
+      <text class="s" x="800" y="330" text-anchor="middle">3 Hz (RT-1) sampai 200 Hz (Helix S1)</text>
+      <text class="s" x="800" y="348" text-anchor="middle">tidak bisa di-undo</text>
+      <!-- pita -->
+      <g data-tip="<b>Ujung kanan spektrum</b><br>Aksi makin kontinu, harus dikirim makin sering, dan datanya makin mahal dikumpulkan.">
+        <rect x="28" y="370" width="904" height="34" rx="9" fill="url(#gr37a)"/>
+        <text class="t" x="480" y="392" text-anchor="middle">makin kontinu · makin cepat · makin mahal datanya →</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 37.1.</b> Spektrum aksi. Dua panel pertama dibahas di M31 (tool call dan computer use). Angka laju: RT-1 "at least 3 Hz" (arXiv 2212.06817) dan Helix System 1 200 Hz (blog Figure, 20 Feb 2025). Arahkan kursor ke tiap kotak.</figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sumbu</th><th>Tool call</th><th>Computer use</th><th>Robot</th></tr></thead>
+      <tbody>
+        <tr><td>Bentuk aksi</td><td>JSON terstruktur</td><td>klik/ketik + koordinat</td><td>vektor kontinu: posisi ujung lengan, sudut sendi, gripper</td></tr>
+        <tr><td>Laju</td><td>sekali per giliran</td><td>beberapa aksi per putaran screenshot</td><td>3 Hz (RT-1) sampai 200 Hz (Helix S1)</td></tr>
+        <tr><td>Bisa dibatalkan?</td><td>sering (sandbox, konfirmasi)</td><td>sebagian</td><td>tidak: gelas yang jatuh tidak kembali</td></tr>
+        <tr><td>Data latih</td><td>teks web + trajektori tool</td><td>trajektori layar</td><td>demonstrasi robot yang mahal</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="RT-1 arXiv 2212.06817 (≥ 3 Hz, inferensi &lt; 100 ms); blog Figure Helix (S1 200 Hz)" data-tanggal="dibuka 24 Des 2026"></p>
+
+  <p>Loop-nya sama dengan <a href="../m32-agent/index.html#s-loop-agent"><span data-g="Loop agent">loop agent</span></a> di M32: amati, putuskan, bertindak, amati lagi. Bedanya kecepatan. Agent di M32 boleh berpikir beberapa detik sebelum memanggil tool berikutnya. Untuk robot, putaran ini berjalan puluhan sampai ratusan kali per detik, sehingga latensi model menjadi masalah utama, bukan kecerdasannya.</p>
+  <p>Empat hal berubah ketika aksi menjadi fisik, dan tiap bagian modul ini menjawab salah satunya:</p>
+  <ol class="steps">
+    <li><b>Kontinu.</b> Sudut sendi 0,4137 rad bukan pilihan dari kosakata. Supaya LLM bisa "menulisnya", ada dua jalan: memotong rentangnya menjadi token (bagian token aksi) atau menambah kepala keluaran kontinu (bagian action expert).</li>
+    <li><b>Cepat.</b> Lengan ganda yang melipat baju butuh 50 vektor 14 dimensi per detik. Model besar tidak bisa berpikir secepat itu, maka sistem dipecah menjadi perencana lambat dan pengendali cepat (bagian dua sistem).</li>
+    <li><b>Tidak bisa di-undo.</b> Sebelum bertindak, ada gunanya membayangkan akibatnya. Itulah peran world model (dua bagian berikut).</li>
+    <li><b>Data langka.</b> Tidak ada "internet" berisi demonstrasi robot. Bagian data robot menghitung seberapa jauh jaraknya dari korpus LLM.</li>
+  </ol>
+
+  <p>Ketiga jenis model yang akan kita temui bisa ditulis sebagai distribusi bersyarat yang bentuknya mirip:</p>
+  $$\underbrace{p_\theta(x_{t+1}\mid x_{\le t})}_{\text{language model}}\qquad\underbrace{p_\theta(o_{t+1}\mid o_{\le t},\, a_{\le t})}_{\text{world model}}\qquad\underbrace{\pi_\theta(a_t\mid o_{\le t},\, \ell)}_{\text{policy / VLA}}$$
+  <dl class="eq-explain">
+    <dt>\(x_t\)</dt><dd>token teks ke-\(t\), seperti di seluruh kursus</dd>
+    <dt>\(o_t\)</dt><dd>pengamatan pada waktu \(t\): gambar kamera, sudut sendi, posisi gripper</dd>
+    <dt>\(a_t\)</dt><dd>aksi pada waktu \(t\): vektor perintah untuk motor atau perubahan pose</dd>
+    <dt>\(\ell\)</dt><dd>instruksi bahasa, mis. "taruh cangkir di rak"</dd>
+    <dt>\(\pi_\theta\)</dt><dd><span data-g="Policy">policy</span>: fungsi yang memilih aksi dari pengamatan (istilah M24)</dd>
+  </dl>
+  <p>World model menjawab <i>apa yang terjadi bila saya melakukan \(a\)?</i> VLA menjawab <i>apa yang harus saya lakukan sekarang?</i> Pada 2026 muncul model yang memprediksi keduanya sekaligus, world action model, yang dibahas di bagian status.</p>
+
+  <div class="callout intuition">
+    <p>Tool call adalah aksi diskret dengan satu kesempatan per giliran: model boleh berpikir lama, lalu menulis satu JSON. Kendali robot adalah aliran perintah yang tidak boleh putus. Bila aliran berhenti, lengan berhenti di tengah jalan atau terus bergerak dengan perintah lama. Tuntutan "harus selalu ada perintah berikutnya" ini akan muncul berulang kali.</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "model yang pandai menulis rencana pasti bisa menjalankannya."</b> Menulis "ambil cangkir" berbeda dengan menghasilkan 50 vektor 14 dimensi per detik yang membawa jari ke pegangan cangkir tanpa menjatuhkannya. Kemampuan bahasa tidak memberi data aksi, ketangkasan tangan, atau latensi rendah. Bagian status menunjukkan bahwa vendor terdepan sendiri menulis batas ini.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-world-model" data-title="World model">
+  <h2>World model: memprediksi keadaan berikutnya</h2>
+  <p>Sebelum menuang air, kita sudah membayangkan airnya akan tumpah bila gelas terlalu miring. Kita tidak perlu mencobanya dulu. <span data-g="World model">World model</span> adalah "imajinasi" semacam itu untuk mesin: model yang menjawab <i>apa yang terjadi bila saya melakukan \(a\)?</i></p>
+  <p>Secara formal, dengan keadaan \(s_t\) (atau pengamatan \(o_t\)) dan aksi \(a_t\):</p>
+  $$\hat s_{t+1} = f_\theta(s_t, a_t)\quad\text{(deterministik)}\qquad\text{atau}\qquad p_\theta(o_{t+1}\mid o_{\le t},\, a_{\le t})\quad\text{(probabilistik)}.$$
+  <dl class="eq-explain">
+    <dt>\(s_t\)</dt><dd>keadaan dunia yang relevan: posisi benda, sudut sendi, atau sel di papan permainan</dd>
+    <dt>\(\hat s_{t+1}\)</dt><dd>keadaan berikutnya <b>menurut model</b>; topi menandai tebakan, bukan kenyataan</dd>
+    <dt>\(f_\theta\)</dt><dd>fungsi prediksi berparameter \(\theta\): tabel hitungan, jaringan saraf, atau model video</dd>
+    <dt>\(o_{\le t},\, a_{\le t}\)</dt><dd>semua pengamatan dan aksi sampai waktu \(t\) (bila keadaan tidak teramati penuh, model butuh riwayat)</dd>
+  </dl>
+  <p>Bandingkan dengan language model \(p_\theta(x_{t+1}\mid x_{\le t})\). World model menambah satu hal: <b>syarat aksi</b>. Syarat itulah yang membuatnya bisa dipakai memilih aksi. Model video yang hanya meneruskan klip tanpa menerima aksi belum menjadi world model dalam arti ini, karena kita tidak bisa bertanya "bagaimana bila aku belok kiri?".</p>
+
+  <h3>Tiga kegunaan</h3>
+  <div class="grid-3">
+    <div class="card"><h4>1 · Merencanakan</h4><p>Bayangkan beberapa urutan aksi di dalam model, pilih yang hasil bayangannya paling dekat dengan tujuan, jalankan <b>aksi pertama saja</b>, amati, ulangi. Pola ini disebut model-predictive control (MPC). V-JEPA 2-AC memakainya: "only execute the first action on the robot before re-planning".</p></div>
+    <div class="card"><h4>2 · Berlatih dalam imajinasi</h4><p>Ha &amp; Schmidhuber melatih agent "entirely inside of its own hallucinated dream generated by its world model" lalu memindahkannya ke lingkungan asli. DreamerV3 memakai satu konfigurasi untuk lebih dari 150 tugas dan menjadi algoritma pertama yang mengumpulkan berlian di Minecraft dari nol tanpa data manusia.</p></div>
+    <div class="card"><h4>3 · Simulasi dan data</h4><p>NVIDIA Cosmos (Jan 2025): "Physical AI needs to be trained digitally first." World model membangkitkan pengalaman sintetis untuk melatih dan menguji policy. Genie 3 dipakai membangkitkan dunia untuk agent SIMA (blog DeepMind, 5 Agu 2025) <span class="claim" data-claim="resmi"></span>.</p></div>
+  </div>
+  <p class="src-date" data-sumber="arXiv 2506.09985 (V-JEPA 2), 1803.10122 (World Models), 2301.04104 (DreamerV3), 2501.03575 (Cosmos); blog Genie 3" data-tanggal="dibuka 24 Des 2026"></p>
+
+  <h3>Contoh klasik: World Models (Ha &amp; Schmidhuber, 2018)</h3>
+  <p>Paper ini memecah agent menjadi tiga komponen dengan nama satu huruf. Angka di bawah untuk lingkungan Car Racing:</p>
+  <ul>
+    <li><b>V (vision)</b>: VAE (variational autoencoder) yang memampatkan frame 64×64 piksel menjadi vektor laten \(z_t\) berdimensi 32 (64 untuk Doom).</li>
+    <li><b>M (memory)</b>: MDN-RNN, yaitu <span data-g="LSTM">LSTM</span> 256 unit yang mengeluarkan campuran Gaussian atas \(z_{t+1}\). <b>Inilah world model-nya</b>: ia memprediksi laten frame berikutnya dari laten sekarang, aksi, dan keadaan tersembunyinya \(h_t\).</li>
+    <li><b>C (controller)</b>: satu layer linear \(a_t = W[z_t;\, h_t] + b\). Aksi Car Racing 3 dimensi, jadi jumlah parameternya \((32 + 256)\times 3 + 3 = 864 + 3 = 867\). Paper menyebutnya "a mere 867 parameters", cukup kecil untuk dioptimasi dengan CMA-ES tanpa gradien.</li>
+  </ul>
+  <p>Hasilnya 906 ± 21 pada 100 trial acak, sedangkan CarRacing-v0 dianggap selesai bila rata-rata 900. Untuk Doom, agent yang dilatih sepenuhnya di dalam mimpi mendapat 1092 ± 556 di lingkungan asli. Peringatan di paper yang sama sama pentingnya: agent menemukan "an adversarial policy" sehingga monster di dunia mimpi "never shoots a single fireball". Model yang tidak sempurna bisa <b>dieksploitasi</b> oleh policy yang dilatih di dalamnya. Ingat kalimat ini saat sampai pada miskonsepsi "world model memahami fisika".</p>
+
+  <figure class="fig wide" id="g-world-model">
+    <svg class="dg" viewBox="0 0 960 450" role="img" aria-label="World model sebagai prediktor keadaan berikutnya: dunia nyata dan rollout di dalam model menyimpang makin jauh">
+      <defs><marker id="ah37b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah37bv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah violet"/></marker></defs>
+      <text class="t" x="30" y="30">Dunia nyata</text>
+      <text class="t violet" x="30" y="222">Di dalam model (rollout)</text>
+      <g data-tip="<b>Keadaan awal</b><br>Model dan dunia mulai dari keadaan yang sama, jadi galat awal nol."><rect class="box cyan" x="30" y="44" width="80" height="44" rx="9"/><text class="t" x="70" y="71" text-anchor="middle">s₀</text></g>
+      <g data-tip="<b>Dunia nyata</b><br>Keadaan sesudah aksi benar-benar dijalankan."><rect class="box cyan" x="170" y="44" width="80" height="44" rx="9"/><text class="t" x="210" y="71" text-anchor="middle">s₁</text><rect class="box cyan" x="310" y="44" width="80" height="44" rx="9"/><text class="t" x="350" y="71" text-anchor="middle">s₂</text><rect class="box cyan" x="450" y="44" width="80" height="44" rx="9"/><text class="t" x="490" y="71" text-anchor="middle">s₃</text><rect class="box cyan" x="590" y="44" width="80" height="44" rx="9"/><text class="t" x="630" y="71" text-anchor="middle">s₄</text></g>
+      <path class="ln" d="M110 66H168" marker-end="url(#ah37b)"/><path class="ln" d="M250 66H308" marker-end="url(#ah37b)"/><path class="ln" d="M390 66H448" marker-end="url(#ah37b)"/><path class="ln" d="M530 66H588" marker-end="url(#ah37b)"/>
+      <text class="s m" x="139" y="58" text-anchor="middle">a₀</text><text class="s m" x="279" y="58" text-anchor="middle">a₁</text><text class="s m" x="419" y="58" text-anchor="middle">a₂</text><text class="s m" x="559" y="58" text-anchor="middle">a₃</text>
+      <g data-tip="<b>Galat bertumpuk</b><br>Tiap langkah model menambah galat ε, dan dinamika memperbesar galat lama dengan faktor λ."><path class="m37-band" d="M110 120 L670 104 L670 196 L110 180 Z" style="fill:var(--red-soft)"/><text class="s" x="390" y="148" text-anchor="middle" style="fill:var(--red)">galat melebar: e₁, e₂, e₃, e₄ …</text><text class="s m" x="390" y="168" text-anchor="middle" style="fill:var(--red)">eₙ = ε(λⁿ − 1)/(λ − 1)</text></g>
+      <g data-tip="<b>Rollout di dalam model</b><br>Setiap tebakan dipakai sebagai masukan langkah berikutnya, jadi kesalahan ikut terbawa."><rect class="box violet" x="30" y="236" width="80" height="44" rx="9"/><text class="t" x="70" y="263" text-anchor="middle">s₀</text><rect class="box violet" x="170" y="236" width="80" height="44" rx="9" style="opacity:.92"/><text class="t" x="210" y="263" text-anchor="middle">ŝ₁</text><rect class="box violet" x="310" y="236" width="80" height="44" rx="9" style="opacity:.78"/><text class="t" x="350" y="263" text-anchor="middle">ŝ₂</text><rect class="box violet" x="450" y="236" width="80" height="44" rx="9" style="opacity:.62"/><text class="t" x="490" y="263" text-anchor="middle">ŝ₃</text><rect class="box violet" x="590" y="236" width="80" height="44" rx="9" style="opacity:.45"/><text class="t" x="630" y="263" text-anchor="middle">ŝ₄</text></g>
+      <path class="ln violet" d="M110 258H168" marker-end="url(#ah37bv)"/><path class="ln violet" d="M250 258H308" marker-end="url(#ah37bv)"/><path class="ln violet" d="M390 258H448" marker-end="url(#ah37bv)"/><path class="ln violet" d="M530 258H588" marker-end="url(#ah37bv)"/>
+      <text class="s m" x="139" y="250" text-anchor="middle">a₀</text><text class="s m" x="279" y="250" text-anchor="middle">a₁</text><text class="s m" x="419" y="250" text-anchor="middle">a₂</text><text class="s m" x="559" y="250" text-anchor="middle">a₃</text>
+      <!-- MPC -->
+      <g data-tip="<b>Model-predictive control</b><br>Rencana di dalam model hanya dipakai untuk aksi pertama; keadaan nyata yang baru menjadi titik awal rencana berikutnya. Galat tidak sempat bertumpuk.">
+        <rect class="box" x="704" y="40" width="236" height="246" rx="14"/>
+        <text class="t" x="822" y="64" text-anchor="middle">Loop MPC</text>
+        <rect class="box violet" x="726" y="80" width="192" height="30" rx="8"/><text class="s" x="822" y="100" text-anchor="middle">1. bayangkan banyak rencana</text>
+        <rect class="box acc" x="726" y="124" width="192" height="30" rx="8"/><text class="s" x="822" y="144" text-anchor="middle">2. pilih yang paling dekat tujuan</text>
+        <rect class="box green" x="726" y="168" width="192" height="30" rx="8"/><text class="s" x="822" y="188" text-anchor="middle">3. jalankan aksi pertama saja</text>
+        <rect class="box cyan" x="726" y="212" width="192" height="30" rx="8"/><text class="s" x="822" y="232" text-anchor="middle">4. amati keadaan nyata</text>
+        <path class="ln" d="M822 110V122" marker-end="url(#ah37b)"/><path class="ln" d="M822 154V166" marker-end="url(#ah37b)"/><path class="ln" d="M822 198V210" marker-end="url(#ah37b)"/>
+        <path class="ln dash" d="M726 227H714V95H724" marker-end="url(#ah37b)"/><text class="s" x="822" y="268" text-anchor="middle">5. ulangi dari keadaan baru</text>
+      </g>
+      <!-- V-M-C -->
+      <g data-tip="<b>World Models (2018)</b><br>V memampatkan frame, M memprediksi laten berikutnya (world model), C memilih aksi dengan 867 parameter.">
+        <text class="t" x="30" y="322">V–M–C (Ha &amp; Schmidhuber, Car Racing)</text>
+        <rect class="box cyan" x="30" y="336" width="130" height="50" rx="9"/><text class="t" x="95" y="357" text-anchor="middle">V: VAE</text><text class="s" x="95" y="375" text-anchor="middle">64×64 → z (32)</text>
+        <rect class="box violet" x="200" y="336" width="150" height="50" rx="9"/><text class="t" x="275" y="357" text-anchor="middle">M: MDN-RNN</text><text class="s" x="275" y="375" text-anchor="middle">LSTM 256 · prediksi z′</text>
+        <rect class="box green" x="390" y="336" width="140" height="50" rx="9"/><text class="t" x="460" y="357" text-anchor="middle">C: linear</text><text class="s" x="460" y="375" text-anchor="middle">867 parameter</text>
+        <path class="ln" d="M160 361H198" marker-end="url(#ah37b)"/><path class="ln" d="M350 361H388" marker-end="url(#ah37b)"/>
+        <path class="ln dash" d="M460 386V412H95V388" marker-end="url(#ah37b)"/><text class="s" x="278" y="428" text-anchor="middle">aksi aₜ (3 dimensi) → lingkungan → frame berikutnya</text>
+      </g>
+      <!-- angka galat -->
+      <g data-tip="<b>Contoh angka</b><br>ε = 0,01 dan λ = 1,1 (dihitung angka_m37.py).">
+        <text class="t" x="600" y="322">ε = 0,01 · λ = 1,1</text>
+        <rect class="box red" x="610" y="421" width="40" height="1.7"/><rect class="box red" x="680" y="412.3" width="40" height="10.4"/><rect class="box red" x="750" y="395.8" width="40" height="27.2"/><rect class="box red" x="820" y="325" width="40" height="98"/>
+        <text class="s m" x="630" y="414" text-anchor="middle">0,01</text><text class="s m" x="700" y="406" text-anchor="middle">0,061</text><text class="s m" x="770" y="389" text-anchor="middle">0,159</text><text class="s m" x="890" y="345" text-anchor="middle">0,573</text>
+        <text class="s" x="630" y="440" text-anchor="middle">n=1</text><text class="s" x="700" y="440" text-anchor="middle">n=5</text><text class="s" x="770" y="440" text-anchor="middle">n=10</text><text class="s" x="840" y="440" text-anchor="middle">n=20</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 37.2.</b> World model sebagai prediktor keadaan berikutnya. Atas: dunia nyata. Bawah: rollout di dalam model, makin pudar karena makin tidak pasti. Kanan: loop MPC yang mencegah galat bertumpuk. Kiri bawah: arsitektur V–M–C. Diadaptasi dari Ha &amp; Schmidhuber (2018) dan V-JEPA 2 (2025).</figcaption>
+  </figure>
+
+  <h3 id="s-galat-bertumpuk">Penurunan: galat bertumpuk</h3>
+  <p>Model dunia tidak pernah sempurna. Masalahnya, saat merencanakan kita memakai tebakan model sebagai masukan langkah berikutnya: \(\hat s_2 = f_\theta(\hat s_1, a_1)\), bukan \(f_\theta(s_1, a_1)\). Kesalahan langkah pertama ikut terbawa. Itulah <span data-g="Galat bertumpuk">galat bertumpuk</span>.</p>
+  <p>Buat model paling sederhana yang masih jujur. Misalkan tiap langkah model menambah galat baru sebesar \(\varepsilon\), dan dinamika dunia memperbesar galat lama dengan faktor \(\lambda\). Galat setelah \(k + 1\) langkah:</p>
+  $$e_{k+1} = \lambda\, e_k + \varepsilon,\qquad e_0 = 0.$$
+  <dl class="eq-explain">
+    <dt>\(e_k\)</dt><dd>jarak antara keadaan menurut model dan keadaan nyata setelah \(k\) langkah</dd>
+    <dt>\(\varepsilon\)</dt><dd>galat baru per langkah, mis. 0,01 (1%)</dd>
+    <dt>\(\lambda\)</dt><dd>faktor pembesar: &gt; 1 untuk dinamika yang memperbesar selisih kecil (bola di puncak bukit), &lt; 1 untuk dinamika yang meredam (bola di dasar mangkuk). Untuk sistem tak linear, \(\lambda\) berperan seperti konstanta Lipschitz, jadi hasilnya batas atas, bukan nilai persis.</dd>
+  </dl>
+  <p>Buka rekursinya beberapa langkah:</p>
+  $$e_1 = \varepsilon,\qquad e_2 = \lambda\varepsilon + \varepsilon,\qquad e_3 = \lambda^2\varepsilon + \lambda\varepsilon + \varepsilon,\qquad\ldots,\qquad e_n = \varepsilon\sum_{i=0}^{n-1}\lambda^i.$$
+  <p>Jumlah \(S = 1 + \lambda + \dots + \lambda^{n-1}\) adalah deret geometri. Kalikan dengan \(\lambda\): \(\lambda S = \lambda + \lambda^2 + \dots + \lambda^n\). Kurangkan keduanya; semua suku tengah habis dan tersisa \(\lambda S - S = \lambda^n - 1\). Jadi:</p>
+  $$\boxed{e_n = \varepsilon\,\frac{\lambda^n - 1}{\lambda - 1}}\quad(\lambda \ne 1),\qquad e_n = n\varepsilon\quad(\lambda = 1),\qquad \lim_{n\to\infty} e_n = \frac{\varepsilon}{1-\lambda}\quad(\lambda &lt; 1).$$
+  <p><b>Cek numerik.</b> ε = 0,01 dan λ = 1,1, n = 10: 1,1¹⁰ = 2,5937; (2,5937 − 1)/0,1 = 15,937; dikali 0,01 menjadi 0,159. Galat 1% per langkah sudah menjadi 15,9% setelah 10 langkah. Simulasi sistem linear nyata \(s_{t+1} = 1{,}1\, s_t + a_t\) dengan model yang berbias +0,01 memberi selisih 0,159374 setelah 10 langkah, persis sama dengan rumus.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>ε</th><th>λ</th><th>n = 1</th><th>n = 5</th><th>n = 10</th><th>n = 20</th><th>n = 50</th></tr></thead>
+      <tbody>
+        <tr><td>0,01</td><td>1,1</td><td>0,01</td><td>0,0611</td><td>0,1594</td><td>0,5728</td><td>11,64</td></tr>
+        <tr><td>0,01</td><td>1,0</td><td>0,01</td><td>0,05</td><td>0,10</td><td>0,20</td><td>0,50</td></tr>
+        <tr><td>0,01</td><td>0,9</td><td>0,01</td><td>0,0410</td><td>0,0651</td><td>0,0878</td><td>0,0995 (→ 0,1)</td></tr>
+        <tr><td>0,01</td><td>1,2</td><td>0,01</td><td>0,0744</td><td>0,2596</td><td>1,867</td><td>455,0</td></tr>
+        <tr><td>0,02</td><td>1,05</td><td>0,02</td><td>0,1105</td><td>0,2516</td><td>0,6613</td><td>4,187</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cara membacanya: dengan λ = 1,1, galat 1% per langkah melewati 10% setelah <b>8 langkah</b> (e₈ = 0,114) dan menjadi 57 kali ε setelah 20 langkah. Dengan λ = 1 galatnya hanya tumbuh linear. Dengan λ &lt; 1 galatnya berhenti di ε/(1 − λ): dinamika yang meredam memaafkan kesalahan kecil. Fenomena yang sama disebut <i>compounding error</i> di imitation learning (paper ACT) dan tampak sebagai drift pada world model interaktif: halaman model Genie 4 menulis "around a minute of continuous interaction" dan mengakui detail visual "can shift or drift over time".</p>
+  <p>Lab berikut membuat rumus ini terlihat pada dunia yang cukup kecil untuk diperiksa sel demi sel: papan 6×6 dengan dinding, es (agent tergelincir satu kotak lagi), dan angin (agent terdorong naik satu kotak). Model dunianya hanya tabel hitungan transisi.</p>
+
+  <div class="lab" id="lab-world-model-grid" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">World Model di Dunia Kotak</h3></div>
+    <p class="lab-goal">Yang harus disadari: model dunia yang sedikit salah menghasilkan rencana yang makin melenceng seiring panjang rollout, sedangkan rencana ulang dari keadaan nyata (MPC) memperbaikinya. Agent di S harus ke G. Model belajar dengan menghitung n transisi acak; pasangan yang belum terlihat memakai prior "fisika naif" yang tahu dinding tetapi tidak tahu es dan angin.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="grid" aria-label="Dua papan 6 kali 6: dunia nyata dengan lintasan prediksi dan lintasan nyata, serta papan di kepala model dengan sel yang sudah teramati diarsir"></canvas>
+        <canvas data-role="curve" aria-label="Kurva galat Manhattan rata-rata antara rollout model dan rollout nyata terhadap panjang rollout"></canvas>
+        <p class="stage-cap"><b>Kiri:</b> dunia nyata. Garis putus-putus ungu = lintasan yang dibayangkan model; garis tebal = lintasan nyata; lingkaran merah = langkah pertama yang menyimpang. <b>Kanan:</b> papan di kepala model; makin gelap arsiran, makin banyak aksi dari sel itu yang pernah teramati. <b>Bawah:</b> galat rata-rata 300 urutan aksi acak.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Jumlah transisi teramati n</span><output></output><input type="range" data-c="n" min="0" max="6" step="1" value="0" aria-label="Jumlah transisi teramati"></label>
+        <label class="ctrl"><span>Seed data</span><output></output><input type="range" data-c="seed" min="1" max="20" step="1" value="7"></label>
+        <label class="ctrl"><span>Derau data (slip) p</span><output></output><input type="range" data-c="slip" min="0" max="0.3" step="0.05" value="0" data-fmt="f2"></label>
+        <label class="ctrl"><span>Langkah rollout ditampilkan k</span><output></output><input type="range" data-c="k" min="1" max="12" step="1" value="12"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="plan">Rencanakan</button><button class="btn sm" type="button" data-c="run">Jalankan di dunia nyata</button><button class="btn sm primary" type="button" data-c="mpc">MPC (rencanakan ulang tiap langkah)</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="dihitung di browser dari resep R37 §7.1 (RNG mulberry32 = project/llm_mini/rng.py); dicocokkan selftest dengan code/world_model_tabular.py" data-tanggal="26 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu dicoba</summary>
+      <ul>
+        <li>Mulai dari n = 0. Model benar pada 94 dari 116 pasangan (81%), tetapi rencana <code>^^&gt;&gt;^^&gt;&gt;&gt;^</code> menyimpang di langkah 4 (es lalu angin) dan berakhir di (3, 0), bukan G. Klik <b>MPC</b>: model yang sama tiba di G dalam 8 langkah.</li>
+        <li>Geser k dari 1 ke 12 dengan n = 0: galat rata-rata naik dari 0,20 kotak ke 1,26 kotak. Itu galat bertumpuk pada dunia yang bisa kamu periksa sel demi sel.</li>
+        <li>Naikkan n ke 25: rencana masih menyimpang di langkah 4, tetapi kebetulan tiba. Ganti seed ke 8: rencana gagal lagi di (3, 0). Naikkan n ke 100: benar 108/116, rencana <code>^^&gt;&gt;^&gt;&gt;^</code> tidak menyimpang, galat k = 12 turun ke 0,36. Dengan n = 400 semuanya benar dan kurva menjadi nol.</li>
+        <li>Pasang slip 0,3 dengan n = 100: prediksi benar turun ke 86/116, lebih buruk dari prior tanpa data (94), dan model tidak menemukan rencana sama sekali. Data sedikit yang berderau bisa lebih merugikan daripada tidak ada data.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>World model interaktif dari model generatif</h3>
+  <p>Sejak 2024, model generatif video dipakai sebagai world model yang bisa "dimainkan". Bedanya dengan generator video biasa: frame dihasilkan <b>satu per satu, bersyarat aksi pengguna</b>, sehingga masa depan belum ditentukan saat frame pertama dibuat. Blog Genie 3 menulisnya begini: "During the auto-regressive generation of each frame, the model has to take into account the previously generated trajectory". Teori generasi video sendiri dibahas di <a href="../m36-generasi-multimodal/index.html#s-video-generatif">M36</a>.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>Tanggal</th><th>Yang dinyatakan sumber primer</th></tr></thead>
+      <tbody>
+        <tr><td>Genie (DeepMind)</td><td>23 Feb 2024</td><td>11B parameter; dilatih dari ±30.000 jam video game platformer 2D tanpa label aksi (disaring dari "over 200,000 hours"); latent action model dengan 8 aksi laten; dynamics model 10,1B; 25 langkah MaskGIT per frame <span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>GameNGen (Google)</td><td>27 Agu 2024</td><td>DOOM sebagai "game engine" neural; 20 frame/detik di satu TPU; PSNR prediksi frame berikutnya 29,4 <span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>Genie 2</td><td>4 Des 2024</td><td>dunia konsisten "for up to a minute", sebagian besar contoh 10–20 detik <span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>Genie 3</td><td>5 Agu 2025</td><td>real time 24 fps, 720p, konsisten "for a few minutes", memori visual ±1 menit; <i>promptable world events</i>; pratinjau riset terbatas <span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>Project Genie</td><td>29 Jan 2026</td><td>prototipe Google Labs bertenaga Genie 3 untuk pelanggan Google AI Ultra di AS <span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>LingBot-World (Robbyant)</td><td>28 Jan 2026</td><td>terbuka (Apache-2.0); horizon tingkat menit; latensi &lt; 1 detik saat menghasilkan 16 frame/detik <span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>Genie 4</td><td>27 Okt 2026</td><td>memakai kemampuan keluarga Gemini, termasuk Gemini Omni; audio native; adegan dikemudikan bahasa alami; halaman model: "around a minute of continuous interaction"; tanpa paper teknis <span class="claim" data-claim="resmi"></span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="arXiv 2402.15391, 2408.14837, 2601.20540; blog DeepMind (Genie 2, Genie 3) dan blog Google (Project Genie, Genie 4); halaman model deepmind.google/models/genie" data-tanggal="dibuka 24 Des 2026"></p>
+  <p>Perhatikan pola di kolom kanan: horizon konsistensi ditulis dalam menit, bukan jam. Itu galat bertumpuk dalam bentuk visual. Setiap frame dibuat dari frame-frame tebakan sebelumnya, sehingga kesalahan kecil (benda bergeser, tekstur berubah) ikut terbawa ke frame berikutnya.</p>
+
+  <h3>Penawar galat bertumpuk</h3>
+  <ol class="steps">
+    <li><b>Loop tertutup.</b> Rencanakan ulang dari keadaan nyata setiap langkah (MPC). Galat diukur ulang sebelum sempat bertumpuk. Di Lab 37.1, model yang sama yang gagal secara open-loop tiba di tujuan dalam 8 langkah dengan MPC.</li>
+    <li><b>Rencana pendek.</b> Horizon perencanaan yang kecil menjaga n tetap kecil di rumus \(e_n\).</li>
+    <li><b>Potongan aksi.</b> ACT memprediksi k aksi sekaligus sehingga "reduces the effective horizon of the task by k-fold, mitigating compounding errors" (arXiv 2304.13705).</li>
+    <li><b>Data di tempat yang dikunjungi.</b> Galat model paling besar di keadaan yang jarang terlihat saat latih. Data tambahan paling berguna di sepanjang lintasan yang benar-benar ditempuh policy.</li>
+  </ol>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "world model berarti model memahami fisika."</b> World model adalah prediktor statistik yang dilatih meniru urutan pengamatan. Genie belajar dari video tanpa mesin fisika dan tanpa label aksi. Pembuatnya sendiri menulis batasnya: Genie 3 "unable to simulate real-world locations with perfect geographic accuracy"; Genie 4 "visual details and object permanence can shift or drift over time". Ha &amp; Schmidhuber menunjukkan bahwa agent bisa mengeksploitasi kesalahan model. Di Lab 37.1 kamu akan melihat model yang 81% benar menghasilkan rencana yang gagal. "Terlihat masuk akal" berbeda dengan "benar secara fisika".</p>
+  </div>
+
+  <h3>Kode: world model tabular dan perencanaan</h3>
+  <p>Kode berikut adalah inti Lab 37.1. "Model" di sini hanyalah tabel hitungan transisi \((s, a) \to s'\), tanpa jaringan saraf. Dengan begitu, semua yang terjadi bisa diperiksa dengan tangan.</p>
+  <div class="code" data-lang="python" data-file="code/world_model_tabular.py (cuplikan)" data-verif="dijalankan" data-verif-note="Python 3.12, pustaka standar, &lt; 1 detik">
+<script type="text/plain">
+class TabularModel:
+    def __init__(self, data):                       # data: daftar (s, a, s2)
+        self.c = {}
+        for s, a, s2 in data:
+            d = self.c.setdefault((s, a), {})
+            d[s2] = d.get(s2, 0) + 1                 # hitung transisi
+
+    def predict(self, s, a):
+        if s == GOAL:
+            return s
+        d = self.c.get((s, a))
+        if not d:
+            return naive_step(s, a)                  # belum teramati: prior "fisika naif"
+        best = max(d.values())
+        return min(k for k, v in d.items() if v == best)
+
+def bfs_plan(model, start):                         # rencana terpendek DI DALAM model
+    prev = {start: None}
+    q = deque([start])
+    while q:
+        s = q.popleft()
+        if s == GOAL:
+            break
+        for a in range(4):
+            s2 = model.predict(s, a)
+            if s2 not in prev:
+                prev[s2] = (s, a)
+                q.append(s2)
+    ...                                             # telusuri prev mundur dari GOAL
+
+def mpc(model, start, max_steps=30):                # loop tertutup
+    s, path = start, [start]
+    for _ in range(max_steps):
+        if s == GOAL:
+            break
+        plan = bfs_plan(model, s)                   # rencanakan dari keadaan NYATA
+        if not plan:
+            break                                   # model tidak menemukan jalan ke G
+        s = real_step(s, plan[0])                   # jalankan aksi pertama saja
+        path.append(s)
+    return path
+</script>
+    <ol class="ann">
+      <li data-lines="2-6">Model dibangun dengan menghitung, bukan melatih: tiap pasangan (keadaan, aksi) menyimpan berapa kali tiap keadaan berikutnya terlihat.</li>
+      <li data-lines="12-13">Pasangan yang belum pernah dilihat jatuh ke prior "fisika naif": tahu dinding, tidak tahu es dan angin. Karena itu n = 0 tetap punya model, bukan "model kosong".</li>
+      <li data-lines="14-15">Argmax hitungan; bila seri, tuple (x, y) terkecil. Aturan ini harus sama persis dengan lab supaya angka di readout bisa dicocokkan.</li>
+      <li data-lines="17-29">BFS di graf yang <b>dibayangkan</b> model memberi rencana terpendek menurut model. Tidak ada jaminan rencana itu terpendek, atau bahkan berhasil, di dunia nyata. Antreannya <code>collections.deque</code>.</li>
+      <li data-lines="31-41">MPC memanggil perencana yang sama, tetapi selalu dari keadaan nyata terbaru dan hanya memakai aksi pertama. Bila data berderau membuat model "menutup" semua jalan, perencana mengembalikan <code>None</code> dan loop berhenti.</li>
+    </ol>
+  </div>
+  <pre class="code-out">FREE cells: 29 pasangan (s,a): 116 START (0, 5) GOAL (5, 0)
+n=  0 teramati=  0/116 benar= 94/116 rencana=^^>>^^>>>^ pred_end=(5, 0) real_end=(3, 0) div_step=4 mpc_steps=8 mpc_end=(5, 0)
+n= 25 teramati= 21/116 benar=100/116 rencana=^^>>^>>>^  pred_end=(5, 0) real_end=(5, 0) div_step=4 mpc_steps=8 mpc_end=(5, 0)
+n=100 teramati= 67/116 benar=108/116 rencana=^^>>^>>^   pred_end=(5, 0) real_end=(5, 0) div_step=None mpc_steps=8 mpc_end=(5, 0)
+n=400 teramati=111/116 benar=116/116 rencana=^^>>^>>^   pred_end=(5, 0) real_end=(5, 0) div_step=None mpc_steps=8 mpc_end=(5, 0)
+lintasan nyata n=0 : [(0, 5), (0, 4), (0, 3), (1, 3), (3, 2), (3, 1), (3, 0), (3, 0), (3, 0), (3, 0), (3, 0)]
+lintasan model n=0 : [(0, 5), (0, 4), (0, 3), (1, 3), (2, 3), (2, 2), (2, 1), (3, 1), (4, 1), (5, 1), (5, 0)]</pre>
+  <p>Baris n = 25 menyimpan pelajaran kecil: rencananya menyimpang dari prediksi di langkah 4, tetapi kebetulan tetap tiba karena es dan angin menjadi jalan pintas. "Menyimpang" tidak sama dengan "gagal", dan keberhasilan satu kali tidak membuktikan modelnya benar.</p>
+  <div class="fn-ref" data-fns="collections.deque"></div>
+</section>
+
+<section class="sec" id="s-prediksi-laten" data-title="Prediksi di ruang laten">
+  <h2>Memprediksi di ruang laten, bukan piksel</h2>
+  <p>Untuk memutuskan apakah cangkir akan jatuh, kita tidak perlu membayangkan pola serat kayu meja atau goyangan daun di luar jendela. Model yang memprediksi setiap piksel justru memboroskan kapasitas pada detail yang tidak bisa diprediksi dan tidak perlu diprediksi. Prediksi di ruang laten hanya memprediksi <b>representasi</b> abstrak dari masa depan.</p>
+  <p>Bentuknya: encoder \(E_\theta\) memetakan pengamatan ke representasi \(z_t = E_\theta(o_t)\). Prediktor \(P_\phi\) memprediksi representasi masa depan dari representasi sekarang dan aksi:</p>
+  $$\hat z_{t+1} = P_\phi(z_{\le t},\, a_t,\, s_t),\qquad \mathcal L = \bigl\lVert \hat z_{t+1} - \operatorname{sg}(z_{t+1}) \bigr\rVert_1$$
+  <dl class="eq-explain">
+    <dt>\(z_t\)</dt><dd>vektor representasi gambar (bukan piksel); untuk video berupa satu vektor per patch</dd>
+    <dt>\(a_t,\, s_t\)</dt><dd>aksi dan keadaan robot (mis. pose ujung lengan) yang menjadi syarat prediksi</dd>
+    <dt>\(\lVert\cdot\rVert_1\)</dt><dd>galat L1: jumlah selisih mutlak tiap komponen</dd>
+    <dt>\(\operatorname{sg}\)</dt><dd>stop-gradient: target tidak ikut diturunkan, sehingga model tidak bisa "curang" dengan membuat semua representasi sama</dd>
+  </dl>
+  <p>Gagasan memprediksi representasi alih-alih isi mentah disebut <a href="../m21-arsitektur-alternatif/index.html#s-byte-jepa"><span data-g="JEPA">JEPA</span></a> (joint-embedding predictive architecture) dan dibahas di M21. Di sini kita memakai hasilnya untuk merencanakan aksi robot.</p>
+
+  <h3>V-JEPA 2 dan V-JEPA 2-AC (Meta, 11 Jun 2025)</h3>
+  <ul>
+    <li><b>Pretraining tanpa aksi</b> pada "over 1 million hours of internet video" dan gambar. Encoder terbesar ViT-g berukuran ±1B parameter (metadata safetensors <code>facebook/vjepa2-vitg-fpc64-256</code>: 1.034.555.264 parameter, bobot Apache-2.0).</li>
+    <li><b>V-JEPA 2-AC</b> (action-conditioned): encoder dibekukan, lalu ditambah prediktor bersyarat aksi, "∼300M parameter transformer network with 24-layers, 16 heads, 1024 hidden dimension" dengan atensi block-causal. Prediktor ini dilatih dengan galat L1 pada "less than 62 hours of unlabeled robot videos from the Droid dataset".</li>
+    <li><b>Robot penguji</b>: dua lengan Franka di dua lab yang datanya tidak pernah dipakai saat latih (zero-shot), dengan tujuan diberikan sebagai gambar. Tiap tugas dinilai dengan 10 trial.</li>
+  </ul>
+  <p>Perencanaannya adalah MPC dengan world model laten. Cari urutan aksi \(a_{1:T}\) yang meminimalkan <b>energi</b>, yaitu jarak antara representasi masa depan yang dibayangkan dan representasi gambar tujuan:</p>
+  $$\mathcal E(a_{1:T}) = \bigl\lVert P_\phi(z_0,\, a_{1:T}) - z_{\text{tujuan}} \bigr\rVert_1 .$$
+  <p>Pencariannya memakai Cross-Entropy Method (CEM), optimasi berbasis sampel tanpa gradien:</p>
+  <ol class="steps">
+    <li>Ambil banyak urutan aksi acak dari distribusi Gaussian.</li>
+    <li>Bayangkan hasil tiap urutan dengan prediktor, lalu hitung energinya.</li>
+    <li>Simpan beberapa urutan terbaik ("elite"), lalu ganti mean dan simpangan Gaussian dengan statistik elite itu.</li>
+    <li>Ulangi beberapa kali. Jalankan <b>aksi pertama</b> dari urutan terbaik di robot, amati, rencanakan lagi.</li>
+  </ol>
+  <p>Aksi dibatasi dalam bola L1 berjari-jari 0,075, sekitar 13 cm perpindahan ujung lengan per aksi. Angka yang paling sering dikutip dari paper ini adalah biaya waktunya. Pembanding Cosmos (model video diffusion laten bersyarat aksi) dengan 80 sampel, 10 langkah penyempurnaan, dan horizon 1 butuh <b>4 menit per aksi</b>, sehingga satu tugas pick-and-place memakan lebih dari satu jam. V-JEPA 2-AC dengan sampel 10× lebih banyak butuh <b>16 detik per aksi</b> <span class="claim" data-claim="resmi"></span>. Selisih ±15× itu, padahal V-JEPA 2-AC memeriksa sepuluh kali lebih banyak kandidat, menggambarkan harga yang dibayar model yang harus membangkitkan video (walau di ruang laten, dengan banyak langkah denoising) untuk setiap rencana.</p>
+  <p class="src-date" data-sumber="arXiv 2506.09985 (V-JEPA 2, §3–§4); API Hugging Face facebook/vjepa2-vitg-fpc64-256" data-tanggal="dibuka 24 Des 2026"></p>
+  <p>Paper yang sama menulis batasnya di bagian 4.3: peka terhadap posisi kamera; perencanaan horizon panjang sulit karena "autoregressive prediction suffers from error accumulation" (galat bertumpuk lagi) dan ruang pencarian aksi tumbuh eksponensial terhadap horizon; tugas non-greedy seperti pick-and-place tanpa gambar sub-tujuan belum terpecahkan; tujuan harus diberikan sebagai gambar, bukan kalimat.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Aspek</th><th>Prediksi piksel (GameNGen, Genie, Cosmos Predict)</th><th>Prediksi laten (V-JEPA 2-AC)</th></tr></thead>
+      <tbody>
+        <tr><td>Keluaran</td><td>frame yang bisa dilihat manusia</td><td>vektor representasi</td></tr>
+        <tr><td>Biaya per prediksi</td><td>tinggi: banyak langkah denoising per frame</td><td>rendah: satu forward prediktor</td></tr>
+        <tr><td>Cocok untuk</td><td>simulasi visual, data sintetis, hiburan</td><td>perencanaan, MPC</td></tr>
+        <tr><td>Kelemahan</td><td>detail tak relevan ikut diprediksi</td><td>sulit diperiksa manusia; butuh probe atau decoder terpisah untuk melihat isinya</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Di antara keduanya: world action model</h3>
+  <p>NVIDIA mendefinisikan <span data-g="World action model">world action model</span> (WAM) sebagai "Joint Video-Action Diffusion Transformer (DiT), that jointly predicts both future latent visual tokens and the corresponding robot actions", yang saat berjalan "derives robot commands directly from it, without ever generating full images" (glosarium NVIDIA). WAM memprediksi masa depan visual <b>di ruang laten</b> sekaligus aksinya. Jadi ia berada di tengah: tidak membangkitkan piksel seperti Genie, tetapi juga tidak berhenti di representasi seperti V-JEPA 2-AC; keluarannya langsung perintah robot. Contohnya (DreamZero, GR00T 2) ada di bagian status.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "prediksi laten lebih rendah mutunya karena tidak menghasilkan gambar."</b> Tujuannya berbeda. Untuk memilih aksi, yang penting adalah jarak ke tujuan di ruang representasi, bukan gambar yang indah. Robot yang harus bergerak sekarang lebih terbantu oleh jarak yang cepat dihitung daripada video yang indah tetapi tiba belasan kali lebih lambat.</p>
+  </div>
+  <div class="callout industry">
+    <p>Prediksi laten bukan hanya topik paper. AMI Labs, perusahaan world model berbasis JEPA yang didirikan Yann LeCun, dilaporkan mengumpulkan ±US$1,03 miliar (TechCrunch, 9 Mar 2026; sumber sekunder, bukan dokumen perusahaan). Taruhan semacam ini belum menghasilkan produk yang bisa dinilai publik per Desember 2026.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-vla" data-title="Vision-language-action">
+  <h2>Vision-language-action: VLM yang keluarannya aksi</h2>
+  <p>Ambil vision-language model (<a href="../m34-vision-language/index.html#s-gambar-jadi-token">M34</a>) yang sudah bisa menjawab "di mana cangkir merah?". Latih lagi supaya jawabannya bukan kalimat, melainkan "gerakkan ujung lengan 2 cm ke kiri, tutup gripper". Itulah model <span data-g="Vision-language-action">vision-language-action</span> (VLA).</p>
+  <p>Istilahnya lahir di paper RT-2 (Brohan dkk., 28 Jul 2023): "we express the actions as text tokens and incorporate them directly into the training set of the model in the same way as natural language tokens. We refer to such category of models as vision-language-action models (VLA)". Resep pelatihannya <i>co-fine-tuning</i>: trajektori robot dicampur dengan tugas VLM dari web (tanya-jawab tentang gambar), supaya pengetahuan web tidak hilang saat model belajar bergerak.</p>
+
+  <h3>Masukan dan keluaran</h3>
+  <ul>
+    <li><b>Masukan:</b> 1–3 gambar kamera (mis. kamera kepala dan kamera pergelangan), instruksi bahasa, dan sering juga <i>proprioception</i>: keadaan tubuh robot sendiri, seperti sudut sendi dan bukaan gripper.</li>
+    <li><b>Keluaran:</b> satu aksi per langkah (RT-2, OpenVLA) atau potongan beberapa aksi sekaligus (π0, GR00T, Gemini Robotics).</li>
+    <li><b>Ruang aksi RT-2:</b> perpindahan posisi dan rotasi ujung lengan (<i>end-effector</i>) dalam 6 derajat kebebasan (degree of freedom, DoF: sumbu gerak independen), tingkat bukaan gripper, dan perintah diskret "terminate". Totalnya 8 bilangan bulat yang ditulis sebagai string: <code>"terminate Δpos_x Δpos_y Δpos_z Δrot_x Δrot_y Δrot_z gripper_extension"</code>. Tiap dimensi kontinu dipotong menjadi 256 bin.</li>
+  </ul>
+
+  <figure class="fig wide" id="g-vla">
+    <svg class="dg" viewBox="0 0 960 430" role="img" aria-label="Diagram VLA: gambar kamera, instruksi, dan keadaan robot masuk ke backbone VLM, keluar sebagai token aksi atau potongan aksi dari action expert">
+      <defs><marker id="ah37c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="20" y="26">Masukan</text><text class="t" x="320" y="26">Backbone</text><text class="t" x="630" y="26">Dua cara mengeluarkan aksi</text>
+      <g data-tip="<b>Kamera</b><br>Biasanya 1–3 kamera: kepala dan pergelangan. Tiap gambar dipotong menjadi patch lalu dikodekan (M34).">
+        <rect class="box cyan" x="20" y="44" width="96" height="40" rx="8"/><text class="s" x="68" y="68" text-anchor="middle">kamera kepala</text>
+        <rect class="box cyan" x="20" y="92" width="96" height="40" rx="8"/><text class="s" x="68" y="116" text-anchor="middle">kamera tangan</text>
+        <rect class="box cyan" x="140" y="66" width="104" height="44" rx="8"/><text class="s" x="192" y="86" text-anchor="middle">encoder visi</text><text class="s" x="192" y="101" text-anchor="middle">→ token gambar</text>
+        <path class="ln" d="M116 64H138" marker-end="url(#ah37c)"/><path class="ln" d="M116 112H138" marker-end="url(#ah37c)"/>
+      </g>
+      <g data-tip="<b>Instruksi bahasa</b><br>Ditokenisasi seperti teks biasa."><rect class="box yellow" x="20" y="160" width="224" height="40" rx="8"/><text class="s" x="132" y="184" text-anchor="middle">"taruh cangkir di rak" → token teks</text></g>
+      <g data-tip="<b>Proprioception</b><br>Sudut sendi dan bukaan gripper, diproyeksikan menjadi token keadaan."><rect class="box green" x="20" y="228" width="224" height="40" rx="8"/><text class="s" x="132" y="252" text-anchor="middle">sudut sendi, gripper → token keadaan</text></g>
+      <path class="ln" d="M244 88H318" marker-end="url(#ah37c)"/><path class="ln" d="M244 180H318" marker-end="url(#ah37c)"/><path class="ln" d="M244 248H318" marker-end="url(#ah37c)"/>
+      <g data-tip="<b>Backbone VLM</b><br>Transformer yang sama dengan VLM (M34). RT-2: PaLI-X 55B atau PaLM-E 12B. OpenVLA: Llama 2 7B. π0: PaliGemma ±3B.">
+        <rect class="box violet" x="320" y="44" width="250" height="224" rx="14"/>
+        <text class="t big" x="445" y="140" text-anchor="middle">VLM</text><text class="t" x="445" y="162" text-anchor="middle">(backbone LLM)</text><text class="s" x="445" y="186" text-anchor="middle">dari VLM · M34</text>
+        <text class="s" x="445" y="246" text-anchor="middle">dilatih ulang pada trajektori robot</text>
+      </g>
+      <path class="ln" d="M570 110H628" marker-end="url(#ah37c)"/><path class="ln" d="M570 220H628" marker-end="url(#ah37c)"/>
+      <g data-tip="<b>(a) Token aksi</b><br>Satu token per dimensi, dipilih dari kosakata bin. OpenVLA: 7 token, memakai 256 token terakhir kosakata Llama.">
+        <text class="t orange" x="630" y="58">(a) token aksi</text>
+        <rect class="box orange" x="630" y="70" width="36" height="34" rx="6"/><text class="s m" x="648" y="92" text-anchor="middle">128</text>
+        <rect class="box orange" x="670" y="70" width="36" height="34" rx="6"/><text class="s m" x="688" y="92" text-anchor="middle">97</text>
+        <rect class="box orange" x="710" y="70" width="36" height="34" rx="6"/><text class="s m" x="728" y="92" text-anchor="middle">201</text>
+        <rect class="box orange" x="750" y="70" width="36" height="34" rx="6"/><text class="s m" x="768" y="92" text-anchor="middle">64</text>
+        <rect class="box orange" x="790" y="70" width="36" height="34" rx="6"/><text class="s m" x="808" y="92" text-anchor="middle">30</text>
+        <rect class="box orange" x="830" y="70" width="36" height="34" rx="6"/><text class="s m" x="848" y="92" text-anchor="middle">255</text>
+        <rect class="box orange" x="870" y="70" width="36" height="34" rx="6"/><text class="s m" x="888" y="92" text-anchor="middle">1</text>
+        <path class="ln" d="M768 104V122" marker-end="url(#ah37c)"/>
+        <rect class="box" x="680" y="124" width="176" height="30" rx="7"/><text class="s" x="768" y="143" text-anchor="middle">detokenizer → aksi 7 dimensi</text>
+      </g>
+      <g data-tip="<b>(b) Action expert</b><br>Kepala kontinu yang memahat potongan aksi dari noise dengan flow matching. π0: 50 aksi sekaligus, 10 langkah Euler.">
+        <text class="t teal" x="630" y="190">(b) action expert</text>
+        <rect class="box teal" x="630" y="200" width="120" height="40" rx="8"/><text class="s" x="690" y="224" text-anchor="middle">noise → aksi</text>
+        <path class="ln" d="M750 220H778" marker-end="url(#ah37c)"/>
+        <rect class="box teal" x="780" y="196" width="150" height="48" rx="8"/>
+        <path class="ln teal" d="M788 232 C 810 204, 830 236, 850 214 S 892 206, 922 224"/>
+        <path class="ln teal" d="M788 238 C 812 216, 834 244, 856 226 S 894 220, 922 236" style="opacity:.6"/>
+        <text class="s" x="855" y="262" text-anchor="middle">potongan 50 × D</text>
+      </g>
+      <g data-tip="<b>Laju</b><br>RT-2 55B: 1–3 Hz dari cloud; OpenVLA: ±6 Hz di satu RTX 4090; π0: kendali hingga 50 Hz lewat potongan aksi.">
+        <rect class="box" x="20" y="306" width="920" height="100" rx="12"/>
+        <text class="t orange" x="40" y="336">Token klasik: 1–6 Hz</text><text class="s" x="40" y="358">RT-2 55B 1–3 Hz (cloud) · RT-2 5B ±5 Hz · OpenVLA ±6 Hz (RTX 4090)</text><text class="s" x="40" y="378">satu token per dimensi, dibangkitkan satu per satu</text>
+        <text class="t teal" x="500" y="336">Potongan kontinu: hingga 50 Hz</text><text class="s" x="500" y="358">π0: 50 aksi per potongan, 73 ms per inferensi (RTX 4090)</text><text class="s" x="500" y="378">satu inferensi menghasilkan banyak langkah kendali</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 37.3.</b> VLA: dari kamera dan instruksi ke aksi. Backbone-nya VLM biasa; yang membedakan VLA adalah cara mengeluarkan aksi (token aksi atau action expert), data trajektori robot, dan tuntutan waktu nyata. Diadaptasi dari RT-2, OpenVLA, dan π0.</figcaption>
+  </figure>
+
+  <h3>Garis keturunan: RT-1 → RT-2 → OpenVLA</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>Backbone</th><th>Keluaran per langkah</th><th>Laju</th><th>Parameter</th></tr></thead>
+      <tbody>
+        <tr><td>RT-1 (13 Des 2022)</td><td>EfficientNet berkondisi FiLM + TokenLearner + Transformer (bukan VLM)</td><td>11 token: 7 lengan, 3 basis, 1 mode; 256 bin</td><td>3 Hz</td><td>35M</td></tr>
+        <tr><td>RT-2-PaLI-X (Jul 2023)</td><td>VLM PaLI-X</td><td>8 token bilangan bulat</td><td>1–3 Hz (dari cloud)</td><td>55B (versi 5B ±5 Hz)</td></tr>
+        <tr><td>OpenVLA (13 Jun 2024)</td><td>DINOv2 + <span data-g="SigLIP">SigLIP</span> → proyektor → Llama 2 7B</td><td>7 token: Δpos 3, Δrot 3, gripper</td><td>±6 Hz (1× RTX 4090, bf16)</td><td>7.541.237.184</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="arXiv 2212.06817 (RT-1), 2307.15818 (RT-2), 2406.09246 (OpenVLA); parameter OpenVLA dari safetensors HF openvla/openvla-7b" data-tanggal="dibuka 24 Des 2026"></p>
+  <p>RT-1 dilatih pada 130 ribu episode dari 13 robot selama 17 bulan, total 744 tugas. RT-2 mengganti backbone-nya dengan VLM raksasa dan, menurut 6.000 trial evaluasinya, memperlihatkan generalisasi semantik: misalnya meletakkan benda di atas angka atau ikon tertentu yang tidak pernah muncul di data robot. Harganya kecepatan: versi 55B hanya 1–3 Hz dan harus dilayani dari cloud multi-TPU. OpenVLA membuka resep ini: 970 ribu demonstrasi dari Open X-Embodiment, lisensi MIT, dan menurut paper-nya mengungguli RT-2-X (55B) sebesar 16,5 poin absolut pada 29 tugas dengan parameter 7× lebih sedikit.</p>
+  <p>Perhatikan angka parameternya. Paper menyebut model 7B, metadata safetensors mencatat 7.541.237.184. Angka bulat itu tidak dimaksudkan sebagai hitungan persis: berkas bobot memuat seluruh model, termasuk dua <span data-g="Vision encoder">encoder visi</span> dan proyektor di samping backbone Llama 2 7B. Kebiasaan yang baik: cocokkan klaim ukuran dengan metadata berkas bila bobotnya terbuka, dan catat apakah angka yang dikutip termasuk encoder visi.</p>
+
+  <h3>Hubungan dengan VLM</h3>
+  <p>Backbone VLA sama dengan <span data-g="Vision–language model">VLM</span>: <span data-g="Patch gambar">patch gambar</span> menjadi token, digabung dengan token teks, lalu diproses LLM (<a href="../m34-vision-language/index.html#s-projector">M34</a>). Yang ditambahkan ada tiga: cara menulis aksi (token aksi atau kepala aksi kontinu, dua bagian berikut), data trajektori robot, dan tuntutan waktu nyata.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "VLA hanyalah chatbot yang dipasang di robot."</b> (1) Keluarannya vektor aksi pada 3–200 Hz, bukan paragraf. (2) Ia dilatih ulang pada trajektori robot; VLM saja tidak tahu cara menerjemahkan "ambil" menjadi gerakan sendi. (3) Ia berjalan dalam loop tertutup dengan batas latensi; Gemini Robotics memecah sistemnya menjadi backbone di cloud dan dekoder aksi lokal justru karena itu. (4) Vendor memisahkan model penalaran dari model aksi: Google DeepMind menyebut Gemini Robotics-ER "a vision language model (VLM) that acts as our agent", yang memberi instruksi ke VLA penghasil perintah motor.</p>
+  </div>
+  <div class="callout intuition">
+    <p>VLM menjawab dengan kalimat, VLA menjawab dengan gerakan. Pengetahuan web membantu bagian "apa" ("benda mana yang bisa dipakai sebagai palu?"). Bagian "bagaimana" (sudut pergelangan, kekuatan genggaman, waktu menutup gripper) hanya bisa dipelajari dari data robot. Karena itu kualitas VLA dibatasi data aksinya, bukan kecerdasan bahasanya.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-token-aksi" data-title="Token aksi">
+  <h2>Token aksi: aksi kontinu menjadi "bahasa" lain</h2>
+  <p>LLM hanya bisa memilih token dari kosakata. Supaya ia bisa "menulis" aksi kontinu, rentang tiap dimensi aksi dipotong menjadi B kotak (bin) dan tiap kotak diberi satu token. Aksi menjadi bahasa lain dengan kosakata B kata per dimensi. Inilah <span data-g="Token aksi">token aksi</span>, cara RT-1, RT-2, dan OpenVLA mengeluarkan aksi.</p>
+  <p>Untuk dimensi \(d\) dengan rentang \([lo_d, hi_d]\) dan B bin seragam, lebar bin \(\Delta_d = (hi_d - lo_d)/B\). Encode dan decode-nya:</p>
+  $$i_d = \min\!\Bigl(\Bigl\lfloor \frac{\operatorname{clip}(a_d) - lo_d}{\Delta_d}\Bigr\rfloor,\; B-1\Bigr),\qquad \hat a_d = lo_d + \bigl(i_d + \tfrac12\bigr)\Delta_d .$$
+  <dl class="eq-explain">
+    <dt>\(a_d\)</dt><dd>nilai kontinu dimensi \(d\), mis. perubahan posisi x ujung lengan setelah dinormalisasi ke [−1, 1]</dd>
+    <dt>\(\operatorname{clip}\)</dt><dd>jepit ke \([lo_d, hi_d]\) dulu; nilai di luar rentang tidak punya bin</dd>
+    <dt>\(\lfloor\cdot\rfloor\)</dt><dd>floor (bulatkan ke bawah), bukan pembulatan biasa</dd>
+    <dt>\(\min(\cdot, B-1)\)</dt><dd>nilai tepat di \(hi_d\) memberi indeks B; dipaksa masuk bin terakhir</dd>
+    <dt>\(\hat a_d\)</dt><dd>hasil decode: pusat bin</dd>
+  </dl>
+
+  <h3>Hitungan wajib: token, bit, dan galat</h3>
+  <figure class="fig" id="video-token-aksi">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-token-aksi.jpg" src="../../videos/v-token-aksi.mp4" aria-label="Video: Token aksi: gerakan robot yang ditulis model bahasa"></video>
+    <figcaption><b>Video 187 detik, bernarasi.</b> Satu geseran robot diubah menjadi nomor bin lalu dikembalikan lagi, dengan angka yang sama seperti hitungan 8 bin di bawah ini (−0,3 dan 0,26). Sesudah itu binnya dijadikan 256, dan harganya dihitung: 350 token per detik. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <ul>
+    <li><b>Token per langkah</b> = D (satu token per dimensi). Token per potongan H langkah = D·H. Token per detik pada frekuensi kendali f = D·f.</li>
+    <li><b>Ukuran kosakata aksi</b> = B. Informasi per dimensi = \(\log_2 B\) bit: 8 bit untuk 256 bin, 4 bit untuk 16 bin.</li>
+    <li><b>Galat kuantisasi maksimum.</b> Bin ke-\(i\) meliputi \([lo + i\Delta,\, lo + (i+1)\Delta)\) dan pusatnya di \(lo + (i + \tfrac12)\Delta\). Titik terjauh dari pusat ada di tepi bin, berjarak \(\tfrac12\Delta\). Jadi untuk setiap \(a\) di dalam rentang:</li>
+  </ul>
+  $$\lvert a - \hat a\rvert \;\le\; \frac{\Delta}{2} \;=\; \frac{hi - lo}{2B}.$$
+  <p>Untuk rentang [−1, 1]: B = 256 memberi Δ = 0,0078125 dan galat maks 0,00390625; B = 16 memberi 0,0625; B = 4 memberi 0,25. Di luar rentang nilai dijepit, sehingga galatnya tidak lagi terbatas. <b>Cek dengan tangan</b> untuk B = 8 (Δ = 0,25): a = −0,3 memberi (−0,3 + 1)/0,25 = 2,8, floor 2, decode −1 + 2,5 × 0,25 = −0,375 (galat 0,075). a = 0,26 memberi 5,04, bin 5, decode 0,375 (galat 0,115). a = 1,0 memberi tepat 8, dipaksa ke bin 7, decode 0,875: galatnya 0,125 = Δ/2, persis batas atas.</p>
+  <p><b>Kecepatan.</b> Aksi 7 dimensi pada 50 Hz berarti 7 × 50 = 350 token per detik; lengan ganda 14 dimensi pada 50 Hz berarti 700 token per detik (angka "naive" di Tabel I paper FAST). Bandingkan dengan OpenVLA: ±6 Hz × 7 token ≈ 42 token per detik (turunan dari angka paper, bukan angka paper). Dekode autoregresif token demi token tidak sanggup mengejar 350 token per detik dengan model 7B, dan itulah sebabnya VLA token klasik berjalan pada 1–6 Hz.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>f</th><th>B</th><th>RMSE di titik sampel</th><th>galat maks</th><th>batas Δ/2 = 1/B</th><th>token/detik (D = 7)</th></tr></thead>
+      <tbody>
+        <tr><td>5 Hz</td><td>4</td><td>0,108336</td><td>0,180464</td><td>0,25</td><td>35</td></tr>
+        <tr><td>5 Hz</td><td>256</td><td>0,002408</td><td>0,003551</td><td>0,003906</td><td>35</td></tr>
+        <tr><td>50 Hz</td><td>16</td><td>0,034026</td><td>0,061572</td><td>0,0625</td><td>350</td></tr>
+        <tr><td>50 Hz</td><td>256</td><td>0,002403</td><td>0,003881</td><td>0,003906</td><td>350</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Sinyal ujinya \(a(t) = 0{,}6\sin(2\pi\cdot 0{,}5\,t) + 0{,}3\sin(2\pi\cdot 1{,}3\,t + 0{,}7)\) selama 2 detik (dijalankan, <code>code/diskretisasi_aksi.py</code>). Galat maks selalu di bawah batas Δ/2, dan RMSE turun hampir sebanding 1/B. Tabel ini hanya mengukur galat <b>di titik sampel</b>. Lab di bawah menambah satu ukuran yang sering terlupa: galat <b>di antara</b> sampel.</p>
+
+  <h3>Detail OpenVLA: "256 bin" yang ternyata 255</h3>
+  <p>Paper OpenVLA membagi tiap dimensi menjadi 256 bin dengan lebar yang "uniformly divide the interval between the 1st and 99th quantile of the actions in the training data". Memakai kuantil, bukan nilai minimum dan maksimum, mencegah segelintir outlier memperlebar semua bin; harganya, ±2% data latih jatuh di luar rentang dan dijepit. Token aksinya menimpa "the 256 least used tokens in the Llama tokenizer's vocabulary (which corresponds to the last 256 tokens)". Kodenya (<code>prismatic/vla/action_tokenizer.py</code>) membagi aksi yang sudah dinormalisasi ke [−1, 1] dengan <code>np.linspace(-1, 1, 256)</code>. Itu 256 <b>tepi</b>, jadi hanya ada 255 interval dan 255 pusat bin; komentar di kode sendiri menjelaskan kasus tepi ini. Galat maks efektifnya 1/255 = 0,0039216, bukan 1/256. Detail kecil, tetapi contoh bagus bahwa "256 bin" di paper tidak sama dengan implementasinya.</p>
+  <div class="code" data-lang="python" data-file="code/diskretisasi_aksi.py (cuplikan)" data-verif="dijalankan" data-verif-note="numpy 2.5.5, &lt; 1 detik">
+<script type="text/plain">
+def encode(a, B, lo=-1.0, hi=1.0):
+    a = np.clip(a, lo, hi)
+    d = (hi - lo) / B
+    return np.minimum(np.floor((a - lo) / d).astype(int), B - 1)
+
+def decode(idx, B, lo=-1.0, hi=1.0):
+    d = (hi - lo) / B
+    return lo + (idx + 0.5) * d
+
+def openvla_roundtrip(a, n_bins=256, lo=-1.0, hi=1.0):   # meniru tokenizer aksi OpenVLA
+    bins = np.linspace(lo, hi, n_bins)                    # 256 TEPI
+    centers = (bins[:-1] + bins[1:]) / 2.0                # 255 pusat
+    dig = np.digitize(np.clip(a, lo, hi), bins)           # 1..256
+    return centers[np.clip(dig - 1, 0, centers.shape[0] - 1)]
+
+xs = [-1.0, -0.3, 0.0, 0.26, 0.999, 1.0]
+print([(x, int(encode(x, 8)), float(decode(encode(x, 8), 8))) for x in xs])
+print(openvla_roundtrip(np.array([-1.0, -0.5, 0.0, 0.3, 0.9999, 1.0])).round(6).tolist())
+</script>
+    <ol class="ann">
+      <li data-lines="2-4">Urutan penting: jepit, bagi dengan lebar bin, floor, lalu paksa indeks B ke B − 1. Tanpa <code>np.minimum</code>, aksi tepat 1,0 menjadi indeks 8 untuk B = 8, satu lewat dari kosakata.</li>
+      <li data-lines="6-8">Decode ke pusat bin. Informasi di dalam bin hilang permanen: inilah galat kuantisasi.</li>
+      <li data-lines="10-14"><code>np.linspace(lo, hi, 256)</code> memberi 256 tepi dan 255 interval. <code>np.digitize</code> mengembalikan 256 untuk nilai tepat di tepi terakhir, jadi indeksnya dikurangi 1 lalu dijepit.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[(-1.0, 0, -0.875), (-0.3, 2, -0.375), (0.0, 4, 0.125), (0.26, 5, 0.375), (0.999, 7, 0.875), (1.0, 7, 0.875)]
+[-0.996078, -0.501961, 0.0, 0.298039, 0.996078, 0.996078]</pre>
+  <div class="fn-ref" data-fns="numpy.clip,numpy.floor,numpy.minimum,numpy.linspace,numpy.digitize"></div>
+
+  <div class="lab" id="lab-token-aksi" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Aksi menjadi Token</h3></div>
+    <p class="lab-goal">Yang harus disadari: aksi bisa diperlakukan sebagai "bahasa" lain, dengan kompromi antara resolusi (B bin) dan panjang sekuens (D·f token per detik). Kurva halus adalah lintasan aksi satu dimensi; titik adalah sampel yang dikirim pada f Hz; tangga oranye adalah aksi yang benar-benar dijalankan robot setelah decode (ditahan sampai sampel berikutnya).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="sig" aria-label="Lintasan aksi kontinu, titik sampel, dan tangga hasil decode token, ditambah pita token potongan pertama"></canvas>
+        <canvas data-role="bars" aria-label="Batang galat di titik sampel dan di antara sampel, serta batang token per detik naif dan FAST"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl" data-role="ctrl-b"><span>Jumlah bin B</span><output></output><input type="range" data-c="b" min="2" max="8" step="1" value="4" data-fmt="pow2" aria-label="Jumlah bin (pangkat dua)"></label>
+        <div class="ctrl"><span>Frekuensi kendali f</span><div class="seg" data-c="f"><button type="button" data-value="5">5 Hz</button><button type="button" data-value="10" class="on">10 Hz</button><button type="button" data-value="20">20 Hz</button><button type="button" data-value="50">50 Hz</button></div></div>
+        <label class="ctrl"><span>Dimensi aksi D</span><output></output><input type="range" data-c="d" min="1" max="14" step="1" value="7"></label>
+        <label class="ctrl"><span>Panjang potongan H (langkah)</span><output></output><input type="range" data-c="h" min="1" max="50" step="1" value="10"></label>
+        <div><label class="toggle"><input type="checkbox" data-c="ov"> Gaya OpenVLA (256 tepi, 255 pusat)</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="fast"> Tampilkan FAST (Tabel I paper)</label></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="dihitung di browser (rumus R37 §7.2, sama dengan code/diskretisasi_aksi.py); batang FAST: Tabel I arXiv 2501.09747 (data bersumber)" data-tanggal="26 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu dicoba</summary>
+      <ul>
+        <li>Bawaan (B = 16, f = 10 Hz, D = 7, H = 10): RMSE di titik sampel 0,0375, galat maks 0,0560 (di bawah batas 0,0625), 70 token per detik, 70 token per potongan, 280 bit per detik.</li>
+        <li>Naikkan B dari 16 ke 256 dengan f tetap 10 Hz: RMSE di titik sampel turun ±19× (0,0375 → 0,0020) dan token per detik tetap 70. Tetapi galat di antara sampel hampir tidak berubah (0,1073 → 0,1099): tangga tetap lebar.</li>
+        <li>Dengan B = 256, naikkan f ke 50 Hz: galat di antara sampel turun ke 0,0217, tetapi token per detik melonjak 5× menjadi 350. Resolusi B mengatur galat di titik sampel; frekuensi f mengatur galat di antara sampel dan panjang sekuens.</li>
+        <li>Pasang D = 14 dan f = 50 Hz (lengan ganda): 700 token per detik. Nyalakan FAST: baris "Shirt Fold" di paper FAST memakai rata-rata 53 token untuk potongan 1 detik yang sama (13,2× lebih pendek).</li>
+        <li>Nyalakan gaya OpenVLA: batas galat menjadi 1/255 = 0,003922, sedikit lebih besar dari 1/256.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Potongan aksi (action chunking)</h3>
+  <p>Satu token aksi per langkah membuat model harus "berpikir" setiap 20 ms pada 50 Hz. ACT (Zhao dkk., Apr 2023) memilih jalan lain: memprediksi k aksi sekaligus. Inilah <span data-g="Action chunking">action chunking</span>. Pada ablasinya, keberhasilan naik dari 1% (k = 1) ke 44% (k = 100) <span class="claim" data-claim="resmi"></span>. Teleoperasi dan perekaman berjalan 50 Hz, modelnya ±80M parameter, dan 6 tugas halus mencapai 80–90% sukses dari hanya 10 menit demonstrasi (50 demo) per tugas. Potongan mengurangi galat bertumpuk dengan memperpendek horizon efektif k kali. Potongan yang tumpang-tindih bisa dirata-ratakan (<i>temporal ensembling</i>) dengan bobot \(w_i = \exp(-m\,i)\), supaya sambungannya halus.</p>
+
+  <h3>FAST: mengompres token aksi seperti mengompres gambar</h3>
+  <p>Paper FAST (Pertsch dkk., 16 Jan 2025) menunjuk masalah yang lebih halus. Pada frekuensi tinggi, token aksi berurutan nyaris sama, sehingga "marginal information content" tiap token mendekati nol dan pelatihan next-token melambat: model bisa menebak benar hanya dengan menyalin token sebelumnya. Solusinya mirip cara JPEG mengompres gambar (transformasi kosinus lalu kuantisasi), ditambah BPE:</p>
+  <ol class="steps">
+    <li>Normalisasi tiap dimensi: kuantil 1% dan 99% dipetakan ke [−1, 1].</li>
+    <li>DCT (discrete cosine transform) per dimensi sepanjang potongan: gerakan halus terkumpul di sedikit koefisien frekuensi rendah.</li>
+    <li>Kalikan dengan skala (10) lalu bulatkan: kebanyakan koefisien menjadi nol.</li>
+    <li>Ratakan matriks koefisien dengan frekuensi rendah semua dimensi lebih dulu.</li>
+    <li>Kompres dengan <a href="../m06-tokenisasi/index.html#s-bpe"><span data-g="BPE">BPE</span></a> (M06) berkosakata 1024.</li>
+  </ol>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Dataset</th><th>D</th><th>f</th><th>naif (= D·f)</th><th>FAST</th><th>kompresi</th></tr></thead>
+      <tbody>
+        <tr><td>BridgeV2</td><td>7</td><td>5 Hz</td><td>35</td><td>20</td><td>1,75×</td></tr>
+        <tr><td>DROID</td><td>7</td><td>15 Hz</td><td>105</td><td>29</td><td>3,6×</td></tr>
+        <tr><td>Bussing</td><td>7</td><td>20 Hz</td><td>140</td><td>28</td><td>5,0×</td></tr>
+        <tr><td>Shirt Fold</td><td>14</td><td>50 Hz</td><td>700</td><td>53</td><td>13,2×</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Tabel I arXiv 2501.09747 (FAST): token rata-rata per potongan 1 detik" data-tanggal="dibuka 24 Des 2026"></p>
+  <p>Pola tabelnya jelas: makin tinggi frekuensinya, makin redundan token naifnya, makin besar kompresinya. Ilustrasi kursus (bukan angka paper): pada sinyal uji di atas, potongan 1 detik pada 50 Hz, DCT ortonormal dengan skala 10 menyisakan hanya <b>8 dari 50</b> koefisien bukan nol, dan rekonstruksinya ber-RMSE 0,0145. Menurut paper FAST, π0 autoregresif dengan token FAST menyamai π0 versi difusi pada 10 ribu jam data dengan waktu pelatihan hingga 5× lebih singkat <span class="claim" data-claim="resmi"></span>.</p>
+  <div class="fn-ref" data-fns="scipy.fft.dct,scipy.fft.idct"></div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "makin banyak bin, makin baik."</b> Resolusi hanya naik \(\log_2 B\) bit per dimensi, sedangkan frekuensi tinggi melipatgandakan panjang sekuens. Lab di atas menunjukkan bahwa B = 256 pada 10 Hz masih menyisakan galat 0,11 di antara sampel. Lab berikutnya memperlihatkan efek yang sama pada lengan: 256 bin pada 5 Hz lebih buruk daripada 64 bin pada 10 Hz. Kompromi yang sebenarnya ada pada resolusi × panjang sekuens × laju dekode.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-action-expert" data-title="Action expert">
+  <h2>Action expert: memahat potongan aksi dengan flow matching</h2>
+  <p>Alih-alih menulis aksi digit demi digit, model bisa "memahat" seluruh potongan aksi dari noise: mulai dari vektor acak, lalu dalam beberapa langkah menggesernya menuju potongan aksi yang masuk akal. Bagian model yang mengerjakan ini disebut <span data-g="Action expert">action expert</span>, dan cara melatihnya yang paling banyak dipakai VLA 2025–2026 adalah <span data-g="Flow matching">flow matching</span>. Teori umum model generatif berbasis difusi dan kepala difusi di dalam LLM dibahas di <a href="../m36-generasi-multimodal/index.html#s-kepala-diffusion">M36</a>; di sini fokusnya pemakaian untuk aksi.</p>
+
+  <h3>π0 (Physical Intelligence, 31 Okt 2024)</h3>
+  <ul>
+    <li>Backbone VLM diinisialisasi dari PaliGemma (±3B), ditambah "300M parameters for the action expert (which is initialized from scratch) for a total of 3.3 billion parameters". Action expert diperkecil ke width 1024 dan mlp_dim 4096.</li>
+    <li>Action expert adalah <b>bobot terpisah untuk token keadaan robot dan token aksi di dalam Transformer yang sama</b>. Paper menyebutnya mirip <a href="../m19-mixture-of-experts/index.html#s-gagasan"><span data-g="Mixture of Experts">mixture of experts</span></a> dengan dua "expert". Token aksi yang berisik bisa melihat seluruh prefiks gambar, bahasa, dan keadaan.</li>
+    <li>Keluarannya potongan aksi \(\mathbf A_t = [a_t, \dots, a_{t+H-1}]\) dengan <b>H = 50</b>.</li>
+    <li>Data latih: "over 10,000 hours of robot data" ditambah dataset terbuka OXE, dari robot satu lengan, dua lengan, dan manipulator bergerak <span class="claim" data-claim="resmi"></span>.</li>
+  </ul>
+
+  <h3>Penurunan: flow matching untuk aksi</h3>
+  <p>Ambil potongan aksi dari data \(\mathbf A\), noise \(\epsilon \sim \mathcal N(0, I)\), dan waktu \(\tau \in [0, 1]\). Definisikan titik di garis lurus dari noise ke data (konvensi paper π0 versi arXiv v4):</p>
+  $$\mathbf A^\tau = \tau\,\mathbf A + (1-\tau)\,\epsilon .$$
+  <p>Pada τ = 0 kita berada di noise; pada τ = 1 di data. Turunkan terhadap τ: \(\tfrac{d\mathbf A^\tau}{d\tau} = \mathbf A - \epsilon\). Kecepatan sepanjang garis itu konstan, dan menjadi target yang diregresi jaringan:</p>
+  $$\mathbf u = \mathbf A - \epsilon,\qquad \mathcal L(\theta) = \mathbb E_{\mathbf A,\, \epsilon,\, \tau}\,\bigl\lVert \mathbf v_\theta(\mathbf A^\tau, \mathbf o, \tau) - \mathbf u \bigr\rVert^2 .$$
+  <dl class="eq-explain">
+    <dt>\(\mathbf v_\theta\)</dt><dd>jaringan (action expert) yang menebak kecepatan dari titik berisik \(\mathbf A^\tau\), pengamatan \(\mathbf o\) (gambar, bahasa, keadaan robot), dan waktu τ</dd>
+    <dt>\(\mathbf o\)</dt><dd>pengamatan; pada π0 berupa prefiks token gambar + bahasa + keadaan yang diproses backbone VLM</dd>
+    <dt>τ</dt><dd>π0 mengambilnya dari distribusi beta bergeser \(p(\tau) = \mathrm{Beta}\bigl(\tfrac{s-\tau}{s};\, 1{,}5,\, 1\bigr)\) dengan s = 0,999, yang menekankan τ kecil (lebih berisik)</dd>
+  </dl>
+  <p>Saat inferensi, mulai dari noise murni (τ = 0) dan ikuti kecepatan yang ditebak dengan integrasi Euler, langkah δ = 0,1, jadi <b>10 langkah</b>:</p>
+  $$\mathbf A^{\tau+\delta} = \mathbf A^\tau + \delta\,\mathbf v_\theta(\mathbf A^\tau, \mathbf o, \tau).$$
+  <p><b>Catatan konvensi.</b> Kode resmi openpi (<code>src/openpi/models/pi0.py</code>) memakai arah waktu terbalik, "where t=1 is noise and t=0 is the target": \(x_t = t\,\epsilon + (1-t)\mathbf A\), \(u_t = \epsilon - \mathbf A\), integrasi dari t = 1 dengan dt = −1/10. Kedua konvensi setara; yang salah adalah mencampurnya dalam satu kode.</p>
+
+  <h3>Hitungan: mengapa satu langkah tidak cukup</h3>
+  <p><b>Target tunggal.</b> Misalkan semua demonstrasi sama, A = 0,8, dan noise yang terambil ε = −1,2. Kecepatannya konstan A − ε = 2. Sepuluh langkah Euler masing-masing menambah 0,1 × 2 = 0,2, jadi −1,2 + 10 × 0,2 = 0,8: tiba tepat. Bila data hanya satu titik, satu langkah juga cukup.</p>
+  <p><b>Dua cara benar.</b> Sekarang demonstrasinya dua mode berpeluang sama, A ∈ {−0,5; +0,5}: gripper boleh mendekat dari kiri atau dari kanan. Jaringan terbaik yang mungkin mempelajari kecepatan rata-rata bersyarat \(v^*(x, \tau) = \mathbb E[\mathbf A - \epsilon \mid \mathbf A^\tau = x]\). Pada τ = 0, titik \(x\) <i>adalah</i> noise itu sendiri dan belum berisi informasi tentang mode, sehingga \(v^*(x, 0) = \mathbb E[\mathbf A] - x = -x\). Satu langkah Euler dengan δ = 1 membawa setiap titik ke \(x + (0 - x) = 0\): <b>semua sampel runtuh ke rata-rata</b>, posisi di tengah dua pilihan yang sama-sama salah. Untuk τ &gt; 0 kecepatannya menjadi campuran berbobot:</p>
+  $$v^*(x,\tau) = \sum_m w_m(x,\tau)\Bigl(A_m - \frac{x-\tau A_m}{1-\tau}\Bigr),\qquad w_m \propto \exp\!\Bigl(-\frac{(x-\tau A_m)^2}{2(1-\tau)^2}\Bigr).$$
+  <p>Dari empat titik noise x₀ = [−1; −0,2; 0,3; 1,5]: satu langkah memberi [0; 0; 0; 0]; dua langkah memberi [−0,2311; −0,0498; 0,0744; 0,3176]; sepuluh langkah memberi [−0,5; −0,5; 0,5; 0,5] (dijalankan, <code>code/angka_m37.py</code>). Langkah-langkah awal yang kecil memberi waktu bagi tiap sampel untuk "memilih" mode sebelum bergerak jauh. Inilah keunggulan flow dan difusi dibanding regresi biasa, yang akan selalu menebak rata-rata.</p>
+  <p>Loop pelatihannya sendiri pendek. Kode di bawah melatih \(\mathbf v_\theta\) kecil (4.417 parameter) pada data dua mode yang sama sebagai smoke test di CPU: buktinya hanya bahwa kode berjalan dan loss turun, bukan hasil riset.</p>
+  <div class="code" data-lang="python" data-file="code/flow_matching_smoke.py (cuplikan)" data-verif="smoke" data-verif-note="torch 2.16.0+cpu, model mainan 4.417 parameter, 3–6 detik (satu mesin, beban paralel)">
+<script type="text/plain">
+def flow_loss(model: nn.Module, n: int = 512) -> torch.Tensor:
+    A = sample_actions(n)                                   # data
+    eps = torch.randn_like(A)                               # noise
+    tau = S * (1 - beta.sample((n, 1)))                     # waktu, condong ke tau kecil
+    A_tau = tau * A + (1 - tau) * eps                       # titik di garis lurus noise -> data
+    u = A - eps                                             # target kecepatan (turunan A_tau terhadap tau)
+    return ((model(A_tau, tau) - u) ** 2).mean()
+
+@torch.no_grad()
+def euler_sample(model: nn.Module, x0: torch.Tensor, steps: int) -> torch.Tensor:
+    x, d = x0.clone(), 1.0 / steps
+    for k in range(steps):
+        tau = torch.full_like(x, k * d)
+        x = x + d * model(x, tau)                           # A^{tau+d} = A^tau + d·v_theta
+    return x
+
+model = Velocity()                                          # MLP kecil v_theta(x, tau): 2 -> 64 -> 64 -> 1
+opt = torch.optim.Adam(model.parameters(), lr=1e-3)
+for step in range(1, 1501):
+    loss = flow_loss(model)
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
+</script>
+    <ol class="ann">
+      <li data-lines="2">Data mainan: aksi "gripper" −0,5 atau +0,5 dengan peluang sama, yaitu dua cara benar.</li>
+      <li data-lines="4">Waktu τ diambil dari distribusi beta bergeser seperti π0 (S = 0,999, Beta(1,5; 1)), sehingga contoh berisik (τ kecil) lebih sering dilatih.</li>
+      <li data-lines="5-7">Inti flow matching: interpolasi garis lurus dan target kecepatan A − ε. Targetnya acak (bergantung ε), jadi loss tidak bisa turun ke nol; yang dipelajari adalah rata-rata bersyaratnya.</li>
+      <li data-lines="10-15">Sampling = integrasi Euler dari noise. Jumlah langkah adalah tombol kompromi antara mutu dan latensi.</li>
+      <li data-lines="17-23">Loop Adam biasa. Di berkas lengkap, loss rata-rata 20 batch dicetak tiap 500 langkah dan skrip gagal bila loss tidak turun.</li>
+    </ol>
+  </div>
+  <pre class="code-out">parameter: 4417
+loss awal (rata-rata 20 batch): 1.2023
+langkah  500: loss 0.7275
+langkah 1000: loss 0.6481
+langkah 1500: loss 0.6066
+ 1 langkah Euler: rata-rata |x| = 0.070, |x| &lt; 0,15 (di tengah): 89.5%, dekat ±0,5: 0.3%
+ 2 langkah Euler: rata-rata |x| = 0.204, |x| &lt; 0,15 (di tengah): 26.6%, dekat ±0,5: 0.8%
+10 langkah Euler: rata-rata |x| = 0.428, |x| &lt; 0,15 (di tengah): 6.9%, dekat ±0,5: 76.2%
+waktu: 2.9 s</pre>
+  <div class="fn-ref" data-fns="torch.randn_like,torch.full_like,torch.no_grad,torch.optim.Adam,torch.distributions.Beta"></div>
+  <p>Hasil smoke test mengulang pola analitiknya: dengan 1 langkah, 89,5% sampel berhenti di tengah; dengan 10 langkah, 76,2% sampel tiba dekat salah satu mode. Model mainan ini belum sempurna (analitiknya 100%), dan memang tidak perlu: tugasnya hanya membuktikan bahwa loop pelatihan di atas benar.</p>
+
+  <h3>Anggaran waktu π0</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tahap (RTX 4090)</th><th>Waktu</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>Encoder gambar</td><td>14 ms</td><td></td></tr>
+        <tr><td>Forward pengamatan (prefiks)</td><td>32 ms</td><td>dihitung sekali; <a href="../m13-gpt-dari-nol/index.html#s-kv-cache"><span data-g="KV cache">KV cache</span></a>-nya dipakai ulang oleh 10 langkah aksi</td></tr>
+        <tr><td>10 forward aksi (Euler)</td><td>27 ms</td><td>hanya token aksi yang dihitung ulang</td></tr>
+        <tr><td><b>Total di robot</b></td><td><b>73 ms</b></td><td>off-board 86 ms (13 ms jaringan)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="arXiv 2410.24164 v4 (π0), Tabel I dan lampiran inferensi" data-tanggal="dibuka 24 Des 2026"></p>
+  <p>Robot UR5e dan Franka berjalan 20 Hz dengan inferensi tiap 0,8 detik (setelah 16 aksi); robot lain 50 Hz dengan inferensi tiap 0,5 detik (setelah 25 dari 50 aksi). Potongan dijalankan open-loop. Temporal ensembling sempat dicoba dan menurut paper "hurt policy performance". Bandingkan dengan token aksi: satu inferensi 73 ms memberi setengah detik kendali 50 Hz untuk semua sendi sekaligus.</p>
+
+  <figure class="fig wide" id="g-token-vs-expert">
+    <svg class="dg" viewBox="0 0 960 420" role="img" aria-label="Perbandingan token aksi yang diperbarui 5 Hz dengan potongan 50 aksi kontinu dari action expert pada sumbu waktu 1 detik">
+      <defs><marker id="ah37d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah teal"/></marker><marker id="ah37d2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah orange"/></marker></defs>
+      <text class="t orange" x="40" y="24">Token aksi: 256 bin, diperbarui 5 Hz</text>
+      <text class="t teal" x="520" y="24">Action expert: potongan 50 aksi sekaligus</text>
+      <path class="ln" d="M40 190H440M520 190H920"/>
+      <text class="s" x="40" y="206">0 s</text><text class="s" x="440" y="206" text-anchor="end">1 s</text><text class="s" x="520" y="206">0 s</text><text class="s" x="920" y="206" text-anchor="end">1 s</text>
+      <g data-tip="<b>Lintasan acuan</b><br>Sinyal uji Lab 37.2 selama 1 detik."><path class="ln thick" style="stroke:var(--muted);opacity:.7" d="M40.0 151.3L46.7 139.2L53.3 127.9L60.0 117.5L66.7 108.2L73.3 100.0L80.0 93.0L86.7 87.2L93.3 82.6L100.0 79.3L106.7 77.1L113.3 76.0L120.0 76.1L126.7 77.1L133.3 79.1L140.0 81.8L146.7 85.2L153.3 89.1L160.0 93.4L166.7 98.0L173.3 102.7L180.0 107.4L186.7 111.9L193.3 116.1L200.0 120.0L206.7 123.3L213.3 126.0L220.0 128.1L226.7 129.5L233.3 130.0L240.0 129.8L246.7 128.9L253.3 127.1L260.0 124.7L266.7 121.6L273.3 117.9L280.0 113.7L286.7 109.1L293.3 104.3L300.0 99.3L306.7 94.3L313.3 89.5L320.0 84.9L326.7 80.7L333.3 77.1L340.0 74.1L346.7 72.0L353.3 70.8L360.0 70.6L366.7 71.5L373.3 73.6L380.0 76.9L386.7 81.4L393.3 87.1L400.0 94.1L406.7 102.2L413.3 111.5L420.0 121.9L426.7 133.2L433.3 145.4L440.0 158.3"/></g>
+      <g data-tip="<b>Tangga token</b><br>Aksi dikuantisasi 256 bin dan hanya diperbarui tiap 0,2 detik; di antaranya robot menahan perintah lama."><path class="ln orange thick" d="M40.0 151.7L120.0 151.7L120.0 76.7L200.0 76.7L200.0 120.5L280.0 120.5L280.0 114.2L360.0 114.2L360.0 70.5L440.0 70.5"/></g>
+      <g data-tip="<b>35 token per detik</b><br>7 dimensi × 5 pembaruan; tiap token dibangkitkan satu per satu.">
+        <g class="m37-tokrow">
+          <rect class="box orange" x="42" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="53" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="64" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="75" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="86" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="97" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="108" y="222" width="9" height="16" rx="2"/>
+          <rect class="box orange" x="122" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="133" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="144" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="155" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="166" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="177" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="188" y="222" width="9" height="16" rx="2"/>
+          <rect class="box orange" x="202" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="213" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="224" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="235" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="246" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="257" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="268" y="222" width="9" height="16" rx="2"/>
+          <rect class="box orange" x="282" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="293" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="304" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="315" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="326" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="337" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="348" y="222" width="9" height="16" rx="2"/>
+          <rect class="box orange" x="362" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="373" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="384" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="395" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="406" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="417" y="222" width="9" height="16" rx="2"/><rect class="box orange" x="428" y="222" width="9" height="16" rx="2"/>
+        </g>
+        <path class="ln orange" d="M46 250H434" marker-end="url(#ah37d2)"/>
+        <text class="s" x="240" y="268" text-anchor="middle">7 × 5 = 35 token, dibangkitkan satu per satu</text>
+      </g>
+      <g data-tip="<b>Noise (τ = 0)</b><br>Titik awal acak. Bentuk noise di sini ilustratif.">
+        <path class="ln" style="stroke:var(--muted);opacity:.45" d="M520.0 68.0L528.2 114.8L536.3 121.2L544.5 182.0L552.7 175.2L560.8 151.9L569.0 42.0L577.1 133.3L585.3 151.8L593.5 113.1L601.6 102.7L609.8 152.8L618.0 116.3L626.1 182.0L634.3 102.4L642.4 124.5L650.6 112.4L658.8 102.9L666.9 113.6L675.1 154.4L683.3 182.0L691.4 100.6L699.6 155.4L707.8 179.0L715.9 112.6L724.1 175.6L732.2 144.8L740.4 166.7L748.6 156.9L756.7 137.4L764.9 120.2L773.1 106.4L781.2 170.5L789.4 122.5L797.6 46.4L805.7 158.4L813.9 102.3L822.0 101.8L830.2 176.6L838.4 144.0L846.5 127.8L854.7 82.9L862.9 104.1L871.0 93.9L879.2 148.0L887.3 174.9L895.5 182.0L903.7 158.9L911.8 109.5L920.0 117.1"/>
+      </g>
+      <g data-tip="<b>Langkah antara (τ = 0,5)</b><br>Separuh jalan di garis lurus noise → data."><path class="ln teal" style="opacity:.45" d="M520.0 109.7L528.2 125.7L536.3 122.1L544.5 166.4L552.7 138.0L560.8 122.1L569.0 63.8L577.1 106.9L585.3 114.6L593.5 94.6L601.6 89.5L609.8 115.4L618.0 98.6L626.1 134.1L634.3 96.1L642.4 109.8L650.6 106.6L658.8 104.7L666.9 112.9L675.1 135.8L683.3 159.4L691.4 112.9L699.6 141.7L707.8 154.3L715.9 121.3L724.1 152.5L732.2 136.1L740.4 145.6L748.6 138.8L756.7 126.6L764.9 115.3L773.1 105.5L781.2 134.5L789.4 107.4L797.6 66.5L805.7 119.9L813.9 89.5L822.0 87.6L830.2 123.9L838.4 107.3L846.5 99.6L854.7 78.5L862.9 91.4L871.0 89.4L879.2 120.6L887.3 139.0L895.5 164.8L903.7 143.5L911.8 126.1L920.0 137.7"/></g>
+      <g data-tip="<b>Potongan aksi (τ = 1)</b><br>50 aksi kontinu, dihasilkan dalam satu inferensi (10 langkah Euler, 73 ms pada π0)."><path class="ln teal thick" d="M520.0 151.3L528.2 136.6L536.3 123.1L544.5 111.1L552.7 100.8L560.8 92.2L569.0 85.5L577.1 80.5L585.3 77.4L593.5 76.0L601.6 76.3L609.8 77.9L618.0 80.9L626.1 84.9L634.3 89.7L642.4 95.1L650.6 100.8L658.8 106.5L666.9 112.1L675.1 117.2L683.3 121.7L691.4 125.3L699.6 128.0L707.8 129.6L715.9 130.1L724.1 129.3L732.2 127.5L740.4 124.5L748.6 120.6L756.7 115.8L764.9 110.4L773.1 104.5L781.2 98.4L789.4 92.3L797.6 86.5L805.7 81.3L813.9 76.8L822.0 73.4L830.2 71.3L838.4 70.6L846.5 71.5L854.7 74.1L862.9 78.6L871.0 85.0L879.2 93.2L887.3 103.1L895.5 114.8L903.7 128.0L911.8 142.6L920.0 158.3"/></g>
+      <path class="ln teal" d="M569 46V80" marker-end="url(#ah37d)"/><path class="ln teal" d="M707.8 175V134" marker-end="url(#ah37d)"/><path class="ln teal" d="M895.5 178V122" marker-end="url(#ah37d)"/>
+      <text class="s" x="720" y="232" text-anchor="middle">noise (τ = 0) → 10 langkah Euler → potongan (τ = 1)</text>
+      <text class="s" x="720" y="252" text-anchor="middle">satu inferensi = 50 aksi ≈ 1 detik kendali pada 50 Hz · 73 ms (π0, RTX 4090)</text>
+      <g data-tip="<b>Ringkasan laju</b><br>Angka naif = D·f; FAST dari Tabel I paper FAST; jadwal expert dari paper π0.">
+        <rect class="box" x="40" y="296" width="880" height="104" rx="12"/>
+        <text class="t orange" x="60" y="326">Token naif</text><text class="s" x="60" y="348">7 dimensi × 50 Hz = 350 token/detik</text><text class="s" x="60" y="368">lengan ganda 14 × 50 Hz = 700</text>
+        <text class="t yellow" x="350" y="326" style="fill:var(--yellow)">FAST (DCT + BPE)</text><text class="s" x="350" y="348">53 token untuk 14 × 50 Hz, 1 detik</text><text class="s" x="350" y="368">13,2× lebih pendek dari naif</text>
+        <text class="t teal" x="640" y="326">Action expert</text><text class="s" x="640" y="348">1 potongan (50 aksi) per 0,5 detik</text><text class="s" x="640" y="368">25 aksi dijalankan, lalu inferensi lagi</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 37.4.</b> Token aksi vs action expert pada sumbu waktu 1 detik yang sama. Lintasan acuan memakai sinyal uji Lab 37.2. Noise dan langkah antara di panel kanan ilustratif: interpolasi garis lurus \(\tau\mathbf A + (1-\tau)\epsilon\), bukan keluaran model. Diadaptasi dari π0 dan FAST.</figcaption>
+  </figure>
+
+  <h3>Mengapa gerakannya lebih halus dan lebih tepat</h3>
+  <ol class="steps">
+    <li><b>Kontinu.</b> Tidak ada tangga kuantisasi: keluarannya bilangan riil, bukan pusat bin.</li>
+    <li><b>Satu potongan sekaligus.</b> 50 aksi pada 50 Hz dihasilkan dalam ±73 ms, bukan D·H token satu per satu. Robot tidak perlu menahan perintah lama selama model berpikir.</li>
+    <li><b>Multimodal.</b> Flow dan difusi bisa mewakili beberapa cara benar (ambil dari kiri atau kanan) tanpa merata-ratakannya, seperti hitungan dua mode di atas. Diffusion Policy (Chi dkk., 2023) menyebut keunggulan ini "gracefully handling multimodal action distributions".</li>
+    <li><b>Masih ada sambungan antarpotongan.</b> Potongan baru bisa melompat dari potongan lama. π0.7 karena itu memakai <i>real-time chunking</i> saat latih: tunda inferensi 0–12 langkah (maks 240 ms pada robot 50 Hz) disimulasikan selama pelatihan, supaya potongan baru menyambung mulus.</li>
+  </ol>
+  <p>Lab berikut memperlihatkan perbedaan itu pada lengan tiga sendi. Lintasan yang sama dijalankan dua kali: sekali dari token aksi yang diperbarui lambat, sekali dari potongan kontinu 50 Hz.</p>
+
+  <div class="lab" id="lab-lengan-3d" data-tags="3D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Lengan Robot Mengikuti Aksi</h3></div>
+    <p class="lab-goal">Yang harus disadari: perbedaan cara mengeluarkan aksi terlihat langsung pada gerakan. Dua lengan tiga sendi menjalankan lintasan acuan yang sama (abu putus-putus) selama 4 detik. Lengan oranye menerima <b>token aksi</b>: target sudut sendi dikuantisasi B bin, diperbarui f kali per detik, dan ditahan di antaranya. Lengan teal menerima <b>potongan kontinu 50 Hz</b> bergaya action expert. Ini simulasi bentuk keluaran, bukan model flow matching yang dijalankan: potongan teal adalah lintasan acuan ditambah variasi acak σ per potongan (H = 50, 25 langkah dijalankan).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="theta" aria-label="Sudut sendi basis theta 1 terhadap waktu untuk acuan, token, dan expert, serta RMS jerk dalam skala log"></canvas>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Sumber aksi</span><div class="seg" data-c="src"><button type="button" data-value="tok">Token</button><button type="button" data-value="exp">Expert</button><button type="button" data-value="both" class="on">Keduanya</button></div></div>
+        <div class="ctrl" data-role="ctrl-b"><span>Bin token B</span><div class="seg" data-c="b"><button type="button" data-value="16">16</button><button type="button" data-value="64">64</button><button type="button" data-value="256" class="on">256</button></div></div>
+        <div class="ctrl" data-role="ctrl-f"><span>Laju token f</span><div class="seg" data-c="f"><button type="button" data-value="5" class="on">5 Hz</button><button type="button" data-value="10">10 Hz</button><button type="button" data-value="50">50 Hz</button></div></div>
+        <label class="ctrl" data-role="ctrl-s"><span>Variasi antarpotongan σ (rad)</span><output></output><input type="range" data-c="sigma" min="0" max="0.05" step="0.005" value="0.02" data-fmt="f3"></label>
+        <label class="ctrl"><span>Kecepatan putar ulang</span><output></output><input type="range" data-c="speed" min="0.25" max="1" step="0.25" value="0.5" data-fmt="x"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="play">Jeda</button><button class="btn sm" type="button" data-c="restart">Ulangi dari awal</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="dihitung di browser dari resep R37 §7.3 (kinematika maju, panjang link ilustratif 0,30/0,35/0,30 m); dicocokkan selftest dengan code/kinematika_lengan.py" data-tanggal="26 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu dicoba</summary>
+      <ul>
+        <li>Bawaan (token 256 bin pada 5 Hz, mendekati ±6 Hz OpenVLA; expert σ = 0,02): galat ujung lengan rata-rata token 54,5 mm, expert 19,1 mm. Loncatan maks token 175,5 mm dalam satu langkah 20 ms, expert 31,6 mm. Lihat lengan oranye "melompat" lima kali per detik.</li>
+        <li>Ganti B ke 16 dengan f tetap 5 Hz: galat token hanya naik ke 91,5 mm. Kembalikan B = 256 dan naikkan f ke 50 Hz: galat token turun ke 4,5 mm, lebih baik dari expert. Token cepat juga bisa halus, tetapi butuh 3 sendi × 50 = 150 token per detik di lab ini, dan 7 × 50 = 350 untuk lengan sungguhan.</li>
+        <li>Bandingkan B = 256 pada 5 Hz (54,5 mm) dengan B = 64 pada 10 Hz (30,7 mm): bin lebih sedikit tetapi lebih sering menang. Masalahnya laju, bukan resolusi.</li>
+        <li>Geser σ ke 0: expert identik dengan acuan (galat 0, RMS jerk 5,2 m/s³, batas ideal). Geser ke 0,05: galat rata-rata 47,6 mm, tetapi gerakannya tetap mulus di dalam potongan; lonjakan hanya terjadi di sambungan tiap 25 langkah.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Penyederhanaan lab yang perlu diingat: aksi berupa target sudut sendi absolut (RT-2 sebenarnya memakai delta pose ujung lengan); tidak ada dinamika motor, gravitasi, atau batas kecepatan; panjang link ilustratif. Metrik "jerk" adalah turunan ketiga posisi, dihitung dengan beda hingga orde tiga, \(j_k = (p_{k+3} - 3p_{k+2} + 3p_{k+1} - p_k)/\Delta t^3\). Lonjakan posisi kecil pun menghasilkan jerk sangat besar, karena dibagi \(\Delta t^3 = 8 \cdot 10^{-6}\) s³. Itulah sebabnya grafik jerk memakai skala log.</p>
+  <div class="code" data-lang="python" data-file="code/kinematika_lengan.py (cuplikan)" data-verif="dijalankan" data-verif-note="numpy 2.5.5, &lt; 1 detik">
+<script type="text/plain">
+L1, L2, L3 = 0.30, 0.35, 0.30            # tiang, lengan atas, lengan bawah (meter, ilustratif)
+
+def fk(q):
+    q = np.atleast_2d(q)
+    t1, t2, t3 = q[:, 0], q[:, 1], q[:, 2]
+    r = L2 * np.cos(t2) + L3 * np.cos(t2 + t3)              # jarak horizontal dari sumbu basis
+    z = L1 + L2 * np.sin(t2) + L3 * np.sin(t2 + t3)
+    return np.stack([r * np.cos(t1), r * np.sin(t1), z], axis=1)
+
+def source_tokens(ref, B: int = 256, f_tok: float = 5):
+    hold = int(round(F_CTRL / f_tok))
+    out = np.empty_like(ref)
+    for k in range(len(ref)):
+        out[k] = quantize(ref[(k // hold) * hold], B)
+    return out
+
+def source_expert(ref, H: int = 50, execute: int = 25, sigma: float = 0.0, seed: int = 7):
+    r = Rng(seed)
+    out = np.empty_like(ref)
+    for c0 in range(0, len(ref), execute):
+        off = np.array([r.normal() for _ in range(3)]) * sigma
+        out[c0:c0 + execute] = ref[c0:c0 + execute] + off
+    return out
+</script>
+    <ol class="ann">
+      <li data-lines="3-8">Kinematika maju: sudut basis θ1 memutar bidang lengan, dua sendi pitch menentukan jangkauan horizontal r dan tinggi z. Cek: [0, 0, 0] memberi (0,65; 0; 0,3).</li>
+      <li data-lines="10-15">Token aksi: target diambil dari langkah terakhir yang dikirim (tiap 50/5 = 10 langkah pada 5 Hz), dikuantisasi, lalu ditahan (<span data-g="Zero-order hold">zero-order hold</span>). <code>round</code> Python membulatkan setengah ke genap; di sini 50/f selalu bulat.</li>
+      <li data-lines="17-23">Bukan flow matching, hanya bentuk keluarannya: potongan H = 50 yang 25 langkah pertamanya dijalankan. Tiap potongan membawa offset acak sendiri; di dalam potongan, gerakannya mulus seperti acuan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">fk [0, 0, 0] -> [0.65, 0.0, 0.3]
+fk [0.5, 0.3, -0.8] -> [0.524481, 0.286525, 0.259604]
+acuan vs acuan: {'err_mean_mm': 0.0, 'err_max_mm': 0.0, 'jerk_rms': 5.195, 'loncatan_maks_mm': 19.092}
+token B=256 f_tok= 5 Hz: {'err_mean_mm': 54.478, 'err_max_mm': 173.8, 'jerk_rms': 11319.151, 'loncatan_maks_mm': 175.544}
+token B=256 f_tok=50 Hz: {'err_mean_mm': 4.502, 'err_max_mm': 7.749, 'jerk_rms': 2260.225, 'loncatan_maks_mm': 27.279}
+token B= 64 f_tok=10 Hz: {'err_mean_mm': 30.723, 'err_max_mm': 83.814, 'jerk_rms': 8731.669, 'loncatan_maks_mm': 109.148}
+expert sigma=0.02: {'err_mean_mm': 19.065, 'err_max_mm': 35.136, 'jerk_rms': 1558.807, 'loncatan_maks_mm': 31.574}</pre>
+  <div class="fn-ref" data-fns="numpy.atleast_2d,numpy.stack,numpy.empty_like"></div>
+
+  <h3>Penerus dan kerabat</h3>
+  <p>Semua klaim berikut dinyatakan resmi oleh pembuatnya <span class="claim" data-claim="resmi"></span>:</p>
+  <ul>
+    <li><b>π0-FAST</b> (Jan 2025): π0 versi autoregresif dengan token FAST.</li>
+    <li><b>π0.5</b> (22 Apr 2025): co-training data heterogen (beberapa robot, prediksi subtugas semantik, data web) untuk membersihkan dapur atau kamar tidur "in entirely new homes". Bobotnya dirilis di openpi (Sep 2025).</li>
+    <li><b>π*0.6</b> (18 Nov 2025): RECAP, reinforcement learning dari pengalaman dan koreksi; pada tugas tersulit "more than doubles task throughput and roughly halves the task failure rate".</li>
+    <li><b>π0.7</b> (16 Apr 2026): "a 5B-parameter VLA consisting of a 4B VLM backbone, a MEM-style video history encoder and a 860M parameter action expert", backbone Gemma3 4B, potongan 50 aksi, dikondisikan metadata episode dan gambar subgoal dari world model ringan. Varian minimalnya turun ke 38 ms per inferensi dengan 3 kamera dan 5 langkah denoising. Bobotnya tidak ada di openpi per 24 Des 2026.</li>
+    <li><b>GR00T N1</b> (NVIDIA, 18 Mar 2025): DiT flow matching, K = 4 langkah, potongan H = 16, 63,9 ms per potongan di L40.</li>
+    <li><b>SmolVLA</b> (Hugging Face, 2 Jun 2025): "flow matching action expert" dengan cross-attention dan self-attention berselang; 450M parameter (safetensors 450.046.176), Apache-2.0.</li>
+  </ul>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "action expert adalah model terpisah yang dipanggil VLM."</b> Pada π0, action expert adalah bobot tambahan di dalam satu Transformer yang dilatih bersama; yang terpisah hanya parameter untuk token keadaan dan aksi. <b>Miskonsepsi kedua: "flow matching butuh ratusan langkah seperti difusi lama."</b> π0 memakai 10 langkah, GR00T N1 4 langkah, varian minimal π0.7 5 langkah.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-dua-sistem" data-title="Dua sistem">
+  <h2>Arsitektur dua sistem: berpikir lambat, bertindak cepat</h2>
+  <p>Pengemudi berpikir lambat ("belok kiri di perempatan berikutnya") dan bereaksi cepat (koreksi setir puluhan kali per detik). Robot terdepan 2025–2026 meniru pembagian ini dengan <span data-g="Arsitektur dua sistem">arsitektur dua sistem</span>. Helix (Figure) dan GR00T N1 (NVIDIA) memakai istilah System 1 dan System 2, metafora dari psikologi Kahneman: Sistem 2 adalah VLM besar yang memahami adegan dan instruksi pada f₁ Hz; Sistem 1 adalah policy kecil yang mengubah keluaran Sistem 2 menjadi perintah motor pada f₂ Hz.</p>
+
+  <h3>Hitungan wajib: anggaran waktu</h3>
+  <p><b>Langkah kendali per keputusan.</b> Bila perencana menghasilkan satu keputusan tiap \(1/f_1\) detik dan pengendali bertindak tiap \(1/f_2\) detik, satu keputusan harus melayani</p>
+  $$N = \frac{f_2}{f_1}$$
+  <p>langkah kendali. Helix: S2 7–9 Hz, S1 200 Hz <span class="claim" data-claim="resmi"></span>, jadi N = 200/9 ≈ 22 sampai 200/7 ≈ 29. GR00T N1: 120/10 = 12.</p>
+  <p><b>Umur rencana.</b> Bila perencana butuh latensi L detik, keluaran yang dipakai pengendali selalu "berumur" antara L dan P + L, dengan periode efektif \(P = \max(1/f_1, L)\) untuk satu perencana yang tidak bisa berjalan paralel dengan dirinya sendiri.</p>
+  <p><b>Syarat tidak kehabisan rencana.</b> Misalkan antarmukanya potongan aksi berisi H langkah yang bercap waktu sejak pengamatan. Potongan ke-\(k\) dihitung dari pengamatan di \(t_k\) dan berlaku sampai \(t_k + H/f_2\). Potongan berikutnya diminta di \(t_k + 1/f_1\) dan tiba di \(t_k + 1/f_1 + L\). Tidak ada celah bila waktu tiba itu tidak melewati akhir potongan lama:</p>
+  $$t_k + \frac{1}{f_1} + L \;\le\; t_k + \frac{H}{f_2}\qquad\Longleftrightarrow\qquad \boxed{\frac{1}{f_1} + L \;\le\; \frac{H}{f_2}}$$
+  <dl class="eq-explain">
+    <dt>\(f_1\)</dt><dd>frekuensi perencana (Sistem 2 atau inferensi VLA penuh), Hz</dd>
+    <dt>\(L\)</dt><dd>latensi satu inferensi perencana, detik</dd>
+    <dt>\(f_2\)</dt><dd>frekuensi kendali (Sistem 1 atau laju eksekusi aksi), Hz</dd>
+    <dt>\(H\)</dt><dd>panjang potongan aksi, langkah; \(H/f_2\) adalah lama potongan berlaku</dd>
+  </dl>
+  <p><b>Cek numerik (π0, robot 50 Hz).</b> f₁ = 2 Hz (inferensi tiap 0,5 s), L = 0,073 s, H = 50, f₂ = 50 Hz: 0,5 + 0,073 = 0,573 s ≤ 1,0 s, aman. Bila f₁ diturunkan ke 0,8 Hz: 1,25 + 0,073 = 1,323 s &gt; 1,0 s. Simulasi <code>code/dua_sistem.py</code> memberi pengendali kosong 26,21% waktu dalam keadaan tunak.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sistem</th><th>f₁</th><th>f₂</th><th>Hitungan</th></tr></thead>
+      <tbody>
+        <tr><td>Helix (Figure, 20 Feb 2025)</td><td>S2 7–9 Hz</td><td>S1 200 Hz</td><td>N ≈ 22–29</td></tr>
+        <tr><td>GR00T N1 (NVIDIA, Mar 2025)</td><td>S2 10 Hz (L40)</td><td>S1 120 Hz</td><td>N = 12</td></tr>
+        <tr><td>π0 (Okt 2024)</td><td>inferensi tiap 0,5 s</td><td>50 Hz</td><td>25 dari 50 aksi dijalankan; latensi 73 ms = 3,65 tick kendali</td></tr>
+        <tr><td>Gemini Robotics (Mar 2025)</td><td>backbone cloud &lt; 160 ms</td><td>efektif 50 Hz</td><td>latensi end-to-end ±250 ms = 12,5 tick</td></tr>
+        <tr><td>π0.7 (Apr 2026)</td><td>—</td><td>50 Hz (UR5e 20 Hz)</td><td>tunda 0–12 langkah = ≤ 240 ms disimulasikan saat latih</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="blog Figure Helix; arXiv 2503.14734 (GR00T N1), 2410.24164 (π0), 2503.20020 (Gemini Robotics), 2604.15483 (π0.7)" data-tanggal="dibuka 24 Des 2026"></p>
+
+  <figure class="fig wide" id="g-dua-sistem">
+    <svg class="dg" viewBox="0 0 960 440" role="img" aria-label="Arsitektur dua sistem: perencana lambat memberi keluaran ke pengendali cepat, dengan garis waktu satu keputusan untuk banyak tick kendali">
+      <defs><marker id="ah37e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Masukan</b><br>Gambar kamera dan instruksi; Sistem 1 juga menerima pengamatan terbaru di setiap tick."><rect class="box cyan" x="20" y="60" width="110" height="44" rx="9"/><text class="s" x="75" y="80" text-anchor="middle">kamera +</text><text class="s" x="75" y="95" text-anchor="middle">instruksi</text></g>
+      <g data-tip="<b>Sistem 2 (lambat)</b><br>VLM besar: memahami adegan dan instruksi. Helix: VLM 7B terbuka (tidak disebut namanya) 7–9 Hz. GR00T N1: Eagle-2, 10 Hz.">
+        <rect class="box violet" x="170" y="40" width="290" height="84" rx="12"/><text class="t" x="315" y="68" text-anchor="middle">Sistem 2 (lambat): VLM besar</text><text class="s" x="315" y="90" text-anchor="middle">7–9 Hz (Helix) · 10 Hz (GR00T N1)</text><text class="s" x="315" y="108" text-anchor="middle">memahami adegan, memecah tugas</text>
+      </g>
+      <path class="ln" d="M130 82H168" marker-end="url(#ah37e)"/>
+      <path class="ln" d="M315 124V184" marker-end="url(#ah37e)"/>
+      <text class="s" x="325" y="142">vektor laten (Helix)</text><text class="s" x="325" y="157">embedding layer tengah (GR00T)</text><text class="s" x="325" y="172">instruksi bahasa (Gemini Robotics)</text>
+      <g data-tip="<b>Sistem 1 (cepat)</b><br>Policy kecil yang mengubah keluaran Sistem 2 + pengamatan terbaru menjadi perintah motor. Helix: transformer 80M, 200 Hz, 35 DoF. GR00T N1: DiT flow matching, 120 Hz.">
+        <rect class="box green" x="170" y="186" width="290" height="84" rx="12"/><text class="t" x="315" y="214" text-anchor="middle">Sistem 1 (cepat): policy kecil</text><text class="s" x="315" y="236" text-anchor="middle">200 Hz (Helix) · 120 Hz (GR00T N1)</text><text class="s" x="315" y="254" text-anchor="middle">laten + pengamatan terbaru → motor</text>
+      </g>
+      <path class="ln dash" d="M75 104V228H168" marker-end="url(#ah37e)"/>
+      <path class="ln" d="M460 228H498" marker-end="url(#ah37e)"/>
+      <text class="s" x="466" y="248">motor</text>
+      <!-- garis waktu -->
+      <g data-tip="<b>Satu keputusan, banyak tick</b><br>Pada 8 Hz dan 200 Hz, satu keluaran Sistem 2 dipakai 25 tick Sistem 1.">
+        <text class="t" x="530" y="40">Garis waktu 250 ms (Helix, f₁ = 8 Hz)</text>
+        <rect class="box violet" x="530" y="56" width="200" height="30" rx="6"/><text class="s" x="630" y="76" text-anchor="middle">keputusan S2 #1</text>
+        <rect class="box violet" x="732" y="56" width="200" height="30" rx="6"/><text class="s" x="832" y="76" text-anchor="middle">keputusan S2 #2</text>
+        <path class="ln green m37-tick" d="M532 104v26M540 104v26M548 104v26M556 104v26M564 104v26M572 104v26M580 104v26M588 104v26M596 104v26M604 104v26M612 104v26M620 104v26M628 104v26M636 104v26M644 104v26M652 104v26M660 104v26M668 104v26M676 104v26M684 104v26M692 104v26M700 104v26M708 104v26M716 104v26M724 104v26M734 104v26M742 104v26M750 104v26M758 104v26M766 104v26M774 104v26M782 104v26M790 104v26M798 104v26M806 104v26M814 104v26M822 104v26M830 104v26M838 104v26M846 104v26M854 104v26M862 104v26M870 104v26M878 104v26M886 104v26M894 104v26M902 104v26M910 104v26M918 104v26M926 104v26"/>
+        <text class="s" x="530" y="150">tick S1 tiap 5 ms</text>
+        <text class="t" x="530" y="182">N = f₂ / f₁ = 200 / 8 = 25 tick per keputusan</text>
+        <text class="s" x="530" y="202">Helix 7–9 Hz → 22–29 · GR00T N1 120/10 = 12</text>
+        <text class="s" x="530" y="230">antarmuka potongan: aman bila 1/f₁ + L ≤ H/f₂</text>
+      </g>
+      <!-- varian Gemini -->
+      <g data-tip="<b>Gemini Robotics (Mar 2025)</b><br>&quot;a VLA backbone hosted in the cloud ... and a local action decoder running on the robot's onboard computer&quot;. Dekoder lokal menutupi latensi backbone.">
+        <text class="t" x="20" y="316">Varian: Gemini Robotics</text>
+        <rect class="box ext" x="20" y="330" width="260" height="56" rx="10"/><text class="t" x="150" y="354" text-anchor="middle">backbone VLA di cloud</text><text class="s" x="150" y="374" text-anchor="middle">latensi &lt; 160 ms</text>
+        <path class="ln" d="M280 358H338" marker-end="url(#ah37e)"/><text class="s" x="309" y="350" text-anchor="middle">jaringan</text>
+        <rect class="box green" x="340" y="330" width="260" height="56" rx="10"/><text class="t" x="470" y="354" text-anchor="middle">dekoder aksi lokal (robot)</text><text class="s" x="470" y="374" text-anchor="middle">menghasilkan potongan aksi</text>
+        <path class="ln" d="M600 358H658" marker-end="url(#ah37e)"/>
+        <rect class="box" x="660" y="330" width="280" height="56" rx="10"/><text class="t" x="800" y="354" text-anchor="middle">kendali efektif 50 Hz</text><text class="s" x="800" y="374" text-anchor="middle">end-to-end ±250 ms = 12,5 tick</text>
+        <text class="s" x="20" y="412">Penerusnya (Gemini Robotics 1.5 dan 2) menambah model embodied reasoning (ER) sebagai "otak" yang memberi instruksi bahasa langkah demi langkah ke VLA.</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 37.5.</b> Arsitektur dua sistem. Kiri: Sistem 2 memberi keluaran lambat ke Sistem 1 yang berjalan cepat. Kanan: satu keputusan melayani N = f₂/f₁ tick kendali. Bawah: varian backbone cloud + dekoder lokal. Diadaptasi dari blog Helix, paper GR00T N1, dan paper Gemini Robotics.</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-dua-sistem" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Sistem Lambat &amp; Sistem Cepat</h3></div>
+    <p class="lab-goal">Yang harus disadari: pengendali bisa "kehabisan rencana" bila \(1/f_1 + L &gt; H/f_2\). Dengan antarmuka laten ia tidak pernah kehabisan, tetapi rencananya menjadi basi. Lajur atas: inferensi perencana (dari permintaan sampai tiba). Lajur tengah: cakupan tiap potongan, pudar sebelum tiba. Lajur bawah: tick pengendali, hijau bila ada rencana, merah bila kosong.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="time" aria-label="Diagram waktu perencana lambat, cakupan potongan aksi, dan tick pengendali cepat"></canvas>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset</span><select data-c="preset" aria-label="Preset sistem"><option value="pi0">π0 (robot 50 Hz)</option><option value="pi0off">π0 off-board</option><option value="groot">GR00T N1</option><option value="helix">Helix</option><option value="gemini">Gemini Robotics</option><option value="manual">atur sendiri</option></select></label>
+        <div class="ctrl"><span>Antarmuka</span><div class="seg" data-c="mode"><button type="button" data-value="chunk" class="on">Potongan aksi</button><button type="button" data-value="latent">Laten</button></div></div>
+        <label class="ctrl"><span>Frekuensi perencana f₁</span><output></output><input type="range" data-c="f1" min="0.5" max="20" step="0.1" value="2" data-suffix=" Hz"></label>
+        <label class="ctrl"><span>Latensi perencana L</span><output></output><input type="range" data-c="lat" min="0" max="1000" step="0.1" value="73" data-suffix=" ms"></label>
+        <label class="ctrl"><span>Frekuensi pengendali f₂</span><output></output><input type="range" data-c="f2" min="20" max="200" step="10" value="50" data-suffix=" Hz"></label>
+        <label class="ctrl" data-role="ctrl-h"><span>Panjang potongan H</span><output></output><input type="range" data-c="h" min="4" max="100" step="1" value="50" data-suffix=" langkah"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="simulasi di browser (model R37 §7.4 = code/dua_sistem.py); angka preset dari arXiv 2410.24164, 2503.14734, 2503.20020 dan blog Figure Helix" data-tanggal="dibuka 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu dicoba</summary>
+      <ul>
+        <li>Preset π0: 1/f₁ + L = 0,573 s ≤ H/f₂ = 1,0 s, jadi 0% tick kosong. Startup 4 tick (80 ms) selalu kosong karena potongan pertama belum tiba; startup tidak dihitung dalam fraksi.</li>
+        <li>Turunkan f₁ ke 0,8 Hz: 1,323 s &gt; 1,0 s, tick kosong 26,21% dan kosong pertama pada detik 1,0. Pada f₁ = 1,0 Hz masih 7,26% kosong; pada 1,5 Hz kembali 0%.</li>
+        <li>Kembali ke f₁ = 2 Hz dan naikkan L ke 600 ms: 1,1 s &gt; 1,0 s, kosong 19,15%, startup 30 tick. Latensi memakan anggaran yang sama dengan periode perencana.</li>
+        <li>Preset GR00T N1 (10 Hz, 63,9 ms, 120 Hz, H = 16): 0,1639 s &gt; 0,1333 s, kosong 33,22% <i>di model lab yang sederhana ini</i>. Itu bukan klaim tentang GR00T: preset hanya meminjam angka frekuensi dan latensi yang dilaporkan, sedangkan sistem nyata bisa menjalankan inferensi asinkron atau mengatur horizon eksekusi.</li>
+        <li>Preset Helix memakai antarmuka laten: 25 langkah per keputusan, umur rencana maks 0,125 s. Naikkan L ke 150 ms: 30 langkah per keputusan dan umur rencana 0,15–0,3 s. Pengendali tidak pernah kosong, tetapi bekerja dengan maksud yang makin basi.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Variasi desain yang dinyatakan resmi</h3>
+  <ul>
+    <li><b>Helix</b>: S2 (VLM 7B "open-source, open-weight" yang tidak disebut namanya) memadatkan maksud tugas menjadi "a single continuous latent vector" untuk S1 (transformer 80M). Gradien mengalir dari S1 ke S2 karena keduanya dilatih bersama. Kendali 35 DoF (pergelangan, torso, kepala, jari) pada 200 Hz, di dua GPU embedded berdaya rendah di robot.</li>
+    <li><b>GR00T N1</b>: DiT (Sistem 1) melakukan cross-attention ke embedding VLM Eagle-2; untuk GR00T-N1-2B dipakai representasi layer ke-12, karena "middle-layer instead of final-layer ... faster inference speed and higher downstream policy success rate".</li>
+    <li><b>Gemini Robotics</b>: backbone di cloud dan dekoder lokal di komputer robot; dekoder lokal menutupi latensi backbone. Gemini Robotics 1.5 (25 Sep 2025) dan 2 (30 Jul 2026) menambah model ER sebagai "otak" tingkat tinggi yang memberi instruksi bahasa ke VLA; Gemini Robotics 1.5 "thinks before taking action".</li>
+    <li><b>Inferensi asinkron (SmolVLA)</b>: klien meminta potongan baru sebelum antreannya habis, saat sisa antrean di bawah ambang. Mode sinkron membuat antrean kosong selama latensi pulang-pergi, "leaving the robot incapable of acting".</li>
+  </ul>
+  <div class="code" data-lang="python" data-file="code/dua_sistem.py (cuplikan)" data-verif="dijalankan" data-verif-note="pustaka standar, &lt; 1 detik">
+<script type="text/plain">
+def chunk_mode(f1: float, L: float, f2: float, H: int, T: float = 10.0) -> dict:
+    n = int(round(T * f2))
+    plans, k = [], 0
+    while k / f1 < T:
+        obs = int(round(k * f2 / f1))                      # round() Python: setengah ke genap
+        arr = math.ceil((k / f1 + L) * f2 - 1e-9)          # toleransi galat floating point
+        plans.append((obs, arr, obs + H))
+        k += 1
+    starved = [not any(arr <= j < end for (_, arr, end) in plans) for j in range(n)]
+    first_arr = plans[0][1]
+    steady = starved[first_arr:]                            # startup selalu kosong: tidak dihitung
+    ...
+</script>
+    <ol class="ann">
+      <li data-lines="5-7">Satuan waktu adalah tick pengendali. Potongan ke-k dihitung dari pengamatan di tick <code>obs</code>, tiba di tick <code>arr</code>, dan berlaku sampai <code>obs + H</code>: bagian yang "kedaluwarsa" selama inferensi hilang.</li>
+      <li data-lines="6">Tanpa <code>- 1e-9</code>, kasus seperti (11/5)·50 = 110,00000000000001 membulat ke atas menjadi 111.</li>
+      <li data-lines="9-11">Tick kosong = tidak ada potongan yang berlaku. Fraksi tunak dihitung sejak potongan pertama tiba.</li>
+    </ol>
+  </div>
+  <pre class="code-out">potongan f1=2    L=0.073  f2=50  H=50  -> {'startup_ticks': 4, 'fraksi_kosong': 0.0, 'kosong_pertama_s': None, 'syarat': '1/f1+L = 0.5730 s vs H/f2 = 1.0000 s'}
+potongan f1=0.8  L=0.073  f2=50  H=50  -> {'startup_ticks': 4, 'fraksi_kosong': 0.2621, 'kosong_pertama_s': 1.0, 'syarat': '1/f1+L = 1.3230 s vs H/f2 = 1.0000 s'}
+potongan f1=10   L=0.0639 f2=120 H=16  -> {'startup_ticks': 8, 'fraksi_kosong': 0.3322, 'kosong_pertama_s': 0.1333, 'syarat': '1/f1+L = 0.1639 s vs H/f2 = 0.1333 s'}
+laten    f1=8    L=0.15   f2=200 -> {'langkah_per_keputusan': 30.0, 'umur_min_s': 0.15, 'umur_maks_s': 0.3}</pre>
+  <div class="fn-ref" data-fns="math.ceil"></div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "dua sistem berarti dua model yang saling mengobrol dengan teks."</b> Bisa teks (Gemini Robotics ER memberi instruksi bahasa ke VLA), bisa vektor laten yang dilatih end-to-end (Helix), bisa embedding layer tengah (GR00T N1). Yang sama hanya pembagian waktunya: pikiran lambat, gerakan cepat.</p>
+  </div>
+  <div class="callout industry">
+    <p>Perhatikan perbedaan "frekuensi kendali" dan "frekuensi inferensi". π0 mengeluarkan aksi 50 Hz tetapi menjalankan inferensi tiap 0,5 detik. Angka yang dilaporkan vendor diukur di hardware berbeda (RTX 4090, L40, Jetson AGX Thor, cloud), dengan potongan berbeda. Jangan menyusun peringkat "lebih cepat = lebih baik" dari tabel frekuensi antarvendor.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-data-robot" data-title="Data robot">
+  <h2>Dari mana data robot berasal</h2>
+  <p>LLM belajar dari teks yang sudah ada di internet. Robot tidak punya padanannya. Paper GR00T N1 menulisnya terang-terangan: "Unlike the digital realms of words and pixels, no Internet of humanoid robot datasets exist for large-scale pre-training." Data robot harus direkam secara fisik, berjalan dalam waktu nyata (satu jam demonstrasi butuh satu jam), dan tiap robot punya ruang aksi berbeda. π0 mengisi nol vektor aksi robot berdimensi rendah supaya semua robot berbagi satu format; GR00T N1.7 memperluas dimensi keadaan dan aksi dari 29 ke 132 dan memakai ruang aksi ujung lengan relatif yang sama untuk robot dan manusia.</p>
+
+  <h3>Tujuh sumber, tujuh kompromi</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sumber</th><th>Cara kerja</th><th>Contoh dan ukuran yang dinyatakan</th></tr></thead>
+      <tbody>
+        <tr><td><span data-g="Teleoperasi">Teleoperasi</span></td><td>operator menggerakkan robot (lengan leader–follower, VR); robot merekam gambar + aksi</td><td>ALOHA/ACT 50 Hz, 50 demo per tugas; Helix ±500 jam; π0 ±10.000 jam; RT-1 130 ribu episode dalam 17 bulan</td></tr>
+        <tr><td>Antarmuka genggam / wearable</td><td>manusia memakai gripper genggam atau sarung tangan yang meniru tangan robot</td><td>UMI (2024); GR00T 2: 10.184 jam demo UMI pada 2.897 tugas</td></tr>
+        <tr><td>Dataset gabungan</td><td>menyatukan banyak dataset lab ke format yang sama</td><td>Open X-Embodiment: lebih dari 1 juta trajektori, 22 embodiment, 60 dataset dari 34 lab; DROID: 76 ribu trajektori = 350 jam, 564 adegan, 84 tugas; AgiBot World: &gt; 1 juta trajektori, 217 tugas</td></tr>
+        <tr><td>Simulasi</td><td>latih di simulator, pindahkan ke dunia nyata</td><td>domain randomization (Tobin dkk., 2017): detektor yang hanya dilatih gambar sintetis bertekstur acak "accurate to 1.5cm" di dunia nyata</td></tr>
+        <tr><td>Trajektori sintetis dari model generatif</td><td>world model atau model video membangkitkan data latih</td><td>"neural trajectories" GR00T N1; Cosmos sebagai pembangkit data sintetis</td></tr>
+        <tr><td>Video manusia</td><td>video egosentris tanpa label aksi robot</td><td>Ego4D 3.670 jam; GR00T N1.7: 20 ribu jam EgoScale; GR00T 2: 402.730 jam</td></tr>
+        <tr><td>Data deployment dan RL</td><td>rollout robot sendiri + koreksi manusia</td><td>π*0.6 (RECAP); π0.7 memakai data evaluasi berlabel metadata kualitas</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="arXiv 2304.13705, 2410.24164, 2212.06817, 2402.10329, 2310.08864, 2403.12945, 2503.06669, 1703.06907, 2503.14734, 2110.07058, 2511.14759, 2604.15483; blog Figure; README Isaac-GR00T; research.nvidia.com GR00T 2" data-tanggal="dibuka 24–26 Des 2026"></p>
+  <p>Satu baris lagi berada di luar tabel karena sifat sumbernya: Generalist AI menyatakan GEN-0 dilatih pada "over 270,000 hours of real-world diverse manipulation data, growing at a rate of 10,000 hours a week" <span class="claim" data-claim="resmi"></span>. Itu klaim perusahaan tanpa paper peer-review (blog 4 Nov 2025).</p>
+
+  <h3>Sim-to-real</h3>
+  <p>Simulator murah dan bisa dijalankan paralel ribuan kali, tetapi fisikanya tidak sama dengan dunia nyata: gesekan, cahaya, tekstur, kelenturan kabel. Celah itu disebut <i>reality gap</i>, dan memindahkan policy dari simulasi ke robot nyata disebut <span data-g="Sim-to-real">sim-to-real</span>. Penawar klasiknya <i>domain randomization</i>: acak tekstur, cahaya, dan parameter fisika simulator sehingga, menurut abstrak Tobin dkk., "the real world may appear to the model as just another variation". Pendekatan ini membantu, tetapi tidak menghapus celahnya; karena itu sistem 2026 tetap mencampur simulasi dengan data nyata.</p>
+
+  <figure class="fig wide" id="g-data-robot">
+    <svg class="dg" viewBox="0 0 960 470" role="img" aria-label="Peta sumber data robot: sumbu biaya per jam dan kedekatan dengan ruang aksi robot target">
+      <defs><marker id="ah37f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <path class="ln" d="M60 410H760" marker-end="url(#ah37f)"/><path class="ln" d="M60 410V40" marker-end="url(#ah37f)"/>
+      <text class="s" x="760" y="430" text-anchor="end">biaya per jam: mahal → murah</text>
+      <text class="s" x="46" y="34" text-anchor="start">dekat dengan ruang aksi robot target</text>
+      <text class="s" x="70" y="400">jauh (tanpa label aksi robot)</text>
+      <g data-tip="<b>Teleoperasi</b><br>Paling dekat dengan robot target (aksinya persis), paling mahal: satu jam data = satu jam operator + robot.">
+        <rect class="box orange" x="80" y="56" width="210" height="84" rx="12"/><text class="t" x="185" y="80" text-anchor="middle">Teleoperasi</text><text class="s" x="185" y="100" text-anchor="middle">ALOHA: 50 demo per tugas</text><text class="s" x="185" y="116" text-anchor="middle">Helix ±500 jam · π0 ±10.000 jam</text><text class="s" x="185" y="132" text-anchor="middle">GR00T 2: 23.500 jam</text>
+      </g>
+      <g data-tip="<b>Antarmuka genggam</b><br>Manusia membawa gripper genggam: lebih murah dari teleoperasi, aksi masih mirip aksi robot.">
+        <rect class="box yellow" x="300" y="96" width="200" height="70" rx="12"/><text class="t" x="400" y="120" text-anchor="middle">Antarmuka genggam</text><text class="s" x="400" y="140" text-anchor="middle">UMI · GR00T 2:</text><text class="s" x="400" y="156" text-anchor="middle">10.184 jam (2.897 tugas)</text>
+      </g>
+      <g data-tip="<b>Dataset gabungan</b><br>Danau data dari banyak lab dan banyak embodiment, dalam satu format.">
+        <ellipse class="box cyan" cx="330" cy="272" rx="150" ry="52"/><text class="t" x="330" y="262" text-anchor="middle">Dataset gabungan</text><text class="s" x="330" y="281" text-anchor="middle">OXE: &gt; 1 juta trajektori, 22 embodiment</text><text class="s" x="330" y="297" text-anchor="middle">DROID: 350 jam · AgiBot World: &gt; 1 juta</text>
+      </g>
+      <g data-tip="<b>Simulasi</b><br>Sangat murah dan paralel, tetapi ada reality gap. Domain randomization mempersempit celah, tidak menghapusnya.">
+        <rect class="box green" x="540" y="170" width="200" height="74" rx="12"/><text class="t" x="640" y="194" text-anchor="middle">Simulasi</text><text class="s" x="640" y="214" text-anchor="middle">+ domain randomization</text><text class="s" x="640" y="232" text-anchor="middle">ada reality gap</text>
+      </g>
+      <path class="ln dash" d="M540 215 C 440 215, 330 180, 292 142" marker-end="url(#ah37f)"/><text class="s" x="505" y="240" text-anchor="middle">sim-to-real</text>
+      <g data-tip="<b>Video manusia</b><br>Melimpah dan murah, tetapi tidak berisi aksi robot: model harus menebak aksinya (mis. latent action model Genie) atau memakai ruang aksi relatif.">
+        <rect class="box violet" x="540" y="300" width="210" height="84" rx="12"/><text class="t" x="645" y="324" text-anchor="middle">Video manusia</text><text class="s" x="645" y="344" text-anchor="middle">Ego4D 3.670 jam</text><text class="s" x="645" y="360" text-anchor="middle">GR00T N1.7: 20 ribu jam EgoScale</text><text class="s" x="645" y="376" text-anchor="middle">GR00T 2: 402.730 jam</text>
+      </g>
+      <g data-tip="<b>Pembanding</b><br>Korpus pretraining LLM. Hitungan di bawah gambar memakai asumsi 50 Hz dan 14 token naif per langkah.">
+        <rect class="box acc" x="790" y="56" width="150" height="120" rx="12"/><text class="t" x="865" y="82" text-anchor="middle">LLM</text><text class="s" x="865" y="104" text-anchor="middle">Qwen3: ±36T token</text><text class="s" x="865" y="128" text-anchor="middle">π0 ±10.000 jam</text><text class="s" x="865" y="144" text-anchor="middle">≈ 2,52·10¹⁰ token</text><text class="s" x="865" y="164" text-anchor="middle">±1.400× lebih kecil</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 37.6.</b> Sumber data robot dipetakan menurut biaya per jam dan kedekatan dengan ruang aksi robot target. Posisi kotak kualitatif; angka di dalamnya dinyatakan sumber masing-masing (tabel di atas). Kotak kanan atas: pembanding kasar dengan korpus LLM (ilustrasi kursus, asumsi di teks).</figcaption>
+  </figure>
+
+  <h3>Hitungan: seberapa kecil data robot dibanding korpus LLM?</h3>
+  <p>Ilustrasi kursus, bukan angka sumber. Asumsikan data π0 (±10.000 jam) direkam pada 50 Hz dan setiap langkah ditulis sebagai 14 token naif (lengan ganda, satu token per dimensi):</p>
+  $$10.000\ \text{jam} \times 3.600\ \tfrac{\text{s}}{\text{jam}} \times 50\ \tfrac{\text{langkah}}{\text{s}} = 1{,}8\cdot 10^{9}\ \text{langkah};\qquad 1{,}8\cdot 10^{9} \times 14 = 2{,}52\cdot 10^{10}\ \text{token}.$$
+  <p>Pretraining Qwen3 memakai ±36T token, jadi 36·10¹² / 2,52·10¹⁰ ≈ 1.429: korpus LLM ±1.400 kali lebih besar. Bahkan 270.000 jam yang diklaim GEN-0, dengan asumsi yang sama, hanya ±6,8·10¹¹ token, masih ±53 kali lebih kecil. Dan perbandingan ini terlalu murah hati untuk robot: token aksi berurutan sangat redundan (alasan FAST ada), sedangkan token teks web jauh lebih beragam.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "simulasi menyelesaikan masalah data."</b> Simulasi murah tetapi meninggalkan reality gap; video manusia melimpah tetapi tidak berisi aksi robot; teleoperasi akurat tetapi mahal. Sistem 2026 mencampur ketiganya. GR00T 2 adalah contoh terang: 402.730 jam video manusia, 10.184 jam UMI, dan 23.500 jam teleoperasi dalam satu resep <span class="claim" data-claim="resmi"></span>.</p>
+  </div>
+  <div class="callout industry">
+    <p>Pengumpulan data robot sudah menjadi industri tersendiri: jaringan operator teleoperasi, perangkat genggam untuk merekam demonstrasi, dan perusahaan yang menjual jam data. Bagi tim kecil, jalur realistis per Desember 2026 adalah mulai dari model terbuka yang sudah di-pretrain (OpenVLA, π0/π0.5 lewat openpi, SmolVLA, GR00T N1.7), lalu fine-tune dengan demonstrasi tugas sendiri. Sebagai patokan skala, ACT mencapai 80–90% sukses pada tugas halus dengan 50 demonstrasi (10 menit) per tugas, menurut paper-nya.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-status-embodied" data-title="Status bidang">
+  <h2>Status bidang per Desember 2026</h2>
+  <p>Bagian ini memotret bidang pada 24 Des 2026, tanggal riset modul. Semua angka sukses di bawah adalah klaim penulisnya, pada tugas dan jumlah trial mereka sendiri. Angka antar-paper tidak sebanding kecuali protokolnya sama.</p>
+
+  <h3>Terbuka dan tertutup</h3>
+  <div class="grid-3">
+    <div class="card"><h4>Bobot terbuka (12)</h4><p>OpenVLA (MIT), Octo (MIT), π0 / π0-FAST / π0.5 (kode openpi Apache-2.0; port LeRobot berlabel lisensi <code>gemma</code>), SmolVLA 450M (Apache-2.0), GR00T N1 dan GR00T N1.7 (bobot N1.7: NVIDIA Open Model License), V-JEPA 2 (bobot Apache-2.0), Cosmos WFM (NVIDIA Open Model License), Cosmos 3 (OpenMDW 1.1), LingBot-World (Apache-2.0).</p></div>
+    <div class="card"><h4>Kode terbuka saja</h4><p>World Models 2018, DreamerV3, DreamZero (kode Apache-2.0). GR00T 2: halaman riset menulis "Code Available in December". Per 26 Des 2026 kodenya belum ditemukan di tempat resmi: README <code>NVIDIA/Isaac-GR00T</code> (terakhir diperbarui 8 Des 2026) masih menonjolkan GR00T N1.7, dan pencarian model <code>nvidia</code> di Hugging Face tidak memuat GR00T 2.</p></div>
+    <div class="card"><h4>Terbatas atau tertutup (13)</h4><p>Tertutup: RT-2, Genie, GameNGen, Genie 2, Helix, Gemini Robotics (Mar 2025), GEN-0, π*0.6, π0.7 (tidak ada bobot di openpi). Akses terbatas: Genie 3 dan Genie 4 (Project Genie, Gemini API), Gemini Robotics 1.5 (ER 1.5 lewat Gemini API) dan Gemini Robotics 2 (VLA untuk mitra early access; ER 2 di Google AI Studio sebagai <code>gemini-robotics-er-2-preview</code>).</p></div>
+  </div>
+  <p>"Terbuka" punya banyak arti: kode saja, bobot berlisensi khusus, atau port pihak ketiga yang lisensinya berbeda dari kode aslinya. Port LeRobot <code>lerobot/pi0_base</code> dan <code>lerobot/pi05_base</code> berlabel <code>gemma</code>, bukan Apache-2.0 seperti kode openpi. Baca lisensi bobot, bukan hanya lisensi kode.</p>
+
+  <h3>Istilah baru 2026: world action model</h3>
+  <p>Istilah yang paling naik daun tahun ini adalah <span data-g="World action model">world action model</span>. Definisinya menurut sumber primer:</p>
+  <ul>
+    <li><b>NVIDIA (glosarium):</b> "a type of AI model for robotics that learns both how the world is likely to change and what actions a robot can take to shape that change".</li>
+    <li><b>DreamZero (17 Feb 2026):</b> WAM "learn physical dynamics by predicting future world states and actions, using video as a dense representation of how the world evolves". Model 14B, kendali tertutup 7 Hz setelah optimasi model dan sistem, dan menurut paper-nya generalisasi lebih dari 2× dibanding VLA <span class="claim" data-claim="resmi"></span>.</li>
+    <li><b>GR00T 2 (NVIDIA, Nov 2026):</b> "a new generation of foundation world-action models (WAMs)". Satu DiT men-denoise video masa depan bersama potongan aksi, dengan kepala kecil per robot. Data: 402.730 jam video manusia + 10.184 jam UMI + 23.500 jam teleoperasi. Klaim NVIDIA: 40% sukses zero-shot pada 50 tugas baru dan 95% dengan 5 demonstrasi; varian Lightning (2B) butuh 124 ms per prediksi di Jetson Thor <span class="claim" data-claim="resmi"></span>.</li>
+  </ul>
+  <p>Istilah lain yang muncul atau menguat pada 2025–2026: <b>embodied reasoning (ER)</b>, sebutan Google DeepMind untuk VLM yang merencanakan, memanggil tool, mengecek kemajuan, dan memberi instruksi ke VLA; <b>omnimodel</b>, sebutan NVIDIA untuk Cosmos 3 (31 Mei 2026), mixture-of-transformers yang "can natively understand and generate text, images, video, ambient sound and actions"; <b>whole-body control</b> pada Gemini Robotics 2 ("from feet to fingertips"); <b>real-time chunking saat latih</b> (π0.7); dan <b>X-Adapt</b> (GR00T 2), belajar keterampilan robot baru dari video manusia atau robot lain.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "WAM menggantikan VLA sepenuhnya."</b> Per Desember 2026, WAM adalah arah riset yang dipromosikan NVIDIA dan lainnya. VLA flow matching (π0.7, Gemini Robotics 2, GR00T N1.7) masih aktif dirilis tahun yang sama. Istilah baru menandai arah, bukan pemenang.</p>
+  </div>
+
+  <h3>Apa yang sudah bekerja, apa yang masih terbatas</h3>
+  <p><b>Sudah bekerja (dinyatakan resmi, dengan protokol penulisnya).</b> Model terbuka bisa di-fine-tune untuk tugas meja yang terstruktur: OpenVLA-OFT menaikkan rata-rata benchmark simulasi LIBERO dari 76,5% ke 97,1% dan throughput aksi 26× <span class="claim" data-claim="resmi"></span>. GR00T N1.7 berjalan ±40 Hz di RTX PRO 6000 Blackwell dan ±28 Hz di Jetson AGX Thor menurut README-nya. Benchmark simulasi seperti LIBERO mulai jenuh, sehingga angka tinggi di sana makin sedikit artinya.</p>
+  <p><b>Masih terbatas (ditulis sendiri oleh pembuatnya).</b></p>
+  <ul>
+    <li>Gemini Robotics 2: "the multi-finger dexterous manipulation remains challenging".</li>
+    <li>GR00T 2: pada pemilahan sampah dengan tanda visual, robot Dexter "rarely complete the full task, which is the current limit of the system".</li>
+    <li>README openpi tentang π0: "π0 may or may not work for you".</li>
+    <li>Genie 4: detail visual dan permanensi objek bisa bergeser, sekitar satu menit interaksi berkelanjutan.</li>
+  </ul>
+  <p><b>Produk dan uang (dilaporkan media, bukan sumber primer).</b> 1X membuka pre-order humanoid rumah NEO (Okt 2025) seharga US$20.000 atau US$499/bulan. Untuk tugas kompleks, teleoperator manusia mengambil alih dengan izin pemilik, dan CEO-nya mengakui "much of the work will be done by teleoperators in the beginning" (Engadget, 29 Okt 2025). Status pengiriman 2026 tidak dicek kursus.</p>
+  <p class="src-date" data-sumber="arXiv 2602.15922, 2502.19645; glosarium NVIDIA; research.nvidia.com GR00T 2; nvidianews Cosmos 3; blog DeepMind Gemini Robotics 2; README Isaac-GR00T dan openpi; halaman model Genie; Engadget (sekunder)" data-tanggal="dibuka 24 Des 2026"></p>
+
+  <div class="lab" id="lab-peta-embodied" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Peta Model Embodied</h3></div>
+    <p class="lab-goal">Yang harus disadari: bidang ini bergerak cepat, sebagian besar model paling mampu tertutup atau terbatas, dan "terbuka" punya banyak arti (kode saja, bobot berlisensi khusus, port pihak ketiga). Tiga puluh world model, VLA, dan WAM dari 2018 sampai Nov 2026, masing-masing dengan sumber primer dan tanggal cek.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="line" aria-label="Linimasa 2018 sampai 2026: satu titik per model, warna menurut jenis, bentuk menurut status bobot"></canvas>
+        <canvas data-role="year" aria-label="Jumlah model per tahun yang lolos filter, dipisah menurut status bobot"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Jenis</span><select data-c="jenis" aria-label="Filter jenis"><option value="semua">semua</option><option value="world model">world model</option><option value="VLA">VLA</option><option value="WAM">WAM</option></select></label>
+        <label class="ctrl"><span>Status bobot</span><select data-c="bobot" aria-label="Filter status bobot"><option value="semua">semua</option><option value="terbuka">terbuka saja</option><option value="tertutup">terbatas atau tertutup saja</option></select></label>
+        <label class="ctrl"><span>Dari tahun</span><output></output><input type="range" data-c="y0" min="2018" max="2026" step="1" value="2018"></label>
+        <label class="ctrl"><span>Sampai tahun</span><output></output><input type="range" data-c="y1" min="2018" max="2026" step="1" value="2026"></label>
+        <label class="ctrl m37-searchrow"><span>Cari (nama, organisasi, keluaran, ukuran, lisensi)</span><input type="text" data-c="q" value="" maxlength="40" aria-label="Cari di tabel"></label>
+        <div class="ctrl"><span>Urutan</span><div class="seg" data-c="urut"><button type="button" data-value="asc" class="on">lama → baru</button><button type="button" data-value="desc">baru → lama</button></div></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <div class="table-wrap m37-tab" data-role="tab"></div>
+    <p class="src-date" data-sumber="aset assets/models/tabel-embodied.js (sidecar R37, 30 baris; URL primer per baris; lisensi dan ukuran dari API Hugging Face/GitHub bila ada)" data-tanggal="dicek 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu dicoba</summary>
+      <ul>
+        <li>Tanpa filter: 30 baris, 12 berbobot terbuka, 9 tertutup, 4 terbatas, sisanya kode terbuka atau belum dicek.</li>
+        <li>Pilih jenis "VLA": 15 baris (termasuk RT-1 yang berlabel "pra-VLA"). Pilih "world model": 11. Pilih "WAM": hanya 2, keduanya dari 2026.</li>
+        <li>Pilih "terbuka saja" dan geser "dari tahun" ke 2025: tinggal 9 model. Lalu pilih "terbatas atau tertutup saja" dengan rentang tahun penuh: 13 baris, dan semua model Google atau Google DeepMind di tabel ada di sini kecuali RT-1, yang status bobotnya tidak dicek.</li>
+        <li>Ketik "gemma" di kotak cari: 2 baris, port LeRobot π0 dan π0.5 yang berlisensi berbeda dari kode openpi. Ketik "tidak diungkap": 5 baris dari Google DeepMind, karena ukuran model tertutup tidak ditebak.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout key m37-klaim" id="s-cara-membaca-klaim">
+    <p><b>Cara membaca klaim embodied.</b> Sebelum percaya pada video demo atau angka sukses, jawab lima pertanyaan ini:</p>
+    <ol>
+      <li><b>Berapa trial, berapa tugas, dan siapa yang memilih tugasnya?</b> V-JEPA 2-AC memakai 10 trial per tugas; GR00T 2 memakai 20 trial per tugas.</li>
+      <li><b>Otonom atau teleoperasi? Real time atau dipercepat?</b> Video bisa dipercepat; sebagian produk masih bersandar pada teleoperator.</li>
+      <li><b>Robot dan lingkungannya pernah dilihat saat latih atau tidak?</b> "Zero-shot" di lab penguji berbeda dengan rumah orang.</li>
+      <li><b>Angka dari vendor atau pihak ketiga?</b> Beri label: dinyatakan resmi, diukur pihak ketiga, atau spekulasi (aturan yang sama dengan <a href="../m44-frontier-2026/index.html#s-resmi-vs-spekulasi">M44</a>).</li>
+      <li><b>Protokolnya sama sebelum dibandingkan?</b> Persentase sukses dari dua paper hampir tidak pernah sebanding.</li>
+    </ol>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "robot humanoid sudah bisa mengerjakan apa saja karena LLM sudah pintar."</b> Kecerdasan bahasa tidak memberi data aksi (bagian data robot: ±1.400× lebih sedikit dari korpus LLM), tangan yang terampil (Gemini Robotics 2: "remains challenging"), latensi rendah (bagian dua sistem), atau jaminan keselamatan. <b>Miskonsepsi kedua: "video demo mencerminkan keandalan sehari-hari."</b> Demo memilih percobaan terbaik; angka sukses biasanya dari 10–20 trial per tugas di lingkungan terpilih; NEO memakai teleoperator untuk tugas kompleks. Pakai lima pertanyaan di atas setiap kali menonton video peluncuran.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 37.1 — Galat bertumpuk di dunia kotak</h3>
+    <div class="meta">±25 menit · Python, <code>code/world_model_tabular.py</code></div>
+    <p>Jalankan skrip untuk n = 0, 25, 100, 400 dan catat prediksi benar, rencana, langkah menyimpang, dan langkah MPC. Lalu ubah peta: tambahkan satu sel es di (4, 1) dengan mengganti baris kedua menjadi <code>".#..I."</code> (jangan lupa menghitung ulang <code>FREE</code>). Jalankan lagi.</p>
+    <ol>
+      <li>Mengapa prediksi benar untuk n = 0 turun dari 94 ke 92 padahal modelnya (prior naif) tidak berubah?</li>
+      <li>Mengapa MPC sekarang tiba dalam 7 langkah, bukan 8? Apakah rencana open-loop n = 25 berubah nasibnya?</li>
+      <li>Jelaskan dengan kata "galat bertumpuk" dan "MPC" mengapa model yang sama bisa gagal open-loop tetapi berhasil dalam loop tertutup.</li>
+    </ol>
+    <div class="accept"><b>Kriteria selesai:</b> peta asli cocok dengan tabel di bagian world model (94/100/108/116 benar; MPC 8 langkah). Peta dengan es di (4, 1): n = 0 benar 92/116 dengan MPC 7 langkah; n = 100 benar 107/116 dengan rencana <code>^^&gt;&gt;^&gt;^</code>; rencana n = 25 tetap menyimpang di langkah 4 dan tetap tiba di G.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 37.2 — Kompromi token aksi</h3>
+    <div class="meta">±20 menit · Python, <code>code/diskretisasi_aksi.py</code>, atau Lab 37.2</div>
+    <p>Dengan B = 64, ukur dua jenis galat. (a) Galat di titik sampel untuk f = 5, 10, 20, 50 Hz. (b) Galat rekonstruksi zero-order hold yang diukur pada grid halus 1000 Hz (fungsi <code>zoh_rmse</code>), untuk sinyal uji dan untuk sinus 3 Hz beramplitudo 0,8. Tulis kesimpulanmu dalam tiga kalimat.</p>
+    <div class="accept"><b>Kriteria selesai:</b> (a) RMSE di titik sampel di bawah 0,01 untuk semua f (f = 5 Hz: 0,009103, hanya 35 token/detik untuk D = 7). (b) Sinyal uji pada f = 5/10/20/50/100 Hz: 0,2164 / 0,1113 / 0,0566 / 0,0233 / 0,0136; sinus 3 Hz: 0,8640 / 0,5646 / 0,2979 / 0,1193 / 0,0577. Kesimpulan yang diharapkan: resolusi B mengatur galat di titik sampel, frekuensi f mengatur galat di antara sampel; gerakan cepat menuntut f tinggi sehingga token per detik melonjak, dan itulah motivasi potongan aksi kontinu dan FAST.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 37.3 — Anggaran waktu dua sistem</h3>
+    <div class="meta">±15 menit · kertas, lalu Lab 37.4</div>
+    <p>Sebuah VLA butuh L = 180 ms per inferensi, robot dikendalikan pada f₂ = 30 Hz, dan tiap inferensi menghasilkan potongan H = 24 aksi. Hitung frekuensi perencana minimum f₁ agar pengendali tidak pernah kehabisan rencana. Lalu cocokkan dengan Lab 37.4 (pilih "atur sendiri").</p>
+    <div class="accept"><b>Kriteria selesai:</b> 1/f₁ + 0,18 ≤ 24/30 = 0,8 memberi 1/f₁ ≤ 0,62, jadi f₁ ≥ 1,613 Hz. Di lab: f₁ = 1,6 Hz memberi 3,06% tick kosong; f₁ = 1,7 Hz memberi 0%. Startup 6 tick di kedua kasus.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 37.4 — Membaca klaim</h3>
+    <div class="meta">±30 menit · membaca blog resmi</div>
+    <p>Ambil satu pengumuman model embodied 2026, misalnya Gemini Robotics 2 atau GR00T 2. Isi tabel lima pertanyaan dari kotak "Cara membaca klaim embodied": jumlah trial, otonom atau teleoperasi, lingkungan baru atau lama, sumber angka, protokol. Lalu tonton video peluncurannya (bagian video) dan catat apa yang tidak bisa dijawab dari video saja.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tidak ada kunci tunggal. Setiap jawaban mengutip kalimat dari sumber; jawaban "tidak disebutkan" sah dan justru informatif.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li><b>Aksi adalah keluaran yang mengubah lingkungan.</b> Tool call, computer use, dan kendali robot berada di satu spektrum; makin ke kanan, aksi makin kontinu, makin cepat, makin mahal datanya, dan makin tidak bisa dibatalkan.</li>
+      <li><b>World model = prediktor bersyarat aksi</b>, \(p_\theta(o_{t+1}\mid o_{\le t}, a_{\le t})\). Gunanya merencanakan (MPC), berlatih dalam imajinasi, dan membangkitkan data. Ia prediktor statistik yang bisa dieksploitasi, bukan pemahaman fisika.</li>
+      <li><b>Galat bertumpuk</b>: \(e_n = \varepsilon(\lambda^n - 1)/(\lambda - 1)\). Dengan ε = 0,01 dan λ = 1,1, galat 10 langkah = 0,159. Penawarnya loop tertutup, rencana pendek, potongan aksi, dan data di tempat yang dikunjungi. Model 81% benar bisa gagal open-loop dan berhasil dengan MPC.</li>
+      <li><b>Prediksi laten</b> (V-JEPA 2-AC) merencanakan dengan jarak L1 di ruang representasi: 16 detik per aksi, dibanding 4 menit untuk pembanding yang membangkitkan video.</li>
+      <li><b>VLA = VLM yang keluarannya aksi</b> (istilah RT-2, 2023): dilatih ulang pada trajektori robot dan berjalan dalam loop dengan batas latensi.</li>
+      <li><b>Token aksi</b>: D token per langkah, D·f token per detik, galat maks \((hi-lo)/(2B)\). Resolusi B mengatur galat di titik sampel; frekuensi f mengatur galat di antara sampel dan panjang sekuens. 7 × 50 Hz = 350 token per detik; FAST memampatkan 700 menjadi 53.</li>
+      <li><b>Action expert</b> (π0): flow matching \(\mathbf A^\tau = \tau\mathbf A + (1-\tau)\epsilon\), target \(\mathbf A - \epsilon\), 10 langkah Euler, potongan 50 aksi dalam 73 ms. Satu langkah merata-ratakan mode; beberapa langkah memilih mode.</li>
+      <li><b>Dua sistem</b>: \(N = f_2/f_1\) langkah per keputusan; potongan aman bila \(1/f_1 + L \le H/f_2\). Antarmuka laten tidak pernah kosong, tetapi rencananya bisa basi.</li>
+      <li><b>Data robot langka</b>: ±10.000 jam teleoperasi setara ±2,5·10¹⁰ token naif, ±1.400× lebih kecil dari korpus LLM. Sistem 2026 mencampur teleoperasi, antarmuka genggam, simulasi, dan video manusia.</li>
+      <li><b>Baca status dengan lima pertanyaan</b>: trial, otonomi, lingkungan, sumber angka, protokol. Per Des 2026, model terbuka bekerja untuk tugas meja terstruktur; ketangkasan multijari dan tugas panjang masih ditulis sebagai batas oleh vendor sendiri.</li>
+    </ul>
+  </div>
+  <p>Modul ini menutup bagian multimodal. Bagian berikutnya kembali ke model teks dan bertanya bagaimana model sebesar ini bisa dijalankan murah: kuantisasi dan distilasi di <a href="../m38-kuantisasi-distilasi/index.html#s-angka-di-komputer">M38</a>, lalu inference dan serving di <a href="../m39-inference-serving/index.html#s-anatomi-latensi">M39</a>. Masalah latensi yang di sini muncul sebagai "pengendali kehabisan rencana" akan muncul lagi di sana sebagai time-to-first-token.</p>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Tujuh soal berupa hitungan: siapkan kalkulator atau Python.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Judul, kanal, durasi, dan status embed dicek dengan <code>tools/yt-verify.mjs</code> (riset 24 Des 2026, dicek ulang 26 Des 2026). Video vendor adalah materi promosi: tonton bersama kotak "Cara membaca klaim embodied" di bagian status.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Lima paper pertama diberi catatan cara membaca. Semua tautan arXiv dan blog dibuka agen riset pada 24 Des 2026.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="../../assets/models/tabel-embodied.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

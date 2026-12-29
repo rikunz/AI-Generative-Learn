@@ -1,0 +1,1246 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M27 · Prompting &amp; Context Engineering — Generative AI Engineering</title>
+<meta name="description" content="Mengisi context window dengan benar: anatomi prompt, few-shot dan sensitivitasnya, desain system prompt, konteks sebagai anggaran, kegagalan konteks panjang, prompt caching, compaction dan context editing, memori di luar konteks, dan optimasi prompt otomatis.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+</head>
+<body class="course" data-module="m27" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M27</span><span data-mod-part></span></div>
+      <h1>Prompting &amp; Context Engineering</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> context window itu terbatas dan mahal. Apa yang pantas dimasukkan ke dalamnya, di mana letaknya, dan kapan harus dibuang? Model hanya "tahu" token yang ada di jendela pada permintaan itu. Modul ini memperlakukan jendela sebagai anggaran: menghitung siapa yang memakainya, mengukur kapan isinya mulai merugikan, dan memilih apa yang dibuang.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-prompt-dasar">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-anggaran-konteks">Langsung ke lab anggaran</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m27"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menyusun prompt yang jelas: peran, tugas, konteks, format keluaran, contoh.</li>
+            <li>Memakai few-shot dengan sadar akan sensitivitas terhadap urutan dan format contoh.</li>
+            <li>Merancang system prompt yang bisa diuji dan dipelihara.</li>
+            <li>Memperlakukan konteks sebagai anggaran: menghitung porsi system prompt, definisi tool, riwayat, dokumen, thinking, dan keluaran.</li>
+            <li>Menjelaskan kegagalan konteks panjang: informasi di tengah terabaikan, kualitas menurun saat konteks membesar, gangguan dari isi tidak relevan.</li>
+            <li>Menghitung manfaat prompt caching dan menyusun prompt agar awalannya stabil.</li>
+            <li>Menjelaskan compaction, context editing, dan catatan di luar konteks, serta apa yang hilang pada tiap strategi.</li>
+            <li>Menjelaskan optimasi prompt otomatis pada tingkat gagasan dan kapan layak dipakai.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-teks seg-tokenizer ring-pemakaian ring-inferensi"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- 1 =================================================================== -->
+<section class="sec" id="s-prompt-dasar" data-title="Anatomi prompt">
+  <h2>Anatomi prompt: dari maksud ke deret token</h2>
+  <p>Model bahasa melanjutkan teks. Semua yang ia "tahu" tentang tugasmu pada satu permintaan ada di token yang kamu kirim saat itu: instruksi, dokumen, riwayat, contoh, pertanyaan. Maksud yang tidak tertulis tidak ada baginya. Model juga tidak bisa bertanya balik di tengah forward pass.</p>
+  <p>Anthropic memakai analogi pegawai baru yang cerdas tetapi belum tahu kebiasaan kantor ("brilliant but new employee who lacks context on your norms and workflows"), dengan satu uji praktis: tunjukkan prompt-mu ke rekan yang tidak tahu konteksnya. Bila ia bingung, model juga bingung.</p>
+
+  <h3>Definisi kerja</h3>
+  <p><span data-g="Prompt">Prompt</span> adalah seluruh urutan token masukan untuk satu pemanggilan model. Di API chat kamu tidak menulis deret token itu langsung. Kamu mengisi struktur <code>tools</code> + <code>system</code> (atau pesan <code>developer</code>) + <code>messages</code>, lalu <span data-g="Chat template">template chat</span> merendernya menjadi satu deret token (lihat <a href="../m22-instruction-tuning/index.html#s-template-chat">M22</a>). Bagi model, <span data-g="System prompt">system prompt</span> hanyalah token di awal deret itu.</p>
+  <p>Modul ini memakai istilah yang lebih luas: <span data-g="Context engineering">context engineering</span>. Anthropic mendefinisikannya sebagai "the set of strategies for curating and maintaining the optimal set of tokens (information) during LLM inference" (blog engineering, 29 Sep 2025). Jadi pertanyaannya bukan hanya "kalimat apa yang kutulis", tetapi token apa yang masuk ke <span data-g="Context window">context window</span>, di mana letaknya, dan kapan dibuang.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan prompt sebagai satu-satunya surat tugas yang dibaca seorang kontraktor sebelum mulai bekerja, tanpa telepon dan tanpa rapat. Setiap hal yang penting harus ada di surat itu, dan setiap hal yang tidak penting tetap ikut dibaca, dibayar, dan bisa mengalihkan perhatian.</p>
+  </div>
+
+  <h3>Lima komponen dan letaknya</h3>
+  <p>Hampir setiap prompt yang baik memuat lima komponen. Panduan tiga vendor besar sepakat soal isinya; urutannya diatur oleh satu prinsip yang akan kita temui lagi di bagian caching: bagian yang <b>stabil</b> di depan, bagian yang <b>berubah per permintaan</b> di belakang.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Komponen</th><th>Isi</th><th>Letak yang disarankan vendor</th></tr></thead>
+      <tbody>
+        <tr><td>Peran / identitas</td><td>siapa asisten, gaya, tujuan</td><td>system/developer, paling awal. OpenAI menyebut bagian ini "Identity"; Google menaruh persona dan format di System Instruction "or at the very beginning of the user prompt".</td></tr>
+        <tr><td>Tugas / instruksi</td><td>apa yang dikerjakan, urutan langkah, batasan</td><td>system/developer</td></tr>
+        <tr><td>Konteks / data</td><td>dokumen, hasil retrieval, data pengguna</td><td>Anthropic dan Google: dokumen panjang di atas, pertanyaan di akhir. OpenAI: konteks "usually best positioned near the end of your prompt", sesudah instruksi dan contoh, karena berubah per permintaan.</td></tr>
+        <tr><td>Contoh (few-shot)</td><td>pasangan input → output</td><td>dibungkus tag <code>&lt;example&gt;</code>, formatnya konsisten</td></tr>
+        <tr><td>Format keluaran</td><td>struktur, panjang, skema</td><td>instruksi eksplisit; untuk struktur ketat pakai structured output (<a href="../m26-decoding-sampling/index.html#s-structured">M26</a>)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Saran "konteks di akhir" (OpenAI) dan "dokumen di atas, pertanyaan di akhir" (Anthropic, Google) terdengar bertentangan, padahal tidak. Keduanya menaruh bagian yang stabil di depan dan bagian yang berubah di belakang, dan keduanya menaruh <b>pertanyaan sesudah data panjang</b>. Gambar 27.1 merangkum urutan itu.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 500" role="img" aria-label="Anatomi satu permintaan: definisi tool, system, contoh, dokumen, riwayat, pertanyaan, dirender menjadi satu pita token">
+      <defs>
+        <marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <linearGradient id="grad-g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--cyan)"/><stop offset="1" stop-color="var(--accent)"/></linearGradient>
+      </defs>
+      <rect x="22" y="22" width="8" height="350" rx="4" fill="url(#grad-g1)" opacity="0.85"/>
+      <text class="s" x="18" y="200" text-anchor="middle" transform="rotate(-90 18 200)">stabil → berubah per permintaan</text>
+      <g data-tip="<b>Definisi tool</b> (<code>tools</code>)<br>Dirender ke awal prompt. Mengubah atau mengurutkan ulang definisi tool membatalkan seluruh cache sesudahnya."><rect class="box violet" x="52" y="20" width="460" height="50" rx="9"/><text class="t" x="68" y="42">1 · Definisi tool</text><text class="s m" x="68" y="60">tools: [{name, description, input_schema}, …]</text></g>
+      <g data-tip="<b>System / developer</b><br>Peran, tugas, aturan, format keluaran. Dibungkus tag seperti &lt;instructions&gt; agar batasnya jelas."><rect class="box cyan" x="52" y="82" width="460" height="50" rx="9"/><text class="t" x="68" y="104">2 · System / developer: peran, tugas, aturan, format</text><text class="s m" x="68" y="122">&lt;instructions&gt; … &lt;/instructions&gt;</text></g>
+      <g data-tip="<b>Contoh</b><br>3–5 contoh yang relevan, beragam, dan formatnya konsisten (Anthropic)."><rect class="box" x="52" y="144" width="460" height="50" rx="9" style="fill:color-mix(in srgb, var(--cyan) 10%, var(--green-soft));stroke:color-mix(in srgb, var(--cyan) 50%, var(--green))"/><text class="t" x="68" y="166">3 · Contoh</text><text class="s m" x="68" y="184">&lt;examples&gt;&lt;example&gt; input → output &lt;/example&gt;&lt;/examples&gt;</text></g>
+      <g data-tip="<b>Dokumen</b><br>Data dari luar dibungkus tag dan diperlakukan sebagai data, bukan instruksi. Dokumen panjang di atas pertanyaan."><rect class="box green" x="52" y="206" width="460" height="50" rx="9"/><text class="t" x="68" y="228">4 · Dokumen</text><text class="s m" x="68" y="246">&lt;document index="1"&gt;&lt;source&gt;…&lt;/source&gt; …</text></g>
+      <g data-tip="<b>Riwayat percakapan</b><br>Pesan user, jawaban, hasil tool, thinking lama yang dipertahankan. Tumbuh di belakang (append-only)."><rect class="box" x="52" y="268" width="460" height="50" rx="9" style="fill:var(--orange-soft);stroke:var(--orange)"/><text class="t" x="68" y="290">5 · Riwayat percakapan</text><text class="s" x="68" y="308">user · asisten · hasil tool · … (append-only)</text></g>
+      <g data-tip="<b>Pertanyaan terakhir</b><br>Di akhir, sesudah data panjang. Anthropic: pertanyaan di akhir bisa memperbaiki kualitas jawaban hingga 30% dalam uji internal mereka."><rect class="box acc" x="52" y="330" width="460" height="42" rx="9"/><text class="t" x="68" y="356">6 · Pertanyaan terakhir</text></g>
+      <g data-tip="<b>Breakpoint cache yang baik</b><br>Sesudah bagian statis terakhir. Semua token sebelum titik ini identik antar permintaan."><line x1="44" y1="262" x2="530" y2="262" stroke="var(--green)" stroke-width="2" stroke-dasharray="6 4"/><text class="s" x="534" y="266" style="fill:var(--green)">✂ breakpoint cache</text></g>
+      <g data-tip="<b>Jangan taruh jam atau tanggal di sini</b><br>Satu token yang berubah di depan membuat semua token sesudahnya tidak bisa dipakai ulang dari cache."><line x1="44" y1="77" x2="530" y2="77" stroke="var(--red)" stroke-width="2"/><text class="s" x="534" y="81" style="fill:var(--red)">✗ jangan taruh jam di sini</text></g>
+      <g transform="translate(676 24)">
+        <text class="t" x="0" y="0">Kata vendor (24 Des 2026)</text>
+        <text class="s" x="0" y="26">"Put long-form data at the top"</text><text class="s" x="0" y="42" style="fill:var(--ink-2)">— Anthropic</text>
+        <text class="s" x="0" y="74">"Place your specific instructions</text><text class="s" x="0" y="90">or questions at the very end"</text><text class="s" x="0" y="106" style="fill:var(--ink-2)">— Google</text>
+        <text class="s" x="0" y="138">Identity · Instructions ·</text><text class="s" x="0" y="154">Examples · Context</text><text class="s" x="0" y="170" style="fill:var(--ink-2)">— OpenAI (pesan developer)</text>
+        <text class="s" x="0" y="202">"keep static fields at the top</text><text class="s" x="0" y="218">and volatile fields at the end"</text><text class="s" x="0" y="234" style="fill:var(--ink-2)">— Gemini (caching)</text>
+      </g>
+      <path class="ln" d="M282 378V404" marker-end="url(#ah-g1)"/>
+      <text class="s" x="296" y="396">template chat merender semuanya (M22)</text>
+      <g data-tip="<b>Satu pita token</b><br>Yang masuk ke model hanyalah deret ID token ini. Struktur API, tag, dan peran hilang menjadi token biasa.">
+        <rect x="52" y="410" width="800" height="34" rx="7" fill="var(--panel-2)" stroke="var(--line-2)"/>
+        <rect x="56" y="414" width="96" height="26" rx="4" class="f-violet" opacity="0.55"/><rect x="154" y="414" width="120" height="26" rx="4" class="f-cyan" opacity="0.55"/><rect x="276" y="414" width="80" height="26" rx="4" fill="color-mix(in srgb, var(--cyan) 50%, var(--green))" opacity="0.55"/><rect x="358" y="414" width="250" height="26" rx="4" class="f-green" opacity="0.55"/><rect x="610" y="414" width="190" height="26" rx="4" fill="var(--orange)" opacity="0.55"/><rect x="802" y="414" width="46" height="26" rx="4" class="f-acc" opacity="0.65"/>
+        <text class="s m" x="452" y="431" text-anchor="middle" style="fill:var(--ink)">[ID token 1, 2, 3, …, n]</text>
+      </g>
+      <path class="ln" d="M852 427H900" marker-end="url(#ah-g1)"/>
+      <rect class="box acc" x="902" y="410" width="54" height="34" rx="7"/><text class="t" x="929" y="432" text-anchor="middle">LLM</text>
+      <text class="s" x="52" y="474">Arahkan kursor ke tiap kotak. Warna sama dengan Gambar 27.2 dan lab anggaran: tool ungu, system biru, contoh teal, dokumen hijau, riwayat oranye, pertanyaan merah muda.</text>
+    </svg>
+    <figcaption><b>Gambar 27.1.</b> Anatomi satu permintaan. Urutan render mengikuti struktur API: tool, system, lalu pesan. Bagian stabil di atas, bagian yang berubah tiap permintaan di bawah. Disusun dari panduan resmi Anthropic, OpenAI, dan Google (dibaca 24 Des 2026).</figcaption>
+  </figure>
+
+  <h3>Enam prinsip yang konsisten di tiga vendor</h3>
+  <p>Anthropic (Prompting best practices), OpenAI (Prompt engineering guide), dan Google (Prompting strategies) menulis panduan terpisah, tetapi isinya hampir sama. Kutipan di bawah dibaca 24 Des 2026.</p>
+  <ol class="steps">
+    <li><b>Jelas, langsung, spesifik.</b> "Claude responds well to clear, explicit instructions" (Anthropic); "Be precise and direct: State your goal clearly and concisely" (Google).</li>
+    <li><b>Beri alasan, bukan hanya larangan.</b> Contoh Anthropic: "NEVER use ellipses" kalah efektif dibanding menjelaskan bahwa jawaban akan dibacakan mesin text-to-speech, sehingga elipsis tidak boleh dipakai. Model menggeneralisasi dari alasannya.</li>
+    <li><b>Instruksi positif.</b> "Tell Claude what to do instead of what not to do": ganti "jangan pakai markdown" dengan "tulis dalam paragraf prosa yang mengalir".</li>
+    <li><b>Pisahkan bagian dengan pembatas.</b> Tag XML (<code>&lt;instructions&gt;</code>, <code>&lt;context&gt;</code>, <code>&lt;document index="1"&gt;</code>) atau heading Markdown. OpenAI: XML "can help delineate where one piece of content … begins and ends". Google: "Choose one format and use it consistently within a single prompt".</li>
+    <li><b>Contoh yang relevan, beragam, konsisten.</b> Dibahas di bagian berikut, karena di sinilah prompt paling rapuh.</li>
+    <li><b>Ukur.</b> Anthropic menaruh prasyarat sebelum prompt engineering: kriteria sukses yang jelas dan cara mengujinya secara empiris. OpenAI menyarankan mem-pin snapshot model dan membangun "tests and evaluation suites".</li>
+  </ol>
+
+  <h3>Memisahkan data dari instruksi</h3>
+  <p>Teks yang datang dari luar (dokumen, email, hasil web, hasil tool) dibungkus tag dan diperlakukan sebagai data. Ini memperjelas struktur bagi model dan mengurangi salah tafsir, misalnya kalimat perintah di dalam email pelanggan yang ikut dijalankan.</p>
+  <div class="callout warn">
+    <p><b>Tag bukan pertahanan keamanan.</b> Membungkus data dengan tag mengurangi salah tafsir, tetapi tidak cukup untuk menahan teks yang sengaja dirancang menyusup sebagai instruksi. Pertahanan berlapis dibahas dari sudut pertahanan di <a href="../m43-safety-regulasi/index.html#s-jailbreak-injeksi">M43</a>. Anthropic juga menulis bahwa pesan system di tengah percakapan "Not a place for untrusted content" (R22).</p>
+  </div>
+
+  <h3>Prompt chaining</h3>
+  <p><span data-g="Prompt chaining">Prompt chaining</span> memecah tugas menjadi beberapa pemanggilan berurutan: keluaran satu langkah menjadi masukan langkah berikutnya. Pola paling umum adalah draf → tinjau terhadap kriteria → perbaiki, masing-masing satu panggilan API yang bisa dicatat dan dievaluasi sendiri. Anthropic (Des 2026) mencatat bahwa model dengan adaptive thinking dan orkestrasi subagent kini menangani sebagian besar penalaran bertahap secara internal; chaining eksplisit tetap berguna "when you need to inspect intermediate outputs or enforce a specific pipeline structure". <span class="claim" data-claim="resmi"></span></p>
+
+  <h3>Contoh angka: berapa token sebuah prompt yang rapi?</h3>
+  <p>Skrip di bawah menyusun prompt layanan pelanggan dengan kelima komponen, lalu menghitung token tiap bagian dengan tokenizer terbuka <code>o200k_base</code>. Tokenizer Claude dan Gemini tidak dipublikasikan, jadi angka di vendor lain akan sedikit berbeda.</p>
+  <div class="code" data-lang="python" data-file="code/anatomi_prompt.py" data-verif="dijalankan" data-verif-note="tiktoken 0.14.0, dijalankan 25 Des 2026">
+<script type="text/plain">
+import tiktoken
+enc = tiktoken.get_encoding("o200k_base")
+
+bagian = {"peran": PERAN, "tugas": TUGAS, "dokumen": DOKUMEN,   # teks lengkap di code/anatomi_prompt.py
+          "contoh": CONTOH, "pertanyaan": PERTANYAAN}
+prompt = "\n\n".join(bagian.values())          # stabil di depan, pertanyaan di akhir
+for nama, teks in bagian.items():
+    print(f"{nama:10s} {len(enc.encode(teks)):4d} token")
+total = len(enc.encode(prompt))
+stabil = len(enc.encode("\n\n".join([PERAN, TUGAS, DOKUMEN, CONTOH]) + "\n\n"))
+print(f"awalan stabil {stabil} token = {100 * stabil / total:.1f}% prompt")
+</script>
+    <ol class="ann">
+      <li data-lines="2">Encoding <code>o200k_base</code> dipakai GPT-4o sampai GPT-5 menurut pemetaan tiktoken; di sini sekadar penggaris token yang terbuka.</li>
+      <li data-lines="4-5">Dokumen dibungkus <code>&lt;documents&gt;&lt;document index="1"&gt;&lt;source&gt;…</code>; tugas menyuruh model mengutip kebijakan dalam <code>&lt;kutipan&gt;</code> lebih dulu, dan menyebut alasannya (jawaban diperiksa staf).</li>
+      <li data-lines="6">Urutan penggabungan adalah keputusan desain: bagian stabil di depan supaya bisa di-cache.</li>
+      <li data-lines="11">Hanya 20 token pertanyaan yang berubah antar permintaan. Bagian caching menghitung berapa nilainya dalam dolar.</li>
+    </ol>
+  </div>
+  <pre class="code-out">peran        25 token
+tugas        71 token
+dokumen      85 token
+contoh       79 token
+pertanyaan   20 token
+total       280 token (bagian digabung dengan baris kosong)
+awalan stabil 260 token = 92.9% prompt; hanya 20 token berubah per pertanyaan</pre>
+  <p>Satu contoh lain yang akan kita ukur di lab: prompt klasifikasi sentimen dengan empat contoh berformat <code>Ulasan: …\nSentimen: …</code> panjangnya 92 token Qwen2.5. Seluruh "pengetahuan tugas" model 0,5 miliar parameter itu datang dari 92 token tersebut.</p>
+
+  <h3>Miskonsepsi: "prompt engineering adalah mencari kata ajaib"</h3>
+  <p>Tiga bukti melawannya. Pertama, tiga vendor menulis prinsip <b>struktural</b> yang sama (kejelasan, alasan, pembatas, contoh, evaluasi), bukan mantra. Kedua, model memang peka terhadap perubahan kecil (bagian berikut), tetapi itu alasan untuk <b>mengukur</b>, bukan alasan berburu frasa. Ketiga, OpenAI dan Anthropic sama-sama mencatat bahwa teknik yang efektif bisa berbeda antar snapshot model: "kata ajaib" yang bekerja hari ini tidak dijamin bekerja besok. Prompt yang baik adalah spesifikasi yang jelas ditambah evaluasi.</p>
+</section>
+
+<!-- 2 =================================================================== -->
+<section class="sec" id="s-few-shot" data-title="Few-shot dan sensitivitasnya">
+  <h2>Few-shot dan sensitivitasnya</h2>
+  <p>Contoh di dalam prompt menunjukkan tiga hal sekaligus: label apa saja yang mungkin, seperti apa gaya masukannya, dan bagaimana bentuk jawabannya. Model meniru pola. Karena ia meniru, ia juga meniru hal yang tidak kamu maksudkan: urutan label, panjang jawaban, kata yang sering muncul di contoh terakhir.</p>
+
+  <h3>Zero-, one-, few-shot</h3>
+  <p>Istilahnya berasal dari paper GPT-3 (Brown dkk. 2020). <span data-g="Few-shot prompting">Few-shot prompting</span> berarti deskripsi tugas ditambah K contoh, sebanyak yang muat di jendela; one-shot memakai satu contoh, zero-shot tidak memakai contoh. Bobot model tidak berubah sama sekali. Kemampuan memakai contoh di konteks ini disebut <span data-g="In-context learning">in-context learning</span> dan dibahas di <a href="../m14-pretraining-keluarga/index.html#s-icl">M14</a>.</p>
+  <p>Satu angka GPT-3 175B pada LAMBADA sudah memperlihatkan masalahnya: zero-shot 76,2%, one-shot 72,5%, few-shot 86,4%. One-shot lebih rendah daripada zero-shot. Satu contoh mengubah format yang diharapkan model, dan perubahan format itu sendiri menggeser hasil.</p>
+
+  <h3>Bukti sensitivitas dari sumber primer</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Paper</th><th>Yang diubah</th><th>Temuan</th></tr></thead>
+      <tbody>
+        <tr><td>Lu dkk. 2022 (ACL)</td><td>urutan contoh</td><td>urutan saja bisa membedakan "near state-of-the-art and random guess performance"; terjadi di semua ukuran model; urutan yang bagus untuk satu model tidak menular ke model lain</td></tr>
+        <tr><td>Zhao dkk. 2021 (ICML)</td><td>format, pilihan contoh, urutan</td><td>akurasi bisa bervariasi "from near chance to near state-of-the-art". Sebabnya bias: label mayoritas di contoh, label yang dekat dengan akhir prompt, token yang umum di data pretraining. Kalibrasi kontekstual menaikkan akurasi rata-rata GPT-3 dan GPT-2 "up to 30.0% absolute"</td></tr>
+        <tr><td>Sclar dkk. 2024 (ICLR)</td><td>format yang tidak mengubah makna: pemisah, kapitalisasi, spasi</td><td>selisih "up to 76 accuracy points" pada LLaMA-2-13B; tetap ada walau model diperbesar, contoh ditambah, atau model di-instruction-tune; peringkat format hanya berkorelasi lemah antar model</td></tr>
+        <tr><td>Min dkk. 2022 (EMNLP)</td><td>label contoh diacak</td><td>"barely hurts performance" pada 12 model. Yang penting: ruang label, distribusi teks masukan, dan format urutan</td></tr>
+        <tr><td>Agarwal dkk. 2024 (NeurIPS)</td><td>ratusan sampai ribuan contoh</td><td>many-shot memberi peningkatan besar pada banyak tugas dan bisa mengalahkan bias pretraining, tetapi biaya inferensi naik linear dan manfaatnya berbeda antar model</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Panduan vendor soal jumlah contoh: Anthropic "Include 3–5 examples for best results", relevan, beragam, dan dibungkus <code>&lt;example&gt;</code>. Google "We recommend to always include few-shot examples", tetapi "if you include too many examples, the model may start to overfit the response to the examples", dan format semua contoh harus sama, "especially paying attention to XML tags, white spaces, newlines, and example splitters". OpenAI: tunjukkan "a diverse range of possible inputs with the desired outputs".</p>
+
+  <h3>Mengukurnya sendiri di CPU</h3>
+  <p>Angka literatur datang dari model dan tugas orang lain. Untuk melihat masalahnya dengan mata sendiri, agent riset kursus ini mengukur model lokal kecil di mesin kursus pada 24 Des 2026:</p>
+  <ul>
+    <li><b>Model:</b> <code>Qwen/Qwen2.5-0.5B</code> (base, Apache-2.0), bobot bf16 dengan hitungan fp32, CPU 4 thread, tanpa sampling.</li>
+    <li><b>Tugas:</b> sentimen biner ulasan berbahasa Indonesia. 48 ulasan uji (24 positif, 24 negatif, berpasangan per topik) dan 8 contoh demonstrasi, semuanya ditulis sendiri.</li>
+    <li><b>Skor:</b> bandingkan log-peluang token pertama label (" positif" vs " negatif") di posisi terakhir query; jawaban = yang lebih besar.</li>
+    <li><b>Variasi:</b> himpunan empat contoh yang <b>sama persis</b> (2 positif, 2 negatif) dalam 24 urutan × 4 format = 96 varian; zero-shot berinstruksi 5 format; jumlah contoh k = 1, 2, 8. Total 121 varian × 48 item = 5.808 prediksi.</li>
+  </ul>
+  <p>Format yang dibandingkan berbeda hanya pada hal yang "seharusnya tidak penting": F1 <code>Ulasan: {x}\nSentimen: {y}</code>, F2 sama tetapi satu baris, F4 <code>Teks: {x}\nLabel: {y}</code>, F5 <code>{x} -&gt; {y}</code>. F3 <code>ULASAN: {x}\nSENTIMEN: {y}</code> (F1 dengan huruf kapital) hanya dipakai pada zero-shot.</p>
+
+  <div class="lab" id="lab-sensitivitas-prompt" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Sensitivitas terhadap Format</h3></div>
+    <p class="lab-goal">Yang harus disadari: perubahan kecil pada format atau urutan contoh bisa menggeser hasil, dan besarnya pergeseran bergantung pada tugas dan model. Karena itu prompt harus dievaluasi, bukan dikira-kira. Setiap titik adalah satu prompt, diuji pada 48 ulasan yang sama.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="strip" aria-label="Strip plot jumlah jawaban benar per varian prompt, dikelompokkan per format atau per jumlah contoh"></canvas>
+        <canvas data-role="items" aria-label="Peta 48 item uji: benar atau salah untuk varian A dan B"></canvas>
+        <p class="stage-cap"><b>Klik titik</b> untuk memilih varian A, klik lagi untuk varian B. Peta bawah: 48 ulasan (kiri 24 positif, kanan 24 negatif), hijau = benar, merah = salah.</p>
+        <div class="stage-grid" style="margin-top:10px"><div class="info-panel" data-role="info"></div>
+        <div class="info-panel" data-role="lit"><h4>Angka literatur</h4><table><tr><td>Sclar dkk. (format)</td><td>hingga 76 poin, LLaMA-2-13B</td></tr><tr><td>Lu dkk. (urutan)</td><td>dari mendekati SOTA ke tebakan acak</td></tr><tr><td>Zhao dkk. (kalibrasi)</td><td>+30,0 poin absolut (maks.)</td></tr><tr><td>Lab ini</td><td>42–48 dari 48 (12,5 poin)</td></tr></table></div></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Tampilan</span><div class="seg" data-c="mode"><button type="button" data-value="urutan" class="on">Urutan × format</button><button type="button" data-value="jumlah">Jumlah contoh</button><button type="button" data-value="zero">Zero-shot</button></div></label>
+        <label class="ctrl" data-show="urutan"><span>Label contoh terakhir</span><div class="seg" data-c="last"><button type="button" data-value="semua" class="on">Semua</button><button type="button" data-value="positif">Positif</button><button type="button" data-value="negatif">Negatif</button></div></label>
+        <label class="toggle"><input type="checkbox" data-c="wil" checked> Interval Wilson 95% untuk A dan B</label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="bw">Terbaik vs terburuk</button><button class="btn sm" type="button" data-c="reset">Kosongkan pilihan</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Pengukuran sendiri (praterhitung): Qwen/Qwen2.5-0.5B rev 060db64, Apache-2.0, CPU, n = 48 per varian; aset sensitivitas-prompt, skrip code/sensitivitas_cpu.py" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Klik <b>Terbaik vs terburuk</b>. A = F4 urutan [1, 4, 0, 5], 48/48; B = F2 urutan [0, 1, 4, 5], 42/48. Kedua prompt memakai empat contoh yang sama. Peta item menunjukkan 6 ulasan yang benar di A tetapi salah di B, dan 0 sebaliknya: McNemar eksak p = 0,031.</li>
+        <li>Pada <b>Urutan × format</b>, pilih label contoh terakhir <b>Positif</b> lalu <b>Negatif</b>. Rata-rata F1 bergeser dari 97,6% ke 93,8%, dan proporsi prediksi "positif" dari 0,517 ke 0,438. Model condong ke label contoh terakhir, persis pola bias yang dicatat Zhao dkk.</li>
+        <li>Pilih <b>Jumlah contoh</b>. Rata-rata k = 2 adalah 97,6%, k = 4 95,7%, k = 8 95,1%: menambah contoh tidak menaikkan akurasi secara monoton, dan dua urutan dari delapan contoh yang sama memberi 43 dan 48.</li>
+        <li>Pilih <b>Zero-shot</b>. F4 tetap benar 43 dari 48, tetapi massa peluang dua label hanya 0,014: tanpa contoh, model hampir tidak pernah menulis "positif" atau "negatif" persis. Perbandingan dua label tetap terdefinisi, jadi akurasinya tetap bisa dihitung.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Membaca hasilnya dengan jujur</h3>
+  <p>Seluruh 96 varian urutan × format memberi 42 sampai 48 jawaban benar (87,5–100%, median 45). Format terbaik di satu urutan bukan yang terbaik di urutan lain: korelasi peringkat Spearman 24 urutan antar format hanya 0,34–0,72. Item yang paling sering salah dari 96 varian juga mengumpul: "Tasnya ringan tapi muat banyak barang." salah 73 kali (kata "tapi"), "Sambalnya pedas pas, bikin nagih." 72 kali (bahasa gaul).</p>
+  <p>Contoh tunggal (k = 1) memperlihatkan bias yang lebih halus. Empat contoh positif tunggal mendorong 58–62,5% prediksi "positif" dan memberi 42–44 benar. Tiga dari empat contoh negatif tunggal memberi 45–46 benar, tetapi contoh negatif "Aplikasinya sering macet, buang-buang waktu." hanya memberi 42 dan tetap mendorong 62,5% prediksi "positif". Pengaruh satu contoh tidak bisa ditebak dari labelnya saja.</p>
+  <p>Sebaran 12,5 poin ini jauh lebih kecil daripada 76 poin di Sclar dkk. Itu wajar: tugasnya mudah bagi model ini (zero-shot berinstruksi saja sudah 43–45 benar). Pesan yang jujur bukan "few-shot selalu rapuh" dan bukan "model kecil kebal", melainkan: besar sensitivitas bergantung pada tugas dan model, dan satu-satunya cara mengetahuinya adalah mengukur di tugasmu sendiri.</p>
+
+  <h3>Berapa selisih yang bermakna? Interval Wilson dan uji McNemar</h3>
+  <p>Dengan 48 item, satu jawaban sama dengan 2,08 poin persentase. Sebelum menyimpulkan bahwa prompt A lebih baik daripada B, kita perlu tahu seberapa lebar ketidakpastian satu angka akurasi. Interval Wilson untuk proporsi \(\hat p = k/n\) adalah:</p>
+  $$\tilde p = \frac{\hat p + \dfrac{z^2}{2n}}{1 + \dfrac{z^2}{n}}, \qquad h = \frac{z}{1 + \dfrac{z^2}{n}}\sqrt{\frac{\hat p\,(1-\hat p)}{n} + \frac{z^2}{4n^2}}, \qquad \text{interval} = [\tilde p - h,\ \tilde p + h]$$
+  <dl class="eq-explain">
+    <dt>\(k, n\)</dt><dd>jumlah benar dan jumlah item (di lab: n = 48)</dd>
+    <dt>\(z\)</dt><dd>1,96 untuk tingkat kepercayaan 95%</dd>
+    <dt>\(\tilde p, h\)</dt><dd>titik tengah interval (sedikit ditarik ke 0,5) dan setengah lebarnya</dd>
+  </dl>
+  <p>Cek numerik untuk 43/48. \(\hat p = 0{,}8958\); \(z^2/n = 3{,}8416/48 = 0{,}0800\), jadi penyebutnya 1,0800 dan \(\tilde p = (0{,}8958 + 0{,}0400)/1{,}0800 = 0{,}8665\). Di dalam akar: \(0{,}8958 \times 0{,}1042/48 + 3{,}8416/9216 = 0{,}001944 + 0{,}000417 = 0{,}002361\), akarnya 0,04859, sehingga \(h = 1{,}8148 \times 0{,}04859 = 0{,}0882\). Hasilnya [77,8%; 95,5%]. Untuk 48/48 intervalnya [92,6%; 100%], tidak "±0".</p>
+  <p>Interval 43/48 dan 45/48 tumpang-tindih jauh. Karena kedua prompt diuji pada item yang sama, uji yang tepat adalah uji berpasangan per item. McNemar hanya melihat item yang hasilnya berbeda: \(b\) item benar di A tetapi salah di B, \(c\) sebaliknya. Bila kedua prompt sama baiknya, setiap item yang berbeda sama mungkin jatuh ke salah satu sisi, sehingga</p>
+  $$p_{\text{eksak}} = \min\!\Big(1,\ 2\sum_{i=0}^{\min(b,c)} \binom{b+c}{i}\Big(\tfrac{1}{2}\Big)^{b+c}\Big).$$
+  <p>Terbaik vs terburuk di lab: \(b = 6\), \(c = 0\), jadi \(p = 2 \times 1/64 = 0{,}03125\). Kelihatannya bermakna, tetapi pasangan itu dipilih <b>sesudah</b> melihat 96 varian. Dari 96 varian selalu ada pasangan ekstrem; p ini deskriptif, bukan uji yang direncanakan.</p>
+
+  <div class="callout key">
+    <p>Laporkan rentang, bukan satu angka. Rekomendasi Sclar dkk. untuk evaluasi berlaku juga untuk prompt produksi: jalankan beberapa variasi format dan urutan, sebutkan min–median–maks dan intervalnya, lalu bandingkan dua prompt secara berpasangan pada item yang sama.</p>
+  </div>
+
+  <details class="deep">
+    <summary>Pendalaman: kalibrasi kontekstual (Zhao dkk. 2021) <span class="badge">opsional</span></summary>
+    <p>Misalkan model memberi vektor peluang label \(\hat{\mathbf p}\) untuk input uji, dan \(\hat{\mathbf p}_{cf}\) untuk input "kosong makna" seperti <code>N/A</code> dengan prompt yang sama. Bila prompt tidak bias, \(\hat{\mathbf p}_{cf}\) mendekati seragam. Kalibrasinya:</p>
+    $$\mathbf q = \operatorname{softmax}\!\big(W\hat{\mathbf p} + \mathbf b\big), \qquad W = \operatorname{diag}(\hat{\mathbf p}_{cf})^{-1}, \qquad \mathbf b = \mathbf 0 .$$
+    <p>Contoh: \(\hat{\mathbf p}_{cf} = (0{,}7;\ 0{,}3)\) untuk (positif, negatif), dan input uji memberi \(\hat{\mathbf p} = (0{,}6;\ 0{,}4)\). Tanpa kalibrasi jawabannya positif. Dengan kalibrasi \(W\hat{\mathbf p} = (0{,}6/0{,}7;\ 0{,}4/0{,}3) = (0{,}857;\ 1{,}333)\): jawabannya negatif. Kecondongan prompt ke "positif" dikoreksi. Teknik ini butuh log-peluang, yang umumnya tidak lagi dikembalikan API frontier 2026 (<a href="../m26-decoding-sampling/index.html#s-logprobs">M26</a>), tetapi tetap berguna pada model terbuka.</p>
+  </details>
+
+  <h3>Kode pengukuran (inferensi saja)</h3>
+  <p>Inti skripnya memakai prompt caching versi lokal: awalan contoh dihitung sekali, <span data-g="KV cache">KV cache</span>-nya diulang untuk 48 item, lalu hanya sufiks tiap ulasan yang dihitung.</p>
+  <div class="code" data-lang="python" data-file="code/sensitivitas_cpu.py" data-verif="dijalankan" data-verif-note="inferensi CPU, tanpa training; 121 varian oleh agent riset 24 Des 2026, 8 varian diulang builder 25 Des 2026">
+<script type="text/plain">
+torch.set_num_threads(4)
+tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B", revision=REV)
+model = load_mixed("Qwen/Qwen2.5-0.5B", REV)       # bobot bf16, hitungan fp32
+W = model.get_input_embeddings().weight.float()      # embedding terikat = lm_head
+
+out = model.model(input_ids=torch.tensor([pids]), use_cache=True)   # awalan contoh, sekali
+cache = out.cache                                    # 5.27.1: field 'cache'
+cache.batch_repeat_interleave(B)                     # KV awalan untuk B = 48 item
+h = model.model(input_ids=inp,                       # sufiks tiap ulasan, padding kanan
+                attention_mask=torch.cat([torch.ones(B, P, dtype=torch.long), smask], 1),
+                cache=cache, use_cache=True).last_hidden_state
+hl = h[torch.arange(B), lens - 1].float()            # posisi token terakhir tiap item
+lp = torch.log_softmax(hl @ W.T, -1)[:, lab_ids]     # 'Ġposit' vs 'Ġneg'
+pred = lp.argmax(-1)                                 # 0 = positif, 1 = negatif
+</script>
+    <ol class="ann">
+      <li data-lines="3">Muat fp32 penuh (±2 GB) mendekati batas proses di mesin ini, dan bf16 murni lambat di CPU; karena itu bobot disimpan bf16 dan dihitung fp32.</li>
+      <li data-lines="6-8">Satu forward untuk awalan, lalu <code>batch_repeat_interleave</code> mengulang KV-nya 48 kali secara in-place. Ini prinsip yang sama dengan prompt caching vendor, hanya di memori sendiri.</li>
+      <li data-lines="10">Attention mask harus mencakup awalan (P token, semuanya 1) ditambah mask sufiks yang ber-padding.</li>
+      <li data-lines="13-14">Skor hanya membandingkan dua token label. Skrip juga memastikan tokenisasi awalan + query sama dengan sambungan dua tokenisasi terpisah, dan label pertama berbeda di kelima format.</li>
+    </ol>
+  </div>
+  <div class="fn-ref" data-fns="transformers.AutoTokenizer.from_pretrained,transformers.AutoModelForCausalLM,transformers.DynamicCache.batch_repeat_interleave,torch.set_num_threads,torch.log_softmax,torch.cat,torch.ones,torch.tensor,torch.arange,torch.Tensor.argmax"></div>
+  <p class="small muted">Waktu: ±7–13 detik per varian (48 item) dengan 4 thread, satu mesin dengan beban paralel; 121 varian dibagi 6 proses masing-masing ≤ 165 detik. Builder mengukur ulang 8 varian kunci pada 25 Des 2026 dengan <code>--verify</code>: 8/8 identik dengan rekaman (jumlah benar, peta 48 item, massa label). Keluarannya ada di <code>code/README.md</code>.</p>
+
+  <h3>Miskonsepsi: "makin banyak contoh makin baik"</h3>
+  <p>Peningkatan dari few-shot ke many-shot nyata pada sebagian tugas (Agarwal dkk.). Tetapi setiap contoh memakan anggaran konteks dan biaya secara linear, Google memperingatkan overfit ke contoh, Anthropic menyarankan 3–5 contoh, dan di lab kita kurva akurasi terhadap k tidak monoton. Contoh juga bisa <b>mengunci</b> model: selalu menjawab dengan panjang atau label yang sama dengan contoh terakhir. Jumlah contoh adalah parameter yang diukur, bukan dimaksimalkan.</p>
+</section>
+
+<!-- 3 =================================================================== -->
+<section class="sec" id="s-desain-system-prompt" data-title="Desain system prompt">
+  <h2>System prompt sebagai spesifikasi perilaku</h2>
+  <p>Format dan peran <span data-g="System prompt">system prompt</span> dibahas di <a href="../m22-instruction-tuning/index.html#s-system-prompt">M22</a>. Bagian ini membahas desainnya. System prompt adalah kontrak perilaku aplikasimu. Ia dibaca di setiap giliran, jadi setiap kalimatnya berbiaya dan berpengaruh. Perlakukan ia seperti kode: bisa dibaca, diuji, diberi versi, dan di-rollback.</p>
+
+  <h3>Ketinggian yang tepat</h3>
+  <p>Blog engineering Anthropic (Sep 2025) menyebut dua kegagalan yang berlawanan. Yang pertama logika if-else rapuh yang di-hardcode di prompt; menurut Anthropic ini "creates fragility and increases maintenance complexity over time". Yang kedua panduan kabur yang "falsely assumes shared context": penulis mengira model tahu hal yang hanya ada di kepalanya. Di antara keduanya ada "right altitude": "specific enough to guide behavior effectively, yet flexible enough to provide the model with strong heuristics".</p>
+  <p>Saran praktisnya: bagi prompt menjadi bagian yang jelas, mulai dari prompt minimal dengan model terbaik, lalu tambahkan instruksi dan contoh <b>hanya</b> untuk mode kegagalan yang benar-benar ditemukan saat pengujian. Catatan dari sumber yang sama: "minimal does not necessarily mean short". Minimal berarti tidak ada kalimat yang tidak punya alasan.</p>
+  <div class="code" data-lang="xml" data-file="system_prompt_v3.txt" data-verif="tidak-dijalankan" data-verif-note="contoh teks system prompt; dipakai lewat API vendor berbayar">
+<script type="text/plain">
+<!-- [tidak dijalankan: contoh teks system prompt; dipakai lewat API vendor berbayar] -->
+<!-- versi: cs-agent v3 · model: dipin ke satu snapshot · diuji: suite 120 kasus -->
+<background_information>
+Kamu adalah asisten layanan pelanggan Toko Buku Nusantara. Pelanggan kebanyakan
+bertanya soal pengiriman, pengembalian, dan stok. Jawabanmu dibaca di aplikasi ponsel.
+</background_information>
+
+<instructions>
+1. Jawab dalam Bahasa Indonesia yang sopan, paling banyak empat kalimat,
+   karena layar ponsel sempit.
+2. Pakai hanya kebijakan di <documents>. Bila jawabannya tidak ada di sana,
+   katakan bahwa kamu akan meneruskan ke staf.
+3. Tulis dalam paragraf biasa, tanpa daftar bertitik.
+</instructions>
+
+## Tool guidance
+Panggil cek_pesanan hanya bila pelanggan menyebut nomor pesanan.
+
+## Output description
+Satu paragraf jawaban. Bila meneruskan ke staf, akhiri dengan "Tiket: <nomor>".
+</script>
+    <ol class="ann">
+      <li data-lines="2">Versi prompt dan snapshot model dicatat bersama, sehingga setiap hasil evaluasi bisa dilacak ke kombinasi yang menghasilkannya.</li>
+      <li data-lines="3-6">Latar belakang menjawab pertanyaan "siapa pembacanya dan di mana jawabannya dibaca", hal yang paling sering hanya ada di kepala penulis.</li>
+      <li data-lines="9-10">Instruksi disertai alasan ("karena layar ponsel sempit"); model menggeneralisasi alasan ke kasus yang tidak disebut.</li>
+      <li data-lines="13">Instruksi positif: menyebut apa yang harus dilakukan, bukan hanya "jangan pakai markdown".</li>
+    </ol>
+  </div>
+
+  <h3>Versi dan pengujian</h3>
+  <p>OpenAI (panduan Prompt engineering, Des 2026) menyarankan menyimpan prompt produksi di kode aplikasi, "Add representative fixtures, tests, and evaluation checks before changing production prompts", merilis perubahan lewat feature flag, dan mem-pin snapshot model. Anthropic menaruh kriteria sukses dan uji empiris sebagai prasyarat sebelum mengoptimalkan prompt. Dari keduanya diturunkan resep berikut (aturan praktis):</p>
+  <ol class="steps">
+    <li><b>Kumpulkan 30–200 kasus uji</b> yang representatif, termasuk kasus tepi dan kasus yang dulu gagal (regresi).</li>
+    <li><b>Definisikan metrik otomatis</b> bila bisa: cocok persis, skema valid, atau rubrik dengan juri model (<a href="../m40-evaluasi/index.html#s-juri-model">M40</a>).</li>
+    <li><b>Setiap perubahan prompt = satu commit</b> + jalankan suite; bandingkan berpasangan dengan versi lama pada kasus yang sama.</li>
+    <li><b>Laporkan rentang</b>, bukan satu angka: jalankan beberapa variasi format atau seed, seperti di lab sensitivitas.</li>
+    <li><b>Ubah satu hal per eksperimen</b>, supaya penyebab perubahan skor diketahui.</li>
+  </ol>
+
+  <div class="callout industry">
+    <p>Tim produk memperlakukan system prompt seperti berkas konfigurasi kritis: ditinjau lewat pull request, diuji di CI sebelum rilis (gerbang regresi di <a href="../m46-llmops-capstone/index.html#s-evaluasi-di-ci">M46</a>), dan ID versinya ikut tercatat di log setiap permintaan bersama snapshot model. Tanpa itu, penurunan kualitas minggu depan tidak bisa dibedakan antara "prompt berubah" dan "model berubah".</p>
+  </div>
+
+  <h3>Biaya mengubah system prompt di tengah percakapan</h3>
+  <p>Mengubah system prompt di tengah sesi tidak gratis. Hierarki cache Anthropic mengikuti urutan render <code>tools</code> → <code>system</code> → <code>messages</code>: mengubah definisi tool membatalkan seluruh cache, mengubah system membatalkan cache system dan semua pesan sesudahnya. Solusi resmi pada model yang mendukung: tambahkan pesan <code>role: "system"</code> di tengah <code>messages</code> (didukung Anthropic sejak 28 Mei 2026, lihat <a href="../m22-instruction-tuning/index.html#s-system-prompt">M22</a>), atau untuk tool, blok <code>tool_addition</code> dengan header beta <code>inline-tools-2026-09-15</code>. Di OpenAI, mulai GPT-6.2 parameter <code>instructions</code> ditaruh <b>sesudah</b> <code>input</code> dan ditagih pada tarif input tanpa cache di setiap permintaan; instruksi yang dipakai ulang sebaiknya ditulis di pesan <code>developer</code> pertama.</p>
+  <p>Contoh angka (Claude Opus 5.6, harga 24 Des 2026). System prompt 3.000 token dikirim di 50 giliran berarti 150.000 token input. Dengan cache: satu kali tulis 1,25× (3.750 token-setara) ditambah 49 kali baca 0,05× (\(49 \times 3.000 \times 0{,}05 = 7.350\)), total 11.100 token-setara, 7,4% dari 150.000. Mengubah satu kata di system prompt pada giliran 25 berarti menulis ulang cache untuk seluruh awalan sesudah kata itu, termasuk semua riwayat yang sudah terkumpul.</p>
+  <p class="src-date" data-sumber="Anthropic Prompt caching &amp; Pricing; OpenAI Prompt caching (riset R27 §2.3)" data-tanggal="dibaca 24 Des 2026"></p>
+  <p>Satu catatan keamanan: system prompt adalah bagian konteks, bukan brankas. Jangan menaruh rahasia seperti kunci API di dalamnya. OWASP Top 10 untuk LLM edisi 2026 mencantumkan risiko Hidden Context Exposure; pembahasan pertahanannya ada di <a href="../m43-safety-regulasi/index.html#s-praktik-aman">M43</a>.</p>
+</section>
+
+<!-- 4 =================================================================== -->
+<section class="sec" id="s-anggaran-konteks" data-title="Konteks sebagai anggaran">
+  <h2>Konteks sebagai anggaran</h2>
+  <p>Context window adalah satu anggaran bersama untuk semua yang masuk <b>dan</b> keluar pada satu permintaan; menghitung porsinya disebut <span data-g="Anggaran konteks">anggaran konteks</span>. Dokumentasi Anthropic menulisnya tanpa celah: "Everything in the request counts toward the context window: the system prompt, every message in <code>messages</code> (including tool results, images, and documents), and your tool definitions. The output Claude generates for the turn, including its extended thinking, counts too."</p>
+
+  <h3>Persamaan anggaran</h3>
+  <p>Untuk satu permintaan, jumlah semua komponen tidak boleh melebihi jendela \(W\):</p>
+  $$\underbrace{S + T_{\text{tool}} + H + D}_{\text{input } I} \;+\; R_{\text{think}} + O \;\le\; W .$$
+  <dl class="eq-explain">
+    <dt>\(S\)</dt><dd>system prompt (instruksi operator)</dd>
+    <dt>\(T_{\text{tool}}\)</dt><dd>definisi tool, termasuk prompt tool tersembunyi yang ditambahkan vendor</dd>
+    <dt>\(H\)</dt><dd>riwayat: pesan user, jawaban, hasil tool, thinking lama yang dipertahankan</dd>
+    <dt>\(D\)</dt><dd>dokumen dan data per permintaan</dd>
+    <dt>\(R_{\text{think}}, O\)</dt><dd>token thinking giliran ini dan jawaban; keduanya dibangkitkan, tetapi tetap memakan jendela yang sama</dd>
+  </dl>
+  <p>Pindahkan semua suku selain \(D\) ke kanan, dan kita dapat ruang yang benar-benar tersisa untuk dokumen:</p>
+  $$D_{\max} = W - S - T_{\text{tool}} - H - R_{\text{think}} - O .$$
+  <p>Batas tambahan per vendor (dibaca 24 Des 2026): GPT-6.3 Astra punya jendela 1.050.000, input maksimal 922.000, keluaran maksimal 128.000. Claude Opus/Sonnet/Haiku 5.5–5.6 dan Fable 5.2 punya jendela "1M" dengan keluaran maksimal 128K; thinking adalah bagian dari <code>max_tokens</code>. Gemini Carbon punya jendela gabungan input + keluaran 1.048.576 dengan keluaran default 65.536. <span class="claim" data-claim="resmi"></span></p>
+  <p class="src-date" data-sumber="Anthropic models overview &amp; pricing; OpenAI model gpt-6.3-astra &amp; pricing; Gemini model gemini-4-carbon (riset R27 §5.1)" data-tanggal="dibaca 24 Des 2026"></p>
+
+  <h3>Token yang tidak kamu tulis: definisi tool</h3>
+  <p>Begitu <code>tools</code> diisi, API Anthropic menambahkan system prompt tool sendiri: 285 token di Opus 5.6 dan Sonnet 5.6 (<code>tool_choice</code> auto/none), 286 di Opus 5.5, Sonnet 5.5, dan Haiku 5.5, 675 di Opus 4.7. Tool bawaan menambah lagi: bash 325 token, text editor 974 token, toolset computer use ±4.500, toolset browser ±6.600. OpenAI dan Google tidak mempublikasikan angka padanannya. <span class="claim" data-claim="resmi"></span></p>
+  <p>Server MCP (Model Context Protocol, standar untuk menyambungkan tool eksternal ke aplikasi LLM) jauh lebih besar. Anthropic (24 Nov 2025) menghitung 58 tool dari lima server sekitar 55.000 token: GitHub 35 tool ±26K, Slack 11 tool ±21K, Sentry ±3K, Grafana ±3K, Splunk ±2K. Mereka juga pernah melihat "tool definitions consume 134K tokens before optimization". Cara mengecilkannya (tool search, pemuatan tertunda) milik <a href="../m31-tool-use-mcp/index.html#s-tool-search">M31</a>.</p>
+
+  <h3>Thinking dan jawaban ikut memakan jendela</h3>
+  <p><span data-g="Token thinking">Token thinking</span> ditagih sebagai keluaran dan memakan <code>max_tokens</code> (<a href="../m25-reasoning/index.html#s-thinking-sebagai-state">M25</a>). Pada Claude Opus 4.5+, Sonnet 4.6+, Haiku 5.5, Fable, dan Mythos, blok thinking giliran lama bahkan <b>dipertahankan</b> secara default dan dihitung sebagai input di giliran berikutnya (Context windows, Des 2026). Jadi thinking muncul dua kali di persamaan: \(R_{\text{think}}\) giliran ini dan bagian dari \(H\).</p>
+
+  <h3>Contoh angka: satu permintaan agent coding</h3>
+  <p>Skenario: agent coding di Claude Opus 5.6 dengan bash, text editor, dan 58 tool MCP, sesudah 30 giliran. Token tool berasal dari dokumentasi resmi; ukuran system prompt, riwayat, dan cadangan adalah asumsi contoh.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Komponen</th><th style="text-align:right">Token</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td>System prompt</td><td style="text-align:right">3.000</td><td>asumsi</td></tr>
+        <tr><td>Prompt tool tersembunyi</td><td style="text-align:right">285</td><td>resmi, Opus 5.6</td></tr>
+        <tr><td>bash + text editor</td><td style="text-align:right">1.299</td><td>325 + 974, resmi</td></tr>
+        <tr><td>58 tool MCP</td><td style="text-align:right">54.984</td><td>58 × 948 ≈ total ±55K versi Anthropic</td></tr>
+        <tr><td>Riwayat 30 giliran</td><td style="text-align:right">97.500</td><td>30 × (150 user + 600 jawaban + 2.500 hasil tool)</td></tr>
+        <tr><td>Dokumen</td><td style="text-align:right">0</td><td>belum dimasukkan</td></tr>
+        <tr><td>Cadangan thinking</td><td style="text-align:right">32.000</td><td>asumsi</td></tr>
+        <tr><td>Cadangan jawaban</td><td style="text-align:right">8.000</td><td>asumsi</td></tr>
+        <tr><td><b>Terpakai</b></td><td style="text-align:right"><b>197.068</b></td><td>19,7% dari 1.000.000</td></tr>
+        <tr><td><b>Sisa untuk dokumen</b> \(D_{\max}\)</td><td style="text-align:right"><b>802.932</b></td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Tool dan riwayat saja sudah 56.568 + 97.500 = 154.068 token, 3,85 kali thinking + jawaban (40.000), dan semuanya terpakai <b>sebelum satu dokumen pun dimasukkan</b>. Di model lokal Qwen2.5-0.5B dengan jendela 32.768 token, agent yang sama (tanpa token tool khusus Anthropic) butuh 195.484 token: meluap 162.716 token, hampir enam kali jendelanya. Di model 260 ribu parameter kursus ini (jendela 512), system 100 token + dokumen 300 token + jawaban 112 token sudah menghabiskan jendela.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Isi context window agent coding pada skala 1 juta token, komposisi bagian yang terpakai, dan perbandingan dengan jendela 32.768 dan 512 token">
+      <defs>
+        <pattern id="hatch-g2" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--orange)" stroke-width="2.2" opacity="0.7"/></pattern>
+      </defs>
+      <text class="t" x="40" y="24">Seluruh jendela Claude Opus 5.6 (1.000.000 token), skala linear</text>
+      <rect x="40" y="38" width="880" height="34" rx="5" fill="none" stroke="var(--line-2)" stroke-dasharray="5 4"/>
+      <g data-tip="<b>Definisi tool: 56.568 token</b><br>285 tersembunyi + bash 325 + text editor 974 + 58 tool MCP 54.984."><rect x="40" y="38" width="49.8" height="34" class="f-violet" opacity="0.8"/></g>
+      <g data-tip="<b>System prompt: 3.000 token</b> (asumsi)"><rect x="89.8" y="38" width="2.6" height="34" class="f-cyan"/></g>
+      <g data-tip="<b>Riwayat 30 giliran: 97.500 token</b><br>termasuk hasil tool 75.000 (30 × 2.500)."><rect x="92.4" y="38" width="85.8" height="34" fill="var(--orange)" opacity="0.8"/></g>
+      <g data-tip="<b>Cadangan thinking: 32.000 token</b> (asumsi)"><rect x="178.2" y="38" width="28.2" height="34" class="f-muted" opacity="0.7"/></g>
+      <g data-tip="<b>Cadangan jawaban: 8.000 token</b> (asumsi)"><rect x="206.4" y="38" width="7" height="34" class="f-yellow"/></g>
+      <text class="s" x="566" y="60" text-anchor="middle">sisa untuk dokumen 802.932 (80,3%)</text>
+      <g data-tip="<b>100.000 token</b><br>Ambang tarif panjang Claude Haiku 5.5, dihitung dari panjang prompt (input)."><line x1="128" y1="32" x2="128" y2="80" stroke="var(--red)" stroke-width="1.5" stroke-dasharray="3 3"/><text class="s" x="128" y="94" text-anchor="middle" style="fill:var(--red)">100K: Haiku 5.5</text></g>
+      <g data-tip="<b>272.000 token</b><br>Di atas ini OpenAI menagih tarif Long untuk SELURUH token permintaan (dihitung dari input, termasuk cached)."><line x1="279.4" y1="32" x2="279.4" y2="80" stroke="var(--red)" stroke-width="1.5" stroke-dasharray="3 3"/><text class="s" x="279.4" y="94" text-anchor="middle" style="fill:var(--red)">272K: tarif Long OpenAI</text></g>
+      <text class="t" x="40" y="128">Bagian yang terpakai (197.068 token), diperbesar</text>
+      <g data-tip="<b>Definisi tool 56.568</b> = 28,7% dari yang terpakai"><rect x="40" y="140" width="252.6" height="40" rx="4" class="f-violet" opacity="0.8"/><text class="t" x="166" y="165" text-anchor="middle" style="fill:var(--bg)">tool 56.568</text></g>
+      <g data-tip="<b>System 3.000</b>"><rect x="292.6" y="140" width="13.4" height="40" class="f-cyan"/></g>
+      <g data-tip="<b>Riwayat 97.500</b> = 49,5% dari yang terpakai; bagian berarsir = hasil tool 75.000"><rect x="306" y="140" width="435.4" height="40" fill="var(--orange)" opacity="0.8"/><rect x="406.5" y="140" width="334.9" height="40" fill="url(#hatch-g2)"/><text class="t" x="356" y="165" text-anchor="middle" style="fill:var(--bg)">riwayat 97.500</text><text class="s" x="574" y="196" text-anchor="middle" style="fill:var(--orange)">hasil tool 75.000</text></g>
+      <g data-tip="<b>Thinking 32.000</b>"><rect x="741.4" y="140" width="142.9" height="40" class="f-muted" opacity="0.7"/><text class="t" x="812.8" y="165" text-anchor="middle" style="fill:var(--bg)">thinking 32.000</text></g>
+      <g data-tip="<b>Jawaban 8.000</b>"><rect x="884.3" y="140" width="35.7" height="40" class="f-yellow"/></g>
+      <text class="s" x="299" y="214" text-anchor="middle" style="fill:var(--cyan)">↑ system 3.000</text>
+      <text class="s" x="902" y="214" text-anchor="middle">jawaban ↑</text>
+      <text class="s" x="902" y="228" text-anchor="middle">8.000</text>
+      <text class="t" x="40" y="262">Agent yang sama di jendela kecil</text>
+      <g data-tip="<b>Qwen2.5-0.5B: jendela 32.768</b><br>Agent ini butuh 195.484 token (tanpa token tool khusus Anthropic): meluap 162.716 token, ±6× jendela."><rect x="40" y="274" width="146.2" height="28" rx="4" fill="none" stroke="var(--ink-2)"/><rect x="40" y="274" width="146.2" height="28" rx="4" class="f-red" opacity="0.35"/><path d="M186.2 288H913" stroke="var(--red)" stroke-width="2" stroke-dasharray="5 4"/><line x1="913" y1="278" x2="913" y2="298" stroke="var(--red)" stroke-width="2"/><text class="s" x="194" y="284" style="fill:var(--red)">butuh 195.484 → meluap 162.716 token</text><text class="s m" x="46" y="292" style="fill:var(--ink)">32.768</text></g>
+      <g data-tip="<b>stories260K: jendela 512</b><br>system 100 + dokumen 300 + jawaban 112 = 512: penuh."><rect x="40" y="314" width="18" height="28" rx="3" class="f-acc" opacity="0.7"/><text class="s" x="66" y="333">512 token (model 260K kursus): system 100 + dokumen 300 + jawaban 112 = penuh</text></g>
+    </svg>
+    <figcaption><b>Gambar 27.2.</b> Isi context window sebuah agent. Atas: skala jendela 1.000.000 token, dengan ambang tarif panjang (dihitung dari input). Tengah: komposisi 197.068 token yang terpakai; tool dan riwayat 78% di antaranya. Bawah: agent yang sama meluap di jendela 32.768. Token tool dari dokumentasi Anthropic (24 Des 2026) dan blog Anthropic (24 Nov 2025); ukuran lain asumsi skenario.</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-anggaran-konteks" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Anggaran Context Window</h3></div>
+    <p class="lab-goal">Yang harus disadari: definisi tool dan riwayat sering menghabiskan konteks sebelum dokumen dimasukkan, dan thinking serta jawaban memakan jendela yang sama. Preset model dan tarif bersumber (24 Des 2026); ukuran skenario adalah asumsi yang bisa kamu ubah.</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <canvas data-role="bar" aria-label="Batang bertumpuk isi context window terhadap batas model, ambang tarif panjang, dan komposisi token terpakai"></canvas>
+        <p class="stage-cap"><b>Atas:</b> seluruh jendela model dengan garis ambang. <b>Bawah:</b> komposisi token yang terpakai. Merah = melebihi jendela.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model</span><select data-c="model"><option value="opus">Claude Opus 5.6 (1M)</option><option value="haiku">Claude Haiku 5.5 (1M, tarif &gt; 100K)</option><option value="astra">GPT-6.3 Astra (1,05M, tarif &gt; 272K)</option><option value="carbon">Gemini Carbon (1.048.576)</option><option value="qwen">Qwen2.5-0.5B lokal (32.768)</option><option value="s260">stories260K kursus (512)</option></select></label>
+        <label class="ctrl"><span>Skenario</span><select data-c="preset"><option value="agent">Agent coding</option><option value="chat">Chatbot dokumen</option><option value="lokal">Model lokal</option><option value="mini">Model 260K</option></select></label>
+        <label class="ctrl"><span>System prompt</span><output></output><input type="range" data-c="sys" min="0" max="20000" step="100" value="3000"></label>
+        <label class="ctrl"><span>Jumlah tool MCP</span><output></output><input type="range" data-c="nt" min="0" max="150" step="1" value="58"></label>
+        <label class="ctrl"><span>Token per tool</span><output></output><input type="range" data-c="tpt" min="100" max="2000" step="4" value="948"></label>
+        <div class="ctrl" data-role="builtin"><span>Tool bawaan Anthropic</span><div><label class="toggle"><input type="checkbox" data-c="bash" checked> bash (325)</label><label class="toggle"><input type="checkbox" data-c="editor" checked> text editor (974)</label></div></div>
+        <label class="ctrl"><span>Giliran riwayat</span><output></output><input type="range" data-c="turns" min="0" max="200" step="1" value="30"></label>
+        <label class="ctrl"><span>Token per giliran</span><output></output><input type="range" data-c="tpturn" min="100" max="10000" step="50" value="3250"></label>
+        <label class="ctrl"><span>Dokumen</span><output></output><input type="range" data-c="docs" min="0" max="1000000" step="1000" value="0"></label>
+        <label class="ctrl"><span>Cadangan thinking</span><output></output><input type="range" data-c="think" min="0" max="128000" step="500" value="32000"></label>
+        <label class="ctrl"><span>Cadangan jawaban</span><output></output><input type="range" data-c="out" min="0" max="128000" step="500" value="8000"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="add">Tambah dokumen 50.000</button><button class="btn sm" type="button" data-c="reset">Ulangi skenario</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Batas konteks &amp; tarif: dokumentasi resmi Anthropic, OpenAI, Google; token tool Anthropic (pricing, blog 24 Nov 2025); Qwen2.5-0.5B config.json; sidecar R27 batas_konteks" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Tanpa menyentuh apa pun: tool 56.568 + riwayat 97.500 = 154.068 token sudah terpakai sebelum dokumen masuk. Terpakai 197.068 (19,7%), sisa 802.932.</li>
+        <li>Pilih <b>GPT-6.3 Astra</b> (tool bawaan Anthropic otomatis hilang), lalu geser dokumen ke 116.000: input 271.484, biaya ±$3,77 per permintaan. Naikkan ke 120.000: input 275.484 melewati 272.000, <b>seluruh</b> permintaan pindah ke tarif Long dan biaya melonjak ke ±$6,81.</li>
+        <li>Pilih <b>Claude Haiku 5.5</b> dan skenario <b>Chatbot dokumen</b>: input 97.286, di bawah ambang. Geser dokumen ke 63.000: input 100.286, peringatan tarif &gt; 100K muncul.</li>
+        <li>Pilih <b>Qwen2.5-0.5B</b> dengan skenario <b>Agent coding</b>: sisa −162.716 (meluap). Ganti skenario ke <b>Model lokal</b>: terpakai 22.000, sisa 10.768. Pada <b>stories260K</b>, sisa tepat 0; tambah satu token dokumen dan jendela terlampaui.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Tarif konteks panjang: tebing, bukan lereng</h3>
+  <p>Sebagian vendor menagih tarif lebih tinggi bila input melewati ambang, dan tarif itu berlaku untuk <b>seluruh</b> permintaan, bukan hanya token di atas ambang. Per 24 Des 2026:</p>
+  <ul>
+    <li><b>OpenAI:</b> "Above 272,000 input tokens, Long rates apply to all input and output tokens in that request". GPT-6.3 Astra: $8/$40 menjadi $16/$60 per 1 juta token input/output; ambang dihitung termasuk input ter-cache.</li>
+    <li><b>xAI Grok 4.7:</b> tarif standar $2/$6; "We charge different rates for requests which exceed the 200K context window". Angka tarif panjangnya belum terverifikasi ulang.</li>
+    <li><b>Anthropic Haiku 5.5:</b> prompt di atas 100.000 token ditagih $0,50/$2,50 alih-alih $0,10/$0,50, dan baca/tulis cache ikut dihitung ke panjang prompt. Claude 4.6+ lainnya bertarif datar: "A 900k-token request is billed at the same per-token rate as a 9k-token request".</li>
+    <li><b>Gemini 4</b> (Carbon/Neon/Helium): satu tarif di seluruh jendela.</li>
+  </ul>
+  <p>Contoh: agent di atas dipindah ke GPT-6.3 Astra (tanpa 1.584 token tool khusus Anthropic) dan diberi dokumen 120.000 token. Input menjadi 3.000 + 54.984 + 97.500 + 120.000 = 275.484 &gt; 272.000, jadi seluruh permintaan ditagih tarif Long. Rincian tarif lintas vendor dan cara memilih model milik <a href="../m45-ekonomi-model/index.html#s-anatomi-harga">M45</a>.</p>
+  <p class="src-date" data-sumber="OpenAI pricing; docs.grok.com models; Anthropic pricing; Gemini pricing (riset R27 §2.4)" data-tanggal="dibaca 24 Des 2026"></p>
+  <p>Satuannya juga perlu diingat. Anthropic menulis "1M tokens is roughly 555k words or 2.5M Unicode characters on the current tokenizer". Teks berbahasa Indonesia memakai lebih banyak token per kata daripada teks Inggris pada sebagian besar tokenizer (<a href="../m06-tokenisasi/index.html#s-dampak">M06</a>), jadi anggaranmu habis lebih cepat daripada perkiraan berbasis kata Inggris.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "konteks sejuta token berarti tinggal masukkan semuanya."</b> Jendela besar menjawab pertanyaan "muat atau tidak". Ia tidak menjawab tiga pertanyaan lain: apakah biaya per permintaan masih wajar, apakah ambang tarif terlewati, dan apakah model masih memakai informasinya dengan baik. Bagian berikut menunjukkan yang ketiga sering tidak.</p>
+  </div>
+</section>
+
+<!-- 5 =================================================================== -->
+<section class="sec" id="s-kegagalan-konteks" data-title="Kegagalan konteks panjang">
+  <h2>Kegagalan pada konteks panjang</h2>
+  <p>Kemampuan menampung token tidak sama dengan kemampuan memakainya. Ada tiga gejala yang perlu dibedakan karena obatnya berbeda: <b>posisi</b> (informasi di tengah lebih jarang dipakai), <b>panjang</b> (kinerja turun saat input memanjang walau informasinya ada), dan <b>distraksi</b> (isi yang mirip tetapi salah, atau tidak relevan, menyesatkan).</p>
+
+  <h3>Hilang di tengah: eksperimen Liu dkk.</h3>
+  <p>Liu dkk. (arXiv 2307.03172, diterima di TACL) memberi model pertanyaan NaturalQuestions-Open beserta k dokumen Wikipedia (10, 20, atau 30). Tepat satu dokumen berisi jawaban, dan posisinya digeser dari awal sampai akhir. Hasilnya kurva berbentuk U, pola yang kini disebut <span data-g="Lost in the middle">lost in the middle</span>: "models are often much better at using relevant information that occurs at the very beginning (primacy bias) and very end of contexts (recency bias)".</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model (20 dokumen), akurasi %</th><th>posisi 1</th><th>5</th><th>10</th><th>15</th><th>20</th><th>closed-book</th><th>oracle</th></tr></thead>
+      <tbody>
+        <tr><td>GPT-3.5-Turbo</td><td>75,8</td><td>57,2</td><td><b>53,8</b></td><td>55,4</td><td>63,2</td><td><b>56,1</b></td><td>88,3</td></tr>
+        <tr><td>GPT-3.5-Turbo (16K)</td><td>75,7</td><td>57,3</td><td>54,1</td><td>55,4</td><td>63,1</td><td>56,0</td><td>88,6</td></tr>
+        <tr><td>Claude-1.3 (100K)</td><td>59,8</td><td>55,9</td><td>57,0</td><td>57,4</td><td>60,0</td><td>48,2</td><td>76,4</td></tr>
+        <tr><td>LongChat-13B (16K)</td><td>68,6</td><td>57,4</td><td>55,3</td><td>52,5</td><td>55,0</td><td>35,0</td><td>83,4</td></tr>
+        <tr><td>MPT-30B-Instruct</td><td>53,7</td><td>51,8</td><td>52,2</td><td>52,7</td><td>56,3</td><td>31,5</td><td>81,9</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Baca baris pertama pelan-pelan. Dengan dokumen jawaban di posisi 10, GPT-3.5-Turbo menjawab benar 53,8%, <b>lebih buruk daripada tanpa dokumen sama sekali</b> (closed-book 56,1%). Dokumennya cukup (oracle, hanya dokumen jawaban: 88,3%); letaknya yang merugikan. Panjang input rata-rata hanya 1.476, 2.946, dan 4.419 token untuk 10, 20, dan 30 dokumen. Efek ini muncul jauh sebelum "konteks panjang" ukuran 2026.</p>
+  <p>Besarnya U berbeda jauh antar model. Kedalaman U (ujung terbaik dikurangi titik terendah) GPT-3.5-Turbo (16K) 15,9 / 21,6 / 22,9 poin untuk 10/20/30 dokumen, LongChat-13B 13,6 / 16,1 / 15,6, sedangkan Claude-1.3 (100K) hanya 4,8 / 4,1 / 5,1 dan MPT-30B-Instruct 4,0 / 4,5 / 5,1. Model-model 2023 ini sudah usang. Angkanya dipakai sebagai bukti historis sebuah <b>pola</b> dan sebuah <b>metode</b> pengukuran, bukan gambaran model hari ini. <span class="claim" data-claim="terukur"></span></p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 380" role="img" aria-label="Kiri: akurasi terhadap posisi dokumen jawaban dari 20 dokumen untuk empat model 2023. Kanan: akurasi tugas di akhir dan di tengah konteks 64K untuk model 2026.">
+      <text class="t" x="70" y="30">2023 · Liu dkk.: QA 20 dokumen</text>
+      <g class="s m">
+        <text x="62" y="304" text-anchor="end">45</text><text x="62" y="235" text-anchor="end">55</text><text x="62" y="167" text-anchor="end">65</text><text x="62" y="98" text-anchor="end">75</text>
+      </g>
+      <g stroke="var(--line)" stroke-width="1"><line x1="70" y1="300" x2="480" y2="300"/><line x1="70" y1="231.4" x2="480" y2="231.4"/><line x1="70" y1="162.9" x2="480" y2="162.9"/><line x1="70" y1="94.3" x2="480" y2="94.3"/></g>
+      <g class="s m" text-anchor="middle"><text x="70" y="318">1</text><text x="156.3" y="318">5</text><text x="264.2" y="318">10</text><text x="372.1" y="318">15</text><text x="480" y="318">20</text></g>
+      <text class="s" x="275" y="336" text-anchor="middle">posisi dokumen jawaban (dari 20)</text>
+      <text class="s" x="22" y="190" text-anchor="middle" transform="rotate(-90 22 190)">akurasi (%)</text>
+      <g data-tip="<b>Closed-book GPT-3.5-Turbo (16K): 56,0%</b><br>Tanpa dokumen sama sekali. Posisi 10 dan 15 berada di bawah garis ini."><line x1="70" y1="224.6" x2="480" y2="224.6" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="6 4"/><text class="s" x="486" y="221" style="fill:var(--accent)">tanpa</text><text class="s" x="486" y="235" style="fill:var(--accent)">dokumen</text><text class="s" x="486" y="249" style="fill:var(--accent)">56,0</text></g>
+      <g data-tip="<b>GPT-3.5-Turbo (16K)</b><br>75,7 · 57,3 · 54,1 · 55,4 · 63,1"><polyline points="70,89.5 156.3,215.7 264.2,237.6 372.1,228.7 480,175.9" fill="none" stroke="var(--accent)" stroke-width="2.6"/><g class="f-acc"><circle cx="70" cy="89.5" r="4"/><circle cx="156.3" cy="215.7" r="4"/><circle cx="264.2" cy="237.6" r="4"/><circle cx="372.1" cy="228.7" r="4"/><circle cx="480" cy="175.9" r="4"/></g></g>
+      <g data-tip="<b>LongChat-13B (16K)</b><br>68,6 · 57,4 · 55,3 · 52,5 · 55,0"><polyline points="70,138.2 156.3,215 264.2,229.4 372.1,248.6 480,231.4" fill="none" stroke="var(--violet)" stroke-width="2.2"/><g class="f-violet"><circle cx="70" cy="138.2" r="3.4"/><circle cx="156.3" cy="215" r="3.4"/><circle cx="264.2" cy="229.4" r="3.4"/><circle cx="372.1" cy="248.6" r="3.4"/><circle cx="480" cy="231.4" r="3.4"/></g></g>
+      <g data-tip="<b>Claude-1.3 (100K)</b><br>59,8 · 55,9 · 57,0 · 57,4 · 60,0 (U dangkal)"><polyline points="70,198.5 156.3,225.3 264.2,217.7 372.1,215 480,197.1" fill="none" stroke="var(--cyan)" stroke-width="2.2"/><g class="f-cyan"><circle cx="70" cy="198.5" r="3.4"/><circle cx="156.3" cy="225.3" r="3.4"/><circle cx="264.2" cy="217.7" r="3.4"/><circle cx="372.1" cy="215" r="3.4"/><circle cx="480" cy="197.1" r="3.4"/></g></g>
+      <g data-tip="<b>MPT-30B-Instruct</b><br>53,7 · 51,8 · 52,2 · 52,7 · 56,3"><polyline points="70,240.3 156.3,253.4 264.2,250.6 372.1,247.2 480,222.5" fill="none" stroke="var(--green)" stroke-width="2.2"/><g class="f-green"><circle cx="70" cy="240.3" r="3.4"/><circle cx="156.3" cy="253.4" r="3.4"/><circle cx="264.2" cy="250.6" r="3.4"/><circle cx="372.1" cy="247.2" r="3.4"/><circle cx="480" cy="222.5" r="3.4"/></g></g>
+      <g class="s"><rect x="70" y="350" width="12" height="4" class="f-acc"/><text x="86" y="355">GPT-3.5-Turbo (16K)</text><rect x="206" y="350" width="12" height="4" class="f-cyan"/><text x="222" y="355">Claude-1.3 (100K)</text><rect x="330" y="350" width="12" height="4" class="f-violet"/><text x="346" y="355">LongChat-13B</text><rect x="70" y="366" width="12" height="4" class="f-green"/><text x="86" y="371">MPT-30B-Instruct</text></g>
+      <text class="t" x="560" y="30">2026 · Zhang dkk.: GSM8K di konteks 64K</text>
+      <text class="s" x="560" y="48">membaik pada sebagian kondisi, belum hilang</text>
+      <g class="s"><rect x="715" y="58" width="12" height="8" class="f-green"/><text x="731" y="66">tugas di akhir</text><rect x="815" y="58" width="12" height="8" fill="var(--orange)"/><text x="831" y="66">tugas di tengah</text></g>
+      <g data-tip="<b>MiMo-v2-Flash, filler with_solutions, 64K</b><br>akhir 96%, tengah 8% (turun 88 poin; signifikan Bonferroni)"><text class="s" x="708" y="96" text-anchor="end">MiMo-v2-Flash · ws</text><rect x="715" y="82" width="211.2" height="13" rx="2" class="f-green" opacity="0.85"/><rect x="715" y="97" width="17.6" height="13" rx="2" fill="var(--orange)"/><text class="s m" x="737" y="108">8</text><text class="s m" x="921" y="93" text-anchor="end" style="fill:var(--bg)">96</text></g>
+      <g data-tip="<b>MiMo-V2.5-Pro, with_solutions, 64K</b><br>akhir 100%, tengah 68% (selisih −88 di generasi sebelumnya menyempit menjadi −32)"><text class="s" x="708" y="140" text-anchor="end">MiMo-V2.5-Pro · ws</text><rect x="715" y="126" width="220" height="13" rx="2" class="f-green" opacity="0.85"/><text class="s m" x="930" y="137" text-anchor="end" style="fill:var(--bg)">100</text><rect x="715" y="141" width="149.6" height="13" rx="2" fill="var(--orange)"/><text class="s m" x="869" y="152">68</text></g>
+      <g data-tip="<b>DeepSeek-V4-Pro, with_solutions, 64K</b><br>akhir 100%, tengah 96%: hampir kebal dengan filler ini"><text class="s" x="708" y="184" text-anchor="end">DeepSeek-V4-Pro · ws</text><rect x="715" y="170" width="220" height="13" rx="2" class="f-green" opacity="0.85"/><text class="s m" x="930" y="181" text-anchor="end" style="fill:var(--bg)">100</text><rect x="715" y="185" width="211.2" height="13" rx="2" fill="var(--orange)"/><text class="s m" x="921" y="196" text-anchor="end" style="fill:var(--bg)">96</text></g>
+      <g data-tip="<b>DeepSeek-V4-Pro, filler questions_only_v2, 64K</b><br>akhir 100%, tengah 82%: model yang sama tetap turun dengan filler lain"><text class="s" x="708" y="228" text-anchor="end">DeepSeek-V4-Pro · qo2</text><rect x="715" y="214" width="220" height="13" rx="2" class="f-green" opacity="0.85"/><text class="s m" x="930" y="225" text-anchor="end" style="fill:var(--bg)">100</text><rect x="715" y="229" width="180.4" height="13" rx="2" fill="var(--orange)"/><text class="s m" x="900" y="240">82</text></g>
+      <g data-tip="<b>GLM-5.1, questions_only_v2, 64K</b><br>akhir 100%, tengah 50%"><text class="s" x="708" y="272" text-anchor="end">GLM-5.1 · qo2</text><rect x="715" y="258" width="220" height="13" rx="2" class="f-green" opacity="0.85"/><text class="s m" x="930" y="269" text-anchor="end" style="fill:var(--bg)">100</text><rect x="715" y="273" width="110" height="13" rx="2" fill="var(--orange)"/><text class="s m" x="830" y="284">50</text></g>
+      <line x1="715" y1="76" x2="715" y2="292" stroke="var(--line-2)"/>
+      <text class="s" x="560" y="316">ws = filler with_solutions (Tabel 1); qo2 = questions_only_v2 (Tabel 16)</text>
+      <text class="s" x="560" y="332">N = 50 per sel. Tugas berbeda dengan panel kiri (QA dokumen</text>
+      <text class="s" x="560" y="348">vs GSM8K): jangan bandingkan akurasinya langsung.</text>
+    </svg>
+    <figcaption><b>Gambar 27.3.</b> Kurva posisi terhadap akurasi. Kiri diadaptasi dari Liu dkk. (Gambar 5 dan Lampiran G, arXiv 2307.03172v3); kanan dari Zhang dkk. (Tabel 1 dan 16, arXiv 2605.23170v1, Mei 2026). Angka disalin dari tabel paper; gambar digambar ulang.</figcaption>
+  </figure>
+
+  <p>Lab berikut menaruh data yang sama ke ruang tiga dimensi: posisi dokumen jawaban, panjang konteks, dan akurasi. Setiap titik bola adalah angka dari tabel paper. Permukaan di antaranya adalah interpolasi linear (terhadap posisi relatif dan terhadap logaritma panjang token) yang dihitung di browser, hanya sebagai bantuan membaca.</p>
+
+  <div class="lab" id="lab-posisi-konteks-3d" data-tags="3D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Hilang di Tengah</h3></div>
+    <p class="lab-goal">Yang harus disadari: letak informasi memengaruhi peluang dipakai; awal dan akhir lebih aman daripada tengah, dan pola ini berubah antar generasi model. Setiap model mendapat petaknya sendiri: sumbu kiri-kanan = posisi informasi (awal → akhir), sumbu depan-belakang = panjang konteks, tinggi = akurasi.</p>
+    <div class="lab-body">
+      <div class="lab-stage"><div class="v3-host"></div></div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Data</span><div class="seg" data-c="mode"><button type="button" data-value="2023" class="on">2023 · Liu dkk.</button><button type="button" data-value="2026">2026 · Zhang dkk.</button></div></label>
+        <label class="ctrl" data-show="2026"><span>Jenis filler</span><div class="seg" data-c="filler"><button type="button" data-value="with_solutions" class="on">with_solutions</button><button type="button" data-value="questions_only_v2">questions_only_v2</button></div></label>
+        <div class="ctrl"><span>Model (maks. 3)</span><div data-role="models"></div></div>
+        <label class="toggle" data-show="2023"><input type="checkbox" data-c="cb" checked> Bidang closed-book (tanpa dokumen)</label>
+        <label class="toggle" data-show="2023"><input type="checkbox" data-c="pts"> Titik asli saja (tanpa interpolasi)</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Liu dkk., arXiv 2307.03172v3 Lampiran G, Tabel 1 dan 3 (model 2023); Zhang dkk., arXiv 2605.23170v1 Tabel 1 dan 16 (Mei 2026); aset posisi-konteks-data" data-tanggal="dibaca 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Tampilan awal membandingkan GPT-3.5-Turbo (16K) dan Claude-1.3 (100K). Permukaan GPT-3.5 melengkung dalam di tengah: kedalaman U 15,9 / 21,6 / 22,9 poin untuk 10/20/30 dokumen. Claude-1.3 hampir datar: 4,8 / 4,1 / 5,1 poin.</li>
+        <li>Lihat bidang closed-book merah muda GPT-3.5 (56,0%). Pada 30 dokumen, titik terendah 50,5% berada <b>di bawah</b> bidang itu: informasi di tengah dipakai lebih buruk daripada tidak diberi dokumen.</li>
+        <li>Pilih <b>2026 · Zhang dkk.</b>: dengan filler with_solutions, batang tengah MiMo-v2-Flash di 64K jatuh ke 8% (akhir 96%), sedangkan DeepSeek-V4-Pro tetap 98 / 98 / 96%.</li>
+        <li>Ganti filler ke <b>questions_only_v2</b>: DeepSeek-V4-Pro yang tadi hampir kebal kini turun ke 68 / 84 / 82% di tengah (akhir 100%), dan GLM-5.1 ke 50% di 64K. Perbaikan pada satu kondisi tidak berarti masalahnya hilang.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Panjang saja sudah merugikan</h3>
+  <p>Posisi bukan satu-satunya masalah. Empat studi menunjukkan kinerja turun saat input memanjang, bahkan ketika informasi yang dibutuhkan pasti ada:</p>
+  <ul>
+    <li><b>RULER</b> (Hsieh dkk. 2024): 17 model, 13 tugas. Hampir sempurna pada needle-in-a-haystack (NIAH: menemukan satu kalimat sisipan di teks panjang) biasa, tetapi "only half of them can maintain satisfactory performance at the length of 32K", walau semuanya mengaku mendukung ≥ 32K.</li>
+    <li><b>NoLiMa</b> (Modarressi dkk. 2025): jarum dan pertanyaan dibuat minim kata yang sama, sehingga model tidak bisa sekadar mencocokkan kata. Dari 13 model yang mengaku ≥ 128K, pada 32K sebelas model turun di bawah 50% skor konteks pendeknya; GPT-4o dari 99,3% ke 69,7%.</li>
+    <li><b>Chroma, "Context Rot"</b> (Hong, Troynikov, Huber; 14 Jul 2025): 18 model termasuk GPT-4.1, Claude 4, Gemini 2.5, dan Qwen3; "performance grows increasingly unreliable as input length grows", termasuk pada tugas menyalin kata berulang. Pada LongMemEval, prompt terfokus ±300 token dibanding prompt penuh ±113K token (306 soal): semua model jauh lebih baik pada versi terfokus. Temuan tak terduga: haystack yang diacak memberi hasil lebih baik daripada esai yang runtut, konsisten di 18 model. <span class="claim" data-claim="terukur"></span></li>
+    <li><b>Du dkk. 2025</b> (Findings of EMNLP): 5 model; walau semua bukti relevan di-retrieve sempurna, kinerja turun 13,9–85% saat input memanjang, bahkan bila token tak relevan diganti spasi atau di-mask.</li>
+  </ul>
+  <p>Vendor kini menamai gejala ini. Dokumentasi Context windows Anthropic: "As token count grows, accuracy and recall degrade, a phenomenon known as <span data-g="Context rot">context rot</span>." Blog Anthropic menjelaskannya dengan jumlah relasi pasangan token yang tumbuh kuadratik dan data latih yang didominasi urutan pendek. Itu penjelasan vendor yang masuk akal, bukan hasil terukur. <span class="claim" data-claim="spekulasi"></span></p>
+
+  <h3>Distraksi</h3>
+  <p>Shi dkk. (2023, GSM-IC) menambahkan kalimat tak relevan ke soal matematika SD dan akurasi model turun "dramatically". Mitigasi yang mereka uji: self-consistency dan instruksi eksplisit untuk mengabaikan informasi tak relevan. Chroma (2025) menemukan dampak distraktor tidak seragam dan makin besar seiring panjang input; pada model 2025 yang mereka uji, keluarga Claude cenderung abstain sedangkan keluarga GPT cenderung berhalusinasi saat ada distraktor. <span class="claim" data-claim="terukur"></span></p>
+
+  <h3>Pola 2025–2026: berubah antar generasi dan kondisi</h3>
+  <ul>
+    <li><b>Veseli dkk. 2025:</b> dengan panjang input diukur relatif terhadap jendela, efek hilang di tengah "is strongest when inputs occupy up to 50% of a model's context window". Di atas itu primacy melemah sementara recency tetap, sehingga yang tersisa adalah bias jarak: informasi lebih aman bila dekat akhir.</li>
+    <li><b>Zhang dkk. 2026 (Positional Failures):</b> tugas GSM8K (soal cerita matematika SD) ditanam di tengah atau di akhir filler 8K/32K/64K (N = 50 per sel). Dengan filler with_solutions, Qwen 2.5-7B turun 84–94 poin dan MiMo-v2-Flash 88 poin di 64K, sedangkan rilisan baru DeepSeek-V4-Pro (−2/−2/−4), Kimi-K2.6, dan GLM-5.1 hampir kebal; MiMo-V2.5-Pro menyempitkan −88 menjadi −32. Dengan filler questions_only_v2, keempat rilisan baru tetap turun 16–56 poin. Menyalin tugas ke akhir mengembalikan akurasi tengah ke ±4 poin dari akhir (pada 8K).</li>
+    <li><b>Zhang dkk. 2026 (The Position Curse):</b> model bisa menemukan jarum di ratusan ribu token tetapi gagal menunjuk item ke-2 dari belakang dalam daftar pendek; contohnya, Claude Opus 4.6 salah menunjuk baris kedua dari terakhir pada potongan kode dua baris "most of the time". <span class="claim" data-claim="terukur"></span></li>
+    <li>Audit Zhang dkk. atas empat rilis flagship 2026: vendor tidak lagi menaruh NIAH atau RULER di tabel utama. Pembaca harus menguji sendiri pada beban kerjanya.</li>
+  </ul>
+
+  <h3>Rekomendasi yang bersumber</h3>
+  <ol class="steps">
+    <li><b>Dokumen panjang di atas, pertanyaan di akhir.</b> Anthropic: "Queries at the end can improve response quality by up to 30 percent in tests" (uji internal, tanpa rincian metode) <span class="claim" data-claim="resmi"></span>; Google: "Place your specific instructions or questions at the very end".</li>
+    <li><b>Minta kutipan bukti dulu.</b> Anthropic menyarankannya untuk dokumen panjang; Du dkk. melaporkan perbaikan hingga 4% untuk GPT-4o di RULER dengan meminta model mengutip ulang bukti sebelum menjawab.</li>
+    <li><b>Kirim konteks terfokus bila bisa.</b> Hasil LongMemEval Chroma: ±300 token yang tepat mengalahkan ±113K token yang lengkap.</li>
+    <li><b>Pisahkan pekerjaan ke konteks bersih.</b> Subagent dengan konteks sendiri yang mengembalikan ringkasan (<a href="../m33-harness-agent/index.html#s-isolasi-konteks">M33</a>).</li>
+  </ol>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "model 2026 sudah bebas dari masalah posisi."</b> Data 2026 menunjukkan perbaikan besar pada sebagian kondisi dan penurunan besar pada kondisi lain, untuk model yang sama. Klaim yang jujur: letak dan kemasan informasi tetap memengaruhi peluang dipakai. Jangan menulis "masalahnya sudah selesai", dan jangan pula "semua model gagal di tengah". Ukur pada tugasmu.</p>
+  </div>
+</section>
+
+<!-- 6 =================================================================== -->
+<section class="sec" id="s-caching" data-title="Prompt caching">
+  <h2>Prompt caching: membayar awalan sekali</h2>
+  <p>Saat memproses prompt (fase prefill), model menghitung key dan value untuk setiap token di setiap layer: <span data-g="KV cache">KV cache</span> dari <a href="../m13-gpt-dari-nol/index.html#s-kv-cache">M13</a>. Bila permintaan berikutnya diawali token yang <b>persis sama</b>, state itu bisa dipakai ulang dan hanya sisanya yang dihitung. Inilah <span data-g="Prompt caching">prompt caching</span>. OpenAI menulisnya terang: "The prompt cache stores key-value (KV) tensors, not the tokens themselves."</p>
+
+  <h3>Mengapa harus awalan, dan harus identik</h3>
+  <p>Attention di decoder bersifat kausal: token ke-\(i\) hanya melihat token \(1, \dots, i\). Akibatnya key dan value token ke-\(i\) di setiap layer adalah fungsi dari token \(1..i\) saja. Kalau dua prompt sama persis sampai token ke-\((j-1)\) dan berbeda di token ke-\(j\), maka:</p>
+  <ul>
+    <li>KV token \(1..j-1\) identik di kedua prompt dan boleh dipakai ulang;</li>
+    <li>KV token \(j\) berbeda karena tokennya berbeda;</li>
+    <li>KV setiap token sesudah \(j\) juga berbeda, karena di layer pertama pun ia sudah meng-attend token \(j\) yang berbeda, walau teksnya sendiri sama.</li>
+  </ul>
+  <p>Jadi satu token yang berubah di posisi \(j\) membatalkan cache untuk <b>semua</b> token sesudahnya. Gemini menulisnya dalam satu kalimat: "The first token that differs between two requests breaks the cache for everything after it." Cache tidak mengubah keluaran: "Prompt caching has no effect on output token generation" (Anthropic).</p>
+
+  <h3>Mengapa vendor memberi TTL dan menagih penulisan</h3>
+  <p>KV state itu besar. Byte per token \(= 2 \times L \times n_{kv} \times d_{\text{head}} \times\) byte per elemen (faktor 2 untuk K dan V; <a href="../m17-efisiensi-attention/index.html#s-kv-cache-memori">M17</a>):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>L</th><th>n<sub>kv</sub></th><th>d<sub>head</sub></th><th>KiB per token (bf16)</th><th>Awalan 50.000 token</th></tr></thead>
+      <tbody>
+        <tr><td>Qwen2.5-0.5B (model lab)</td><td>24</td><td>2</td><td>64</td><td>12</td><td>0,57 GiB</td></tr>
+        <tr><td>SmolLM2-135M</td><td>30</td><td>3</td><td>64</td><td>22,5</td><td>1,07 GiB</td></tr>
+        <tr><td>Llama 3.1 8B</td><td>32</td><td>8</td><td>128</td><td>128</td><td>6,10 GiB</td></tr>
+        <tr><td>DeepSeek-V3 (MLA, laten 512 + 64)</td><td>61</td><td>—</td><td>—</td><td>68,6</td><td>3,27 GiB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cek baris Llama: \(2 \times 32 \times 8 \times 128 \times 2 = 131.072\) byte = 128 KiB per token; \(50.000 \times 131.072 = 6{,}55 \times 10^9\) byte = 6,10 GiB. Menyimpan state sebesar itu di memori GPU, RAM, atau SSD selama menit sampai jam berbiaya; karena itu ada masa berlaku (TTL) dan tarif tulis. Ukuran KV model frontier tertutup tidak diketahui karena arsitekturnya tidak dipublikasikan. <span class="claim" data-claim="resmi"></span></p>
+
+  <h3>Aturan per vendor</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Vendor</th><th>Cara kerja</th><th>Minimum</th><th>Masa berlaku</th><th>Tulis / baca</th></tr></thead>
+      <tbody>
+        <tr><td>Anthropic</td><td>opt-in <code>cache_control</code>: otomatis (level atas) atau per blok, maks. 4 breakpoint; urutan <code>tools</code> → <code>system</code> → <code>messages</code>; baca mencari mundur maks. 20 blok</td><td>512 token (model 5.x kecuali Sonnet 5: 1.024)</td><td>5 menit (disegarkan saat dipakai) atau 1 jam, dihitung dari awal permintaan</td><td>1,25× (5m) / 2× (1h); baca 0,1×, 0,05× Opus/Sonnet 5.5–5.6, 0,025× Fable/Mythos 5.1–5.2</td></tr>
+        <tr><td>OpenAI GPT-5.6+</td><td>otomatis implisit, atau eksplisit dengan <code>prompt_cache_breakpoint</code>, maks. 4 tulis</td><td>1.024 token terlihat</td><td>minimal 30 menit atau 12 jam</td><td>1,25× (30m) / 2,5× (12h); baca 0,1×, 0,05× Astra/Sol/Terra terbaru</td></tr>
+        <tr><td>Google Gemini 4</td><td>implisit saja</td><td>4.096</td><td>best-effort ≤ 24 jam RAM, SSD ≤ 12 jam</td><td>tanpa biaya tulis sampai 11 Jan 2027, sesudahnya 1,25×; baca 0,05×</td></tr>
+        <tr><td>DeepSeek</td><td>cache disk otomatis, unit awalan utuh</td><td>tidak disebut</td><td>dibersihkan "within a few hours to a few days"</td><td>tanpa tarif tulis; baca ±0,02× (<code>deepseek-flash</code>, data R25)</td></tr>
+        <tr><td>xAI</td><td>otomatis; disarankan <code>prompt_cache_key</code> atau header <code>x-grok-conv-id</code></td><td>tidak disebut</td><td>otomatis</td><td>baca 0,25× (Grok 4.7)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Satu catatan Anthropic yang sering menjebak: entri cache baru tersedia sesudah respons pertama mulai, jadi dari banyak permintaan paralel dengan awalan baru, yang pertama tidak mendapat hit. OpenAI menyediakan <code>prewarm</code> untuk menyiapkan cache tanpa keluaran.</p>
+  <p class="src-date" data-sumber="Anthropic, OpenAI, Gemini, DeepSeek (via R25), xAI: dokumentasi prompt caching resmi; riset R27 §3.2, §5.2" data-tanggal="dibaca 24 Des 2026"></p>
+
+  <h3>Penurunan biaya: kapan cache untung?</h3>
+  <figure class="fig" id="video-prompt-cache">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-prompt-cache.jpg" src="../../videos/v-prompt-cache.mp4" aria-label="Video: Prompt caching: satu karakter yang membatalkan semuanya"></video>
+    <figcaption><b>Video 184 detik, bernarasi.</b> Awalan 50.000 token dihitung sen demi sen untuk 20 permintaan (Claude Opus 5.6, harga per 24 Des 2026): $4,36 tanpa cache, $0,80 dengan cache, lalu $5,36 karena menit di baris pertama berubah. Angkanya sama dengan contoh dan tabel di bawah ini. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Misalkan ada \(n\) permintaan dengan awalan stabil \(P\) token, sufiks baru \(q\) token, dan keluaran \(o\) token per permintaan. Harga input \(p\) dan keluaran \(p_o\) per token; pengali tulis \(w\) dan baca \(c\) relatif terhadap \(p\). Semua permintaan datang di dalam masa berlaku cache.</p>
+  <p>Tanpa cache, setiap permintaan membayar awalan penuh:</p>
+  $$C_{\text{tanpa}} = n\,(P+q)\,p + n\,o\,p_o .$$
+  <p>Dengan cache, permintaan pertama menulis awalan (\(w\)), \(n-1\) permintaan sisanya membacanya (\(c\)); sufiks dan keluaran tidak berubah:</p>
+  $$C_{\text{dengan}} = \big[\,w + (n-1)\,c\,\big]\,P\,p + n\,q\,p + n\,o\,p_o .$$
+  <dl class="eq-explain">
+    <dt>\(w\)</dt><dd>pengali tulis: 1,25 (Anthropic 5 menit, OpenAI 30 menit), 2 (Anthropic 1 jam), 2,5 (OpenAI 12 jam), 1 (Gemini 4 sampai 11 Jan 2027)</dd>
+    <dt>\(c\)</dt><dd>pengali baca: 0,025 sampai 0,25 tergantung model</dd>
+  </dl>
+  <p>Bandingkan hanya bagian awalan. Rasio biayanya \(\big[w + (n-1)c\big]/n\), yang mendekati \(c\) bila \(n\) besar. Cache lebih murah bila</p>
+  $$w + (n-1)\,c < n \;\iff\; w - c < n\,(1-c) \;\iff\; n > \frac{w-c}{1-c} .$$
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>w</th><th>c</th><th>\(n\) impas</th><th>Artinya</th></tr></thead>
+      <tbody>
+        <tr><td>1,25</td><td>0,10</td><td>1,28</td><td>untung sejak permintaan ke-2</td></tr>
+        <tr><td>1,25</td><td>0,05</td><td>1,26</td><td>untung sejak permintaan ke-2</td></tr>
+        <tr><td>2,0 (Anthropic 1 jam)</td><td>0,10</td><td>2,11</td><td>untung sejak permintaan ke-3</td></tr>
+        <tr><td>2,5 (OpenAI 12 jam)</td><td>0,05</td><td>2,58</td><td>untung sejak permintaan ke-3</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cek terhadap dokumentasi OpenAI: satu tulis + satu baca = 1,25 + 0,1 = 1,35× (tanpa cache 2×); satu tulis + sembilan baca = 1,25 + 0,9 = 2,15× (tanpa cache 10×). Cocok.</p>
+  <p>Contoh lengkap, Claude Opus 5.6 dengan TTL 5 menit (input $4, keluaran $20 per 1 juta token), \(P = 50.000\), \(q = 500\), \(o = 800\), \(n = 20\). Tanpa cache: \(20 \times 50.500 \times 4/10^6 = \$4{,}04\) ditambah \(20 \times 800 \times 20/10^6 = \$0{,}32\), total $4,36. Dengan cache: \((1{,}25 + 19 \times 0{,}05) \times 50.000 \times 4/10^6 = 2{,}20 \times \$0{,}20 = \$0{,}44\), ditambah sufiks $0,04 dan keluaran $0,32, total $0,80. Hemat 81,65%.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model, setelan (P = 50.000, q = 500, o = 800, n = 20)</th><th style="text-align:right">Tanpa cache</th><th style="text-align:right">Dengan cache</th><th style="text-align:right">Hemat</th></tr></thead>
+      <tbody>
+        <tr><td>Claude Opus 5.6, TTL 5 menit</td><td style="text-align:right">$4,36</td><td style="text-align:right">$0,80</td><td style="text-align:right">81,65%</td></tr>
+        <tr><td>Claude Opus 5.6, TTL 1 jam (w = 2)</td><td style="text-align:right">$4,36</td><td style="text-align:right">$0,95</td><td style="text-align:right">78,21%</td></tr>
+        <tr><td>Claude Opus 5.6, <b>tiap permintaan sesudah TTL habis</b></td><td style="text-align:right">$4,36</td><td style="text-align:right">$5,36</td><td style="text-align:right"><b>−22,94%</b></td></tr>
+        <tr><td>GPT-6.3 Astra, 30 menit ($8 / $40, c = 0,05)</td><td style="text-align:right">$8,72</td><td style="text-align:right">$1,60</td><td style="text-align:right">81,65%</td></tr>
+        <tr><td>GPT-6 Luna, 30 menit ($0,10 / $0,50, c = 0,1)</td><td style="text-align:right">$0,109</td><td style="text-align:right">$0,02475</td><td style="text-align:right">77,29%</td></tr>
+        <tr><td>Gemini Carbon, implisit (tanpa biaya tulis s.d. 11 Jan 2027)</td><td style="text-align:right">$4,36</td><td style="text-align:right">$0,75</td><td style="text-align:right">82,80%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Baris ketiga adalah jebakannya. Bila setiap permintaan datang sesudah cache kedaluwarsa, setiap permintaan menulis ulang awalan dengan \(w = 1{,}25\): bagian awalan 25% lebih mahal daripada tanpa cache, dan total contoh ini naik 22,9%.</p>
+  <p class="src-date" data-sumber="Harga resmi Anthropic, OpenAI, Gemini; dihitung code/caching_biaya.py (cocok dengan riset R27 §2.6)" data-tanggal="harga per 24 Des 2026"></p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Tiga permintaan: tulis cache, baca cache, dan cache rusak karena jam di awal berubah; di bawahnya garis waktu TTL per vendor dan rumus biaya">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="s" x="40" y="22">token →</text>
+      <g data-tip="<b>Permintaan 1: tulis</b><br>Awalan 50.000 token (tool + system + dokumen) diproses penuh dan ditulis ke cache dengan tarif 1,25× (5 menit)."><text class="t" x="40" y="52">Permintaan 1</text><rect x="190" y="34" width="560" height="28" rx="5" class="f-green" opacity="0.55"/><rect x="752" y="34" width="60" height="28" rx="5" class="f-muted" opacity="0.5"/><text class="s" x="470" y="53" text-anchor="middle" style="fill:var(--ink)">tool + system + dokumen = 50.000 token</text><text class="s" x="782" y="53" text-anchor="middle" style="fill:var(--ink)">tanya</text><text class="s" x="822" y="53">✎ tulis 1,25×</text></g>
+      <g data-tip="<b>Permintaan 2, di dalam TTL: baca</b><br>Awalan identik dibaca dari cache (0,05–0,1× harga input). Hanya pertanyaan baru yang diproses."><text class="t" x="40" y="104">Permintaan 2</text><text class="s" x="40" y="120">(≤ TTL)</text><rect x="190" y="86" width="560" height="28" rx="5" class="f-green" opacity="0.28"/><rect x="752" y="86" width="60" height="28" rx="5" class="f-muted" opacity="0.5"/><text class="s" x="470" y="105" text-anchor="middle" style="fill:var(--ink)">dibaca dari cache</text><text class="s" x="782" y="105" text-anchor="middle" style="fill:var(--ink)">baru</text><text class="s" x="822" y="105">📖 baca 0,05–0,1×</text></g>
+      <g data-tip="<b>Permintaan 3: jam di awal berubah</b><br>Token 1–14 sama; token ke-15 berubah (menit 15 → 16), sehingga semua token sesudahnya harus dihitung dan ditulis ulang."><text class="t" x="40" y="156">Permintaan 3</text><text class="s" x="40" y="172">jam di awal berubah</text><rect x="190" y="138" width="30" height="28" rx="5" class="f-green" opacity="0.55"/><rect x="222" y="138" width="528" height="28" rx="5" class="f-red" opacity="0.4"/><rect x="752" y="138" width="60" height="28" rx="5" class="f-muted" opacity="0.5"/><path d="M226 132l-8 14h8l-6 14" fill="none" stroke="var(--red)" stroke-width="2.4"/><text class="s" x="205" y="186" text-anchor="middle">14 token</text><text class="s" x="486" y="157" text-anchor="middle" style="fill:var(--ink)">ditulis ulang (± 49.986 token)</text><text class="s" x="822" y="157" style="fill:var(--red)">✎ tulis lagi</text></g>
+      <line x1="40" y1="212" x2="920" y2="212" stroke="var(--line)"/>
+      <text class="t" x="40" y="240">Masa berlaku (TTL)</text>
+      <path class="ln" d="M190 262H900" marker-end="url(#ah-g4)"/>
+      <text class="s" x="190" y="249">waktu sejak dipakai terakhir →</text>
+      <g class="s" text-anchor="middle">
+        <g data-tip="Anthropic default: 5 menit, disegarkan gratis setiap dipakai."><line x1="250" y1="254" x2="250" y2="270" stroke="var(--cyan)" stroke-width="2"/><text x="250" y="296">⌛ 5 menit</text><text x="250" y="310">Anthropic default</text></g>
+        <g data-tip="OpenAI GPT-5.6+ default: minimal 30 menit, tarif tulis 1,25×."><line x1="430" y1="254" x2="430" y2="270" stroke="var(--cyan)" stroke-width="2"/><text x="430" y="296">⌛ 30 menit</text><text x="430" y="310">OpenAI GPT-5.6+ default</text></g>
+        <g data-tip="Opsi berbayar lebih mahal: Anthropic 1 jam (tulis 2×), OpenAI 12 jam (tulis 2,5×)."><line x1="640" y1="254" x2="640" y2="270" stroke="var(--violet)" stroke-width="2"/><text x="640" y="296">⌛ 1 jam / 12 jam</text><text x="640" y="310">tulis 2× / 2,5×</text></g>
+        <g data-tip="Gemini 4: best-effort hingga 24 jam di RAM (SSD hingga 12 jam), tanpa jaminan."><line x1="850" y1="254" x2="850" y2="270" stroke="var(--muted)" stroke-width="2" stroke-dasharray="3 3"/><text x="850" y="296">best-effort</text><text x="850" y="310">Gemini 4</text></g>
+      </g>
+      <rect x="190" y="332" width="580" height="50" rx="9" class="box acc"/>
+      <text class="t m" x="480" y="353" text-anchor="middle">C = [w + (n − 1) c] · P · p   (bagian awalan)</text>
+      <text class="s" x="480" y="372" text-anchor="middle">titik impas: n &gt; (w − c)/(1 − c) = 1,28 untuk w = 1,25 dan c = 0,1</text>
+    </svg>
+    <figcaption><b>Gambar 27.4.</b> Prompt caching: awalan stabil dan titik putus cache. Contoh token 14/77 dari <code>code/awalan_rusak.py</code> (o200k_base). Disusun dari dokumentasi caching Anthropic, OpenAI, dan Gemini (24 Des 2026).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-prompt-caching" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kalkulator Prompt Caching</h3></div>
+    <p class="lab-goal">Yang harus disadari: cache hanya bekerja untuk awalan identik di dalam masa berlakunya. Jam di depan prompt atau jeda yang melebihi TTL bisa membuat cache lebih mahal daripada tanpa cache. Sufiks 500 token dan keluaran 800 token per permintaan; harga snapshot 24 Des 2026.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="cost" aria-label="Biaya kumulatif terhadap nomor permintaan, tanpa cache dan dengan cache, dengan titik tulis dan baca"></canvas>
+        <canvas data-role="tok" aria-label="Token o200k dua versi system prompt: token identik hijau, sesudah token pertama yang berbeda merah"></canvas>
+        <p class="stage-cap"><b>Atas:</b> biaya kumulatif; titik merah = tulis cache, hijau = baca. <b>Bawah:</b> dua versi system prompt Toko Buku Nusantara, ditokenisasi di browser (o200k_base); pilih perubahannya di kanan.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model</span><select data-c="model"><option value="opus">Claude Opus 5.6</option><option value="fable">Claude Fable 5.2</option><option value="sonnet">Claude Sonnet 5.6</option><option value="haiku">Claude Haiku 5.5</option><option value="astra">GPT-6.3 Astra</option><option value="luna">GPT-6 Luna</option><option value="carbon">Gemini Carbon</option><option value="dsflash">deepseek-flash (off-peak)</option></select></label>
+        <label class="ctrl"><span>Masa berlaku (TTL)</span><div class="seg" data-c="ttl"><button type="button" data-value="a" class="on">5 menit</button><button type="button" data-value="b">1 jam</button></div></label>
+        <label class="ctrl"><span>Awalan stabil P</span><output></output><input type="range" data-c="P" min="0" max="200000" step="500" value="50000"></label>
+        <label class="ctrl"><span>Jumlah permintaan n</span><output></output><input type="range" data-c="n" min="1" max="200" step="1" value="20"></label>
+        <label class="ctrl"><span>Jeda antar permintaan</span><output></output><input type="range" data-c="gap" min="0.5" max="120" step="0.5" value="2"></label>
+        <label class="ctrl"><span>Perubahan di system prompt</span><div class="seg" data-c="scn"><button type="button" data-value="awal" class="on">Jam di awal</button><button type="button" data-value="akhir">Jam di akhir</button><button type="button" data-value="spasi">Spasi ganda</button></div></label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Harga &amp; aturan cache: dokumentasi resmi Anthropic, OpenAI, Google; deepseek-flash via R25; latensi: pengumuman beta Anthropic 14 Agu 2024 (Claude 3.5 Sonnet era); tokenisasi: aset tok-modern (o200k_base)" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Awal: Claude Opus 5.6, TTL 5 menit, P = 50.000, n = 20, jeda 2 menit. Tanpa cache $4,36, dengan cache $0,80: hemat 81,65%. Hanya permintaan pertama yang menulis.</li>
+        <li>Geser jeda ke 6 menit (lebih dari TTL 5 menit): setiap permintaan menulis ulang, dengan cache menjadi $5,36, atau 22,94% <b>lebih mahal</b> daripada tanpa cache. Klik TTL 1 jam: kembali murah, $0,95 (hemat 78,21%).</li>
+        <li>Pada panel token, <b>Jam di awal</b>: hanya 14 dari 77 token sama (token ke-15 "15" lawan "16"). <b>Jam di akhir</b>: 75 dari 77 token sama. <b>Spasi ganda</b> di "7&nbsp;&nbsp;hari": token pertama yang berbeda di indeks 42 (61 vs 62 token).</li>
+        <li>Geser P ke 500 pada Opus 5.6: di bawah minimum 512 token, permintaan diproses tanpa cache, <b>tanpa error</b>. Pada Gemini Carbon minimumnya 4.096.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Latensi: yang dihemat hanya prefill</h3>
+  <p>Cache mengurangi waktu memproses awalan, bukan waktu membangkitkan token jawaban. Angka bersumber yang tersedia berasal dari pengumuman beta Anthropic 14 Agustus 2024, era Claude 3.5 Sonnet: "chat with a book" 100.000 token, waktu ke token pertama 11,5 → 2,4 detik (−79%); many-shot 10.000 token 1,6 → 1,1 detik (−31%); percakapan 10 giliran ±10 → ±2,5 detik (−75%). <span class="claim" data-claim="resmi"></span> Itu angka model 2024, bukan model 2026. OpenAI bahkan menulis bahwa TTL minimum "does not guarantee that every request reuses stored KV tensors or has lower latency". Di lab, latensi dimodelkan dari jumlah token yang harus diproses dan diberi label ilustratif.</p>
+
+  <h3>Yang membatalkan cache</h3>
+  <p>Daftar gabungan dari dokumentasi resmi: mengubah definisi tool (atau urutannya, OpenAI); mengubah system prompt; mengganti model; mengubah <code>tool_choice</code> (Anthropic: hanya cache messages); menambah atau menghapus gambar; mengubah konfigurasi thinking atau effort (bergantung model; OpenAI menyediakan item <code>configuration_update</code> dan Anthropic pesan system per-pesan agar effort bisa diubah tanpa merusak awalan); menyalakan web search atau citations dan mode <code>speed</code> (Anthropic); compaction dan pemotongan riwayat; serta konten dinamis di depan seperti tanggal, jam, atau ID pengguna. Template chat yang menyisipkan tanggal atau membuang thinking lama juga mematahkan awalan (<a href="../m22-instruction-tuning/index.html#s-template-chat">M22</a>).</p>
+
+  <h3>Satu karakter di depan: buktinya</h3>
+  <div class="code" data-lang="python" data-file="code/awalan_rusak.py" data-verif="dijalankan" data-verif-note="tiktoken 0.14.0 o200k_base, dijalankan 25 Des 2026">
+<script type="text/plain">
+enc = tiktoken.get_encoding("o200k_base")
+JAM = "Waktu sekarang: 2026-12-24 10:{:02d}."
+
+def first_diff(x, y):
+    ex, ey = enc.encode(x), enc.encode(y)
+    i = 0
+    while i < min(len(ex), len(ey)) and ex[i] == ey[i]:
+        i += 1
+    return len(ex), len(ey), i        # token sebelum indeks i bisa dipakai ulang
+
+skenario = {"jam_di_awal": (JAM.format(15) + "\n" + INTI, JAM.format(16) + "\n" + INTI),
+            "jam_di_akhir": (INTI + "\n" + JAM.format(15), INTI + "\n" + JAM.format(16)),
+            "spasi_ganda": (INTI, INTI.replace("7 hari", "7  hari"))}
+for nama, (v1, v2) in skenario.items():
+    n1, n2, i = first_diff(v1, v2)
+    print(f"{nama:13s} token {n1} vs {n2}; token pertama berbeda di indeks {i} -> {i} token awalan dipakai ulang")
+</script>
+    <ol class="ann">
+      <li data-lines="4-9">Indeks token pertama yang berbeda = jumlah token awalan yang bisa dipakai ulang. Sama persis dengan cara vendor mencocokkan awalan dari depan.</li>
+      <li data-lines="11">Jam di baris pertama: menit 15 → 16 mengubah token ke-15, jadi hanya 14 token awalan yang selamat.</li>
+      <li data-lines="13">Satu spasi tambahan di tengah kebijakan: token pertama yang berbeda di indeks 42, dan jumlah token pun berubah (61 → 62).</li>
+    </ol>
+  </div>
+  <div class="fn-ref" data-fns="tiktoken.get_encoding,tiktoken.Encoding.encode"></div>
+  <pre class="code-out">token inti: 61
+jam_di_awal   token 77 vs 77; token pertama berbeda di indeks 14 -> 14 token awalan dipakai ulang
+jam_di_akhir  token 77 vs 77; token pertama berbeda di indeks 75 -> 75 token awalan dipakai ulang
+spasi_ganda   token 61 vs 62; token pertama berbeda di indeks 42 -> 42 token awalan dipakai ulang
+14 token pertama (jam di awal): W|aktu| sekarang|:| |202|6|-|12|-|24| |10|:
+token ke-15 versi 1 vs 2: '15' vs '16'
+awalan 50000 token, jam di awal : 49986 token ditulis ulang tiap menit
+awalan 50000 token, jam di akhir: 2 token terakhir ditulis ulang, 49998 token tetap dibaca dari cache</pre>
+
+  <h3>Kalkulator di Python</h3>
+  <div class="code" data-lang="python" data-file="code/caching_biaya.py" data-verif="dijalankan" data-verif-note="Python 3.12 tanpa dependensi, dijalankan 25 Des 2026">
+<script type="text/plain">
+def cost_cache(P, q, o, n, p_in, p_out, w, c, ttl_ok=True):
+    """Harga per 1 juta token; w/c = pengali tulis/baca. ttl_ok=False: tiap permintaan menulis ulang."""
+    tanpa = (n * (P + q) * p_in + n * o * p_out) / 1e6
+    if ttl_ok:
+        dengan = (w * P * p_in + (n - 1) * c * P * p_in + n * q * p_in + n * o * p_out) / 1e6
+    else:
+        dengan = (n * w * P * p_in + n * q * p_in + n * o * p_out) / 1e6
+    return round(tanpa, 6), round(dengan, 6), round(100 * (1 - dengan / tanpa), 2)
+
+def breakeven(w, c):
+    return (w - c) / (1 - c)          # n > (w - c)/(1 - c)
+
+print(cost_cache(50_000, 500, 800, 20, 4, 20, 1.25, 0.05))                 # Opus 5.6, 5 menit
+print(cost_cache(50_000, 500, 800, 20, 4, 20, 1.25, 0.05, ttl_ok=False))   # tiap kali lewat TTL
+print(round(breakeven(2.0, 0.1), 4), round(breakeven(2.5, 0.05), 4))
+</script>
+    <ol class="ann">
+      <li data-lines="5">Persis rumus \(C_{\text{dengan}}\): satu tulis, \(n-1\) baca, sufiks dan keluaran tidak terpengaruh cache.</li>
+      <li data-lines="7">Kasus TTL habis: setiap permintaan membayar \(w\) untuk awalan, jadi cache menjadi biaya tambahan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">(4.36, 0.8, 81.65)
+(4.36, 5.36, -22.94)
+2.1111 2.5789</pre>
+
+  <div class="callout industry">
+    <p>Praktik resmi yang sama di tiga vendor: susun awalan stabil di depan ("Place static content (tool definitions, system instructions, context, examples) at the beginning of your prompt", Anthropic; "Put stable developer instructions and shared reference material first", OpenAI), biarkan riwayat append-only ("Summarization, compaction, or context truncation can change the prefix and reset cache reuse", OpenAI), nonaktifkan tool dengan <code>tool_choice: "none"</code> atau <code>allowed_tools</code> alih-alih menghapus definisinya, dan pantau rasio hit token = total cached tokens / total input tokens per pengguna atau per hari. Anthropic dan OpenAI kini punya diagnostik cache-miss (GA 23 Sep dan 8 Sep 2026).</p>
+  </div>
+  <p>Dari sisi pertahanan: cache tidak dibagi antarorganisasi (Anthropic, OpenAI; Gemini per proyek), dan OpenAI menyarankan kunci cache terpisah per pelanggan agar akuntansi jelas serta untuk mencegah "cache-hit probing across users". Ancaman semacam ini dibahas di <a href="../m43-safety-regulasi/index.html#s-praktik-aman">M43</a>. Prefix caching di sisi server sendiri (vLLM, SGLang) milik <a href="../m39-inference-serving/index.html#s-prefix-caching">M39</a>.</p>
+
+  <h3>Kartu API: caching per vendor</h3>
+  <div class="fn-ref" data-fns="anthropic.cache_control,openai.prompt_cache_options,gemini.implicit_caching,deepseek-xai.prompt_cache"></div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "cache bekerja selama isi prompt mirip."</b> Yang dicocokkan adalah <b>awalan token identik</b> sampai breakpoint (Anthropic: hash kumulatif awalan; Gemini: dari token pertama). "Cache hits require 100 percent identical prompt segments" (Anthropic). Prompt yang 99% mirip tetapi berbeda di token ke-15 hanya memakai ulang 14 token.</p>
+  </div>
+</section>
+
+<!-- 7 =================================================================== -->
+<section class="sec" id="s-compaction" data-title="Compaction dan context editing">
+  <h2>Compaction dan context editing</h2>
+  <p>Percakapan agent terus tumbuh: setiap giliran menambah pesan, hasil tool, dan thinking. Ada empat cara menjaganya tetap muat. <b>Memotong</b>: buang yang paling lama. <b>Meringkas</b>: ganti riwayat lama dengan ringkasan, yang disebut <span data-g="Compaction">compaction</span>. <b>Menyunting</b>: hapus bagian tertentu seperti hasil tool lama atau thinking lama, yang disebut <span data-g="Context editing">context editing</span>. <b>Memindahkan ke luar</b>: catatan dan berkas, dibahas di bagian berikut. Keempatnya membuang sesuatu.</p>
+
+  <h3>Mengapa riwayat tumbuh kuadratik</h3>
+  <p>API model bersifat stateless: setiap giliran mengirim ulang seluruh riwayat. Misalkan system prompt \(S\) token, setiap pesan user \(u\) token, setiap jawaban \(a\) token. Pada giliran \(t\), input berisi system, \(t-1\) pasangan giliran sebelumnya, dan pesan user baru:</p>
+  $$I_t = S + (t-1)(u+a) + u .$$
+  <p>Jumlahkan untuk \(n\) giliran. Suku \(S + u\) muncul \(n\) kali, dan \(\sum_{t=1}^{n}(t-1) = 0 + 1 + \dots + (n-1) = n(n-1)/2\):</p>
+  $$\sum_{t=1}^{n} I_t = n(S+u) + (u+a)\sum_{t=1}^{n}(t-1) = n(S+u) + (u+a)\,\frac{n(n-1)}{2} = O(n^2) .$$
+  <dl class="eq-explain">
+    <dt>\(S, u, a\)</dt><dd>token system prompt, pesan user, dan jawaban per giliran</dd>
+    <dt>\(I_t\)</dt><dd>token input yang dikirim pada giliran \(t\) (ditagih setiap kali)</dd>
+  </dl>
+  <p>Cek numerik: \(S = 5.000\), \(u = 200\), \(a = 800\), \(n = 50\). Suku pertama \(50 \times 5.200 = 260.000\); suku kedua \(1.000 \times 50 \times 49/2 = 1.225.000\); total 1.485.000 token input kumulatif, dan giliran terakhir saja mengirim 54.200 token. Untuk \(n = 100\): 5.470.000 token, 3,7 kali lipat untuk giliran yang hanya dua kali lebih banyak.</p>
+  <p>Cache yang append-only menolong biaya, tetapi tidak mengubah bentuknya. Bila setiap giliran membaca awalan giliran sebelumnya (\(c\)) dan menulis bagian barunya (\(w\)), biaya setara token menjadi \(w\,I_1 + \sum_{t=2}^{n}\big[c\,I_{t-1} + w\,(u+a)\big]\). Untuk contoh di atas dengan \(c = 0{,}1\) dan \(w = 1{,}25\): \(6.500 + 143.080 + 61.250 = 210.830\) token-setara, 7,0 kali lebih murah, tetapi tetap kuadratik dan tetap menghabiskan jendela.</p>
+
+  <h3>Dengan ringkasan berkala</h3>
+  <p>Sekarang setiap \(m\) giliran, riwayat diganti ringkasan \(s\) token, dan \(n = Km\). Di dalam satu blok \(m\) giliran, riwayat mulai dari nol lagi; blok pertama tidak membawa ringkasan. Giliran ke-\(j\) di blok ke-\(k\) mengirim \(S + s\,[k&gt;1] + (j-1)(u+a) + u\). Jumlahkan atas \(j = 1..m\) lalu atas \(K\) blok:</p>
+  $$\sum_t I_t = K\,m\,(S+u) + s\,m\,(K-1) + (u+a)\,K\,\frac{m(m-1)}{2} \;\approx\; n\Big(S + u + s + \tfrac{(u+a)(m-1)}{2}\Big) = O(n\,m) .$$
+  <p>Cek dengan \(m = 10\), \(s = 1.500\), \(n = 50\) (\(K = 5\)): \(260.000 + 60.000 + 225.000 = 545.000\) token, dan input maksimum per giliran turun dari 54.200 ke 15.700. Peringkasnya sendiri tidak gratis: empat panggilan dengan input ±15.000–16.500 dan keluaran 1.500 menambah ±64.500 token input dan 6.000 token keluaran. Untuk \(n = 100\): 1.105.000 dibanding 5.470.000. Pertumbuhannya kini linear dalam \(n\).</p>
+  <div class="code" data-lang="python" data-file="code/anggaran_riwayat.py" data-verif="dijalankan" data-verif-note="Python 3.12 tanpa dependensi, dijalankan 25 Des 2026">
+<script type="text/plain">
+def growth(S, u, a, n, m=None, s=0, c=None, w=None):
+    I, hist, summ = [], 0, 0
+    for t in range(1, n + 1):
+        I.append(S + summ + hist + u)       # input giliran t
+        hist += u + a                        # giliran t masuk riwayat
+        if m and t % m == 0:
+            summ, hist = s, 0                # riwayat diganti ringkasan s token
+    eff = None
+    if c is not None:                        # cache append-only: baca awalan lama, tulis bagian baru
+        eff = w * I[0] + sum(c * I[t - 1] + w * (I[t] - I[t - 1]) for t in range(1, n))
+    return dict(last=I[-1], total=sum(I), maks=max(I), eff_cache=None if eff is None else round(eff, 1))
+
+print(growth(5000, 200, 800, 50))
+print(growth(5000, 200, 800, 50, c=0.1, w=1.25))
+print(growth(5000, 200, 800, 50, m=10, s=1500))
+</script>
+    <ol class="ann">
+      <li data-lines="4">Persis \(I_t = S + (\text{ringkasan}) + (\text{riwayat}) + u\).</li>
+      <li data-lines="6-7">Setiap \(m\) giliran riwayat diganti ringkasan; inilah yang memutus pertumbuhan kuadratik.</li>
+      <li data-lines="10">Biaya setara token dengan cache: setiap giliran membaca seluruh input giliran sebelumnya dan menulis selisihnya.</li>
+    </ol>
+  </div>
+  <pre class="code-out">{'last': 54200, 'total': 1485000, 'maks': 54200, 'eff_cache': None}
+{'last': 54200, 'total': 1485000, 'maks': 54200, 'eff_cache': 210830.0}
+{'last': 15700, 'total': 545000, 'maks': 15700, 'eff_cache': None}</pre>
+
+  <h3>Fitur API per 24 Des 2026</h3>
+  <ul>
+    <li><b>Anthropic, compaction on-demand</b> (header beta <code>compact-2026-09-04</code>, diluncurkan 14 Sep 2026): aplikasi mengirim permintaan dengan <code>"compaction": {"type": "summarize"}</code>; jawabannya satu blok <code>compaction</code> berisi ringkasan yang bisa dibaca + signature, yang menggantikan pesan yang diringkas. Dokumentasi menyarankan cara ini bila tersedia, karena "it keeps the active context small, because response quality degrades as a conversation grows".</li>
+    <li><b>Anthropic, compaction ambang</b> (header beta <code>compact-2026-01-12</code>, strategi <code>compact_20260112</code> di <code>context_management.edits</code>): mulai default di 150.000 token input, minimal 50.000; opsi <code>pause_after_compaction</code> dan <code>instructions</code> (prompt ringkasan pengganti).</li>
+    <li><b>Anthropic, context editing</b> (header beta <code>context-management-2025-06-27</code>): <code>clear_tool_uses_20250919</code> mengganti hasil tool lama dengan placeholder (default <code>trigger</code> 100.000 token input, <code>keep</code> 3 pasangan tool terbaru, opsi <code>clear_at_least</code>, <code>exclude_tools</code>, <code>clear_tool_inputs</code>), dan <code>clear_thinking_20251015</code> untuk thinking lama. Diterapkan di server sebelum prompt sampai ke model; aplikasi tetap memegang riwayat utuh.</li>
+    <li><b>OpenAI, compaction server-side</b> (10 Feb 2026): <code>context_management: [{"type": "compaction", "compact_threshold": 200000}]</code> di <code>/responses</code>; pemicu manual dengan item <code>{"type": "compaction_trigger"}</code>; endpoint stateless <code>POST /v1/responses/compact</code> sejak 11 Des 2025. Item compaction OpenAI terenkripsi, "opaque and not intended to be human-interpretable".</li>
+    <li><b>OpenAI Agents API</b> (beta publik 10 Sep 2026): compaction dikelola harness; sejak Oktober 2026 berjalan di latar belakang secara default, dan dokumentasi mengingatkan "may increase token usage".</li>
+  </ul>
+  <p class="src-date" data-sumber="Anthropic Compaction, Context editing, release notes; OpenAI Compaction, changelog (riset R27 §2.7, §4.1)" data-tanggal="dibaca 24 Des 2026"></p>
+  <div class="grid-3">
+    <div class="card"><h4>Kartu: anggaran tugas Anthropic</h4><p><code>output_config.task_budget = {"type": "tokens", "total": N}</code>, header beta <code>task-budgets-2026-03-13</code>. Total minimal 20.000 token untuk seluruh loop agent; hitung mundurnya hanya terlihat oleh model.</p></div>
+    <div class="card"><h4>Di mana tidak tersedia</h4><p>Tidak tersedia di Claude Code, Cowork, dan Managed Agents, yang memakai anggaran sesi (session budget) dalam dolar.</p></div>
+    <div class="card"><h4>Jebakan cache</h4><p>Mengubah <code>remaining</code> di setiap permintaan merusak awalan cache. Istilah dan pembahasan lengkapnya di <a href="../m33-harness-agent/index.html#s-anggaran-tugas">M33</a>.</p></div>
+  </div>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 310" role="img" aria-label="Tiga strategi compaction pada percakapan 30 giliran dengan 10 fakta: potong, ringkas, simpan 3 giliran plus catatan">
+      <text class="t big" x="480" y="22" text-anchor="middle">Setiap compaction membuang sesuatu</text>
+      <text class="s" x="480" y="40" text-anchor="middle">30 giliran (lebar ∝ token), konteks saat giliran 30; lencana = 10 fakta saat ditanya (✓ selamat, × hilang)</text>
+      <g id="g5-panel-potong" data-tip="<b>Potong (FIFO), L = 4.000</b><br>Hanya giliran 25–29 yang tersisa. Semua fakta lama hilang; F9 selamat karena ditanya di giliran 23, saat giliran 18 masih ada di jendela.">
+        <text class="t" x="20" y="68">a · Potong (FIFO)</text>
+        <g fill="var(--muted)" opacity="0.28"><rect x="20" y="78" width="228.6" height="22" rx="3"/></g>
+        <g fill="var(--orange)" opacity="0.85"><rect x="248.6" y="78" width="51.4" height="22" rx="3"/></g>
+        <text class="s" x="134" y="93" text-anchor="middle" style="fill:var(--ink)">giliran 1–24 dibuang</text>
+        <text class="s" x="274" y="116" text-anchor="middle">25–29</text>
+      </g>
+      <g data-tip="<b>Ringkas, cap 40 token</b><br>Giliran lama dilebur menjadi ringkasan berisi fakta prioritas tertinggi yang muat 40 token: F1, F2, F3, F5, F6. Giliran 26–29 verbatim.">
+        <text class="t" x="340" y="68">b · Ringkas</text>
+        <rect x="340" y="78" width="120" height="22" rx="3" fill="var(--violet)" opacity="0.35" stroke="var(--violet)"/><text class="s" x="400" y="93" text-anchor="middle" style="fill:var(--ink)">ringkasan · cap 40</text>
+        <g fill="var(--muted)" opacity="0.28"><rect x="462" y="78" width="112.5" height="22" rx="3"/></g>
+        <g fill="var(--orange)" opacity="0.85"><rect x="574.5" y="78" width="45.5" height="22" rx="3"/></g>
+        <text class="s" x="400" y="116" text-anchor="middle">F1 F2 F3 F5 F6</text><text class="s" x="597" y="116" text-anchor="middle">26–29</text>
+      </g>
+      <g data-tip="<b>Simpan 3 giliran + catatan</b><br>Giliran lama dibuang, tetapi fakta berprioritas ≥ 2 sudah dicatat ke catatan.md yang disuntikkan setiap giliran.">
+        <text class="t" x="660" y="68">c · 3 giliran + catatan</text>
+        <rect x="660" y="78" width="120" height="22" rx="3" fill="var(--cyan)" opacity="0.3" stroke="var(--cyan)"/><text class="s m" x="720" y="93" text-anchor="middle" style="fill:var(--ink)">📄 catatan.md</text>
+        <g fill="var(--muted)" opacity="0.28"><rect x="782" y="78" width="126.5" height="22" rx="3"/></g>
+        <g fill="var(--orange)" opacity="0.85"><rect x="908.5" y="78" width="31.5" height="22" rx="3"/></g>
+        <text class="s" x="720" y="116" text-anchor="middle">F1–F7, F10 (penting ≥ 2)</text><text class="s" x="924" y="116" text-anchor="middle">27–29</text>
+      </g>
+      <g class="s m" text-anchor="middle">
+        <g transform="translate(20 134)"><rect x="0" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="13" y="15">1×</text><rect x="28" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="41" y="15">2×</text><rect x="56" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="69" y="15">3×</text><rect x="84" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="97" y="15">4×</text><rect x="112" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="125" y="15">5×</text><rect x="140" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="153" y="15">6×</text><rect x="168" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="181" y="15">7×</text><rect x="196" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="209" y="15">8×</text><rect x="224" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="237" y="15">9✓</text><rect x="252" y="0" width="28" height="22" rx="4" class="f-red" opacity="0.25"/><text x="266" y="15">10×</text></g>
+        <g transform="translate(340 134)"><rect x="0" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="13" y="15">1✓</text><rect x="28" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="41" y="15">2✓</text><rect x="56" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="69" y="15">3✓</text><rect x="84" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="97" y="15">4×</text><rect x="112" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="125" y="15">5✓</text><rect x="140" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="153" y="15">6✓</text><rect x="168" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="181" y="15">7×</text><rect x="196" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="209" y="15">8×</text><rect x="224" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="237" y="15">9✓</text><rect x="252" y="0" width="28" height="22" rx="4" class="f-red" opacity="0.25"/><text x="266" y="15">10×</text></g>
+        <g transform="translate(660 134)"><rect x="0" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="13" y="15">1✓</text><rect x="28" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="41" y="15">2✓</text><rect x="56" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="69" y="15">3✓</text><rect x="84" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="97" y="15">4✓</text><rect x="112" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="125" y="15">5✓</text><rect x="140" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="153" y="15">6✓</text><rect x="168" y="0" width="26" height="22" rx="4" class="f-green" opacity="0.45"/><text x="181" y="15">7✓</text><rect x="196" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="209" y="15">8×</text><rect x="224" y="0" width="26" height="22" rx="4" class="f-red" opacity="0.25"/><text x="237" y="15">9×</text><rect x="252" y="0" width="28" height="22" rx="4" class="f-green" opacity="0.45"/><text x="266" y="15">10✓</text></g>
+      </g>
+      <g class="s">
+        <text x="20" y="184" style="fill:var(--ink)">selamat 1/10</text><text x="20" y="202">total input 112.935 · maks 4.677</text>
+        <text x="340" y="184" style="fill:var(--ink)">selamat 6/10</text><text x="340" y="202">total input 97.321 · maks 4.346</text>
+        <text x="660" y="184" style="fill:var(--ink)">selamat 8/10</text><text x="660" y="202">total input 76.093 · maks 3.162</text>
+      </g>
+      <line x1="20" y1="226" x2="940" y2="226" stroke="var(--line)"/>
+      <text class="s" x="20" y="250">Pembanding tanpa compaction: total input 287.385, maks 18.900, selamat 10/10. Riwayat 30 giliran = 18.630 token.</text>
+      <text class="s" x="20" y="270">Fakta: 1 nama · 2 anggaran · 3 alergi · 4 suka kereta · 5 tanggal berangkat · 6 hotel · 7 kode booking · 8 tidak suka ramai · 9 gudeg · 10 dua anak.</text>
+      <text class="s" x="20" y="290">Data sintetis berlabel; simulator memodelkan kapasitas ringkasan, bukan kualitasnya.</text>
+    </svg>
+    <figcaption><b>Gambar 27.5.</b> Tiga strategi compaction pada percakapan sintetis "asisten perjalanan Bu Sari" (30 giliran, 10 fakta bertanda, L = 4.000, k = 3, cap 40, catat penting ≥ 2). Angka dari <code>code/compaction_sim.py</code>, kembar simulator di lab berikut.</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-compaction" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Simulator Compaction</h3></div>
+    <p class="lab-goal">Yang harus disadari: setiap compaction membuang sesuatu; yang penting adalah memilih apa yang dibuang. Percakapan sintetis 30 giliran dengan 10 fakta bertanda (prioritas 1–3); setiap fakta ditanya lagi di giliran tertentu, dan hanya selamat bila masih ada di konteks saat itu.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="tl" aria-label="Garis waktu 30 giliran: balok selebar token, isi konteks pada giliran terpilih, dan lencana 10 fakta"></canvas>
+        <canvas data-role="tok" aria-label="Token input per giliran untuk strategi terpilih dibanding tanpa compaction"></canvas>
+        <p class="stage-cap"><b>Atas:</b> balok oranye = giliran yang masih verbatim di konteks pada giliran terpilih; lencana = fakta (✓ selamat saat ditanya, × hilang). Klik lencana untuk melihat kapan fakta itu hilang. <b>Bawah:</b> token input per giliran; bayangan abu = tanpa compaction.</p>
+        <div class="info-panel" data-role="info" style="margin-top:10px"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Strategi</span><div class="seg" data-c="strat"><button type="button" data-value="penuh">Penuh</button><button type="button" data-value="potong">Potong</button><button type="button" data-value="ringkas" class="on">Ringkas</button><button type="button" data-value="catatan">Catatan</button></div></label>
+        <label class="ctrl" data-show="potong ringkas"><span>Batas riwayat L</span><output></output><input type="range" data-c="L" min="1000" max="20000" step="500" value="4000"></label>
+        <label class="ctrl" data-show="ringkas catatan"><span>Giliran terakhir disimpan k</span><output></output><input type="range" data-c="k" min="1" max="10" step="1" value="3"></label>
+        <label class="ctrl" data-show="ringkas"><span>Kapasitas ringkasan</span><output></output><input type="range" data-c="cap" min="0" max="200" step="5" value="40"></label>
+        <label class="ctrl" data-show="catatan"><span>Catat fakta dengan penting ≥</span><div class="seg" data-c="thr"><button type="button" data-value="1">1</button><button type="button" data-value="2" class="on">2</button><button type="button" data-value="3">3</button></div></label>
+        <label class="ctrl"><span>Lihat konteks pada giliran</span><output></output><input type="range" data-c="turn" min="1" max="30" step="1" value="30"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="Simulator deterministik (data sintetis berlabel), kembar code/compaction_sim.py; parameter dari riset R27 §7.4" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Awal: <b>Ringkas</b> (L 4.000, k 3, kapasitas 40). Selamat 6/10; hilang F4, F7, F8, F10. Total input 97.321 token dibanding 287.385 tanpa compaction.</li>
+        <li>Naikkan kapasitas ringkasan ke 80: selamat 10/10, dan total input hanya naik ke 97.785. Kapasitas ringkasan yang terlalu pelit adalah penyebab fakta hilang.</li>
+        <li>Pilih <b>Potong</b>: selamat 1/10 (hanya F9, yang ditanya lima giliran sesudah muncul), total 112.935. Naikkan L ke 8.000: selamat 3/10 (F8, F9, F10) dengan total 197.415.</li>
+        <li>Pilih <b>Catatan</b>: selamat 8/10 dengan total terkecil 76.093 dan input maksimum 3.162. Yang hilang F8 dan F9, fakta prioritas 1 yang tidak dicatat. Turunkan ambang catat ke ≥ 1: 10/10, total 76.297.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Trade-off yang harus diputuskan</h3>
+  <ol class="steps">
+    <li><b>Apa yang hilang.</b> Memotong: fakta lama hilang total. Meringkas: detail dan fakta berprioritas rendah hilang, dan ringkasan LLM bisa <i>salah</i>, bukan hanya kurang. Menyunting hasil tool: model kehilangan bukti mentah, tetapi tool call-nya masih terlihat (default Anthropic). Catatan: hanya yang dicatat yang selamat.</li>
+    <li><b>Cache.</b> OpenAI: compaction "can change the prefix, so the first request after compaction may reuse less of the previous cache". Anthropic: tool result clearing "invalidates cached prompt prefixes", karena itu ada <code>clear_at_least</code> agar penghapusan sepadan dengan biaya menulis ulang. Thinking yang dipertahankan menjaga cache; thinking yang dihapus memutus cache di titik itu.</li>
+    <li><b>Bukti empiris masih campuran.</b> Anthropic (blog Sep 2025) menyebut compaction "the first lever" dan menyarankan menyetel prompt ringkasan dengan memaksimalkan recall dulu. Talk "Context Engineering in 2026" (AI Engineer, Towards AI, 17 Agu 2026) melaporkan pada satu aplikasi tutor: 97% token dilayani dari cache, sehingga compaction harus mengecilkan konteks lebih dari 50 kali untuk balik modal; riwayat penuh mengingat detail spesifik 95% dibanding 32% sesudah diringkas; dan "doing nothing" menang pada recall, biaya, dan latensi sekaligus. Itu klaim pembicara pada satu aplikasi. Mereka juga mencatat bahwa di perangkat lokal berjendela 32K, menyimpan semuanya tidak mungkin. <span class="claim" data-claim="terukur"></span></li>
+  </ol>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "compaction selalu menghemat."</b> Dengan baca cache 0,05×, mengirim ulang 100.000 token ter-cache setara 5.000 token. Ringkasan 20.000 token yang harus ditulis ulang (1,25×) setara 25.000 token, belum termasuk panggilan peringkasnya. Compaction baru menguntungkan bila ringkasannya cukup kecil, cache-nya memang sudah hilang, atau jendela hampir penuh.</p>
+  </div>
+
+  <h3>Proyek benang merah: <code>llm_mini/context_budget.py</code></h3>
+  <p>Berkas proyek M27 menyediakan tiga alat yang dipakai modul agent dan RAG: <code>budget</code> (menghitung setiap suku persamaan anggaran dengan tokenizer apa pun), <code>truncate_history</code> (memotong FIFO tanpa menyentuh pesan pinned), dan <code>compact</code> (mengganti pesan lama dengan satu ringkasan). Uji di bawah memakai tokenizer proyek dari <a href="../m06-tokenisasi/index.html#s-bpe">M06</a>, dilatih di tempat pada percakapan contoh.</p>
+  <div class="code" data-lang="python" data-file="code/test_context_budget.py" data-verif="dijalankan" data-verif-note="tokenizer proyek (M06) + pustaka standar; selesai di bawah 1 detik">
+<script type="text/plain">
+from llm_mini.tokenizer import Tokenizer
+from llm_mini.context_budget import Message, budget, truncate_history, compact, chatml_overhead
+
+tok = Tokenizer(); tok.train(teks_percakapan, vocab_size=256 + 256)     # hitungan pasangan, bukan training neural
+hist = [Message("user", "Nama saya Sari, anggaran total Rp12 juta, alergi kacang.", pinned=True)]
+hist += [...]                                                         # 20 pasang tanya-jawab perjalanan
+rep = budget(tok, 8192, "Kamu asisten perjalanan yang ringkas dan ramah.", [SKEMA_TOOL], hist, [],
+             reserve_think=0, reserve_output=512)
+cut = truncate_history(tok, hist, 1000)                                # FIFO, pesan pinned tetap
+comp = compact(tok, hist, lambda ms: f"{len(ms)} pesan lama: ...", trigger=1000, keep_last=4)
+print(chatml_overhead(tok))                                            # overhead template sungguhan
+</script>
+    <ol class="ann">
+      <li data-lines="4">Tokenizer proyek berhenti lebih awal (138 merge) karena korpus kecil kehabisan pasangan; untuk menghitung token itu tidak masalah.</li>
+      <li data-lines="5">Fakta penting ditandai <code>pinned=True</code>: tidak pernah dipotong atau diringkas, padanan berkas catatan di simulator.</li>
+      <li data-lines="10">Compaction: 41 pesan menjadi 6 (pinned + ringkasan + 4 terakhir), token riwayat 2.057 → 273.</li>
+      <li data-lines="11">Overhead template ChatML sungguhan 26,7 token per pesan dengan tokenizer proyek dan 13,0 dengan o200k, jauh di atas angka praktis 4. Ukur, jangan menebak.</li>
+    </ol>
+  </div>
+  <pre class="code-out">tokenizer proyek: 394 token (256 byte + 138 merge), dilatih 0.0 s
+anggaran: {'system': 8, 'tools': 158, 'history': 2057, 'documents': 0, 'thinking': 0} terpakai 2735 sisa 5457 melebihi False
+potong ke 1.000 token: 41 -> 19 pesan; pesan pertama (pinned) tetap: Nama saya Sari, anggaran...
+compact (trigger 1.000, keep_last 4): 41 -> 6 pesan; token riwayat 2057 -> 273
+overhead ChatML per pesan, tokenizer proyek: 26.7 token (angka praktis: 4)
+overhead ChatML per pesan, tiktoken o200k_base: 13.0 token
+semua uji lolos dalam 0.6 s</pre>
+  <div class="fn-ref" data-fns="llm_mini.context_budget.budget,llm_mini.context_budget.truncate_history,llm_mini.context_budget.compact"></div>
+
+  <h3>Kartu API: compaction dan context editing</h3>
+  <div class="fn-ref" data-fns="anthropic.context_management,anthropic.compaction,openai.compaction,anthropic.task_budget"></div>
+</section>
+
+<!-- 8 =================================================================== -->
+<section class="sec" id="s-memori-luar" data-title="Memori di luar konteks">
+  <h2>Memori di luar konteks</h2>
+  <p>Context window adalah memori kerja. Berkas, basis data, dan indeks adalah memori jangka panjang. <span data-g="Memori di luar konteks">Memori di luar konteks</span> berarti agent menulis catatan ke luar jendela dan membacanya kembali hanya saat perlu, sehingga yang ada di jendela tetap kecil dan relevan.</p>
+  <div class="callout intuition">
+    <p>Bayangkan meja kerja dan lemari arsip. Meja (context window) terbatas, dan semua yang ada di atasnya ikut terbaca setiap kali kamu bekerja. Lemari (berkas, basis data) bisa memuat apa saja, tetapi isinya baru berguna kalau kamu tahu laci mana yang harus dibuka, dan membukanya memakan satu langkah kerja.</p>
+  </div>
+
+  <h3>Bentuk resmi</h3>
+  <ul>
+    <li><b>Catatan terstruktur</b> (Anthropic, Sep 2025): agent menulis catatan yang "persisted to memory outside of the context window", lalu menariknya kembali kemudian. Daftar tugas, rencana, dan keputusan yang sudah diambil adalah contoh tipikal.</li>
+    <li><b>Memory tool</b> Anthropic <code>memory_20250818</code> (beta 29 Sep 2025; tanpa header beta sejak 17 Feb 2026): Claude meminta operasi berkas pada direktori <code>/memories</code> (melihat, membuat, <code>str_replace</code>, dan seterusnya), dan <b>aplikasi</b> yang menjalankannya pada penyimpanan miliknya. Handler wajib menolak path di luar <code>/memories</code>. Dokumentasinya: "Claude automatically checks its memory directory before starting a task."</li>
+    <li><b>Retrieval tepat waktu</b> (just-in-time, Anthropic): simpan pengenal ringan (path, query, URL), lalu muat datanya lewat tool saat dibutuhkan. Claude Code memakai hibrida: berkas CLAUDE.md dimuat di awal, sisanya dicari saat perlu.</li>
+    <li><b>Subagent</b> dengan konteks bersih yang mengembalikan ringkasan, "often 1,000-2,000 tokens" menurut Anthropic; desain harness-nya di <a href="../m33-harness-agent/index.html#s-memori-berkas">M33</a>.</li>
+  </ul>
+
+  <h3>Kapan memakai yang mana</h3>
+  <p>Tabel berikut adalah aturan praktis yang disusun dari sumber di atas dan dari M29 dan M33:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kebutuhan</th><th>Pilihan</th><th>Alasan</th></tr></thead>
+      <tbody>
+        <tr><td>Info kecil, dipakai di hampir semua giliran (aturan, preferensi tetap)</td><td>taruh di konteks (system prompt, di-cache)</td><td>murah bila ter-cache, selalu tersedia</td></tr>
+        <tr><td>Status kerja yang berubah (rencana, progres, keputusan)</td><td>berkas catatan yang ditulis dan dibaca agent</td><td>tahan compaction, bisa diperiksa manusia</td></tr>
+        <tr><td>Korpus besar, sebagian kecil relevan per pertanyaan</td><td>retrieval (<a href="../m29-rag/index.html#s-kenapa-rag">M29</a>)</td><td>hanya potongan relevan yang masuk</td></tr>
+        <tr><td>Dokumen tunggal yang harus dipahami utuh</td><td>konteks panjang (+ cache)</td><td>relasi antarbagian dibutuhkan; awas context rot</td></tr>
+        <tr><td>Riwayat percakapan panjang</td><td>compaction + catatan</td><td>sisa ringkas + fakta penting tercatat</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Pohon keputusan: konteks dengan cache, berkas catatan atau memory tool, retrieval, atau konteks panjang">
+      <defs><marker id="ah-g6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <rect class="box" x="20" y="20" width="250" height="44" rx="10"/><text class="t" x="145" y="47" text-anchor="middle">Informasi apa yang dibutuhkan?</text>
+      <g data-tip="Aturan, preferensi tetap, gaya jawaban: kecil dan dibaca hampir setiap giliran."><rect class="box" x="20" y="92" width="250" height="44" rx="10"/><text class="t" x="145" y="112" text-anchor="middle">Kecil dan dipakai hampir</text><text class="t" x="145" y="128" text-anchor="middle">di setiap giliran?</text></g>
+      <g data-tip="Rencana, progres, keputusan: berubah, dan harus tetap ada sesudah riwayat diringkas atau dipotong."><rect class="box" x="20" y="164" width="250" height="44" rx="10"/><text class="t" x="145" y="184" text-anchor="middle">Status kerja yang berubah dan</text><text class="t" x="145" y="200" text-anchor="middle">harus tahan compaction?</text></g>
+      <g data-tip="Dokumentasi produk, tiket lama, basis pengetahuan: besar, tetapi tiap pertanyaan hanya butuh sedikit."><rect class="box" x="20" y="236" width="250" height="44" rx="10"/><text class="t" x="145" y="256" text-anchor="middle">Korpus besar, hanya sebagian</text><text class="t" x="145" y="272" text-anchor="middle">kecil relevan per pertanyaan?</text></g>
+      <g data-tip="Kontrak, satu basis kode kecil, satu laporan: relasi antarbagian penting."><rect class="box" x="20" y="308" width="250" height="44" rx="10"/><text class="t" x="145" y="328" text-anchor="middle">Satu dokumen yang harus</text><text class="t" x="145" y="344" text-anchor="middle">dipahami utuh?</text></g>
+      <g class="ln"><path d="M145 64V90" marker-end="url(#ah-g6)"/><path d="M145 136V162" marker-end="url(#ah-g6)"/><path d="M145 208V234" marker-end="url(#ah-g6)"/><path d="M145 280V306" marker-end="url(#ah-g6)"/></g>
+      <g class="s"><text x="152" y="152">tidak</text><text x="152" y="224">tidak</text><text x="152" y="296">tidak</text></g>
+      <g class="ln"><path d="M270 114H380" marker-end="url(#ah-g6)"/><path d="M270 186H380" marker-end="url(#ah-g6)"/><path d="M270 258H380" marker-end="url(#ah-g6)"/><path d="M270 330H380" marker-end="url(#ah-g6)"/></g>
+      <g class="s"><text x="300" y="108">ya</text><text x="300" y="180">ya</text><text x="300" y="252">ya</text><text x="300" y="324">ya</text></g>
+      <g data-tip="<b>Konteks (+ cache)</b><br>Taruh di system prompt atau awalan stabil; dibaca murah dari cache di setiap giliran."><rect class="box cyan" x="382" y="94" width="280" height="40" rx="10"/><text class="t" x="522" y="119" text-anchor="middle">Konteks (+ cache)</text></g>
+      <a href="../m33-harness-agent/index.html#s-memori-berkas"><g data-tip="<b>Berkas catatan / memory tool</b><br>Ditulis agent, dibaca lagi saat perlu; tahan compaction dan bisa diperiksa manusia. Lihat M33."><rect class="box" x="382" y="166" width="280" height="40" rx="10" style="fill:var(--orange-soft);stroke:var(--orange)"/><text class="t" x="522" y="191" text-anchor="middle">Berkas catatan / memory tool → M33</text></g></a>
+      <a href="../m29-rag/index.html#s-kenapa-rag"><g data-tip="<b>Retrieval (RAG)</b><br>Hanya potongan yang relevan masuk ke konteks. Lihat M29."><rect class="box green" x="382" y="238" width="280" height="40" rx="10"/><text class="t" x="522" y="263" text-anchor="middle">Retrieval (RAG) → M29</text></g></a>
+      <g data-tip="<b>Konteks panjang + cache</b><br>Awas context rot dan hilang di tengah: taruh pertanyaan di akhir, minta kutipan dulu."><rect class="box cyan" x="382" y="310" width="280" height="40" rx="10"/><text class="t" x="522" y="335" text-anchor="middle">Konteks panjang + cache</text></g>
+      <text class="s" x="672" y="335" style="fill:var(--red)">⚠ awas context rot</text>
+      <text class="t" x="700" y="40">Spektrum pemuatan</text>
+      <line x1="700" y1="76" x2="940" y2="76" stroke="var(--line-2)" stroke-width="2"/>
+      <circle cx="700" cy="76" r="5" class="f-cyan"/><circle cx="820" cy="76" r="5" fill="var(--orange)"/><circle cx="940" cy="76" r="5" class="f-green"/>
+      <g class="s"><text x="700" y="62">selalu di konteks</text><text x="820" y="98" text-anchor="middle">just-in-time</text><text x="940" y="62" text-anchor="end">hanya bila dicari</text></g>
+      <text class="s" x="700" y="124">Contoh Claude Code (Anthropic):</text>
+      <text class="s" x="700" y="140">CLAUDE.md dimuat di awal sesi,</text>
+      <text class="s" x="700" y="156">berkas lain dicari saat perlu.</text>
+      <text class="s" x="700" y="200">Simulator compaction:</text>
+      <text class="s" x="700" y="216">3 giliran + catatan.md → 8/10</text>
+      <text class="s" x="700" y="232">fakta selamat, input maks 3.162</text>
+      <text class="s" x="700" y="248">(tanpa compaction 18.900).</text>
+      <text class="s" x="20" y="384">Aturan praktis, disusun dari blog Anthropic (29 Sep 2025), dokumentasi memory tool, M29, dan M33. Klik kotak oranye atau hijau untuk membuka modulnya.</text>
+    </svg>
+    <figcaption><b>Gambar 27.6.</b> Konteks, memori berkas, dan retrieval: kapan memakai yang mana. Pertanyaan dibaca dari atas; jawaban "ya" pertama menentukan tempat informasi itu.</figcaption>
+  </figure>
+
+  <p>Angka dari simulator di bagian sebelumnya: menyimpan 3 giliran terakhir ditambah berkas catatan (fakta berprioritas ≥ 2) menyelamatkan 8 dari 10 fakta dengan input maksimum 3.162 token per giliran, dibanding 18.900 token tanpa compaction. Fakta yang hilang tepat yang tidak dicatat.</p>
+
+  <h3>Miskonsepsi: "model mengingat percakapan kemarin"</h3>
+  <p>API model bersifat stateless. Dokumentasi OpenAI (Conversation state): "each text generation request is independent and stateless". Bahkan saat memakai <code>previous_response_id</code> agar server menyambung percakapan, "all previous input tokens for responses in the chain are billed as input tokens": riwayat tetap dikirim ulang ke model, hanya bukan oleh kamu. Fitur memori di produk chat bekerja dengan menyimpan catatan di luar model lalu menyuntikkannya kembali ke konteks pada percakapan berikutnya. Bobot model tidak berubah. Jadi kalau asisten "lupa" alergi yang disebut kemarin, artinya catatan itu tidak disimpan atau tidak dimasukkan kembali ke konteks.</p>
+  <div class="fn-ref" data-fns="anthropic.memory_tool"></div>
+</section>
+
+<!-- 9 =================================================================== -->
+<section class="sec" id="s-optimasi-prompt" data-title="Optimasi prompt otomatis">
+  <h2>Optimasi prompt otomatis</h2>
+  <p>Ingat sebaran 42–48 dari 48 di lab sensitivitas: empat contoh yang sama, hanya urutan dan format yang berubah. Bila prompt adalah parameter berbentuk teks dan kita punya metrik, kita bisa <b>mencari</b> prompt yang memaksimalkan metrik itu, seperti mencari hyperparameter. Itulah <span data-g="Optimasi prompt">optimasi prompt</span> otomatis.</p>
+
+  <h3>Formulasi</h3>
+  <p>Diberi program LM \(\Phi\) dengan prompt \(\pi\) (instruksi + contoh), data \(D = \{(x_i, y_i)\}\), dan metrik \(\mu\):</p>
+  $$\pi^\star = \arg\max_{\pi \in \Pi}\ \frac{1}{|D|}\sum_{i=1}^{|D|} \mu\big(\Phi_\pi(x_i),\ y_i\big) .$$
+  <dl class="eq-explain">
+    <dt>\(\Pi\)</dt><dd>ruang semua prompt yang mungkin: diskrit dan tidak terdiferensialkan, jadi tidak bisa dicari dengan gradien biasa</dd>
+    <dt>\(\Phi_\pi(x_i)\)</dt><dd>keluaran program (satu panggilan model atau pipeline banyak langkah) untuk input \(x_i\) dengan prompt \(\pi\)</dd>
+    <dt>\(\mu\)</dt><dd>metrik: cocok persis, skor F1, rubrik juri model, dan sebagainya</dd>
+  </dl>
+  <p>Karena \(\Pi\) tidak punya gradien, semua metode memakai pencarian: sebuah LLM mengusulkan kandidat prompt, kandidat dievaluasi pada minibatch \(D\), yang baik dipertahankan dan dijadikan bahan usulan berikutnya. Biaya optimasi = jumlah kandidat × jumlah contoh evaluasi × biaya satu panggilan.</p>
+  <p>Hitungan ilustratif (harga 24 Des 2026, <code>code/caching_biaya.py</code>): 10 putaran × 8 kandidat ditambah prompt awal = 81 kandidat, masing-masing dinilai pada 200 contoh dev, jadi 16.200 panggilan. Bila tiap panggilan 1.000 token input dan 100 token keluaran, biayanya ±$2,43 di GPT-6 Luna dan ±$97,20 di Claude Opus 5.6. Prompt kandidat sama untuk ke-200 contoh, sehingga prompt caching langsung berguna: bila 800 dari 1.000 token itu adalah prompt kandidat yang di-cache 5 menit, biaya Opus turun ke ±$48,26. Satu sesi optimasi murah dibanding membayar prompt yang buruk di jutaan permintaan produksi, tetapi mahal bila diulang setiap kali seseorang mengganti satu kata.</p>
+
+  <h3>Metode yang aktif (status 24 Des 2026)</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Metode</th><th>Tahun</th><th>Gagasan</th><th>Klaim penulis</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>APE (Zhou dkk.)</td><td>2022</td><td>LLM mengusulkan kumpulan instruksi, pilih yang skornya tertinggi</td><td>setara atau lebih baik dari instruksi anotator pada 19/24 tugas</td><td>gagasan dasar; jarang dipakai langsung</td></tr>
+        <tr><td>OPRO (Yang dkk.)</td><td>2023</td><td>LLM sebagai optimizer: prompt meta memuat solusi sebelumnya beserta skornya</td><td>hingga +8% GSM8K, hingga +50% Big-Bench Hard vs prompt manusia</td><td>kode di google-deepmind/opro</td></tr>
+        <tr><td>DSPy (Khattab dkk.)</td><td>2023</td><td>program LM deklaratif (signature, modul) dikompilasi oleh optimizer terhadap metrik</td><td>GPT-3.5 melampaui few-shot standar lebih dari 25%</td><td><code>dspy</code> 3.5.1 (18 Des 2026, MIT)</td></tr>
+        <tr><td>MIPRO / MIPROv2 (Opsahl-Ong dkk.)</td><td>2024</td><td>usulan instruksi berbasis data dan program + model surrogate Bayesian atas instruksi dan contoh</td><td>lebih baik di 5 dari 7 program, hingga +13% (Llama-3-8B)</td><td>optimizer DSPy</td></tr>
+        <tr><td>TextGrad (Yuksekgonul dkk.)</td><td>2024</td><td>"gradien" berupa umpan balik teks dari LLM</td><td>GPQA GPT-4o 51% → 55%</td><td>paket <code>textgrad</code> 0.1.8 (26 Mar 2025), tanpa rilis sesudahnya</td></tr>
+        <tr><td>GEPA (Agrawal dkk.)</td><td>2025</td><td>refleksi bahasa alami atas jejak eksekusi + seleksi Pareto</td><td>+6% rata-rata vs GRPO (hingga +20%) dengan hingga 35× lebih sedikit rollout; lebih dari 10% di atas MIPROv2</td><td><code>dspy.GEPA</code>; paket <code>gepa</code> 0.1.4 (15 Jul 2026, MIT)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="abstrak arXiv tiap paper; PyPI dspy, gepa, textgrad (riset R27 §2.9)" data-tanggal="dicek 24 Des 2026"></p>
+  <p>Optimizer DSPy yang terdokumentasi (Des 2026): <code>LabeledFewShot</code>, <code>BootstrapFewShot</code>, <code>BootstrapFewShotWithRandomSearch</code>, <code>KNNFewShot</code>, <code>COPRO</code>, <code>MIPROv2</code>, <code>SIMBA</code>, <code>GEPA</code>, <code>BootstrapFinetune</code>, <code>Ensemble</code>, <code>BetterTogether</code>. Panduan resminya: dengan ±10 contoh mulai dari <code>BootstrapFewShot</code>; dengan ≥ 200 contoh dan ≥ 40 percobaan, <code>MIPROv2</code>.</p>
+
+  <h3>Bentuk loop-nya</h3>
+  <p>Semua metode di tabel adalah variasi loop yang sama. Kode di bawah sengaja ditulis tanpa pustaka tertentu supaya bentuknya terlihat; <code>usulkan</code> dan <code>jalankan</code> memanggil LLM berbayar.</p>
+  <div class="code" data-lang="python" data-file="loop_optimasi_prompt.py" data-verif="tidak-dijalankan" data-verif-note="memanggil LLM berbayar; dspy tidak terpasang di venv kursus">
+<script type="text/plain">
+# [tidak dijalankan: memanggil LLM berbayar; dspy tidak terpasang di venv kursus]
+def skor(prompt, data):                          # rata-rata metrik pada data evaluasi
+    return sum(metrik(jalankan(prompt, x), y) for x, y in data) / len(data)
+
+def optimasi(prompt_awal, dev, uji, putaran=10, kandidat=8):
+    riwayat = [(prompt_awal, skor(prompt_awal, dev))]
+    for _ in range(putaran):
+        terbaik = sorted(riwayat, key=lambda r: -r[1])[:4]      # beri LLM contoh prompt + skornya (gaya OPRO)
+        for p in usulkan(terbaik, n=kandidat):                  # LLM menulis kandidat baru
+            riwayat.append((p, skor(p, dev)))                   # biaya: kandidat x |dev| panggilan
+    pemenang = max(riwayat, key=lambda r: r[1])[0]
+    return pemenang, skor(pemenang, uji)                         # laporkan skor di set uji TERPISAH
+</script>
+    <ol class="ann">
+      <li data-lines="2-3">Tanpa metrik yang dipercaya, seluruh loop tidak punya arah. Metrik yang kabur akan "diakali" optimizer.</li>
+      <li data-lines="8-10">Inti OPRO dan kerabatnya: kandidat terbaik beserta skornya menjadi bahan usulan berikutnya.</li>
+      <li data-lines="12">Skor pemenang di set dev bias ke atas karena dipilih dari banyak kandidat (pola yang sama dengan pasangan terbaik vs terburuk di lab). Karena itu evaluasi akhir di set uji terpisah (<a href="../m40-evaluasi/index.html#s-statistik-eval">M40</a>).</li>
+    </ol>
+  </div>
+
+  <h3>Kapan layak</h3>
+  <p>Aturan praktis: optimasi otomatis masuk akal bila (1) ada metrik otomatis yang dipercaya, (2) ada data berlabel, puluhan sampai ratusan contoh, (3) tugasnya dipakai berulang dalam volume besar sehingga biaya optimasi tertutup, dan (4) pipeline-nya banyak langkah yang sulit disetel dengan tangan. Tidak layak bila metriknya kabur, datanya sangat sedikit (optimizer overfit ke set dev), atau modelnya akan segera diganti, karena prompt hasil optimasi untuk satu model tidak dijamin menular ke model lain (Lu dkk., Sclar dkk.).</p>
+  <p>Optimizer memanfaatkan variasi yang sama yang membuat prompt rapuh. Hasilnya harus dilaporkan dengan interval kepercayaan, dibandingkan berpasangan dengan prompt awal, dan diuji di set uji terpisah.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "optimasi prompt otomatis menggantikan evaluasi."</b> Justru sebaliknya. Optimizer adalah mesin yang memaksimalkan metrikmu; tanpa evaluasi yang baik ia tidak punya sinyal, dan dengan evaluasi yang buruk ia memaksimalkan hal yang salah. Evaluasi didahulukan, optimasi menyusul.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 27.1 — Audit anggaran konteks</h3>
+    <div class="meta">±30 menit · Python + <code>llm_mini.context_budget</code></div>
+    <p>Ambil satu percakapan agent dari aplikasimu sendiri, atau skenario "Agent coding" di lab anggaran. Hitung token tiap komponen dengan <code>budget()</code> memakai tokenizer yang kamu punya (tokenizer proyek, tiktoken, atau tokenizer Hugging Face). Jawab: komponen mana yang terbesar? Berapa sisa untuk dokumen bila jendela 32.768 (model lokal) dan 1.000.000 (model frontier)? Berapa overhead template per pesan menurut <code>chatml_overhead()</code>, dan seberapa jauh dari angka praktis 4?</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel komponen (token dan persen jendela) + satu kalimat keputusan, misalnya "kurangi tool MCP dengan tool search" atau "aktifkan context editing untuk hasil tool lama".</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 27.2 — Rancang ulang prompt agar ramah cache</h3>
+    <div class="meta">±30 menit · kertas + <code>code/caching_biaya.py</code></div>
+    <p>Sebuah aplikasi mengirim system prompt yang diawali tanggal dan nama pengguna, diikuti 40.000 token dokumen kebijakan, lalu riwayat. Susun ulang urutannya, tandai tempat breakpoint (<code>cache_control</code> Anthropic) atau <code>prompt_cache_breakpoint</code> (OpenAI), lalu hitung biaya 100 permintaan di Claude Opus 5.6 (sufiks 500, keluaran 800 token) dengan jeda 2 menit dan dengan jeda 10 menit, masing-masing untuk TTL 5 menit dan 1 jam.</p>
+    <div class="accept"><b>Kriteria selesai:</b> urutan statis → dinamis (tanggal dan nama dipindah ke akhir); tanpa cache $17,80; jeda 2 menit: TTL 5 menit $2,79, TTL 1 jam $2,91; jeda 10 menit: TTL 5 menit $21,80 (lebih mahal daripada tanpa cache), TTL 1 jam tetap $2,91.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 27.3 — Ulangi pengukuran sensitivitas</h3>
+    <div class="meta">±45 menit · CPU · <code>code/sensitivitas_cpu.py</code></div>
+    <p>Jalankan <code>sensitivitas_cpu.py</code> dengan format buatanmu sendiri (misalnya label "bagus/buruk" alih-alih "positif/negatif") atau himpunan contoh lain. Laporkan akurasi minimum, median, maksimum, dan interval Wilson 95%. Apakah selisih format terbaik dan terburuk lebih besar daripada lebar interval? Bandingkan dua varian secara berpasangan dengan McNemar. Satu varian butuh ±4–13 detik di CPU 4 thread (satu mesin, beban paralel); batasi ≤ 20 varian per proses.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel min–median–maks + interval, satu uji McNemar berpasangan, dan satu kalimat yang menyebut apakah perbedaannya bisa dibedakan dari derau pada n = 48.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Model hanya "tahu" token yang ada di context window pada permintaan itu. Context engineering = memilih token apa yang masuk, di mana letaknya, dan kapan dibuang.</li>
+      <li>Prompt yang baik adalah spesifikasi: peran, tugas dengan alasan, data bertag, contoh konsisten, format keluaran. Bagian stabil di depan, pertanyaan di akhir.</li>
+      <li>Few-shot peka terhadap urutan dan format. Di Qwen2.5-0.5B sebarannya 42–48 dari 48; di literatur sampai 76 poin. Ukur di tugasmu, laporkan rentang dan interval, bandingkan berpasangan.</li>
+      <li>Anggaran: \(S + T_{\text{tool}} + H + D + R_{\text{think}} + O \le W\). Pada agent contoh, tool dan riwayat sudah 154.068 token sebelum dokumen masuk; ambang tarif panjang menaikkan harga <i>seluruh</i> permintaan.</li>
+      <li>Jendela besar tidak menjamin informasi dipakai: hilang di tengah, context rot, dan distraksi terukur di banyak model, dan polanya berubah antar generasi serta kondisi.</li>
+      <li>Prompt caching memakai ulang KV awalan yang <b>identik</b>: \(C = [w + (n-1)c]\,P\,p\), untung sejak \(n &gt; (w-c)/(1-c)\). Satu token berubah di depan atau jeda di atas TTL membuang manfaatnya.</li>
+      <li>Riwayat tanpa compaction tumbuh \(O(n^2)\); ringkasan berkala membuatnya \(O(nm)\). Setiap compaction membuang sesuatu dan biasanya merusak cache: pilih apa yang dibuang, catat yang penting di luar konteks.</li>
+      <li>Optimasi prompt otomatis butuh metrik dan data yang dipercaya; ia memperkuat evaluasi, bukan menggantikannya.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Lima soal pertama dan soal terakhir adalah hitungan. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, dan durasi sudah dicek dengan <code>tools/yt-verify.mjs</code>. Angka di video pihak lain adalah klaim pembicaranya.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="../../assets/models/tok-modern.js"></script>
+<script src="../../assets/models/posisi-konteks-data.js"></script>
+<script src="../../assets/models/sensitivitas-prompt.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

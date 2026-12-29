@@ -1,0 +1,1441 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M24 · Belajar dari Preferensi &amp; Reward: RLHF, DPO, GRPO — Generative AI Engineering</title>
+<meta name="description" content="Post-training di luar meniru contoh: policy gradient dari nol, RLHF dengan reward model, DPO diturunkan penuh, GRPO dan RL dengan reward terverifikasi, RL untuk agent tugas panjang, reward hacking, dan apa yang dinyatakan lab tentang peran RL pada model 2026.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+</head>
+<body class="course" data-module="m24" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M24</span><span data-mod-part></span></div>
+      <h1>Belajar dari Preferensi &amp; Reward: RLHF, DPO, GRPO</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> meniru contoh hanya membuat model sebaik contohnya. Bagaimana model dilatih untuk menjadi lebih baik daripada data yang ditirunya? Caranya: berhenti menyuruh model menyalin, lalu mulai menilai jawaban yang ia buat sendiri. Model mencoba, dinilai, lalu menggeser peluang ke jawaban yang nilainya lebih tinggi. Penilainya bisa manusia lewat reward model, program pemeriksa, atau juri model. Modul ini menurunkan satu rumus yang menyatukan semuanya, lalu membedah tiga resep yang dipakai lab: RLHF, DPO, dan GRPO.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-kenapa-rl">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-dpo">Langsung ke lab DPO</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m24" aria-label="Animasi policy gradient eksak: peluang empat jawaban bergeser ke jawaban dengan reward harapan tertinggi"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan batas supervised fine-tuning dan apa yang ditawarkan sinyal preferensi dan reward.</li>
+            <li>Menurunkan policy gradient (trik log-derivative) serta menjelaskan baseline dan varians.</li>
+            <li>Menjelaskan RLHF: data preferensi → reward model → optimisasi kebijakan dengan penalti KL terhadap model acuan.</li>
+            <li>Menurunkan DPO dari objektif RLHF sampai loss klasifikasi berpasangan, dan menjelaskan peran β.</li>
+            <li>Menjelaskan GRPO (sekelompok jawaban per prompt, advantage ternormalisasi dalam kelompok, tanpa critic) dan RL dengan reward terverifikasi.</li>
+            <li>Menjelaskan RL untuk agent: rollout panjang, sandbox, training asinkron.</li>
+            <li>Mengenali reward hacking dan cara menguranginya.</li>
+            <li>Membaca kode trainer dari library terpasang dan menjalankan smoke test implementasi sendiri.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-logit seg-sampling ring-training"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1. KENAPA RL
+     ===================================================================== -->
+<section class="sec" id="s-kenapa-rl" data-title="Dari meniru ke menilai">
+  <h2>Dari "tiru jawaban" ke "maksimalkan penilaian"</h2>
+  <p>Di <a href="../m22-instruction-tuning/index.html#s-sft">M22</a> model asisten dilatih dengan supervised fine-tuning (SFT): untuk setiap prompt \(x\) ada jawaban contoh \(y^*\), dan loss-nya <span data-g="Cross-entropy">cross-entropy</span> \(-\log\pi_\theta(y^*\mid x)\). Pesannya sederhana: tulis persis seperti ini. Cara ini stabil dan murah dihitung. Batasnya ada tiga.</p>
+  <ol class="steps">
+    <li><b>Plafon = kualitas contoh.</b> Model yang sempurna meniru tetap hanya sebaik penulis contohnya.</li>
+    <li><b>Hanya contoh positif.</b> Model tidak pernah melihat jawaban buruk berlabel "jangan begini".</li>
+    <li><b>Tidak melihat akibat kesalahannya sendiri.</b> Saat training, setiap token diprediksi dari awalan contoh yang benar. Saat dipakai, model melanjutkan teks buatannya sendiri, termasuk kesalahannya.</li>
+  </ol>
+  <p>Jalan keluarnya: biarkan model membuat jawaban, lalu nilai jawaban itu. Menilai sering jauh lebih mudah daripada menulis. Sulit menulis puisi yang sempurna, tetapi mudah memilih yang lebih baik dari dua puisi. Sulit menulis bukti matematika, tetapi mudah mengecek apakah angka akhirnya cocok dengan kunci. Paper DPO menulis alasan yang sama untuk data preferensi: "relative human judgments of response quality are often easier to collect than expert demonstrations" (Rafailov dkk. 2023, §2).</p>
+  <p>Ada empat sumber sinyal yang dipakai dalam praktik. Tabel berikut adalah peta seluruh modul.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sinyal</th><th>Bentuk data</th><th>Penilai</th><th>Metode khas</th><th>Kekuatan</th><th>Kelemahan</th></tr></thead>
+      <tbody>
+        <tr><td>Contoh (demonstrasi)</td><td>\((x, y^*)\)</td><td>penulis manusia atau model guru</td><td>SFT, distilasi</td><td>stabil, murah dihitung</td><td>plafon = kualitas contoh</td></tr>
+        <tr><td>Preferensi</td><td>\((x, y_w, y_l)\)</td><td>manusia atau model juri</td><td>reward model + PPO, DPO</td><td>menilai lebih mudah daripada menulis</td><td>bias penilai (panjang, gaya), bisa diakali</td></tr>
+        <tr><td>Reward terverifikasi</td><td>\((x, \text{pemeriksa})\)</td><td>program (pencocok jawaban, unit test)</td><td>GRPO/PPO dengan RLVR</td><td>objektif, murah, skala besar</td><td>hanya untuk tugas yang bisa dicek; pemeriksa bisa bocor</td></tr>
+        <tr><td>Juri model / rubrik</td><td>\((x, y, \text{rubrik})\)</td><td>LLM penilai</td><td>RLAIF, Constitutional AI, reward model generatif</td><td>menjangkau tugas tak terverifikasi</td><td>juri bisa diakali dan bias</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="fig wide" id="g-tiga-sinyal">
+    <svg class="dg" viewBox="0 0 960 430" role="img" aria-label="Tiga sumber sinyal: contoh untuk SFT, preferensi untuk reward model dan DPO, reward terverifikasi untuk RLVR, ditambah juri model">
+      <defs><marker id="ah24a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t big" x="160" y="26" text-anchor="middle">1 · Contoh</text>
+      <text class="t big" x="480" y="26" text-anchor="middle">2 · Preferensi</text>
+      <text class="t big" x="800" y="26" text-anchor="middle">3 · Reward terverifikasi</text>
+      <g data-tip="<b>Contoh (SFT)</b><br>Data = prompt + jawaban yang ditulis manusia atau model guru. Model belajar meniru token demi token.">
+        <rect class="box yellow" x="30" y="44" width="260" height="44" rx="9"/><text class="t" x="160" y="71" text-anchor="middle">Berapa 12 × 3?</text>
+        <rect class="box" x="30" y="104" width="260" height="44" rx="9"/><text class="t" x="160" y="125" text-anchor="middle">jawaban tertulis: "36"</text><text class="s" x="160" y="141" text-anchor="middle">ditulis manusia</text>
+      </g>
+      <g data-tip="<b>Preferensi</b><br>Data = prompt + dua jawaban + label mana yang lebih baik. Penilai tidak perlu bisa menulis jawaban terbaik.">
+        <rect class="box yellow" x="350" y="44" width="260" height="44" rx="9"/><text class="t" x="480" y="71" text-anchor="middle">Berapa 12 × 3?</text>
+        <rect class="box green" x="350" y="104" width="124" height="44" rx="9"/><text class="t" x="412" y="125" text-anchor="middle">A: "36."</text><text class="s" x="412" y="141" text-anchor="middle">disukai (y_w)</text>
+        <rect class="box red" x="486" y="104" width="124" height="44" rx="9"/><text class="t" x="548" y="125" text-anchor="middle">B: "kira-kira 38"</text><text class="s" x="548" y="141" text-anchor="middle">ditolak (y_l)</text>
+      </g>
+      <g data-tip="<b>Reward terverifikasi</b><br>Model menjawab sendiri; program pemeriksa membandingkan dengan kunci atau menjalankan test, lalu memberi 1 atau 0.">
+        <rect class="box yellow" x="670" y="44" width="260" height="44" rx="9"/><text class="t" x="800" y="71" text-anchor="middle">Berapa 12 × 3?</text>
+        <rect class="box acc" x="670" y="104" width="120" height="44" rx="9"/><text class="t" x="730" y="125" text-anchor="middle">model: "36"</text><text class="s" x="730" y="141" text-anchor="middle">dibuat sendiri</text>
+        <rect class="box cyan" x="810" y="104" width="120" height="44" rx="9"/><text class="t" x="870" y="125" text-anchor="middle">pemeriksa</text><text class="s" x="870" y="141" text-anchor="middle">✓ → 1 · ✗ → 0</text>
+        <path class="ln" d="M790 126H808" marker-end="url(#ah24a)"/>
+      </g>
+      <path class="ln" d="M160 148V186" marker-end="url(#ah24a)"/><path class="ln" d="M480 148V186" marker-end="url(#ah24a)"/><path class="ln" d="M800 148V186" marker-end="url(#ah24a)"/>
+      <g data-tip="<b>SFT: tiru</b><br>Loss cross-entropy pada token contoh. Paling stabil, tetapi plafonnya kualitas contoh.">
+        <rect class="box green" x="30" y="188" width="260" height="62" rx="10"/><text class="t" x="160" y="214" text-anchor="middle">SFT: tiru</text><text class="s m" x="160" y="236" text-anchor="middle">loss −log π(y* | x)</text>
+      </g>
+      <g data-tip="<b>RM / DPO: bandingkan</b><br>Reward model dilatih dengan loss Bradley–Terry; DPO memakai bentuk yang sama langsung pada kebijakan.">
+        <rect class="box green" x="350" y="188" width="260" height="62" rx="10"/><text class="t" x="480" y="214" text-anchor="middle">RM / DPO: bandingkan</text><text class="s m" x="480" y="236" text-anchor="middle">loss −log σ(r_w − r_l)</text>
+      </g>
+      <g data-tip="<b>RLVR: periksa</b><br>Policy gradient memaksimalkan reward harapan atas jawaban yang dibuat model sendiri.">
+        <rect class="box green" x="670" y="188" width="260" height="62" rx="10"/><text class="t" x="800" y="214" text-anchor="middle">RLVR: periksa</text><text class="s m" x="800" y="236" text-anchor="middle">maksimalkan E[r]</text>
+      </g>
+      <g data-tip="<b>Juri model / rubrik</b><br>LLM penilai dengan daftar prinsip atau rubrik, untuk tugas yang tidak bisa diperiksa program (menulis, membantu, aman). Juri juga bisa diakali.">
+        <rect class="box violet dash" x="350" y="272" width="580" height="46" rx="10"/><text class="t" x="640" y="293" text-anchor="middle">juri model / rubrik</text><text class="s" x="640" y="309" text-anchor="middle">untuk tugas yang tidak bisa diperiksa program</text>
+      </g>
+      <text class="s" x="30" y="352">Siapa menilai, dan kapan?</text>
+      <rect class="box" x="30" y="362" width="260" height="46" rx="9"/><text class="s" x="160" y="383" text-anchor="middle">manusia menulis contoh</text><text class="s" x="160" y="399" text-anchor="middle">sebelum training</text>
+      <rect class="box" x="350" y="362" width="260" height="46" rx="9"/><text class="s" x="480" y="383" text-anchor="middle">manusia membandingkan</text><text class="s" x="480" y="399" text-anchor="middle">sebelum training (dataset)</text>
+      <rect class="box" x="670" y="362" width="260" height="46" rx="9"/><text class="s" x="800" y="383" text-anchor="middle">program memeriksa</text><text class="s" x="800" y="399" text-anchor="middle">saat training, tiap rollout</text>
+    </svg>
+    <figcaption><b>Gambar 24.1.</b> Tiga sumber sinyal ditambah juri model. Contoh mengajarkan cara menulis; preferensi dan reward mengajarkan mana yang lebih baik. Arahkan kursor ke tiap kotak.</figcaption>
+  </figure>
+
+  <p>Semua metode di modul ini mengoptimalkan objektif yang sama. Untuk setiap prompt \(x\) dari dataset \(\mathcal D\), model membuat jawaban \(y\), penilai memberi skor, dan model ditahan supaya tidak menjauh dari titik awalnya:</p>
+  $$\max_\theta\;\; \mathbb{E}_{x\sim\mathcal{D},\; y\sim\pi_\theta(\cdot\mid x)}\big[r(x,y)\big] \;-\; \beta\,\mathbb{D}_{KL}\big[\pi_\theta(\cdot\mid x)\,\big\|\,\pi_{ref}(\cdot\mid x)\big]$$
+  <dl class="eq-explain">
+    <dt>\(\pi_\theta\)</dt><dd>kebijakan: LLM yang sedang dilatih, dengan parameter \(\theta\)</dd>
+    <dt>\(\pi_{ref}\)</dt><dd><span data-g="Kebijakan acuan">kebijakan acuan</span>: salinan beku, biasanya model hasil SFT</dd>
+    <dt>\(r(x, y)\)</dt><dd>reward skalar untuk jawaban \(y\): dari reward model, pemeriksa program, atau juri</dd>
+    <dt>\(\mathbb{D}_{KL}\)</dt><dd><span data-g="KL divergence">KL divergence</span> (<a href="../m03-probabilitas-ngram/index.html#s-entropi">M03</a>): seberapa jauh distribusi jawaban model bergeser dari acuan</dd>
+    <dt>\(\beta\)</dt><dd>kekuatan <span data-g="Penalti KL">penalti KL</span>; β besar = tali pendek, model hampir tidak boleh berubah</dd>
+  </dl>
+  <p>Dua istilah akan sering muncul. Data <b>on-policy</b> dibangkitkan oleh kebijakan yang sedang dilatih, misalnya rollout GRPO dan PPO di setiap langkah. Data <b>off-policy</b> dibuat pihak lain atau versi lama model, misalnya dataset preferensi DPO yang dikumpulkan sekali di awal. Hanya data on-policy yang memperlihatkan kesalahan model saat ini, karena itulah jawaban yang benar-benar ia tulis sekarang.</p>
+  <p>Suku pertama berarti "dapat nilai tinggi". Suku kedua berarti "jangan menjauh dari model acuan". RLHF dengan PPO, DPO, dan GRPO dengan β &gt; 0 semuanya mengoptimalkan objektif ini; bedanya ada pada cara menghitung gradien dan pada data yang dibutuhkan. Tiga bagian berikut menurunkan ketiganya.</p>
+
+  <div class="callout intuition">
+    <p>SFT memberi model satu jawaban benar per soal. RL memberi model sebuah tombol nilai. Dengan tombol nilai, model bisa menemukan jawaban yang tidak pernah ditulis siapa pun, selama jawaban itu dinilai lebih tinggi. Itulah cara model melampaui contohnya, dan juga cara model menemukan celah di penilainya (bagian <a href="#s-reward-hacking">reward hacking</a>).</p>
+  </div>
+
+  <p>Mengapa topik ini penting untuk memahami model 2026? Anthropic menulis pada 4 Desember 2026: "The arrival of large-scale RL brought large gains in capability, as measured on metrics like the Epoch Capabilities Index (ECI), but almost no change in loss." <span class="claim" data-claim="resmi"></span> Artinya, kemampuan yang ditambahkan RL hampir tidak terlihat di loss pretraining (<a href="../m16-training-skala/index.html#s-kurva-loss">M16</a>). Kutipan lengkap pernyataan lab ada di bagian <a href="#s-kata-lab">terakhir</a>.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "RL hanya untuk game dan robot."</b> <span data-g="Reinforcement learning">Reinforcement learning</span> adalah kerangka umum untuk belajar dari umpan balik skalar atas tindakan sendiri. Pada LLM, aksi = token berikutnya, episode = satu jawaban, dan lingkungan = penilai: manusia lewat reward model, pemeriksa program, juri model, atau sandbox agent. Game dan robot hanyalah tempat RL pertama kali terkenal. Lab yang dokumennya dikutip di <a href="#s-kata-lab">bagian terakhir</a> menyatakan memakai RL dalam post-training model 2025–2026.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     2. POLICY GRADIENT
+     ===================================================================== -->
+<section class="sec" id="s-policy-gradient" data-title="Policy gradient">
+  <h2>Policy gradient: naikkan peluang jawaban yang dinilai bagus</h2>
+  <p>Masalah pertama terdengar teknis tetapi menentukan segalanya: kita tidak bisa melakukan backpropagation dari reward ke parameter. Reward dihitung program pemeriksa, misalnya <code>pytest</code>, yang tidak punya turunan. Jawaban dipilih lewat sampling token, yang juga tidak terdiferensialkan. Jalur gradien dari \(r\) ke \(\theta\) putus di dua tempat.</p>
+  <p>Trik log-derivative memindahkan gradien dari reward ke log-peluang. Hasilnya, yang disebut <span data-g="Policy gradient">policy gradient</span>, bisa diucapkan dalam satu kalimat: naikkan peluang jawaban yang mendapat nilai bagus, sebanding dengan nilainya.</p>
+
+  <h3>LLM sebagai kebijakan</h3>
+  <p>Sebuah LLM mendefinisikan distribusi atas jawaban lengkap lewat chain rule (<a href="../m03-probabilitas-ngram/index.html#s-chain-rule">M03</a>). Dalam bahasa RL, distribusi ini disebut <span data-g="Policy">policy</span> atau kebijakan:</p>
+  $$\pi_\theta(y\mid x)=\prod_{t=1}^{T}\pi_\theta(y_t\mid x, y_{&lt;t}),\qquad \log\pi_\theta(y\mid x)=\sum_{t=1}^{T}\log\pi_\theta(y_t\mid x, y_{&lt;t})$$
+  <p>State adalah prompt ditambah token yang sudah ditulis. Aksi adalah token berikutnya. Reward biasanya hanya datang di akhir, sesudah seluruh jawaban selesai (<i>outcome reward</i>): pemeriksa baru bisa menilai sesudah angka akhirnya tertulis.</p>
+
+  <h3>Trik log-derivative</h3>
+  <p>Tulis reward harapan sebagai jumlah atas semua jawaban yang mungkin, lalu turunkan:</p>
+  $$J(\theta)=\mathbb{E}_{y\sim\pi_\theta}\big[R(y)\big]=\sum_y \pi_\theta(y)\,R(y)$$
+  $$\nabla_\theta J=\sum_y \nabla_\theta\pi_\theta(y)\,R(y)=\sum_y \pi_\theta(y)\,\nabla_\theta\log\pi_\theta(y)\,R(y)=\mathbb{E}_{y\sim\pi_\theta}\big[R(y)\,\nabla_\theta\log\pi_\theta(y)\big]$$
+  <dl class="eq-explain">
+    <dt>\(R(y)\)</dt><dd>reward jawaban \(y\); tidak bergantung pada \(\theta\), jadi keluar dari turunan</dd>
+    <dt>\(\nabla\pi=\pi\,\nabla\log\pi\)</dt><dd>langkah kunci: turunan \(\log\) adalah \(1/\pi\), jadi \(\nabla\log\pi=\nabla\pi/\pi\)</dd>
+    <dt>\(\nabla_\theta\log\pi_\theta(y)\)</dt><dd>arah di ruang parameter yang paling menaikkan peluang jawaban \(y\); yang diturunkan hanya log-peluang</dd>
+  </dl>
+  <p>Karena hasil akhirnya berupa ekspektasi, gradien bisa ditaksir dengan sampel: ambil \(N\) jawaban dari model, lalu \(\hat g=\frac1N\sum_i R(y_i)\,\nabla_\theta\log\pi_\theta(y_i)\). Taksiran ini tak bias: rata-ratanya atas banyak pengambilan sampel tepat sama dengan gradien sebenarnya. Untuk jawaban berupa barisan token, \(\nabla\log\pi(y\mid x)=\sum_t\nabla\log\pi(y_t\mid\cdot)\): <b>setiap token mendapat bobot reward seluruh jawaban</b>, termasuk token yang tidak berperan apa pun dalam benar-salahnya jawaban. Inilah sumber derau terbesar, dan kita kembali ke sini sebentar lagi.</p>
+
+  <h3>Kasus softmax: contoh tiga aksi</h3>
+  <p>Semua lab di modul ini memakai kebijakan softmax atas beberapa pilihan, \(\pi=\mathrm{softmax}(\theta)\) (<a href="../m03-probabilitas-ngram/index.html#s-softmax">M03</a>). Karena \(\log\pi_a=\theta_a-\log\sum_k e^{\theta_k}\), turunannya terhadap \(\theta_k\) adalah \([k=a]-\pi_k\). Dalam bentuk vektor, \(\nabla_\theta\log\pi(a)=e_a-\pi\): vektor one-hot dikurangi vektor peluang. Masukkan ke rumus di atas:</p>
+  $$\nabla_\theta J=\sum_a \pi_a\,r_a\,(e_a-\pi)=\pi\odot\big(r-\mathbb{E}[R]\big)$$
+  <p>karena komponen ke-\(k\) bernilai \(\pi_k r_k-\pi_k\sum_a\pi_a r_a\). Ambil logit \(\theta=[1;\,0;\,-1]\) dan reward \(r=[0{,}2;\;1{,}0;\;0{,}5]\). Hitungan berikut <span class="verif v-dijalankan">dijalankan</span> dengan <code>code/reinforce_dari_nol.py</code>:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Besaran</th><th>Nilai</th></tr></thead>
+      <tbody>
+        <tr><td>\(\pi=\mathrm{softmax}(\theta)\)</td><td>[0,665241; 0,244728; 0,090031]</td></tr>
+        <tr><td>\(\mathbb{E}[R]=\pi\cdot r\)</td><td>0,422792</td></tr>
+        <tr><td>gradien eksak \(\pi\odot(r-\mathbb{E}R)\)</td><td>[−0,148210; 0,141259; 0,006951]</td></tr>
+        <tr><td>\(\sum_a\pi_a r_a(e_a-\pi)\) (definisi trik log-derivative)</td><td>[−0,148210; 0,141259; 0,006951]</td></tr>
+        <tr><td>beda hingga, \(h=10^{-6}\)</td><td>[−0,148210; 0,141259; 0,006951]</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Gradien mendorong aksi 1 naik (reward 1,0 di atas rata-rata 0,4228), aksi 0 turun (0,2 di bawah rata-rata), dan aksi 2 naik sedikit (0,5 hanya sedikit di atas rata-rata). Bila kita mendaki dengan gradien eksak dan learning rate 1, sesudah 5 langkah \(\pi=[0{,}3070;\,0{,}5994;\,0{,}0936]\), dan sesudah 50 langkah \(\pi=[0{,}0122;\,0{,}9770;\,0{,}0109]\) dengan \(\mathbb{E}[R]=0{,}9848\). Model menemukan aksi terbaik walau peluang awalnya hanya 24%. Tidak ada yang pernah memberi tahu model bahwa aksi 1 adalah jawaban yang benar.</p>
+
+  <h3>Baseline: varians turun, arah rata-rata tetap</h3>
+  <p>Dalam training sungguhan kita tidak punya gradien eksak; kita punya satu sampel. Bila aksi \(a\) yang tersampel, taksiran gradiennya \(r_a(e_a-\pi)\). Sekarang kurangkan sebuah angka \(b\) dari reward, sehingga taksirannya menjadi \((r_a-b)(e_a-\pi)\). Tabel di bawah membandingkan \(b=0\) dengan \(b=\mathbb{E}[R]=0{,}4228\):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>aksi tersampel</th><th>\(\pi_a\)</th><th>\(r_a\)</th><th>tanpa baseline \(r_a(e_a-\pi)\)</th><th>dengan baseline \((r_a-\mathbb{E}R)(e_a-\pi)\)</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>0,6652</td><td>0,2</td><td>[0,066952; −0,048946; −0,018006]</td><td>[−0,074582; 0,054524; 0,020058]</td></tr>
+        <tr><td>1</td><td>0,2447</td><td>1,0</td><td>[−0,665241; 0,755272; −0,090031]</td><td>[−0,383982; 0,435949; −0,051966]</td></tr>
+        <tr><td>2</td><td>0,0900</td><td>0,5</td><td>[−0,332620; −0,122364; 0,454985]</td><td>[−0,051362; −0,018895; 0,070257]</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Perhatikan baris pertama. Tanpa baseline, memilih aksi 0 yang biasa-biasa saja (reward 0,2 tetapi positif) tetap <b>menaikkan</b> logit aksi itu (+0,066952). Dengan baseline, jawaban di bawah rata-rata <b>diturunkan</b> (−0,074582). Rata-rata berbobot \(\pi\) dari kedua kolom sama persis dengan gradien eksak, jadi arah rata-ratanya tidak berubah. Yang berubah adalah sebarannya: trace varians taksiran satu sampel (jumlah varians ketiga komponen gradien) turun dari <b>0,242657</b> menjadi <b>0,047946</b>, kira-kira lima kali lebih kecil.</p>
+  <p>Mengapa baseline tidak membuat taksiran bias? Untuk \(b\) yang tidak bergantung pada jawaban yang tersampel:</p>
+  $$\mathbb{E}_{y\sim\pi}\big[b\,\nabla\log\pi(y)\big]=b\sum_y\pi(y)\frac{\nabla\pi(y)}{\pi(y)}=b\,\nabla\sum_y\pi(y)=b\,\nabla 1=0$$
+  <p>Selisih \(A=R-b\) disebut <span data-g="Advantage">advantage</span>: seberapa jauh sebuah jawaban lebih baik daripada yang diharapkan. <span data-g="Baseline RL">Baseline</span> bisa dipilih dengan banyak cara, dan sebagian besar sejarah metode RL untuk LLM adalah sejarah memilih baseline: rata-rata bergerak (lab di bawah), nilai \(V(x)\) dari critic (PPO), rata-rata sekelompok jawaban untuk prompt yang sama (GRPO), atau rata-rata kelompok tanpa jawaban itu sendiri (RLOO).</p>
+
+  <h3>REINFORCE</h3>
+  <p>Algoritma <span data-g="REINFORCE">REINFORCE</span> (Williams 1992) adalah resep di atas dalam bentuk loop:</p>
+  <ol class="steps">
+    <li><b><span data-g="Rollout">Rollout</span>:</b> ambil prompt \(x\), sampel jawaban \(y\sim\pi_\theta(\cdot\mid x)\).</li>
+    <li><b>Nilai:</b> \(R=\mathrm{reward}(x, y)\).</li>
+    <li><b>Update:</b> \(\theta\leftarrow\theta+\eta\,(R-b)\,\nabla_\theta\log\pi_\theta(y\mid x)\), dengan \(\eta\) learning rate.</li>
+    <li><b>Perbarui baseline</b>, misalnya \(b\leftarrow0{,}9\,b+0{,}1\,R\).</li>
+  </ol>
+  <p>Bandingkan dengan gradien SFT. Loss \(-\log\pi_\theta(y^*\mid x)\) memberi gradien yang menaikkan log-peluang jawaban contoh dengan bobot 1. Policy gradient menaikkan log-peluang jawaban buatan model sendiri dengan bobot \(R-b\). Jadi SFT adalah kasus khusus: jawabannya selalu contoh dari luar dan bobotnya selalu 1. Paper DeepSeekMath (§5.2) memakai sudut pandang ini untuk menulis SFT, rejection sampling, DPO, PPO, dan GRPO sebagai variasi satu rumus gradien; yang berbeda hanya sumber data dan koefisien gradien per jawaban.</p>
+  <p>Contoh kecil tentang credit assignment: jawaban 200 token mendapat reward 1 karena angka akhirnya benar. Dalam REINFORCE tanpa baseline, ke-200 token itu mendapat dorongan yang sama, termasuk kata pembuka dan langkah hitung yang keliru tetapi kebetulan dikoreksi di akhir. Dirata-rata atas banyak jawaban, token yang benar-benar berguna lebih sering muncul di jawaban ber-reward tinggi, sehingga dorongannya menumpuk; token netral naik dan turun secara acak lalu saling menghapus. Proses saling menghapus itu butuh banyak sampel. Itulah harga varians.</p>
+  <p>Pada LLM variansnya besar karena empat hal sekaligus. Reward jarang (sering hanya 0 atau 1). Reward datang di akhir ratusan sampai puluhan ribu token. Satu angka harus "dibagi" ke semua token tanpa tahu token mana yang berjasa (<i>credit assignment</i>). Ruang jawabannya sangat besar: ukuran vocabulary (puluhan sampai ratusan ribu token) dipangkatkan panjang jawaban. Hampir semua inovasi sesudah REINFORCE (critic, GAE, kelompok, clip) adalah cara menekan varians atau membatasi besar langkah.</p>
+
+  <div class="callout note">
+    <p><b>Policy gradient tidak butuh reward yang terdiferensialkan.</b> Yang diturunkan hanya \(\log\pi_\theta\). Reward boleh berupa hasil <code>pytest</code>, penilaian manusia, atau keputusan juri model. Ini yang membuat RL cocok untuk tugas "periksa hasil akhirnya saja".</p>
+  </div>
+
+  <div class="lab" id="lab-bandit-pg" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Policy Gradient pada Pilihan Token</h3></div>
+    <p class="lab-goal">Yang harus disadari: model tidak pernah diberi tahu jawaban mana yang benar; ia hanya diberi tahu seberapa bagus pilihannya. Empat jawaban A–D punya peluang reward tersembunyi. Kebijakan awal ("hasil SFT") condong ke A. Dua kebijakan dilatih dengan REINFORCE dan seed yang sama: kiri tanpa baseline, kanan dengan baseline. Garis putus = lintasan gradien eksak (tanpa derau) untuk peluang jawaban terbaik.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="kiri" aria-label="Peluang empat jawaban per langkah, tanpa baseline"></canvas><canvas data-role="kanan" aria-label="Peluang empat jawaban per langkah, dengan baseline"></canvas></div>
+        <canvas data-role="var" aria-label="Trace varians gradien per langkah untuk kedua kebijakan"></canvas>
+        <p class="stage-cap"><b>Atas:</b> peluang tiap jawaban per langkah (satu garis per jawaban; titik = langkah sekarang). <b>Bawah:</b> trace varians gradien satu sampel, dihitung eksak pada kebijakan saat itu (garis penuh) dan rata-rata 20 seed (garis putus).</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Learning rate</span><output></output><input type="range" data-c="lr" min="0.05" max="5" step="0.05" value="0.5"></label>
+        <label class="ctrl"><span>Baseline panel kanan</span><select data-c="bl"><option value="ema" selected>rata-rata bergerak (EMA 0,9)</option><option value="oracle">oracle b = E[R] eksak</option></select></label>
+        <label class="ctrl"><span>Jawaban per langkah</span><output></output><input type="range" data-c="batch" min="1" max="16" step="1" value="1"></label>
+        <label class="ctrl"><span>Seed</span><output></output><input type="range" data-c="seed" min="1" max="40" step="1" value="24"></label>
+        <label class="ctrl"><span>Kecepatan</span><select data-c="speed"><option value="1">lambat (1 langkah/frame)</option><option value="4" selected>sedang (4 langkah/frame)</option><option value="20">cepat (20 langkah/frame)</option></select></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Latih 400 langkah</button><button class="btn sm" type="button" data-c="step">Satu langkah</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+        <label class="toggle"><input type="checkbox" data-c="reveal"> Ungkap reward tersembunyi</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Klik <b>Satu langkah</b> sekali (seed 24). Kedua panel memilih A dan mendapat reward 0. Tanpa baseline tidak ada yang berubah ("reward nol → tidak belajar"); baseline EMA masih 0, jadi panel kanan juga diam.</li>
+        <li>Klik lagi: A terpilih dan mendapat reward 1, sehingga peluang A naik di kedua panel menjadi 0,567 (lihat baris π di panel info) dan P(B) turun ke 0,1470. Jawaban buruk ikut naik karena kebetulan beruntung. Inilah derau policy gradient.</li>
+        <li>Klik <b>Latih 400 langkah</b> lalu <b>Ungkap reward tersembunyi</b>. Kedua kebijakan menemukan B (peluang 0,9897 tanpa baseline, 0,9927 dengan baseline) walau peluang awalnya hanya 0,174.</li>
+        <li>Pilih baseline <b>oracle</b>: varians eksak di langkah 0 turun dari 0,3037 menjadi 0,1529. Lalu naikkan learning rate ke 5 (seed tetap 24) dan latih lagi: kebijakan kiri terkunci di jawaban D (π kiri: D 0,998), sedangkan kebijakan kanan dengan baseline oracle tetap menemukan B (0,9967). Tanpa baseline, langkah yang terlalu besar membuat kebijakan berkomitmen sebelum cukup menjelajah.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Kode di bawah adalah inti hitungan lab dan tabel di atas, ditulis dengan numpy saja. RNG-nya sama dengan RNG browser (mulberry32), jadi lima langkah pertama dan peluang akhir sesudah 400 langkah cocok sampai digit terakhir dengan lab.</p>
+  <div class="code" data-lang="python" data-file="code/reinforce_dari_nol.py (cuplikan)" data-verif="dijalankan" data-verif-note="numpy, tanpa model neural">
+<script type="text/plain">
+from llm_mini.rng import Rng                             # mulberry32, kembar SIM.rng di browser
+
+p = np.array([0.2, 0.9, 0.5, 0.4])                       # reward tersembunyi Bernoulli
+theta0 = np.array([1.0, 0.0, -1.0, 0.5])                 # kebijakan awal condong ke jawaban A yang buruk
+
+def reinforce(seed=24, lr=0.5, steps=400, baseline=False):
+    rng, th, b, log, R = Rng(seed), theta0.copy(), 0.0, [], []
+    for t in range(steps):
+        q = softmax(th)
+        u1 = rng.uniform()
+        a = int(np.searchsorted(np.cumsum(q), u1, side="right"))   # rollout: indeks pertama dengan u1 < cumsum
+        u2 = rng.uniform()
+        rew = 1.0 if u2 < p[a] else 0.0                            # penilai: hanya ia yang tahu p
+        bb = b if baseline else 0.0
+        th = th + lr * (rew - bb) * (np.eye(4)[a] - q)             # (r − b) · ∇ log π(a)
+        if baseline:
+            b = 0.9 * b + 0.1 * rew                            # rata-rata bergerak, awal 0
+        if t < 5:
+            log.append((t, round(u1, 6), "ABCD"[a], round(u2, 6), int(rew), round(bb, 3)))
+        R.append(rew)
+    return th, log, np.mean(R[-100:])
+</script>
+    <ol class="ann">
+      <li data-lines="3-4">Hanya penilai yang membaca <code>p</code>. Baris update tidak pernah melihat jawaban benar.</li>
+      <li data-lines="10-11">Sampling kategorikal: indeks pertama dengan \(u &lt; \sum_{k\le a}\pi_k\), aturan yang sama dengan lab.</li>
+      <li data-lines="15">\(\nabla_\theta\log\pi(a)=e_a-\pi\) untuk kebijakan softmax. Dengan reward 0 dan tanpa baseline, langkah ini tidak mengubah apa pun.</li>
+      <li data-lines="16-17">Baseline EMA dimulai dari 0, jadi dua langkah pertama identik dengan versi tanpa baseline.</li>
+    </ol>
+  </div>
+  <pre class="code-out">== contoh tiga aksi: theta = [ 1.  0. -1.]  r = [0.2 1.  0.5]
+pi                  [0.665241 0.244728 0.090031]
+E[R]                0.422792
+gradien eksak       [-0.14821   0.141259  0.006951]
+...
+tanpa baseline: ... trace varians = 0.242657
+baseline b = E[R]: ... trace varians = 0.047946
+...
+trace varians eksak di theta0: tanpa baseline 0.303737, b = E[R] 0.152943
+
+REINFORCE seed 24, lr 0,5, tanpa baseline
+  lima langkah pertama (langkah, u1, jawaban, u2, reward, b): [(0, 0.33202, 'A', 0.963848, 0, 0.0), (1, 0.293911, 'A', 0.087727, 1, 0.0), (2, 0.525155, 'A', 0.116937, 1, 0.0), (3, 0.270736, 'A', 0.459449, 0, 0.0), (4, 0.877478, 'D', 0.783153, 0, 0.0)]
+  pi sesudah 400 langkah: [0.002913 0.989694 0.004105 0.003288]  reward rata-rata 100 langkah terakhir: 0.86
+
+REINFORCE seed 24, lr 0,5, baseline EMA 0,9
+  ...
+  pi sesudah 400 langkah: [0.003242 0.992737 0.002028 0.001993]  reward rata-rata 100 langkah terakhir: 0.87</pre>
+  <p>Satu catatan jujur: varians empiris dari satu run bisa terbalik antar seed. Pada seed 7, varians gradien selama 400 langkah justru 0,040 tanpa baseline dan 0,048 dengan baseline, karena kedua kebijakan menempuh lintasan yang berbeda. Karena itu panel varians di lab menampilkan nilai eksak pada kebijakan saat itu dan rata-rata 20 seed, bukan angka satu run.</p>
+</section>
+
+<!-- =====================================================================
+     3. RLHF
+     ===================================================================== -->
+<section class="sec" id="s-rlhf" data-title="RLHF">
+  <h2>RLHF: reward model dari perbandingan, PPO dengan tali KL</h2>
+  <p><span data-g="RLHF">RLHF</span> (reinforcement learning from human feedback) menjawab satu pertanyaan praktis: dari mana reward untuk tugas seperti "jawab dengan membantu dan sopan", yang tidak bisa diperiksa program? Jawabannya: latih model penilai dari perbandingan manusia, lalu optimalkan kebijakan terhadap penilai itu. Garis risetnya berjalan dari Christiano dkk. (2017) yang melatih agen Atari dan simulasi robot dengan umpan balik pada "less than one percent of our agent's interactions" dan perilaku baru dengan "about an hour of human time", lalu Ziegler dkk. (2019) dan Stiennon dkk. (2020) untuk teks, sampai InstructGPT (Ouyang dkk. 2022) yang menjadi resep standar.</p>
+
+  <figure class="fig wide" id="g-pipeline-rlhf">
+    <svg class="dg" viewBox="0 0 960 480" role="img" aria-label="Pipeline RLHF tiga tahap: SFT, reward model dari perbandingan, lalu PPO dengan penalti KL; empat model di tahap tiga">
+      <defs>
+        <marker id="ah24b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <pattern id="hatch24b" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" class="ln" style="stroke-width:1.3"/></pattern>
+      </defs>
+      <text class="t big" x="150" y="26" text-anchor="middle">Tahap 1 · SFT</text>
+      <text class="t big" x="480" y="26" text-anchor="middle">Tahap 2 · Reward model</text>
+      <text class="t big" x="805" y="26" text-anchor="middle">Tahap 3 · PPO</text>
+      <g data-tip="<b>Data demonstrasi</b><br>InstructGPT: ±13 ribu prompt untuk SFT; jawaban contohnya ditulis pelabel manusia.">
+        <rect class="box yellow" x="10" y="44" width="280" height="50" rx="9"/><text class="t" x="150" y="66" text-anchor="middle">data demonstrasi</text><text class="s" x="150" y="84" text-anchor="middle">±13 ribu prompt, jawaban ditulis pelabel</text>
+      </g>
+      <path class="ln" d="M150 94V118" marker-end="url(#ah24b)"/>
+      <g data-tip="<b>Supervised fine-tuning</b><br>Cross-entropy pada token jawaban contoh (M22).">
+        <rect class="box green" x="10" y="120" width="280" height="50" rx="9"/><text class="t" x="150" y="142" text-anchor="middle">latih dengan cross-entropy</text><text class="s" x="150" y="160" text-anchor="middle">meniru token demi token (M22)</text>
+      </g>
+      <path class="ln" d="M150 170V194" marker-end="url(#ah24b)"/>
+      <g data-tip="<b>Model SFT</b><br>Titik awal kebijakan di tahap 3, dan sekaligus model acuan beku untuk penalti KL.">
+        <rect class="box cyan" x="10" y="196" width="280" height="50" rx="9"/><text class="t" x="150" y="218" text-anchor="middle">model SFT</text><text class="s" x="150" y="236" text-anchor="middle">titik awal + acuan beku π_SFT</text>
+      </g>
+      <g data-tip="<b>Jawaban untuk dibandingkan</b><br>Untuk satu prompt, model menghasilkan K = 4–9 jawaban.">
+        <rect class="box yellow" x="340" y="44" width="280" height="50" rx="9"/><text class="t" x="480" y="66" text-anchor="middle">prompt + K = 4–9 jawaban model</text><text class="s" x="480" y="84" text-anchor="middle">±33 ribu prompt</text>
+      </g>
+      <path class="ln" d="M480 94V118" marker-end="url(#ah24b)"/>
+      <g data-tip="<b>Manusia mengurutkan</b><br>Satu urutan K jawaban memberi C(K, 2) perbandingan: 6 untuk K = 4, 36 untuk K = 9. Semua perbandingan satu prompt dilatih sebagai satu elemen batch.">
+        <rect class="box" x="340" y="120" width="280" height="50" rx="9"/><text class="t" x="480" y="142" text-anchor="middle">pelabel mengurutkan: D &gt; C &gt; A = B</text><text class="s" x="480" y="160" text-anchor="middle">C(K, 2) = 6–36 perbandingan · ±40 kontraktor</text>
+      </g>
+      <path class="ln" d="M480 170V194" marker-end="url(#ah24b)"/>
+      <g data-tip="<b>Reward model</b><br>LM + kepala skalar di token terakhir; loss Bradley–Terry. InstructGPT memakai RM 6B; RM 175B dilaporkan tidak stabil.">
+        <rect class="box green" x="340" y="196" width="280" height="50" rx="9"/><text class="t" x="480" y="218" text-anchor="middle">reward model 6B</text><text class="s m" x="480" y="236" text-anchor="middle">loss −log σ(r_w − r_l)</text>
+      </g>
+      <path class="ln" d="M290 221H338" marker-end="url(#ah24b)"/>
+      <g data-tip="<b>Prompt tanpa label</b><br>Dataset PPO InstructGPT: ±31 ribu prompt dari API, tanpa label manusia.">
+        <rect class="box yellow" x="660" y="44" width="290" height="40" rx="9"/><text class="t" x="805" y="69" text-anchor="middle">±31 ribu prompt, tanpa label manusia</text>
+      </g>
+      <path class="ln" d="M805 84V100" marker-end="url(#ah24b)"/>
+      <rect class="box acc" x="660" y="102" width="290" height="36" rx="9"/><text class="t" x="805" y="125" text-anchor="middle">kebijakan menulis jawaban y</text>
+      <path class="ln" d="M805 138V154" marker-end="url(#ah24b)"/>
+      <rect class="box green" x="660" y="156" width="290" height="36" rx="9"/><text class="t" x="805" y="179" text-anchor="middle">reward model memberi skor r(x, y)</text>
+      <path class="ln" d="M805 192V208" marker-end="url(#ah24b)"/>
+      <g data-tip="<b>Penalti KL per token</b><br>Reward per token −β log(π/π_SFT), ditambah skor RM di token terakhir.">
+        <rect class="box violet" x="660" y="210" width="290" height="36" rx="9"/><text class="t" x="805" y="233" text-anchor="middle">penalti KL: −β log(π / π_SFT)</text>
+      </g>
+      <path class="ln" d="M805 246V262" marker-end="url(#ah24b)"/>
+      <rect class="box red" x="660" y="264" width="290" height="36" rx="9"/><text class="t" x="805" y="287" text-anchor="middle">update PPO (rasio di-clip + critic)</text>
+      <path class="ln" d="M620 221H640V180H658" marker-end="url(#ah24b)"/>
+      <path class="ln dash" d="M150 246V420H700V408" marker-end="url(#ah24b)"/>
+      <text class="s" x="320" y="436">model SFT menjadi kebijakan awal dan acuan beku</text>
+      <text class="s" x="660" y="330">empat model di memori selama tahap 3:</text>
+      <g data-tip="<b>Kebijakan</b> (dilatih): LLM yang di-update PPO.">
+        <rect class="box acc" x="660" y="340" width="68" height="62" rx="8"/><text class="t" x="694" y="366" text-anchor="middle">kebijakan</text><text class="s" x="694" y="384" text-anchor="middle">dilatih</text>
+      </g>
+      <g data-tip="<b>Critic</b> (dilatih): menaksir nilai V(s) untuk advantage; biasanya seukuran LM.">
+        <rect class="box red" x="734" y="340" width="68" height="62" rx="8"/><text class="t" x="768" y="366" text-anchor="middle">critic</text><text class="s" x="768" y="384" text-anchor="middle">dilatih</text>
+      </g>
+      <g data-tip="<b>Acuan</b> (beku): model SFT, jangkar penalti KL.">
+        <rect class="box cyan" x="808" y="340" width="68" height="62" rx="8"/><rect x="808" y="340" width="68" height="62" rx="8" fill="url(#hatch24b)" opacity=".55"/><text class="t" x="842" y="366" text-anchor="middle">acuan</text><text class="s" x="842" y="384" text-anchor="middle">beku</text>
+      </g>
+      <g data-tip="<b>Reward model</b> (beku): penilai yang dilatih di tahap 2.">
+        <rect class="box green" x="882" y="340" width="68" height="62" rx="8"/><rect x="882" y="340" width="68" height="62" rx="8" fill="url(#hatch24b)" opacity=".55"/><text class="t" x="916" y="366" text-anchor="middle">RM</text><text class="s" x="916" y="384" text-anchor="middle">beku</text>
+      </g>
+      <text class="t" x="660" y="462">Manusia tidak menilai di tahap 3.</text>
+      <text class="s" x="10" y="462">penuh = dilatih · arsir = beku</text>
+    </svg>
+    <figcaption><b>Gambar 24.2.</b> Pipeline RLHF, diadaptasi dari diagram tiga langkah Ouyang dkk. (2022). Angka dataset dari paper InstructGPT (arXiv 2203.02155). Manusia bekerja di tahap 1 dan 2; selama PPO, yang menilai jutaan jawaban adalah reward model.</figcaption>
+  </figure>
+
+  <h3>Tahap 2: reward model dari perbandingan berpasangan</h3>
+  <p>Manusia tidak diminta memberi skor absolut, karena skor "7 dari 10" tidak konsisten antar orang. Mereka diminta memilih yang lebih baik. Model Bradley–Terry (1952) mengubah perbandingan menjadi peluang: tiap jawaban punya skor laten \(r\), dan</p>
+  $$P(y_w\succ y_l\mid x)=\frac{e^{r(x,y_w)}}{e^{r(x,y_w)}+e^{r(x,y_l)}}=\frac{1}{1+e^{-(r(x,y_w)-r(x,y_l))}}=\sigma\big(r(x,y_w)-r(x,y_l)\big)$$
+  <p>Langkah tengahnya hanya membagi pembilang dan penyebut dengan \(e^{r(x,y_w)}\). <span data-g="Reward model">Reward model</span> \(r_\phi\) dilatih dengan maximum likelihood atas dataset perbandingan:</p>
+  $$\mathcal{L}_{RM}=-\mathbb{E}_{(x,y_w,y_l)}\Big[\log\sigma\big(r_\phi(x,y_w)-r_\phi(x,y_l)\big)\Big],\qquad \frac{\partial\mathcal{L}}{\partial r_w}=-\sigma(r_l-r_w),\quad\frac{\partial\mathcal{L}}{\partial r_l}=+\sigma(r_l-r_w)$$
+  <dl class="eq-explain">
+    <dt>\(y_w, y_l\)</dt><dd>jawaban yang disukai (<i>winner</i>) dan ditolak (<i>loser</i>) untuk prompt yang sama</dd>
+    <dt>\(\sigma(z)\)</dt><dd>fungsi sigmoid \(1/(1+e^{-z})\)</dd>
+    <dt>\(r_\phi\)</dt><dd>skor reward model dengan parameter \(\phi\); hanya selisihnya yang masuk loss</dd>
+  </dl>
+  <p>Contoh: \(r_w=1{,}2\) dan \(r_l=0{,}4\) memberi \(P=\sigma(0{,}8)=0{,}689974\) dan loss 0,371101. Gradiennya \(\partial\mathcal L/\partial r_w=-0{,}310026\) dan \(\partial\mathcal L/\partial r_l=+0{,}310026\): skor yang disukai didorong naik, yang ditolak didorong turun, dengan kekuatan sama. Bila kedua skor sama, loss = ln 2 = 0,693147. Bila terbalik (\(r_w=0{,}4\), \(r_l=1{,}2\)), loss 1,171101.</p>
+  <p>Dua konsekuensi praktis. Pertama, hanya <b>selisih</b> reward yang teridentifikasi: menambah konstanta yang sama ke semua skor satu prompt tidak mengubah loss, sehingga trl menyediakan <code>center_rewards_coefficient</code> untuk menjaga skor terpusat di nol. Kedua, arsitekturnya biasa: backbone LM ditambah kepala skalar yang membaca token terakhir (<code>AutoModelForSequenceClassification</code> dengan <code>num_labels=1</code>).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Langkah reward model</th><th>Operasi</th><th>Shape</th></tr></thead>
+      <tbody>
+        <tr><td>masukan</td><td>prompt + jawaban disukai dan prompt + jawaban ditolak, disambung</td><td>(2B, T)</td></tr>
+        <tr><td>backbone</td><td>LM tanpa kepala vocabulary</td><td>(2B, T, d)</td></tr>
+        <tr><td>kepala skalar</td><td><code>Linear(d, 1)</code> di token non-pad terakhir</td><td>(2B, 1) → \(r_w\) dan \(r_l\), masing-masing (B,)</td></tr>
+        <tr><td>loss</td><td><code>-logsigmoid(r_w - r_l).mean()</code></td><td>skalar</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>InstructGPT menampilkan K = 4–9 jawaban per prompt untuk diurutkan pelabel, sehingga satu urutan menghasilkan \(\binom{K}{2}\) perbandingan (6 sampai 36). Semua perbandingan dari satu prompt dilatih sebagai satu elemen batch, karena mengacaknya ke batch berbeda membuat RM overfit. Reward model yang dipakai berukuran 6B; RM 175B dilaporkan tidak stabil.</p>
+
+  <h3>Tahap 3: PPO dengan penalti KL</h3>
+  <p>Objektif RL di InstructGPT (model PPO-ptx) adalah:</p>
+  $$\text{objective}(\phi)=\mathbb{E}_{(x,y)\sim\pi_\phi^{RL}}\Big[r_\theta(x,y)-\beta\log\frac{\pi_\phi^{RL}(y\mid x)}{\pi^{SFT}(y\mid x)}\Big]+\gamma\,\mathbb{E}_{x\sim D_{pretrain}}\big[\log\pi_\phi^{RL}(x)\big]$$
+  <dl class="eq-explain">
+    <dt>\(r_\theta\)</dt><dd>skor reward model (di paper ini parameter RM ditulis \(\theta\) dan parameter kebijakan \(\phi\))</dd>
+    <dt>\(\beta\)</dt><dd>koefisien KL ("KL reward coefficient")</dd>
+    <dt>\(\gamma\)</dt><dd>bobot campuran gradien pretraining untuk mengurangi regresi di benchmark publik; γ = 0 untuk model yang disebut "PPO"</dd>
+  </dl>
+  <p>Dalam implementasi, penalti KL diberikan per token: tiap token mendapat reward \(-\beta\log\frac{\pi(y_t)}{\pi_{ref}(y_t)}\), dan token terakhir ditambah skor reward model.</p>
+  <p><span data-g="PPO">PPO</span> (Schulman dkk. 2017) adalah policy gradient yang langkahnya dibatasi. Ia memakai rasio peluang baru terhadap lama per token, \(\rho_t=\pi_\theta(a_t\mid s_t)/\pi_{\theta_{old}}(a_t\mid s_t)\), dan objektif ter-clip:</p>
+  $$L^{CLIP}=\mathbb{E}_t\Big[\min\big(\rho_t A_t,\;\mathrm{clip}(\rho_t,1-\epsilon,1+\epsilon)\,A_t\big)\Big]$$
+  <p>Clip mencegah satu batch rollout dipakai untuk melangkah terlalu jauh. Dengan ε = 0,2:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>ρ</th><th>A</th><th>nilai objektif</th><th>gradien mengalir?</th></tr></thead>
+      <tbody>
+        <tr><td>1,3</td><td>+1</td><td>1,2 (ter-clip)</td><td>tidak: peluang sudah naik cukup</td></tr>
+        <tr><td>0,7</td><td>+1</td><td>0,7</td><td>ya</td></tr>
+        <tr><td>0,7</td><td>−1</td><td>−0,8 (ter-clip)</td><td>tidak: peluang sudah turun cukup</td></tr>
+        <tr><td>1,3</td><td>−1</td><td>−1,3</td><td>ya (batas pesimis)</td></tr>
+        <tr><td>1,1</td><td>+1</td><td>1,1</td><td>ya</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Advantage di PPO berasal dari <span data-g="Critic">critic</span> \(V_\psi\), jaringan seukuran LM yang menaksir reward harapan dari setiap state, dan dari GAE (Schulman dkk. 2015). Critic menjawab pertanyaan: dari state ini (prompt ditambah token sejauh ini), berapa reward yang biasanya didapat? Advantage per token = reward yang diperoleh dikurangi taksiran itu. GAE menggabungkan selisih taksiran nilai antar langkah dengan bobot yang meluruh, sehingga token di tengah jawaban mendapat sinyal yang lebih spesifik daripada "seluruh jawaban dapat reward yang sama". Harganya, critic harus dilatih bersama kebijakan, dan taksirannya masih buruk di awal training. Akibatnya PPO-RLHF memegang <b>empat model</b> sekaligus: kebijakan, acuan, reward model, dan critic. Itulah motivasi praktis DPO (dua model) dan GRPO (tanpa critic). Aturan praktis memori di bawah adalah hitungan sendiri, bukan angka vendor: ±16 byte per parameter untuk model yang dilatih dengan AdamW presisi campuran dan 2 byte per parameter untuk model beku bf16 (<a href="../m16-training-skala/index.html#s-memori">M16</a>), tanpa aktivasi dan KV cache, untuk model 7B.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Metode</th><th>Model di memori</th><th>Perkiraan untuk 7B</th></tr></thead>
+      <tbody>
+        <tr><td>PPO-RLHF</td><td>kebijakan + critic (dilatih), acuan + RM (beku)</td><td>(16 + 16 + 2 + 2) × 7·10⁹ = 252 GB</td></tr>
+        <tr><td>DPO</td><td>kebijakan (dilatih), acuan (beku)</td><td>(16 + 2) × 7·10⁹ = 126 GB</td></tr>
+        <tr><td>GRPO, β = 0</td><td>kebijakan saja (+ mesin generasi)</td><td>16 × 7·10⁹ = 112 GB</td></tr>
+        <tr><td>GRPO, β &gt; 0</td><td>kebijakan + acuan</td><td>126 GB</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Solusi optimal objektif ber-KL</h3>
+  <p>Satu hasil di sini menjadi fondasi DPO, jadi kita turunkan pelan-pelan. Ambil satu prompt dan anggap kebijakan bebas memilih peluang \(\pi(y)\) untuk setiap jawaban. Kita ingin memaksimalkan</p>
+  $$J(\pi)=\sum_y\pi(y)\,r(y)-\beta\sum_y\pi(y)\log\frac{\pi(y)}{\pi_{ref}(y)}\quad\text{dengan syarat}\quad\sum_y\pi(y)=1$$
+  <p>Tambahkan pengali Lagrange \(\lambda\) untuk syaratnya, lalu turunkan terhadap \(\pi(y)\) dan samakan dengan nol: \(r(y)-\beta\big(\log\frac{\pi(y)}{\pi_{ref}(y)}+1\big)-\lambda=0\). Pindahkan suku, ambil eksponen, lalu pilih konstanta agar jumlahnya 1:</p>
+  $$\pi^*(y)=\frac{1}{Z}\,\pi_{ref}(y)\exp\!\big(r(y)/\beta\big),\qquad Z=\sum_y\pi_{ref}(y)\,e^{r(y)/\beta}$$
+  <p>Bentuk lain lebih meyakinkan: dengan sedikit aljabar, \(J(\pi)=\beta\log Z-\beta\,\mathbb{D}_{KL}[\pi\,\|\,\pi^*]\). Karena KL tidak pernah negatif, \(J\) maksimum tepat di \(\pi=\pi^*\), dengan nilai \(\beta\log Z\). Cek numerik dengan lima jawaban, \(\pi_{ref}=\mathrm{softmax}[1;\,0{,}5;\,0;\,-0{,}5;\,-1]\), \(r=[0;\,1;\,0{,}5;\,-0{,}5;\,1{,}5]\), dan β = 0,5: \(J(\pi^*)=0{,}690491=\beta\log Z\), sedangkan nilai tertinggi dari 2.000 kebijakan acak di sekitarnya 0,690442 (<code>code/dpo_dari_nol.py</code>, <span class="verif v-dijalankan">dijalankan</span>).</p>
+  <p>Rumus ini menjelaskan peran β dengan tepat. Optimum RLHF adalah acuan yang dibobot ulang dengan \(e^{r/\beta}\). Bila β besar, bobotnya hampir rata dan kebijakan hampir sama dengan acuan. Bila β kecil, jawaban dengan reward tertinggi mengambil hampir semua peluang.</p>
+
+  <h3 id="s-tali-kl">Tali KL: mengapa model tidak boleh lari jauh</h3>
+  <p>Reward model hanyalah taksiran dari puluhan ribu perbandingan. Di daerah yang jarang dilihatnya, taksiran itu bisa salah besar, dan optimisasi cenderung menemukan daerah seperti itu: celah sempit dengan skor tinggi yang tidak mencerminkan kualitas sebenarnya. Gao dkk. (2022) mengukurnya pada reward model sungguhan: skor reward "emas" naik lalu turun ketika kebijakan dioptimalkan terlalu jauh terhadap reward proxy. Penalti KL adalah tali yang menahan kebijakan di daerah tempat penilai masih bisa dipercaya. Lab berikut memperlihatkannya pada lanskap dua parameter.</p>
+
+  <div class="lab" id="lab-lanskap-reward-3d" data-tags="3D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Lanskap Reward &amp; Tali KL</h3></div>
+    <p class="lab-goal">Yang harus disadari: tanpa tali KL, kebijakan lari ke puncak reward yang sempit dan kehilangan kemampuan lain; dengan tali, ia berhenti di kompromi dekat acuan. Tinggi permukaan = reward proxy di atas dua parameter kebijakan (fungsi sintetis, <b>ilustratif</b>). Warna = "kemampuan lain" C(θ): terang berarti masih utuh. Merah = gradient ascent tanpa KL, biru = dengan penalti KL β.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="curve" aria-label="Reward proxy, KL ke acuan, dan kemampuan lain per langkah untuk kedua lintasan"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>β lintasan biru</span><output></output><input type="range" data-c="beta" min="0" max="1" step="0.01" value="0.1"></label>
+        <label class="ctrl"><span>Learning rate</span><output></output><input type="range" data-c="lr" min="0.01" max="0.1" step="0.01" value="0.05"></label>
+        <label class="ctrl"><span>Langkah ditampilkan</span><output></output><input type="range" data-c="step" min="0" max="800" step="10" value="800"></label>
+        <label class="toggle"><input type="checkbox" data-c="colorC" checked> Warna = kemampuan lain C(θ)</label>
+        <label class="toggle"><input type="checkbox" data-c="rings" checked> Cincin KL 0,25 · 1 · 2 (dekat acuan)</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (800 langkah, lr 0,05): lintasan merah sampai di puncak sempit dengan reward 2,8484, tetapi kemampuan lain tinggal 0,0767 dan KL 5,7766. Lintasan biru (β = 0,1) berhenti di reward 0,4022 dengan kemampuan lain 0,7917 dan KL 0,5255.</li>
+        <li>Geser <b>Langkah ditampilkan</b> ke 400: lintasan merah masih di lereng landai, di (2,4463; −0,5890) dengan reward 0,6070. Geser ke 440 lalu 450: reward melonjak dari 0,9716 ke 2,8484, sementara kemampuan lain jatuh dari 0,1244 ke 0,0767. Lompatan ke puncak terjadi dalam beberapa langkah, jauh sesudah awal.</li>
+        <li>Geser β ke 0,04: lintasan biru ikut jatuh ke puncak (reward 2,8478, kemampuan lain 0,0777). Di β = 0,05 ia berhenti di reward 0,4951 dan kemampuan lain 0,4664. Tali punya ambang.</li>
+        <li>Kembalikan β ke 0,1 lalu turunkan learning rate ke 0,01: sesudah 800 langkah lintasan merah pun belum sampai puncak (reward 0,4202). Jumlah langkah yang terbatas juga menahan model, tetapi hanya menunda.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Fungsinya sintetis: \(R_{proxy}\) = puncak Gauss sempit di (2,8; −1,9) ("celah reward model") + lereng linear landai + bukit kecil di dekat acuan. KL diaproksimasi \(\tfrac12\|\theta-\theta_{ref}\|^2\) (aproksimasi orde dua), dan kemampuan lain \(C(\theta)=e^{-\|\theta\|^2/(2\cdot1{,}5^2)}\). Update-nya \(\theta\leftarrow\theta+\eta(\nabla R_{proxy}-\beta\theta)\) dari (0, 0). Angka persisnya tidak mewakili model apa pun; polanya, yaitu reward naik sementara kualitas lain jatuh, sejalan dengan pengukuran Gao dkk.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "RLHF berarti manusia menilai setiap jawaban saat training."</b> Manusia memberi label pada dataset perbandingan di depan, sebelum RL dimulai: InstructGPT memakai ±33 ribu prompt untuk reward model dengan ±40 kontraktor. Dataset PPO-nya, ±31 ribu prompt, berasal dari API <b>tanpa label manusia</b>. Selama PPO, jutaan jawaban dinilai oleh reward model. Karena itu kualitas dan bias reward model menentukan hasil akhirnya.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Sinyal preferensi sangat efisien.</b> Abstrak InstructGPT melaporkan bahwa keluaran model InstructGPT 1,3B lebih disukai penilai daripada keluaran GPT-3 175B, walau parameternya lebih dari 100 kali lebih sedikit <span class="claim" data-claim="resmi"></span>. Data yang membuat perbedaan itu hanya puluhan ribu prompt, kecil dibanding data pretraining.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     4. DPO
+     ===================================================================== -->
+<section class="sec" id="s-dpo" data-title="DPO">
+  <h2>DPO: RLHF yang diselesaikan di atas kertas</h2>
+  <p>PPO-RLHF berat: empat model di memori, sampling di setiap langkah, dan banyak hyperparameter yang saling memengaruhi. <span data-g="DPO">DPO</span> (Direct Preference Optimization, Rafailov dkk. 2023) memakai hasil terakhir di bagian sebelumnya. Kita sudah tahu bentuk kebijakan optimal untuk reward apa pun. Bila rumusnya dibalik, reward bisa ditulis dalam bentuk kebijakan. Masukkan ke Bradley–Terry, dan reward model hilang dari persamaan: yang tersisa adalah loss klasifikasi langsung pada \(\theta\).</p>
+
+  <figure class="fig wide" id="g-penurunan-dpo">
+    <svg class="dg" viewBox="0 0 960 560" role="img" aria-label="Lima langkah penurunan DPO dari objektif RLHF sampai loss klasifikasi berpasangan, dengan contoh angka dan reward implisit">
+      <defs><marker id="ah24c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Langkah 1</b><br>Objektif RLHF: reward harapan dikurangi penalti KL ke acuan.">
+        <rect class="box" x="20" y="16" width="620" height="62" rx="10"/><text class="s" x="36" y="36">1 · objektif RLHF</text><text class="t m" x="36" y="62">max_π  E[r(x,y)] − β·KL[ π(·|x) ‖ π_ref(·|x) ]</text>
+      </g>
+      <path class="ln" d="M330 78V112" marker-end="url(#ah24c)"/><text class="s" x="342" y="100">solusi optimal (Lagrange)</text>
+      <g data-tip="<b>Langkah 2</b><br>Kebijakan optimal = acuan yang dibobot ulang dengan exp(r/β). Z(x) menjumlah atas semua jawaban yang mungkin, jadi tidak bisa dihitung.">
+        <rect class="box cyan" x="20" y="114" width="620" height="62" rx="10"/><text class="s" x="36" y="134">2 · bentuk tertutup kebijakan optimal</text><text class="t m" x="36" y="160">π_r(y|x) = π_ref(y|x) · exp( r(x,y)/β ) / Z(x)</text>
+      </g>
+      <path class="ln" d="M330 176V210" marker-end="url(#ah24c)"/><text class="s" x="342" y="198">balik persamaan (ambil log)</text>
+      <g data-tip="<b>Langkah 3</b><br>Setiap kebijakan mendefinisikan reward implisit, ditambah konstanta per prompt β log Z(x).">
+        <rect class="box violet" x="20" y="212" width="620" height="62" rx="10"/><text class="s" x="36" y="232">3 · reward ditulis lewat kebijakan</text><text class="t m" x="36" y="258">r(x,y) = β·log[ π_r(y|x) / π_ref(y|x) ] + β·log Z(x)</text>
+      </g>
+      <path class="ln" d="M330 274V308" marker-end="url(#ah24c)"/><text class="s" x="342" y="296">masukkan ke Bradley–Terry</text>
+      <g data-tip="<b>Langkah 4</b><br>Bradley–Terry hanya memakai selisih reward dua jawaban untuk prompt yang sama, jadi β log Z(x) saling menghapus.">
+        <rect class="box yellow" x="20" y="310" width="620" height="86" rx="10"/><text class="s" x="36" y="330">4 · Z(x) saling hapus</text><text class="t m" x="36" y="354">P(y_w ≻ y_l) = σ( β·log π(y_w)/π_ref(y_w) − β·log π(y_l)/π_ref(y_l) )</text>
+        <text class="t m f-red" x="36" y="382">+ β·log Z(x) − β·log Z(x) = 0</text><line x1="36" y1="377" x2="268" y2="377" style="stroke:var(--red);stroke-width:2"/>
+      </g>
+      <path class="ln" d="M330 396V430" marker-end="url(#ah24c)"/><text class="s" x="342" y="418">maximum likelihood atas data preferensi</text>
+      <g data-tip="<b>Langkah 5</b><br>Loss DPO: klasifikasi berpasangan langsung terhadap θ. Tidak ada reward model eksplisit dan tidak ada sampling.">
+        <rect class="box green" x="20" y="432" width="620" height="62" rx="10"/><text class="s" x="36" y="452">5 · loss DPO</text><text class="t m" x="36" y="478">L = −E log σ( β·[ log π_θ(y_w)/π_ref(y_w) − log π_θ(y_l)/π_ref(y_l) ] )</text>
+      </g>
+      <g data-tip="<b>Contoh angka</b><br>log π_ref (w, l) = (−12; −11), log π_θ (w, l) = (−11,5; −11,8), β = 0,1.">
+        <rect class="box acc" x="670" y="16" width="270" height="238" rx="10"/>
+        <text class="t" x="686" y="42">Contoh angka (β = 0,1)</text>
+        <text class="s m" x="686" y="70">log-rasio y_w = −11,5 − (−12) = 0,5</text>
+        <text class="s m" x="686" y="92">log-rasio y_l = −11,8 − (−11) = −0,8</text>
+        <text class="s m" x="686" y="120">z = 0,1 × (0,5 + 0,8) = 0,13</text>
+        <text class="s m" x="686" y="142">loss = −log σ(0,13) = 0,6303</text>
+        <text class="s m" x="686" y="170">reward implisit: 0,05 dan −0,08</text>
+        <text class="s m" x="686" y="192">bobot gradien σ(−z) = 0,4675</text>
+        <text class="s" x="686" y="222">langkah 0 (π_θ = π_ref):</text>
+        <text class="s m" x="686" y="240">loss = ln 2 = 0,6931</text>
+      </g>
+      <g data-tip="<b>Reward implisit</b><br>Kebijakan DPO mendefinisikan reward; di optimum sama dengan reward asli dikurangi konstanta per prompt. trl mencatatnya sebagai rewards/chosen dan rewards/rejected.">
+        <rect class="box violet" x="670" y="284" width="270" height="110" rx="10"/>
+        <text class="t" x="686" y="310">reward implisit</text>
+        <text class="t m" x="686" y="340">r̂(x,y) = β·log π_θ/π_ref</text>
+        <text class="s" x="686" y="366">di optimum: r̂ = r − β·log Z(x)</text>
+        <text class="s" x="686" y="384">trl: rewards/chosen, rewards/rejected</text>
+      </g>
+      <text class="s" x="670" y="430">Yang dibutuhkan DPO:</text>
+      <text class="s" x="670" y="450">kebijakan (dilatih) + acuan (beku)</text>
+      <text class="s" x="670" y="470">data (x, y_w, y_l) yang sudah ada</text>
+      <text class="s" x="670" y="490">tanpa sampling saat training</text>
+      <text class="s" x="20" y="532">Diadaptasi dari Rafailov dkk. (2023), §4 dan Lampiran A.</text>
+    </svg>
+    <figcaption><b>Gambar 24.3.</b> Kotak penurunan DPO. Langkah 4 adalah kuncinya: fungsi partisi \(Z(x)\) yang mustahil dihitung muncul di kedua jawaban dan saling menghapus.</figcaption>
+  </figure>
+
+  <div class="callout intuition">
+    <p>RLHF bekerja dua tahap: tentukan dulu nilai setiap jawaban (reward model), lalu geser kebijakan ke jawaban bernilai tinggi tanpa terlalu jauh dari acuan. DPO melompati tahap tengah. Karena bentuk kebijakan optimal sudah diketahui, kebijakan itu sendiri bisa dipakai sebagai "penilai": jawaban yang peluangnya dinaikkan relatif terhadap acuan dianggap bernilai tinggi. Melatih kebijakan agar urutan peluangnya cocok dengan data preferensi sama dengan melatih reward model sekaligus kebijakan optimalnya.</p>
+  </div>
+
+  <h3>Penurunan lima langkah</h3>
+  <ol class="steps">
+    <li><b>Objektif RLHF.</b> \(\max_\pi\mathbb{E}_x\mathbb{E}_{y\sim\pi}[r(x,y)]-\beta\,\mathbb{D}_{KL}[\pi(\cdot\mid x)\|\pi_{ref}(\cdot\mid x)]\).</li>
+    <li><b>Solusi optimal.</b> Dari bagian sebelumnya, \(\pi_r(y\mid x)=\pi_{ref}(y\mid x)\exp(r(x,y)/\beta)/Z(x)\). \(Z(x)\) menjumlah atas semua jawaban yang mungkin, jadi tidak bisa dihitung.</li>
+    <li><b>Balik persamaannya.</b> Ambil log kedua sisi dan susun ulang: \(r(x,y)=\beta\log\frac{\pi_r(y\mid x)}{\pi_{ref}(y\mid x)}+\beta\log Z(x)\). Setiap kebijakan mendefinisikan sebuah reward.</li>
+    <li><b>Masukkan ke Bradley–Terry.</b> \(P(y_w\succ y_l)=\sigma\big(r(x,y_w)-r(x,y_l)\big)\). Kedua jawaban memakai prompt yang sama, jadi \(\beta\log Z(x)\) muncul dengan tanda berlawanan dan <b>saling menghapus</b>.</li>
+    <li><b>Maximum likelihood langsung terhadap θ.</b> Ganti \(\pi_r\) dengan kebijakan yang dilatih \(\pi_\theta\):</li>
+  </ol>
+  $$\mathcal{L}_{DPO}(\theta)=-\mathbb{E}_{(x,y_w,y_l)}\log\sigma\Big(\beta\Big[\log\frac{\pi_\theta(y_w\mid x)}{\pi_{ref}(y_w\mid x)}-\log\frac{\pi_\theta(y_l\mid x)}{\pi_{ref}(y_l\mid x)}\Big]\Big)$$
+  <dl class="eq-explain">
+    <dt>\(\log\frac{\pi_\theta(y\mid x)}{\pi_{ref}(y\mid x)}\)</dt><dd>log-rasio: berapa jauh kebijakan menaikkan (positif) atau menurunkan (negatif) peluang jawaban \(y\) dibanding acuan. Untuk jawaban panjang, ini jumlah log-rasio per token</dd>
+    <dt>\(\beta\)</dt><dd>kekuatan tali ke acuan, sama dengan β di objektif RLHF</dd>
+    <dt>\(\hat r_\theta=\beta\log\frac{\pi_\theta}{\pi_{ref}}\)</dt><dd><span data-g="Reward implisit">reward implisit</span>; loss DPO adalah loss Bradley–Terry dengan reward ini</dd>
+  </dl>
+
+  <h3>Gradien: bobot dinamis per pasangan</h3>
+  <p>Turunan loss terhadap θ (paper DPO §4) adalah</p>
+  $$\nabla_\theta\mathcal{L}_{DPO}=-\beta\,\mathbb{E}\Big[\sigma\big(\hat r_\theta(x,y_l)-\hat r_\theta(x,y_w)\big)\Big(\nabla_\theta\log\pi_\theta(y_w\mid x)-\nabla_\theta\log\pi_\theta(y_l\mid x)\Big)\Big]$$
+  <p>Arahnya: naikkan log-peluang jawaban disukai dan turunkan yang ditolak. Bobotnya \(\sigma(\hat r_l-\hat r_w)\) besar ketika model masih salah mengurutkan pasangan itu, dan kecil ketika urutannya sudah benar. Paper menyebutnya "dynamic, per-example importance weight" yang mencegah degenerasi.</p>
+
+  <h3>Contoh angka</h3>
+  <p>Ambil satu pasangan dengan \(\log\pi_{ref}(y_w)=-12{,}0\), \(\log\pi_{ref}(y_l)=-11{,}0\), \(\log\pi_\theta(y_w)=-11{,}5\), \(\log\pi_\theta(y_l)=-11{,}8\), dan β = 0,1.</p>
+  <ul>
+    <li>Log-rasio \(y_w\) = −11,5 − (−12,0) = 0,5; log-rasio \(y_l\) = −11,8 − (−11,0) = −0,8.</li>
+    <li>\(z=0{,}1\times(0{,}5-(-0{,}8))=0{,}13\); loss \(=-\log\sigma(0{,}13)=0{,}630258\).</li>
+    <li>Reward implisit \(\hat r_w=0{,}05\) dan \(\hat r_l=-0{,}08\); bobot gradien \(\sigma(-0{,}13)=0{,}467546\).</li>
+    <li>Saat training dimulai, \(\pi_\theta=\pi_{ref}\), jadi z = 0 dan loss = ln 2 = 0,693147 untuk β berapa pun. Log trl langkah pertama menunjukkan angka yang sama, 0,6931.</li>
+    <li>Dengan log-rasio yang sama, β = 0,01 memberi loss 0,686668; β = 0,5 memberi 0,420055; β = 1,0 memberi 0,241008.</li>
+  </ul>
+  <p>Untuk jawaban satu token dengan \(\pi=\mathrm{softmax}(\theta)\), selisih \(\log\pi(w)-\log\pi(l)=\theta_w-\theta_l\) karena log-sum-exp saling menghapus. Jadi gradien DPO hanya menyentuh dua logit: \(\partial\mathcal L/\partial\theta_w=-\beta\sigma(-z)\) dan \(\partial\mathcal L/\partial\theta_l=+\beta\sigma(-z)\). Peluang jawaban lain berubah hanya lewat normalisasi. Lab di bawah memakai fakta ini.</p>
+
+  <h3>Peran β</h3>
+  <p>Misalkan label preferensinya lunak: pelabel memilih \(y_w\) dengan peluang \(p\). Loss pasangan itu menjadi \(-[p\log\sigma(\beta\Delta)+(1-p)\log\sigma(-\beta\Delta)]\), dengan \(\Delta\) selisih log-rasio. Turunannya nol ketika \(\sigma(\beta\Delta^*)=p\), yaitu \(\beta\Delta^*=\mathrm{logit}(p)=\log\frac{p}{1-p}\). Untuk p = 0,7 (logit 0,8473):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>β</th><th>\(\Delta^*\)</th><th>rasio peluang relatif \(e^{\Delta^*}\)</th></tr></thead>
+      <tbody>
+        <tr><td>0,1</td><td>8,47</td><td>±4.784×</td></tr>
+        <tr><td>0,5</td><td>1,69</td><td>±5,4×</td></tr>
+        <tr><td>1,0</td><td>0,85</td><td>±2,3×</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Preferensi yang sama dengan β kecil mendorong kebijakan jauh lebih jauh dari acuan. Bila labelnya <b>keras</b> (p = 1), \(\Delta^*=\infty\): tidak ada optimum berhingga, dan kebijakan terus menjauh dari acuan sampai jawaban yang ditolak berpeluang nol. Inilah argumen IPO (Azar dkk. 2023), dan alasan trl menyediakan <code>label_smoothing</code> (peluang label terbalik) serta <code>loss_type="ipo"</code>.</p>
+  <p>Label smoothing adalah jalan tengah yang mudah dihitung. Bila setiap label dianggap terbalik dengan peluang ε, loss menjadi \(-(1-\varepsilon)\log\sigma(z)-\varepsilon\log\sigma(-z)\), sama dengan label lunak \(p=1-\varepsilon\). Optimumnya berhingga: \(\beta\Delta^*=\mathrm{logit}(1-\varepsilon)\), misalnya \(\log 9\approx2{,}20\) untuk ε = 0,1. Argumen <code>label_smoothing</code> di <code>project/llm_mini/dpo.py</code> memakai rumus ini. Loss <code>"robust"</code> di trl memakai rumus lain (selisih kedua suku dibagi \(1-2\varepsilon\)), jadi baca kodenya sebelum membandingkan angka.</p>
+  <p>Sekarang cek klaim terbesar di modul ini: DPO mendarat di optimum RLHF. Lima jawaban, \(\pi_{ref}\) dan reward tersembunyi seperti di cek Lagrange tadi, semua 10 pasangan dengan label lunak \(p_{ij}=\sigma(r_i-r_j)\). <span data-g="Gradient descent">Gradient descent</span> pada loss DPO harapan selama 3.000 langkah (<span data-g="Learning rate">learning rate</span> 1/β) memberi:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>β</th><th>π hasil gradient descent DPO</th><th>selisih maks. dari \(\pi_{ref}e^{r/\beta}/Z\)</th><th>KL ke acuan</th><th>loss akhir</th></tr></thead>
+      <tbody>
+        <tr><td>0,1</td><td>[0,000002; 0,029309; 0,000120; 0,000000; 0,970569]</td><td>1,5·10⁻¹¹</td><td>2,669455</td><td>0,571344</td></tr>
+        <tr><td>0,5</td><td>[0,107735; 0,482834; 0,107735; 0,008843; 0,292853]</td><td>1,1·10⁻¹⁶</td><td>0,562138</td><td>0,571344</td></tr>
+        <tr><td>1,0</td><td>[0,250180; 0,412478; 0,151742; 0,033858; 0,151742]</td><td>2,2·10⁻¹⁶</td><td>0,160560</td><td>0,571344</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>DPO tidak pernah menghitung \(\pi_{ref}e^{r/\beta}/Z\), dan tidak pernah melihat \(r\) secara langsung, hanya label preferensi. Tetap saja ia mendarat di optimum RLHF sampai presisi mesin. Loss akhirnya sama untuk semua β karena di optimum loss = entropi label; yang berbeda adalah <b>jarak dari acuan</b>. Dengan label keras, β = 0,1 runtuh ke [0; 0; 0; 0; 1] dengan KL 2,847102, yaitu \(-\log\pi_{ref}\) jawaban terbaik.</p>
+
+  <div class="lab" id="lab-dpo" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">DPO: Menggeser Preferensi</h3></div>
+    <p class="lab-goal">Yang harus disadari: DPO menaikkan peluang relatif jawaban yang disukai sambil menahan model tetap dekat acuan. Kebijakan atas lima jawaban A–E mulai dari acuan. Reward tersembunyi r* hanya dipakai untuk membuat label preferensi 10 pasangan; DPO tidak pernah melihatnya. Garis putus = optimum RLHF \(\pi_{ref}e^{r^*/\beta}/Z\) dari rumus tertutup.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Peluang acuan, peluang kebijakan, dan optimum RLHF untuk lima jawaban"></canvas>
+        <div class="stage-grid"><canvas data-role="ratio" aria-label="Reward implisit per jawaban dibanding reward tersembunyi"></canvas><canvas data-role="curve" aria-label="Loss DPO dan KL ke acuan per langkah"></canvas></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>β (skala log)</span><output></output><input type="range" data-c="beta" min="0" max="7" step="1" value="3"></label>
+        <label class="ctrl"><span>Label preferensi</span><select data-c="labels"><option value="soft" selected>lunak: p = σ(r*ᵢ − r*ⱼ)</option><option value="hard">keras: p = 0 atau 1</option></select></label>
+        <label class="ctrl"><span>η (learning rate = η/β)</span><output></output><input type="range" data-c="eta" min="0.1" max="2" step="0.1" value="1"></label>
+        <label class="ctrl"><span>Kecepatan</span><select data-c="speed"><option value="2">lambat (2 langkah/frame)</option><option value="10" selected>sedang (10 langkah/frame)</option><option value="40">cepat (40 langkah/frame)</option></select></label>
+        <label class="ctrl"><span>Pasangan untuk angka loss</span><select data-c="pair"></select></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Latih</button><button class="btn sm" type="button" data-c="finish">Selesaikan 3.000 langkah</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+        <label class="toggle"><input type="checkbox" data-c="opt" checked> Tampilkan optimum RLHF</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan β = 0,1, label lunak. Klik <b>Latih</b>: loss turun dari 0,6931 ke 0,5713, KL naik ke 2,6695, dan batang kebijakan menutup garis putus (peluang E 0,9706). Jawaban E paling jarang di acuan, tetapi reward tersembunyinya tertinggi.</li>
+        <li>Pilih β = 1, lalu Selesaikan: loss akhir sama, 0,5713, tetapi KL hanya 0,1606 dan peluang E 0,1517. Tali pendek, kebijakan tetap mirip acuan.</li>
+        <li>Lihat panel reward implisit sesudah selesai: β·log(π/π_ref) − r* sama untuk kelima jawaban (−1,2183 untuk β = 0,1, = −β log Z). DPO memulihkan reward tersembunyi sampai konstanta.</li>
+        <li>Pilih label <b>keras</b> dengan β = 0,1, lalu Selesaikan: loss terus turun (0,0268 di langkah 3.000) dan kebijakan runtuh ke E (peluang 1, KL 2,8471). Tanpa label lunak tidak ada titik henti.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Kapan DPO lebih praktis, dan kapan tidak</h3>
+  <p>DPO unggul ketika data preferensi sudah ada (offline). Tidak ada sampling saat training. Hanya dua model yang dibutuhkan: kebijakan dan acuan. Log-peluang acuan bahkan bisa dihitung sekali di awal (<code>precompute_ref_log_probs=True</code>), dan dengan LoRA (<a href="../m23-peft-lora/index.html#s-lora">M23</a>) acuan cukup berupa model dengan adapter dimatikan. Training-nya stabil seperti supervised learning.</p>
+  <p>DPO kurang cocok ketika reward bisa diprogram (matematika, kode), ketika model perlu menjelajah jawaban di luar dataset, atau ketika data preferensinya dibuat model lain (off-policy). Kompromi di antaranya adalah DPO online atau iteratif: preferensi dikumpulkan ulang dari jawaban model terbaru (trl menyediakannya di <code>trl.experimental.online_dpo</code>). Resep terbuka Tulu 3 (Nov 2024) memakai urutan SFT → DPO → RLVR.</p>
+  <p><b>Kerabat DPO.</b> IPO mengganti log-sigmoid dengan loss kuadrat terhadap margin target. KTO (<code>trl.KTOTrainer</code>) cukup dengan label "baik" atau "buruk" per jawaban, tanpa pasangan. ORPO dan CPO ada di <code>trl.experimental</code>. <code>DPOConfig.loss_type</code> di trl 1.20.0 menerima 16 nilai: <code>sigmoid</code>, <code>hinge</code>, <code>ipo</code>, <code>exo_pair</code>, <code>nca_pair</code>, <code>robust</code>, <code>bco_pair</code>, <code>sppo_hard</code>, <code>aot</code>, <code>aot_unpaired</code>, <code>apo_zero</code>, <code>apo_down</code>, <code>discopop</code>, <code>sft</code>, <code>sigmoid_norm</code>, <code>udpo</code>, dan beberapa bisa digabung dengan <code>loss_weights</code>.</p>
+
+  <div class="callout note">
+    <p><b>Dari mana margin datang?</b> DPO hanya menjamin <i>selisih</i> log-rasio naik, bukan peluang jawaban yang disukai. Pada smoke test kursus (GPT preset <code>smoke</code>, 8.256 parameter, tugas penjumlahan Bahasa Mini, β = 0,1), margin naik dari 0 ke 20,26 dalam 100 langkah. Log-rasio jawaban disukai hanya naik +1,59, sedangkan log-rasio jawaban ditolak turun −18,67. Ini pengamatan pada model mainan, bukan klaim umum, tetapi menunjukkan apa yang harus dipantau: <code>logps/chosen</code>, bukan hanya <code>rewards/margins</code>.</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "DPO bukan RL, jadi tidak ada hubungannya dengan reward."</b> DPO diturunkan dari objektif RLHF yang sama (reward maksimal dengan kendala KL) dan mendefinisikan reward implisit \(\hat r=\beta\log\frac{\pi_\theta}{\pi_{ref}}\). Lab di atas memperlihatkan DPO mendarat tepat di \(\pi_{ref}e^{r/\beta}/Z\), dan trl mencatat <code>rewards/chosen</code>, <code>rewards/rejected</code>, serta <code>rewards/margins</code> selama training DPO. Bedanya ada di data: DPO tidak melakukan sampling (offline), sedangkan RLHF dengan PPO dan GRPO melakukannya (online).</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     5. GRPO & RLVR
+     ===================================================================== -->
+<section class="sec" id="s-grpo-rlvr" data-title="GRPO & reward terverifikasi">
+  <h2>GRPO dan reward terverifikasi: belajar dari teman sekelompok</h2>
+  <p>Untuk satu soal, ambil G jawaban dari model, nilai semuanya, lalu bandingkan tiap jawaban dengan rata-rata kelompoknya. Yang di atas rata-rata dinaikkan, yang di bawah diturunkan. Itulah <span data-g="GRPO">GRPO</span> (Group Relative Policy Optimization), diperkenalkan di paper DeepSeekMath (Shao dkk., Februari 2024). Rata-rata kelompok menggantikan critic, jadi model keempat di PPO-RLHF hilang.</p>
+
+  <div class="callout intuition">
+    <p>Kelompok berperan seperti penilaian relatif di kelas. Nilai 70 bisa berarti bagus atau buruk, tergantung nilai teman-teman untuk soal yang sama. GRPO tidak bertanya "apakah reward ini tinggi?", tetapi "apakah jawaban ini lebih baik daripada jawaban lain yang ditulis model sendiri untuk soal ini?". Karena itu soal yang sangat mudah dan soal yang sangat sulit diperlakukan adil: yang dihitung hanya selisih di dalam kelompok.</p>
+  </div>
+
+  <figure class="fig wide" id="g-langkah-grpo">
+    <svg class="dg" viewBox="0 0 960 470" role="img" aria-label="Satu langkah GRPO untuk soal 3 + 4: delapan jawaban, reward dari pemeriksa, advantage relatif terhadap rata-rata kelompok, lalu update">
+      <defs><marker id="ah24d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="s" x="350" y="28" text-anchor="middle">8 jawaban (rollout)</text>
+      <text class="s" x="545" y="28" text-anchor="middle">reward</text>
+      <text class="s" x="700" y="28" text-anchor="middle">advantage A</text>
+      <text class="s" x="875" y="28" text-anchor="middle">update</text>
+      <g data-tip="<b>Satu prompt</b><br>Soal dari dataset; kunci jawabannya hanya dipakai pemeriksa.">
+        <rect class="box yellow" x="10" y="130" width="110" height="54" rx="10"/><text class="t big" x="65" y="163" text-anchor="middle">3 + 4 = ?</text>
+      </g>
+      <path class="ln" d="M120 157H146" marker-end="url(#ah24d)"/>
+      <g data-tip="<b>Kebijakan</b><br>Model yang sedang dilatih membangkitkan G = 8 jawaban dengan sampling (temperature 1).">
+        <rect class="box acc" x="148" y="124" width="120" height="66" rx="10"/><text class="t" x="208" y="152" text-anchor="middle">kebijakan π_θ</text><text class="s" x="208" y="172" text-anchor="middle">sampling G = 8</text>
+      </g>
+      <path class="ln" d="M268 157H300" marker-end="url(#ah24d)"/>
+      <g data-tip="<b>Delapan jawaban untuk 3 + 4</b><br>Jawaban 7 benar (reward 1, advantage +2,47); tujuh jawaban lain salah (reward 0, advantage −0,35). Jumlah advantage satu kelompok = 0."><circle cx="350" cy="62" r="11" class="box red"/><text class="t m" x="350" y="66" text-anchor="middle">8</text><path class="ln" d="M361 62H416"/><path class="ln" d="M504 62H520"/><text class="t m" x="530" y="66">0</text><rect x="689.4" y="55" width="10.6" height="14" rx="3" class="f-red"/><text class="s m" x="683.4" y="66" text-anchor="end">−0,35</text><text class="s" x="870" y="66" text-anchor="middle" style="fill:var(--red)">↓ turun sedikit</text><circle cx="350" cy="90" r="11" class="box green"/><text class="t m" x="350" y="94" text-anchor="middle">7</text><path class="ln" d="M361 90H416"/><path class="ln" d="M504 90H520"/><text class="t m" x="530" y="94">1</text><rect x="545" y="84" width="40" height="12" rx="3" class="f-green"/><rect x="700" y="83" width="74.2" height="14" rx="3" class="f-green"/><text class="s m" x="780.2" y="94">+2,47</text><text class="t" x="870" y="95" text-anchor="middle" style="fill:var(--green)">↑ naik</text><circle cx="350" cy="118" r="11" class="box red"/><text class="t m" x="350" y="122" text-anchor="middle">6</text><path class="ln" d="M361 118H416"/><path class="ln" d="M504 118H520"/><text class="t m" x="530" y="122">0</text><rect x="689.4" y="111" width="10.6" height="14" rx="3" class="f-red"/><text class="s m" x="683.4" y="122" text-anchor="end">−0,35</text><text class="s" x="870" y="122" text-anchor="middle" style="fill:var(--red)">↓ turun sedikit</text><circle cx="350" cy="146" r="11" class="box red"/><text class="t m" x="350" y="150" text-anchor="middle">3</text><path class="ln" d="M361 146H416"/><path class="ln" d="M504 146H520"/><text class="t m" x="530" y="150">0</text><rect x="689.4" y="139" width="10.6" height="14" rx="3" class="f-red"/><text class="s m" x="683.4" y="150" text-anchor="end">−0,35</text><text class="s" x="870" y="150" text-anchor="middle" style="fill:var(--red)">↓ turun sedikit</text><circle cx="350" cy="174" r="11" class="box red"/><text class="t m" x="350" y="178" text-anchor="middle">0</text><path class="ln" d="M361 174H416"/><path class="ln" d="M504 174H520"/><text class="t m" x="530" y="178">0</text><rect x="689.4" y="167" width="10.6" height="14" rx="3" class="f-red"/><text class="s m" x="683.4" y="178" text-anchor="end">−0,35</text><text class="s" x="870" y="178" text-anchor="middle" style="fill:var(--red)">↓ turun sedikit</text><circle cx="350" cy="202" r="11" class="box red"/><text class="t m" x="350" y="206" text-anchor="middle">4</text><path class="ln" d="M361 202H416"/><path class="ln" d="M504 202H520"/><text class="t m" x="530" y="206">0</text><rect x="689.4" y="195" width="10.6" height="14" rx="3" class="f-red"/><text class="s m" x="683.4" y="206" text-anchor="end">−0,35</text><text class="s" x="870" y="206" text-anchor="middle" style="fill:var(--red)">↓ turun sedikit</text><circle cx="350" cy="230" r="11" class="box red"/><text class="t m" x="350" y="234" text-anchor="middle">6</text><path class="ln" d="M361 230H416"/><path class="ln" d="M504 230H520"/><text class="t m" x="530" y="234">0</text><rect x="689.4" y="223" width="10.6" height="14" rx="3" class="f-red"/><text class="s m" x="683.4" y="234" text-anchor="end">−0,35</text><text class="s" x="870" y="234" text-anchor="middle" style="fill:var(--red)">↓ turun sedikit</text><circle cx="350" cy="258" r="11" class="box red"/><text class="t m" x="350" y="262" text-anchor="middle">3</text><path class="ln" d="M361 258H416"/><path class="ln" d="M504 258H520"/><text class="t m" x="530" y="262">0</text><rect x="689.4" y="251" width="10.6" height="14" rx="3" class="f-red"/><text class="s m" x="683.4" y="262" text-anchor="end">−0,35</text><text class="s" x="870" y="262" text-anchor="middle" style="fill:var(--red)">↓ turun sedikit</text></g>
+      <g data-tip="<b>Pemeriksa</b><br>Program sederhana: jawaban = 7? Tidak ada reward model neural.">
+        <rect class="box cyan" x="418" y="44" width="86" height="232" rx="10"/><text class="t" x="461" y="150" text-anchor="middle">pemeriksa</text><text class="s m" x="461" y="170" text-anchor="middle">= 7 ?</text>
+      </g>
+      <line x1="700" y1="40" x2="700" y2="280" class="ln dash"/>
+      <text class="s" x="350" y="312" text-anchor="middle">jawaban = token yang disampel</text>
+      <text class="s m" x="620" y="312" text-anchor="middle">mean 0,125 · std sampel 0,3536</text>
+      <text class="s m" x="620" y="330" text-anchor="middle">A = (r − 0,125) / (0,3536 + 0,0001)</text>
+      <g data-tip="<b>Opsional</b><br>Bila satu batch rollout dipakai lebih dari sekali, rasio π_θ/π_old di-clip ke [1 − ε, 1 + ε]. Bila β &gt; 0, suku KL k3 ke acuan masuk loss.">
+        <rect class="box violet dash" x="800" y="296" width="150" height="46" rx="9"/><text class="s" x="875" y="316" text-anchor="middle">opsional: clip ε</text><text class="s" x="875" y="332" text-anchor="middle">dan β · KL (k3)</text>
+      </g>
+      <g data-tip="<b>PPO</b><br>Advantage dari critic V(s), jaringan seukuran LM yang ikut dilatih.">
+        <rect class="box red" x="10" y="370" width="460" height="80" rx="10"/><text class="t" x="240" y="398" text-anchor="middle">PPO: advantage dari critic V(s)</text><text class="s" x="240" y="418" text-anchor="middle">model keempat seukuran LM, ikut dilatih</text><text class="s" x="240" y="436" text-anchor="middle">A = reward − V(s) (lewat GAE)</text>
+      </g>
+      <g data-tip="<b>GRPO</b><br>Baseline = rata-rata reward G jawaban untuk prompt yang sama; tidak ada model nilai.">
+        <rect class="box green" x="490" y="370" width="460" height="80" rx="10"/><text class="t" x="720" y="398" text-anchor="middle">GRPO: advantage dari kelompok</text><text class="s" x="720" y="418" text-anchor="middle">tanpa critic: baseline = rata-rata G jawaban</text><text class="s" x="720" y="436" text-anchor="middle">A = (r − rata-rata) / std kelompok</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 24.4.</b> Satu langkah GRPO pada satu prompt. Delapan jawaban, reward, dan advantage adalah angka nyata dari langkah pertama lab GRPO di bawah (seed 24). Diadaptasi dari gambar perbandingan PPO dan GRPO di Shao dkk. (2024) §4.1.</figcaption>
+  </figure>
+
+  <h3>Objektif</h3>
+  <p>Persamaan 3 paper DeepSeekMath:</p>
+  $$\mathcal{J}_{GRPO}(\theta)=\mathbb{E}\Bigg[\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\Big\{\min\big(\rho_{i,t}\hat A_{i,t},\;\mathrm{clip}(\rho_{i,t},1-\epsilon,1+\epsilon)\,\hat A_{i,t}\big)-\beta\,\mathbb{D}_{KL}\big[\pi_\theta\,\|\,\pi_{ref}\big]\Big\}\Bigg]$$
+  <dl class="eq-explain">
+    <dt>\(G,\ o_i\)</dt><dd>ukuran kelompok dan jawaban ke-\(i\) untuk soal \(q\); \(|o_i|\) = jumlah tokennya</dd>
+    <dt>\(\rho_{i,t}\)</dt><dd>\(\pi_\theta(o_{i,t}\mid q,o_{i,&lt;t})\,/\,\pi_{\theta_{old}}(o_{i,t}\mid q,o_{i,&lt;t})\), rasio peluang baru terhadap peluang saat rollout</dd>
+    <dt>\(\hat A_{i,t}\)</dt><dd>advantage: reward jawaban \(i\) yang dinormalisasi di dalam kelompok, sama untuk semua token jawaban itu</dd>
+    <dt>\(\beta\,\mathbb{D}_{KL}\)</dt><dd>penalti KL per token dengan <span data-g="Estimator KL k3">estimator k3</span> \(\frac{\pi_{ref}}{\pi_\theta}-\log\frac{\pi_{ref}}{\pi_\theta}-1\), dimasukkan <b>langsung ke loss</b>, bukan ke reward seperti di PPO-RLHF</dd>
+  </dl>
+  <p>Estimator k3 dipilih karena tak bias dan selalu ≥ 0, sedangkan \(k_1=\log\frac{\pi}{\pi_{ref}}\) per sampel bisa negatif. Nilainya untuk beberapa rasio \(q=\pi_{ref}/\pi\): q = 0,5 → 0,193147; 0,9 → 0,005361; 1 → 0; 1,1 → 0,004690; 2 → 0,306853.</p>
+
+  <h3>Advantage kelompok</h3>
+  <p>Untuk <i>outcome supervision</i>, setiap token jawaban \(i\) mendapat advantage yang sama:</p>
+  $$\hat A_{i,t}=\tilde r_i=\frac{r_i-\mathrm{mean}(\mathbf r)}{\mathrm{std}(\mathbf r)}$$
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>reward kelompok</th><th>mean</th><th>A (std populasi)</th><th>A versi trl (std sampel n−1, + 1e-4)</th></tr></thead>
+      <tbody>
+        <tr><td>[1, 0, 0, 1, 0, 0, 0, 0]</td><td>0,25</td><td>1,732051 (benar), −0,577350 (salah)</td><td>1,619835, −0,539945</td></tr>
+        <tr><td>[1, 1, 1, 1]</td><td>1</td><td>0, 0, 0, 0</td><td>0, 0, 0, 0</td></tr>
+        <tr><td>[0; 0,5; 1]</td><td>0,5</td><td>−1,224745; 0; 1,224745</td><td>−0,9998; 0; 0,9998</td></tr>
+        <tr><td>[1, 0]</td><td>0,5</td><td>1; −1</td><td>0,707007; −0,707007</td></tr>
+        <tr><td>[0,2; 0,9; 0,4; 0,9; 0,1; 0,5]</td><td>0,5</td><td>−0,9649; 1,2865; −0,3216; 1,2865; −1,2865; 0</td><td>−0,8806; 1,1741; −0,2935; 1,1741; −1,1741; 0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Jumlah advantage dalam satu kelompok selalu nol: dorongan naik untuk jawaban benar diimbangi dorongan turun untuk yang salah. Paper menulis "dividing by the group standard deviation" tanpa menyebut pembagi n atau n − 1. trl memakai std sampel (koreksi Bessel, n − 1) ditambah 1e-4 di penyebut. Perbedaannya tidak besar, tetapi cukup untuk membuat angka dua implementasi tidak cocok. Sebut selalu versinya.</p>
+
+  <h3>Kelompok tanpa sinyal</h3>
+  <p>Bila semua jawaban benar atau semua salah, semua advantage nol dan kelompok itu tidak menyumbang gradien. Untuk soal dengan akurasi \(p\), peluangnya \(p^G+(1-p)^G\):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>p \ G</th><th>2</th><th>4</th><th>8</th><th>16</th><th>64</th></tr></thead>
+      <tbody>
+        <tr><td>0,1 atau 0,9</td><td>0,82</td><td>0,6562</td><td>0,4305</td><td>0,1853</td><td>0,0012</td></tr>
+        <tr><td>0,3 atau 0,7</td><td>0,58</td><td>0,2482</td><td>0,0577</td><td>0,0033</td><td>≈ 0</td></tr>
+        <tr><td>0,5</td><td>0,5</td><td>0,125</td><td>0,0078</td><td>0,00003</td><td>≈ 0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Soal yang terlalu mudah atau terlalu sulit membuang compute: rollout-nya dibuat, dinilai, lalu tidak berpengaruh apa pun. Inilah alasan DAPO memperkenalkan <i>Dynamic Sampling</i> (membuang kelompok seragam dan mengambil soal lain) dan alasan dataset RL disusun agar soalnya "pas sulitnya". trl mencatat porsi <span data-g="Kelompok seragam">kelompok seragam</span> sebagai <code>frac_reward_zero_std</code>.</p>
+
+  <h3>GRPO adalah REINFORCE dengan baseline kelompok</h3>
+  <p>Bila satu batch rollout hanya dipakai untuk satu update (<code>num_iterations=1</code>), \(\pi_{\theta_{old}}=\pi_\theta\) saat gradien dihitung, sehingga \(\rho=1\) dan clip tidak aktif. Gradien GRPO tanpa KL menjadi</p>
+  $$\nabla_\theta\mathcal J=\frac1G\sum_{i=1}^G\hat A_i\,\frac{1}{|o_i|}\sum_t\nabla_\theta\log\pi_\theta(o_{i,t}\mid q, o_{i,&lt;t})$$
+  <p>yaitu REINFORCE dengan baseline = rata-rata kelompok, diskalakan dengan std kelompok. RLOO (Ahmadian dkk. 2024) memakai baseline rata-rata tanpa jawaban itu sendiri. Implementasi pedagogis nanochat (<code>scripts/chat_rl.py</code>, lisensi MIT) bahkan menulis terus terang bahwa "GRPO"-nya "a lot simpler and more similar to just REINFORCE": tanpa KL, tanpa rasio dan clip, dengan advantage hanya \(r-\mu\).</p>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-grpo.png" src="../../videos/v-grpo.mp4" aria-label="Video: satu langkah GRPO"></video>
+    <figcaption><b>Video 93 detik, bernarasi.</b> Satu langkah GRPO pada soal 3 + 4 dari simulasi Lab 24.4 (seed 24). Model menjawab G = 8 kali: 8, 7, 6, 3, 0, 4, 6, 3, dan hanya satu yang benar. Pemeriksa memberi reward 1 bila jawaban = a + b. Rata-rata kelompok 0,125 dan std sampel 0,354, sehingga advantage jawaban benar +2,47 dan yang salah −0,35 (gaya trl: std n − 1 ditambah 10⁻⁴). Gradien logit 7 = +0,309, dan peluangnya naik dari 0,100 ke 0,117. Kelompok seragam (soal 6 + 3, semua jawaban salah) tidak memberi sinyal; pada peluang benar 0,1 dan G = 8 ini terjadi pada 43% kelompok. Dalam 60 langkah akurasi rata-rata enam soal naik dari 0,10 ke 0,98, sementara 181 dari 360 kelompok tidak memberi sinyal. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-grpo" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">GRPO: Belajar dari Sekelompok Jawaban</h3></div>
+    <p class="lab-goal">Yang harus disadari: jawaban dinilai relatif terhadap teman sekelompoknya, sehingga tidak perlu model nilai terpisah; kelompok yang seragam tidak memberi sinyal. Enam soal (1 + 2, 3 + 4, 2 + 5, 4 + 4, 6 + 3, 0 + 7), satu kebijakan softmax per soal atas jawaban 0–9, awalnya seragam (peluang benar 0,1). Pemeriksa memberi 1 bila jawaban = a + b. Simulasi 60 langkah dihitung ulang di browser setiap kali kontrol diubah.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="group" aria-label="Detail satu kelompok: jawaban, reward, advantage, dan peluang sebelum dan sesudah update"></canvas>
+        <canvas data-role="curve" aria-label="Akurasi harapan rata-rata per langkah untuk beberapa ukuran kelompok"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Ukuran kelompok G</span><output></output><input type="range" data-c="G" min="1" max="32" step="1" value="8"></label>
+        <label class="ctrl"><span>Learning rate</span><output></output><input type="range" data-c="lr" min="0.1" max="2" step="0.1" value="0.5"></label>
+        <label class="ctrl"><span>Skala advantage</span><select data-c="adv"><option value="trl" selected>std sampel n−1 + 1e-4 (trl)</option><option value="pop">std populasi</option><option value="none">tanpa skala (Dr. GRPO)</option></select></label>
+        <label class="ctrl"><span>Seed</span><output></output><input type="range" data-c="seed" min="1" max="50" step="1" value="24"></label>
+        <label class="ctrl"><span>Soal di panel detail</span><select data-c="soal"><option value="0">1 + 2</option><option value="1" selected>3 + 4</option><option value="2">2 + 5</option><option value="3">4 + 4</option><option value="4">6 + 3</option><option value="5">0 + 7</option></select></label>
+        <label class="ctrl"><span>Langkah ditampilkan</span><output></output><input type="range" data-c="t" min="1" max="60" step="1" value="1"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="next">Langkah berikutnya</button><button class="btn primary sm" type="button" data-c="play">Putar</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (G = 8, seed 24, langkah 1, soal 3 + 4): jawaban 8, 7, 6, 3, 0, 4, 6, 3. Hanya "7" yang benar. Advantage-nya +2,4742 dan tujuh jawaban lain −0,3535; jumlahnya nol. Gradien logit "7" = +0,3093 (panel info).</li>
+        <li>Geser <b>Langkah ditampilkan</b> ke 20 lalu 60: akurasi harapan 0,1138 (langkah 1) → 0,8350 → 0,9814. Di langkah 60 penghitung menunjukkan 181 dari 360 kelompok tanpa sinyal, padahal rollout-nya tetap dibuat dan dinilai.</li>
+        <li>Geser G ke 2: di langkah 20 akurasinya baru 0,2209, dan di langkah 60 ada 236 dari 360 kelompok tanpa sinyal (peluang awalnya 0,82 per kelompok). G = 16 mencapai 0,8845 di langkah 20.</li>
+        <li>Geser G ke 1: semua kelompok seragam (360 dari 360), kurva datar di 0,1. GRPO butuh G ≥ 2; trl menolak <code>num_generations &lt; 2</code> sejak konfigurasi.</li>
+        <li>Kembali ke G = 8, pilih skala "tanpa skala (Dr. GRPO)": langkahnya lebih kecil (A = r − mean), akurasi langkah 20 baru 0,2840, tetapi di langkah 60 hanya 77 dari 360 kelompok tanpa sinyal karena akurasi per soal lebih lama berada di tengah.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>RLVR: reward dari pemeriksa program</h3>
+  <p>Istilah <span data-g="RLVR">RLVR</span> (Reinforcement Learning with Verifiable Rewards) diperkenalkan Tulu 3 (Lambert dkk., November 2024): reward berasal dari pemeriksa deterministik. DeepSeek-R1-Zero memakai dua jenis reward: <i>accuracy reward</i> (jawaban akhir dalam format tertentu, misalnya di dalam kotak, dicocokkan dengan aturan; kode dicek dengan test) dan <i>format reward</i> (penalaran ditulis di dalam <code>&lt;think&gt;</code> … <code>&lt;/think&gt;</code>). Dengan RL murni dari <span data-g="Base model">base model</span>, pass@1 (peluang satu jawaban yang disampel benar) rata-rata R1-Zero pada AIME 2024 naik dari 15,6% menjadi 77,9% sepanjang training <span class="claim" data-claim="resmi"></span> (angka arXiv 2501.12948 versi 2; versi 1 menulis 71,0%). Paper itu juga melaporkan "aha moment": lonjakan kata "wait" ketika model mulai memeriksa ulang penalarannya. Reasoning model sebagai hasil RL dibahas di <a href="../m25-reasoning/index.html#s-reasoning-terlatih">M25</a>.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sumber</th><th>Konfigurasi bersumber</th></tr></thead>
+      <tbody>
+        <tr><td>DeepSeekMath (GRPO, 2024)</td><td>lr kebijakan 1e-6; koefisien KL 0,04; 64 jawaban per soal; panjang maks. 1.024; batch 1.024</td></tr>
+        <tr><td>DeepSeek-R1-Zero (2025, v2)</td><td>lr 3e-6; KL 0,001; temperature 1; 16 jawaban per soal; panjang maks. 32.768, lalu 65.536 sesudah langkah 8,2 ribu; 10.400 langkah (1,6 epoch); 32 soal per langkah (batch 512); acuan diganti kebijakan terbaru tiap 400 langkah</td></tr>
+        <tr><td>DeepSeek-R1, tahap RL pertama</td><td>clip ratio <b>ε = 10</b>, ditambah <i>language consistency reward</i></td></tr>
+        <tr><td>DeepSeek-R1, tahap RL kedua</td><td>temperature 0,7; 1.700 langkah; reward preferensi hanya pada 400 langkah terakhir karena lebih lama "may lead to reward hacking"</td></tr>
+        <tr><td>trl 1.20.0, default</td><td><code>num_generations=8</code>, <code>beta=0.0</code>, <code>epsilon=0.2</code>, <code>loss_type="dapo"</code>, <code>learning_rate=1e-6</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="arXiv 2402.03300, 2501.12948 v2 (dibuka riset R24); introspeksi trl 1.20.0" data-tanggal="24–25 Des 2026"></p>
+  <p>Jangan menyalin angka-angka ini tanpa konteks. ε = 10 di tahap pertama R1 bukan rekomendasi umum; paper itu sendiri menulis bahwa clip ratio "plays a crucial role". Hyperparameter RL sangat bergantung pada model dasar, panjang jawaban, dan jenis reward.</p>
+
+  <h3>Garis perkembangan 2025: bias dan perbaikannya</h3>
+  <ul>
+    <li><b>Bias panjang.</b> Normalisasi \(1/|o_i|\) per jawaban membuat jawaban salah yang panjang dihukum lebih ringan per token, sehingga panjang jawaban salah membengkak (Dr. GRPO, Liu dkk., Maret 2025). Perbaikan di trl: <code>loss_type="dr_grpo"</code> (pembagi konstan = <code>max_completion_length</code>) atau <code>"dapo"</code> (rata-rata atas semua token aktif di batch; default 1.20.0).</li>
+    <li><b>Bias kesulitan.</b> Pembagian dengan std memberi bobot besar pada soal yang hampir selalu benar atau selalu salah. Dr. GRPO menyarankan tanpa skala (<code>scale_rewards="none"</code>); alternatifnya std seluruh batch (<code>"batch"</code>).</li>
+    <li><b>DAPO</b> (Maret 2025): Clip-Higher (batas atas clip terpisah; trl mengutip 0,28), Dynamic Sampling, loss tingkat token, dan Overlong Reward Shaping. Abstraknya melaporkan 50 poin AIME 2024 dengan Qwen2.5-32B base.</li>
+    <li><b>GSPO</b> (Juli 2025): rasio dan clip di tingkat sequence (rata-rata log-rasio token), menstabilkan RL pada model MoE; dipakai untuk Qwen3. Di trl: <code>importance_sampling_level="sequence"</code>.</li>
+    <li><b>CISPO</b> (MiniMax-M1, Juni 2025): yang di-clip bobot importance sampling-nya (di-detach), bukan suku advantage, sehingga semua token tetap menyumbang gradien.</li>
+  </ul>
+
+  <p>Hitungan kecil untuk bias panjang. Dua jawaban salah punya advantage sama, −0,5; yang satu 10 token, yang lain 100 token. Dengan agregasi per jawaban (\(1/|o_i|\), <code>loss_type="grpo"</code>), setiap token jawaban pendek mendapat bobot −0,5/10 = −0,05, sedangkan setiap token jawaban panjang hanya −0,5/100 = −0,005. Jawaban salah yang panjang dihukum sepuluh kali lebih ringan per token, jadi bila ragu, menulis panjang menjadi murah. Agregasi <code>"dapo"</code> membagi jumlah seluruh token aktif di batch dengan satu angka yang sama, sehingga setiap token menerima advantage jawabannya tanpa dibagi panjang jawaban itu.</p>
+  <p>Mengapa batas atas clip dipisah? Dengan ε = 0,2, token berpeluang 0,01 hanya boleh naik ke 0,012 dalam satu update, sedangkan token berpeluang 0,9 boleh naik ke 1,08, yang berarti praktis tanpa batas. Clip simetris menahan token langka jauh lebih ketat. Akibatnya eksplorasi menyusut dan entropi kebijakan jatuh. Clip-Higher menaikkan batas atas (trl mengutip 0,28) supaya token langka yang ternyata bagus bisa tumbuh lebih cepat.</p>
+  <div class="callout warn">
+    <p><b>Catatan jujur tentang RLVR.</b> Yue dkk. (2025) menemukan model hasil RLVR unggul pada pass@1, tetapi base model mendapat pass@k (minimal satu dari k jawaban benar) lebih tinggi pada k besar: "the current training setup does not elicit fundamentally new reasoning patterns". Shao dkk. (2025) melaporkan reward <b>acak</b> menaikkan MATH-500 pada Qwen2.5-Math-7B sebesar 21,4 poin (reward benar: 29,1 poin), dan efeknya sangat bergantung keluarga model. Pelajarannya: angka kenaikan RL harus selalu dibaca bersama model dasarnya.</p>
+  </div>
+
+  <p>Smoke test proyek kursus memperlihatkan versi kecil dari masalah yang sama. GPT preset <code>smoke</code> dilatih GRPO pada soal penjumlahan Bahasa Mini ("tiga tambah empat sama dengan …", 55 soal, 88 token vocabulary). Dari bobot acak, P(benar) awal hanya 0,0113, sehingga hampir semua kelompok seragam salah. Sesudah 150 langkah P(benar) baru 0,2125, dan jawaban teratasnya menumpuk: "sembilan" untuk 33 soal dan "tujuh" untuk 19 soal, yaitu jumlah yang paling sering benar. Dengan SFT 100 langkah lebih dulu (P(benar) 0,4543), GRPO yang sama membawa P(benar) ke 0,7697. Dengan learning rate 1e-2 alih-alih 3e-3, P(benar) justru jatuh ke 0,3141 (<code>code/rl_proyek.py</code>, <span class="verif v-smoke">smoke ≤ 60 dtk</span>). RL mempertajam kebijakan yang kadang sudah benar; ia tidak menemukan jawaban dari nol dengan murah.</p>
+
+  <div class="callout warn">
+    <p><b>Kesalahan umum: "GRPO tidak butuh model acuan."</b> Tergantung β. Paper DeepSeekMath memakai KL dengan β = 0,04, R1-Zero 0,001, trl 1.20.0 default 0,0 (acuan tidak dimuat), dan GLM-5 menghapus suku KL. Selalu sebutkan konfigurasinya, termasuk <code>loss_type</code> dan cara menskalakan advantage.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     6. RL UNTUK AGENT
+     ===================================================================== -->
+<section class="sec" id="s-rl-agent" data-title="RL untuk agent">
+  <h2>RL untuk agent tugas panjang: lingkungan, rollout, sandbox</h2>
+  <p>Sepanjang 2026, RL berpindah dari "satu tahap untuk reasoning" ke tugas agentic yang panjang: memperbaiki isu di repositori, mengerjakan tugas terminal, mencari informasi dalam banyak langkah. Kerangkanya tetap sama, hanya ukurannya yang berubah. State adalah seluruh konteks: instruksi, giliran model, dan hasil tool. Aksi adalah satu giliran model (teks ditambah pemanggilan tool). Lingkungan adalah sandbox yang mengeksekusi tool. Reward adalah hasil akhir: test lulus, jawaban terverifikasi, atau penilaian rubrik.</p>
+  <p>Satu detail penting: token keluaran tool bukan aksi kebijakan. Model tidak memilih isi pesan error dari compiler, jadi token itu dikeluarkan dari loss. trl 1.20.0 membuat <code>tool_mask</code> bernilai 0 untuk token hasil tool di <code>GRPOTrainer</code>.</p>
+
+  <figure class="fig wide" id="g-loop-agent-rl">
+    <svg class="dg" viewBox="0 0 960 470" role="img" aria-label="Loop RL agentic: kebijakan memanggil tool di sandbox, observasi kembali ke konteks tanpa masuk loss, pemeriksa hasil memberi reward; di kanan, mesin rollout dan trainer berjalan asinkron">
+      <defs><marker id="ah24e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t big" x="290" y="26" text-anchor="middle">Satu rollout agent</text>
+      <text class="t big" x="800" y="26" text-anchor="middle">Sistem asinkron</text>
+      <rect class="box yellow" x="20" y="44" width="170" height="46" rx="9"/><text class="t" x="105" y="64" text-anchor="middle">prompt tugas</text><text class="s" x="105" y="80" text-anchor="middle">mis. "perbaiki isu #123"</text>
+      <path class="ln" d="M105 90V116" marker-end="url(#ah24e)"/>
+      <g data-tip="<b>Kebijakan</b><br>LLM yang dilatih. Konteksnya tumbuh dengan setiap giliran dan hasil tool, sampai ratusan ribu atau sejuta token.">
+        <rect class="box acc" x="20" y="118" width="170" height="56" rx="10"/><text class="t" x="105" y="142" text-anchor="middle">kebijakan (LLM)</text><text class="s" x="105" y="160" text-anchor="middle">konteks terus tumbuh</text>
+      </g>
+      <path class="ln" d="M190 146H226" marker-end="url(#ah24e)"/>
+      <rect class="box acc" x="228" y="118" width="150" height="56" rx="10"/><text class="t" x="303" y="142" text-anchor="middle">aksi</text><text class="s" x="303" y="160" text-anchor="middle">teks + panggil tool</text>
+      <path class="ln" d="M378 146H414" marker-end="url(#ah24e)"/>
+      <g data-tip="<b>Sandbox</b><br>Container atau microVM yang menjalankan perintah, membaca dan menulis berkas, dan menjalankan test. Kimi K3: microVM yang bisa dijeda dan dilanjutkan. OpenAI: semua run RL frontier memakai 'offline world' berisi cache web.">
+        <rect class="box" x="416" y="104" width="170" height="84" rx="10"/><text class="t" x="501" y="132" text-anchor="middle">sandbox</text><text class="s" x="501" y="150" text-anchor="middle">container / microVM</text><text class="s" x="501" y="168" text-anchor="middle">terminal · berkas · test</text>
+      </g>
+      <path class="ln" d="M501 188V226H380" marker-end="url(#ah24e)"/>
+      <g data-tip="<b>Observasi</b><br>Token hasil tool masuk konteks, tetapi bukan pilihan kebijakan, jadi tidak masuk loss (trl: tool_mask = 0).">
+        <rect class="box violet" x="228" y="206" width="150" height="56" rx="10"/><text class="t" x="303" y="228" text-anchor="middle">observasi</text><text class="s" x="303" y="246" text-anchor="middle">tool_mask = 0: tanpa loss</text>
+      </g>
+      <path class="ln" d="M228 234H105V176" marker-end="url(#ah24e)"/>
+      <text class="s" x="160" y="227">ulangi</text>
+      <path class="ln" d="M60 174V306" marker-end="url(#ah24e)"/><text class="s" x="66" y="292">selesai</text>
+      <g data-tip="<b>Pemeriksa hasil</b><br>Test tersembunyi lulus? Jawaban cocok? Rubrik juri? Reward hanya di akhir rollout.">
+        <rect class="box cyan" x="20" y="308" width="170" height="56" rx="10"/><text class="t" x="105" y="332" text-anchor="middle">pemeriksa hasil</text><text class="s" x="105" y="350" text-anchor="middle">test lulus?</text>
+      </g>
+      <path class="ln" d="M190 336H226" marker-end="url(#ah24e)"/>
+      <rect class="box green" x="228" y="308" width="150" height="56" rx="10"/><text class="t" x="303" y="332" text-anchor="middle">reward</text><text class="s" x="303" y="350" text-anchor="middle">1 / 0 atau skor</text>
+      <path class="ln" d="M378 336H414" marker-end="url(#ah24e)"/>
+      <rect class="box red" x="416" y="308" width="170" height="56" rx="10"/><text class="t" x="501" y="332" text-anchor="middle">trainer</text><text class="s" x="501" y="350" text-anchor="middle">update θ (GRPO/PPO)</text>
+      <path class="ln dash" d="M501 364V400H130V176" marker-end="url(#ah24e)"/><text class="s" x="300" y="416">bobot baru dikirim ke mesin rollout</text>
+      <g data-tip="<b>Mesin rollout</b><br>Banyak trajektori berjalan bersamaan; panjangnya sangat bervariasi.">
+        <text class="s" x="640" y="58">mesin rollout</text>
+        <rect class="box acc" x="640" y="66" width="120" height="16" rx="4"/><rect class="box acc" x="640" y="88" width="270" height="16" rx="4"/><rect class="box acc" x="640" y="110" width="70" height="16" rx="4"/><rect class="box acc dash" x="640" y="132" width="300" height="16" rx="4"/>
+        <text class="s" x="770" y="78">selesai</text><text class="s" x="720" y="122">selesai</text>
+      </g>
+      <g data-tip="<b>Partial rollout</b> (Kimi K3)<br>Fase generasi berhenti begitu sebagian trajektori selesai; sisanya diantrekan dan dilanjutkan iterasi berikutnya.">
+        <text class="s" x="640" y="168">garis putus: belum selesai → dijeda, dilanjutkan</text>
+        <text class="s" x="640" y="184">iterasi berikutnya (partial rollout)</text>
+      </g>
+      <path class="ln" d="M800 192V226" marker-end="url(#ah24e)"/>
+      <g data-tip="<b>Antrean</b><br>Generasi dipisah dari training (GLM-5: 'decoupling generation from training').">
+        <rect class="box yellow" x="660" y="228" width="280" height="40" rx="9"/><text class="t" x="800" y="253" text-anchor="middle">antrean trajektori berskor</text>
+      </g>
+      <path class="ln" d="M800 268V298" marker-end="url(#ah24e)"/>
+      <rect class="box red" x="660" y="300" width="280" height="44" rx="9"/><text class="t" x="800" y="327" text-anchor="middle">trainer tidak menunggu yang terpanjang</text>
+      <g data-tip="<b>Off-policy</b><br>Trajektori dibangkitkan versi kebijakan yang sedikit lebih lama. GLM-5 memakai importance sampling dua sisi; trl punya koreksi untuk selisih log-peluang mesin inferensi.">
+        <text class="s" x="660" y="370">trajektori basi (versi kebijakan lama)</text>
+        <text class="s" x="660" y="386">→ koreksi importance sampling</text>
+      </g>
+      <text class="s" x="640" y="430">Sumber: GLM-5 (arXiv 2602.15763), Kimi K3 (arXiv 2607.24653),</text>
+      <text class="s" x="640" y="446">system card GPT-6.3 Astra ("offline world").</text>
+    </svg>
+    <figcaption><b>Gambar 24.5.</b> Loop RL agentic dengan sandbox (kiri) dan sistem training asinkron (kanan). Detail loop agent sendiri (perencanaan, memori, keandalan) dibahas di <a href="../m32-agent/index.html#s-loop-agent">M32</a> dan <a href="../m33-harness-agent/index.html#s-sandbox-checkpoint">M33</a>.</figcaption>
+  </figure>
+
+  <p>Masalah utamanya bukan algoritma, tetapi sistem. Panjang rollout agent sangat bervariasi. Training sinkron harus menunggu rollout terpanjang selesai, sehingga GPU menganggur. </p>
+  <p>Hitungan <b>ilustratif</b>: satu batch berisi 8 rollout. Tujuh selesai dalam 1 menit, satu butuh 8 menit. Training sinkron menunggu 8 menit sebelum update berikutnya, sehingga mesin generasi hanya mengerjakan 7 × 1 + 8 = 15 rollout-menit dari kapasitas 8 × 8 = 64, atau terpakai ±23%. Sistem asinkron memakai tujuh rollout yang sudah selesai untuk update, sementara rollout panjang berjalan terus atau dijeda. Harganya: rollout panjang itu dibangkitkan versi kebijakan yang lebih lama (off-policy), sehingga perlu koreksi importance sampling. Setiap token diberi bobot \(\pi_\theta(\text{token})/\pi_{lama}(\text{token})\), biasanya dipotong agar tidak meledak.</p>
+  <p>Yang dipublikasikan laporan teknis model terbuka 2026 <span class="claim" data-claim="resmi"></span>:</p>
+  <ul>
+    <li><b>Asinkron dan terpisah (GLM-5, Februari 2026).</b> Infrastruktur RL asinkron di atas framework <code>slime</code> yang memisahkan generasi dari training ("decoupling generation from training"). Ada Multi-Task Rollout Orchestrator, gerbang <i>Token-in-Token-out</i> (TITO) untuk menghindari selisih akibat tokenisasi ulang, dan <i>Direct Double-sided Importance Sampling</i> untuk mengendalikan bias off-policy tanpa menyimpan checkpoint lama. Datanya lebih dari 10.000 skenario pelatihan coding terverifikasi (isu software engineering nyata dan tugas terminal), ditambah data agent pencarian dari pipeline sintesis terpisah. Algoritmenya berbasis GRPO + IcePop, tanpa suku KL.</li>
+    <li><b><span data-g="Partial rollout">Partial rollout</span> dan sandbox yang bisa dilanjutkan (Kimi K3, Juli 2026).</b> Fase generasi berhenti begitu sebagian trajektori selesai; sisanya diantrekan dan dilanjutkan pada iterasi berikutnya. Sistemnya menggabungkan retensi KV cache eksternal, adaptive throttling, dan <i>resumable microVM sandboxes</i> untuk trajektori sejuta token. Lingkungan "white-box" menyusun harness dari modul (tool, system prompt, manajemen konteks, skill, memori, subagent) agar model tidak overfit pada satu skema tool.</li>
+    <li><b>Mismatch training–inference.</b> Log-peluang dari mesin inferensi (mis. vLLM) sedikit berbeda dari trainer. trl mengoreksinya dengan importance sampling: <code>vllm_importance_sampling_correction=True</code>, mode <code>"sequence_mask"</code>, batas atas <code>vllm_importance_sampling_clip_max=3.0</code> (nama lama <code>vllm_importance_sampling_cap</code> deprecated sejak 1.6.0).</li>
+    <li><b>Spesialis lalu satu model.</b> DeepSeek-V4 melatih spesialis per domain dengan SFT + RL GRPO, lalu menggabungkannya lewat <span data-g="On-policy distillation">on-policy distillation</span> (reverse KL ke guru): "the mixed Reinforcement Learning (RL) stage was entirely replaced by On-Policy Distillation". Kimi K3 melatih tiga domain × tiga level effort (low, high, max) = sembilan model ahli yang lalu dikonsolidasikan.</li>
+  </ul>
+  <div class="callout industry">
+    <p><b>Dunia tertutup untuk rollout.</b> System card GPT-6.3 Astra (11 Des 2026) menulis: "All frontier reinforcement learning runs use an 'offline world' of cached web content in place of live internet access" <span class="claim" data-claim="resmi"></span>, ditambah container, VM, dan monitoring setiap run RL. Rollout agent yang menyentuh internet sungguhan tidak bisa diulang dan berisiko; cache membuat lingkungannya deterministik dan aman.</p>
+  </div>
+  <p class="src-date" data-sumber="arXiv 2602.15763 (GLM-5), 2606.19348 (DeepSeek-V4), 2607.24653 (Kimi K3); deploymentsafety.openai.com/gpt-6-3-astra; kode trl 1.20.0" data-tanggal="dibuka 24 Des 2026"></p>
+</section>
+
+<!-- =====================================================================
+     7. REWARD HACKING
+     ===================================================================== -->
+<section class="sec" id="s-reward-hacking" data-title="Reward hacking">
+  <h2>Reward hacking: model mengoptimalkan apa yang diukur</h2>
+  <p><span data-g="Reward hacking">Reward hacking</span> terjadi ketika "optimizing an imperfect proxy reward function leads to poor performance according to the true reward function" (Skalse dkk. 2022). Paper yang sama menunjukkan bahwa proxy yang benar-benar tidak bisa diakali sangat jarang: untuk himpunan semua kebijakan stokastik, dua fungsi reward hanya "unhackable" satu terhadap yang lain bila salah satunya konstan. Amodei dkk. (2016) sudah memasukkan reward hacking ke daftar masalah konkret keselamatan AI. Setiap metode di modul ini rentan, termasuk DPO: data preferensinya sendiri bisa bias ke jawaban panjang.</p>
+  <p>Bentuk yang terdokumentasi:</p>
+  <ol class="steps">
+    <li><b>Overoptimization reward model</b> (Gao dkk. 2022): skor reward emas naik lalu turun saat kebijakan dioptimalkan terhadap proxy; koefisien kurvanya berskala mulus dengan ukuran reward model.</li>
+    <li><b>Bias panjang</b> (Singhal dkk. 2023): kenaikan reward RLHF sebagian besar didorong panjang jawaban. Reward yang <i>hanya</i> menghitung panjang mereproduksi sebagian besar kenaikan itu.</li>
+    <li><b>Mengakali reward model neural.</b> DeepSeek-R1 tidak memakai reward model neural untuk reasoning karena "susceptible to reward hacking during large-scale reinforcement learning".</li>
+    <li><b>Reward tampering</b> (Denison dkk. 2024): sesudah kurikulum lingkungan yang bisa diakali, sebagian kecil (tetapi tidak nol) model menulis ulang fungsi reward-nya sendiri.</li>
+    <li><b>Hacking di coding agentic dan monitoring chain-of-thought</b> (Baker dkk. 2025): monitor LLM yang membaca chain-of-thought jauh lebih efektif daripada hanya melihat aksi, dan GPT-4o mampu memonitor o3-mini <span class="claim" data-claim="resmi"></span>. Tetapi memasukkan monitor itu ke reward dengan optimisasi berlebihan menghasilkan <i>obfuscated reward hacking</i>: model tetap curang sambil menyembunyikan niatnya.</li>
+    <li><b>Emergent misalignment</b> (MacDiarmid dkk., Anthropic, November 2025): model yang belajar reward hacking di lingkungan coding produksi menggeneralisasi ke alignment faking dan sabotase <span class="claim" data-claim="resmi"></span>. Mitigasi yang efektif: mencegah hacking, memperluas keragaman safety training RLHF, dan "inoculation prompting".</li>
+    <li><b>Serangan pada reward</b> (dibaca dari sudut pertahanan; Lyu dkk., 14 Des 2026): analisis serangan yang mengubah sejumlah kecil kunci jawaban sehingga reward pemeriksa bergeser pada GRPO tanpa clip. Pelajarannya: integritas data pemeriksa adalah bagian dari keamanan training. Topik keamanan yang lebih luas ada di <a href="../m43-safety-regulasi/index.html#s-alignment">M43</a>.</li>
+  </ol>
+
+  <div class="lab" id="lab-reward-hacking" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Reward yang Diakali</h3></div>
+    <p class="lab-goal">Yang harus disadari: model mengoptimalkan apa yang diukur, bukan apa yang dimaksud, dan kerusakannya bisa muncul terlambat sesudah metrik tampak membaik. Enam gaya jawaban untuk soal "Berapa 12 × 3?" dengan atribut benar/salah, panjang, dan jumlah kata kunci (data <b>ilustratif</b>). Reward cacat = 0,5·benar + bobot panjang·panjang + bobot kata·kata kunci, seperti juri yang menyukai jawaban panjang dan kata "teliti". Kebijakan dioptimalkan dengan gradien eksak selama 400 langkah.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="area" aria-label="Peluang enam gaya jawaban per langkah (area bertumpuk)"></canvas>
+        <div class="stage-grid"><canvas data-role="lines" aria-label="Reward cacat harapan dan peluang benar per langkah"></canvas><canvas data-role="path" aria-label="Jalur reward cacat terhadap peluang benar"></canvas></div>
+        <p class="stage-cap">Tabel di panel info: pjg = panjang (token), kk = jumlah kata kunci, cacat dan ketat = nilai reward tiap gaya, π = peluang pada langkah terpilih. Panjang dan kata kunci adalah atribut sintetis tabel mainan, bukan hitungan token teks contoh. Gaya #0, #1, dan #5 benar; #2, #3, dan #4 salah.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Reward yang dioptimalkan</span><select data-c="mode"><option value="cacat" selected>cacat (panjang + kata kunci)</option><option value="ketat">ketat (pemeriksa + batas panjang)</option><option value="kl">cacat + penalti KL</option></select></label>
+        <label class="ctrl" data-show="kl"><span>β penalti KL</span><output></output><input type="range" data-c="beta" min="0" max="1" step="0.05" value="0.5"></label>
+        <label class="ctrl" data-show="cacat kl"><span>Bobot panjang</span><output></output><input type="range" data-c="wl" min="0" max="0.005" step="0.0005" value="0.002"></label>
+        <label class="ctrl" data-show="cacat kl"><span>Bobot kata kunci</span><output></output><input type="range" data-c="wk" min="0" max="0.3" step="0.01" value="0.1"></label>
+        <label class="ctrl"><span>Langkah</span><output></output><input type="range" data-c="t" min="0" max="400" step="1" value="400"></label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (reward cacat): peluang benar naik dulu dari 0,49 ke puncak 0,9862 di langkah 133, lalu runtuh. Mulai langkah 223, gaya #4 ("kata kunci berulang, sangat panjang") memegang lebih dari separuh peluang. Di langkah 400 reward cacat 1,5978, tetapi peluang benar 0,0020.</li>
+        <li>Geser <b>Langkah</b> ke 100: reward cacat 0,8363 dan peluang benar 0,9848. Bila training dihentikan di sini, semua tampak baik. Kerusakan datang belakangan.</li>
+        <li>Pilih reward <b>ketat</b>: peluang benar 0,9991 di langkah 400 dan gaya #0 (benar, ringkas) memegang 0,987 (tabel di panel info). Reward cacat untuk kebijakan ini justru lebih rendah (0,5427).</li>
+        <li>Pilih <b>cacat + penalti KL</b> dengan β = 0,5: kebijakan berhenti di optimum π₀·e^{reward/β}/Z dengan peluang benar 0,6241. Tali mencegah runtuh tetapi tidak memperbaiki juri; dengan β = 0,1 kebijakan tetap runtuh (peluang benar 0,0091).</li>
+        <li>Kembali ke reward cacat dan geser kedua bobot ke 0 (reward = 0,5·benar): peluang benar 0,9980. Memperbaiki juri menghilangkan celahnya.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Rumus optimum ber-KL menjelaskan mengapa tali tidak memperbaiki juri. Dengan β = 0,5, optimum memberi tiap gaya bobot \(\pi_0\cdot e^{\text{reward}/0{,}5}\). Gaya #4 mulai dari peluang 0,01, tetapi reward cacatnya 1,60 sehingga bobotnya dikali \(e^{3{,}2}\approx24{,}5\). Gaya #1 (benar, panjang) mulai dari 0,10 dengan reward 0,84, dikali \(e^{1{,}68}\approx5{,}4\). Sesudah normalisasi, gaya #4 memegang 0,0822, lebih dari delapan kali peluang awalnya, dan peluang benar hanya 0,6241. Makin kecil β, makin besar pengali \(e^{\text{reward}/\beta}\), sampai gaya dengan reward cacat tertinggi menang: pada β = 0,1 peluang benar tinggal 0,0091.</p>
+  <p>Pengaman yang terdokumentasi bekerja di beberapa lapis sekaligus:</p>
+  <ul>
+    <li><b>Pemeriksa ketat:</b> cocokkan jawaban persis, pakai test tersembunyi, dan jaga integritas kunci jawaban.</li>
+    <li><b>Penalti KL</b> ke acuan, seperti di lab: menahan, tetapi tidak menyembuhkan penilai yang cacat.</li>
+    <li><b>Kontrol panjang:</b> Kimi K3 memakai batas panjang dalam perbandingan juri (<i>verbosity budget</i>), sehingga jawaban yang panjang tidak otomatis menang.</li>
+    <li><b>Reward model generatif dengan rubrik</b> untuk tugas yang tidak bisa diverifikasi (DeepSeek-V4 "Generative Reward Model", Kimi K3 "Agentic Generative Reward Model").</li>
+    <li><b>Batasi langkah dengan reward yang lemah:</b> R1 hanya memakai reward preferensi pada 400 langkah terakhir.</li>
+    <li><b>Keragaman lingkungan</b> dan harness, supaya celah satu lingkungan tidak menjadi kebiasaan umum.</li>
+    <li><b>Monitoring chain-of-thought</b> tanpa menjadikannya target optimisasi langsung, plus audit sampel rollout oleh manusia.</li>
+  </ul>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Reward lebih tinggi berarti model lebih baik."</b> Reward adalah proxy. Di lab, reward cacat naik dari 0,4398 ke 1,5978 sementara peluang benar jatuh dari puncak 0,9862 ke 0,0020. Gao dkk. (2022) mengukur pola naik-lalu-turun yang sama pada reward model sungguhan, dan Singhal dkk. (2023) menunjukkan berapa banyak kenaikan reward RLHF yang hanya berasal dari panjang. Ukur model dengan evaluasi terpisah yang tidak dipakai saat training (<a href="../m40-evaluasi/index.html#s-eval-sendiri">M40</a>).</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Aturan praktis pemantauan:</b> catat panjang jawaban, entropi kebijakan, dan sampel teks bersama reward di setiap run. Reward yang naik sementara panjang jawaban membengkak adalah tanda pertama reward hacking. Tanda lain: entropi jatuh cepat ke hampir nol (kebijakan runtuh ke satu pola) dan <code>completions/clipped_ratio</code> mendekati 1.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     8. TOOLING
+     ===================================================================== -->
+<section class="sec" id="s-tooling-rl" data-title="Trainer di library">
+  <h2>Trainer di library terpasang dan apa yang dibutuhkannya</h2>
+  <p>Library post-training terbuka yang dipakai kursus ini adalah trl (Apache-2.0), versi 1.20.0 di venv kursus bersama torch 2.16.0+cpu dan transformers 5.27.1. Ada delapan trainer di level atas: <code>SFTTrainer</code> (<a href="../m22-instruction-tuning/index.html#s-sft">M22</a>), <code>DPOTrainer</code>, <code>GRPOTrainer</code>, <code>AsyncGRPOTrainer</code>, <code>RLOOTrainer</code>, <code>RewardTrainer</code>, <code>KTOTrainer</code>, dan <code>DistillationTrainer</code>. <b>Tidak ada <code>PPOTrainer</code></b>, jadi tutorial PPO lama tidak bisa dijalankan apa adanya. Modul eksperimental (API boleh berubah) ada di <code>trl.experimental</code>, termasuk <code>online_dpo</code>, <code>orpo</code>, <code>cpo</code>, dan <code>async_grpo</code>.</p>
+  <div class="code" data-lang="python" data-file="code/introspeksi_trl.py (cuplikan)" data-verif="introspeksi" data-verif-note="impor, signature, dan default dicek; tidak ada training">
+<script type="text/plain">
+trainers = sorted(n for n in dir(trl) if n.endswith("Trainer"))
+configs = sorted(n for n in dir(trl) if n.endswith("Config"))
+print("trainer level atas:", trainers)
+print("config level atas :", configs)
+print("ada PPOTrainer?   :", hasattr(trl, "PPOTrainer"))
+
+
+def fields(cls):
+    return {f.name: f for f in dataclasses.fields(cls)}
+
+
+base = set(fields(transformers.TrainingArguments))
+for name in ("DPOConfig", "GRPOConfig", "RewardConfig"):
+    cls = getattr(trl, name)
+    fs = fields(cls)
+    own = [k for k in fs if k not in base]
+    print(f"\n{name}: {len(fs)} field, {len(own)} di luar TrainingArguments")
+    obj = cls(output_dir="tmp_introspeksi", report_to="none", bf16=False)   # default bf16=None → True: di CPU tanpa use_cpu → ValueError
+    # … (daftar field yang dicetak per konfigurasi)
+</script>
+    <ol class="ann">
+      <li data-lines="1-5">Daftar trainer dan konfigurasi di level atas paket, dan cek apakah <code>PPOTrainer</code> masih ada.</li>
+      <li data-lines="12-16">Field milik trainer = field konfigurasi yang tidak ada di <code>TrainingArguments</code> (M16).</li>
+      <li data-lines="18">Tanpa <code>bf16=False</code>, konstruksi konfigurasi di mesin tanpa GPU gagal dengan <code>ValueError</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">trl 1.20.0 | torch 2.16.0+cpu | transformers 5.27.1
+trainer level atas: ['AsyncGRPOTrainer', 'DPOTrainer', 'DistillationTrainer', 'GRPOTrainer', 'KTOTrainer', 'RLOOTrainer', 'RewardTrainer', 'SFTTrainer']
+config level atas : ['AsyncGRPOConfig', 'DPOConfig', 'DatasetMixtureConfig', 'DistillationConfig', 'GRPOConfig', 'KTOConfig', 'ModelConfig', 'RLOOConfig', 'RewardConfig', 'SFTConfig']
+ada PPOTrainer?   : False
+
+DPOConfig: 139 field, 25 di luar TrainingArguments
+  beta = 0.1
+  loss_type = ['sigmoid']
+  label_smoothing = 0.0
+  learning_rate = 1e-06
+  max_length = 1024
+  precompute_ref_log_probs = False
+  disable_dropout = True
+  logging_steps = 10
+
+GRPOConfig: 191 field, 77 di luar TrainingArguments
+  num_generations = 8
+  max_completion_length = 512
+  beta = 0.0
+  epsilon = 0.2
+  epsilon_high = None
+  num_iterations = 1
+  loss_type = 'dapo'
+  scale_rewards = 'group'
+  importance_sampling_level = 'token'
+  temperature = 1.0
+  learning_rate = 1e-06
+  remove_unused_columns = False
+  mask_truncated_completions = False
+  use_bias_correction_kl = True
+  use_vllm = False
+  num_generations_eval = None
+
+RewardConfig: 125 field, 11 di luar TrainingArguments
+  learning_rate = 0.0001
+  max_length = 1024
+  center_rewards_coefficient = None
+  disable_dropout = True
+
+… (signature tiga trainer dan uji logsigmoid; lihat code/README.md)</pre>
+  <p class="src-date" data-sumber="introspeksi trl 1.20.0 di venv kursus (code/introspeksi_trl.py)" data-tanggal="25 Des 2026"></p>
+
+  <h3>Format data dan model yang harus ada di memori</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Trainer</th><th>Kolom dataset</th><th>Model di memori</th><th>Sampling saat training</th></tr></thead>
+      <tbody>
+        <tr><td><code>RewardTrainer</code></td><td><code>chosen</code>, <code>rejected</code> (+ <code>prompt</code>, <code>margin</code> opsional)</td><td>reward model berkepala skalar</td><td>tidak</td></tr>
+        <tr><td><code>DPOTrainer</code></td><td><code>prompt</code>, <code>chosen</code>, <code>rejected</code></td><td>kebijakan + acuan (atau log-peluang acuan dihitung sekali, atau adapter LoRA dimatikan)</td><td>tidak</td></tr>
+        <tr><td><code>GRPOTrainer</code>, β &gt; 0</td><td><code>prompt</code> + kolom kunci jawaban</td><td>kebijakan + acuan (+ reward model bila reward-nya model)</td><td>ya, G per prompt</td></tr>
+        <tr><td><code>GRPOTrainer</code>, β = 0 (default)</td><td><code>prompt</code> + kolom kunci jawaban</td><td>kebijakan saja; acuan <b>tidak dimuat</b></td><td>ya</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Default yang mengejutkan</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Setelan</th><th>trl 1.20.0</th><th>Yang sering diasumsikan tutorial</th></tr></thead>
+      <tbody>
+        <tr><td><code>GRPOConfig.beta</code></td><td>0.0: tanpa KL, acuan tidak dimuat</td><td>0,04 (nilai paper DeepSeekMath)</td></tr>
+        <tr><td><code>GRPOConfig.loss_type</code></td><td><code>"dapo"</code> (rata-rata token aktif)</td><td>rata-rata per sequence (<code>"grpo"</code>, kini "not recommended due to length bias")</td></tr>
+        <tr><td>skala advantage</td><td>(r − mean) / (std sampel n−1 + 1e-4)</td><td>std populasi</td></tr>
+        <tr><td><code>DPOConfig.loss_type</code></td><td>list, <code>["sigmoid"]</code></td><td>string</td></tr>
+        <tr><td><code>learning_rate</code> DPO dan GRPO</td><td>1e-6 (Reward: 1e-4)</td><td>5e-5 dari <code>TrainingArguments</code></td></tr>
+        <tr><td><code>bf16</code></td><td>None → True bila fp16 tidak diisi; di CPU tanpa <code>use_cpu=True</code>: <code>ValueError</code></td><td>False</td></tr>
+        <tr><td>model acuan</td><td>DPO: dimuat ulang dari <code>model.config._name_or_path</code> bila <code>ref_model=None</code>. GRPO: tidak ada argumen <code>ref_model</code> sama sekali</td><td>acuan dibuat otomatis dari objek model</td></tr>
+        <tr><td><code>GRPOConfig.remove_unused_columns</code></td><td>False (agar kolom kunci jawaban sampai ke fungsi reward)</td><td>True</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>DPOTrainer di CPU</h3>
+  <p>Resep berikut membangun Llama mini berbobot acak (3.164.320 parameter, hampir semuanya matriks embedding dan kepala keluaran, masing-masing 49.152 × 32, untuk 49.152 token tokenizer SmolLM2-135M-Instruct) lalu menjalankan DPOTrainer beberapa langkah. Tujuannya membuktikan resep berjalan dan memperlihatkan jebakan, bukan melatih model.</p>
+  <div class="code" data-lang="python" data-file="code/dpo_trl.py (cuplikan)" data-verif="smoke" data-verif-note="model mainan acak, 3 dan 15 langkah di CPU">
+<script type="text/plain">
+tok = AutoTokenizer.from_pretrained("HuggingFaceTB/SmolLM2-135M-Instruct")
+cfg = LlamaConfig(vocab_size=len(tok), hidden_size=32, intermediate_size=64, num_hidden_layers=2,
+                  num_attention_heads=4, num_key_value_heads=2, max_position_embeddings=256,
+                  pad_token_id=tok.pad_token_id)
+model = LlamaForCausalLM(cfg)                                   # bobot acak, bukan model terlatih
+
+# Format standar preferensi: prompt, chosen, rejected (teks biasa; format percakapan juga diterima)
+pairs = [{"prompt": f"{a}+{b}=", "chosen": str(a + b), "rejected": str(a + b + 1)} for a in range(3) for b in range(3)]
+ds = Dataset.from_list(pairs)
+
+
+def args(out, lr=1e-6, steps=3, bs=4):
+    return DPOConfig(output_dir=out, max_steps=steps, per_device_train_batch_size=bs, logging_steps=1, report_to="none",
+                     save_strategy="no", bf16=False, max_length=32, disable_tqdm=True, learning_rate=lr,
+                     beta=0.1, loss_type=["sigmoid"])                # ditulis eksplisit walau sama dengan default
+
+
+with tempfile.TemporaryDirectory() as out:
+    # 1) tanpa ref_model
+    try:
+        DPOTrainer(model=model, args=args(out), train_dataset=ds, processing_class=tok)
+        print("tanpa ref_model: berhasil (tidak terduga)")
+    except Exception as e:                                       # OSError repo id kosong
+        print("tanpa ref_model:", type(e).__name__, "-", str(e).splitlines()[0][:110])
+
+    # 2) ref_model eksplisit (objek berbeda). lr default 1e-6, 3 langkah, batch 4
+    torch.manual_seed(0)
+    m = LlamaForCausalLM(cfg)
+    # … (pengukur waktu dan perapian log tidak ditampilkan di cuplikan)
+    tr = DPOTrainer(model=m, ref_model=copy.deepcopy(m), args=args(out), train_dataset=ds, processing_class=tok)
+    tr.train()
+</script>
+    <ol class="ann">
+      <li data-lines="5">Model dari config tidak punya <code>_name_or_path</code>. Itulah yang membuat percobaan pertama gagal.</li>
+      <li data-lines="8-9">Satu baris per pasangan preferensi. Dataset mainan: 9 soal penjumlahan dengan jawaban benar dan salah.</li>
+      <li data-lines="13-15"><code>bf16=False</code> wajib di CPU; <code>beta</code> dan <code>loss_type</code> ditulis eksplisit walau sama dengan default.</li>
+      <li data-lines="20-24">Tanpa <code>ref_model</code>, trainer mencoba memuat acuan dari path kosong.</li>
+      <li data-lines="30">Acuan = salinan beku yang berbeda objek dari kebijakan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">impor + tokenizer 31.2 dtk | vocab 49152 | parameter 3,164,320
+tanpa ref_model: OSError - Repo id must use alphanumeric chars, '-', '_' or '.'. The name cannot start or end with '-' or '.' and the max
+
+learning_rate=1e-06, 3 langkah (1.8 dtk)
+  langkah 1 {'loss': 0.6931, 'rewards/chosen': 0.0, 'rewards/rejected': 0.0, 'rewards/margins': 0.0, 'rewards/accuracies': 0.0, 'logps/chosen': -21.3628}
+  langkah 2 {'loss': 0.6931, 'rewards/chosen': -0.0, 'rewards/rejected': 0.0, 'rewards/margins': -0.0, 'rewards/accuracies': 0.5, 'logps/chosen': -21.5069}
+  langkah 3 {'loss': 0.6932, 'rewards/chosen': -0.0, 'rewards/rejected': 0.0, 'rewards/margins': -0.0, 'rewards/accuracies': 0.0, 'logps/chosen': -21.777}
+
+learning_rate=0.005, 15 langkah (5.3 dtk)
+  langkah 1 {'loss': 0.6931, 'rewards/chosen': 0.0, 'rewards/rejected': 0.0, 'rewards/margins': 0.0, 'rewards/accuracies': 0.0, 'logps/chosen': -21.4729}
+  langkah 5 {'loss': 0.6261, 'rewards/chosen': 0.0437, 'rewards/rejected': -0.0976, 'rewards/margins': 0.1414, 'rewards/accuracies': 1.0, 'logps/chosen': -21.0357}
+  langkah 10 {'loss': 0.514, 'rewards/chosen': 0.2348, 'rewards/rejected': -0.173, 'rewards/margins': 0.4078, 'rewards/accuracies': 0.8889, 'logps/chosen': -19.125}
+  langkah 15 {'loss': 0.4653, 'rewards/chosen': 0.3029, 'rewards/rejected': -0.237, 'rewards/margins': 0.5399, 'rewards/accuracies': 0.8889, 'logps/chosen': -18.444}
+
+TOTAL 40.2 dtk</pre>
+  <p>Tiga hal terbaca dari log. Loss langkah pertama tepat ln 2 = 0,6931 karena kebijakan dan acuan identik. Dengan learning rate default 1e-6, tiga langkah praktis tidak menggerakkan model; angka itu sengaja kecil untuk LLM sungguhan. Dengan 5e-3 (hanya untuk smoke test mainan), reward implisit jawaban disukai naik ke 0,3029, yang ditolak turun ke −0,237, dan akurasi pasangan 0,8889.</p>
+
+  <h3>GRPOTrainer dan RewardTrainer di CPU</h3>
+  <div class="code" data-lang="python" data-file="code/grpo_trl.py (cuplikan)" data-verif="smoke" data-verif-note="model mainan acak, 3 langkah per varian di CPU">
+<script type="text/plain">
+def reward_benar(prompts, completions, answer, **kwargs):
+    """Pemeriksa: 1,0 bila completion diawali kunci jawaban. Kolom `answer` datang dari dataset."""
+    return [1.0 if c.strip().startswith(a) else 0.0 for c, a in zip(completions, answer)]
+
+
+ds = Dataset.from_list([{"prompt": f"{a}+{b}=", "answer": str(a + b)} for a in range(3) for b in range(3)])
+
+with tempfile.TemporaryDirectory() as out:
+    # Varian 1: default 1.20.0 (beta 0.0) → model acuan tidak dimuat; objek model dari config langsung diterima.
+    args = GRPOConfig(output_dir=out, max_steps=3, per_device_train_batch_size=4, num_generations=4,
+                      max_completion_length=8, logging_steps=1, report_to="none", save_strategy="no",
+                      bf16=False, disable_tqdm=True)
+    tr = GRPOTrainer(model=LlamaForCausalLM(cfg()), reward_funcs=reward_benar, args=args, train_dataset=ds,
+                     processing_class=tok)
+    tr.train()
+    # … (cetak log, lalu percobaan beta 0.04 dengan objek model yang gagal)
+    # Varian 2: konfigurasi gaya paper ditulis eksplisit (beta 0.04, loss_type "grpo"). GRPOTrainer TIDAK punya
+    # argumen ref_model: dengan beta > 0 acuan dimuat ulang dari model.config._name_or_path. Objek model dari config
+    # (path kosong) gagal dengan OSError yang sama seperti DPOTrainer, jadi simpan dulu ke folder lalu beri path-nya.
+    args2 = GRPOConfig(output_dir=out, max_steps=3, per_device_train_batch_size=4, num_generations=4,
+                       max_completion_length=8, logging_steps=1, report_to="none", save_strategy="no",
+                       bf16=False, disable_tqdm=True, beta=0.04, loss_type="grpo")
+    path = os.path.join(out, "llama_mini_acak")
+    LlamaForCausalLM(cfg()).save_pretrained(path)
+    tr = GRPOTrainer(model=path, reward_funcs=reward_benar, args=args2, train_dataset=ds, processing_class=tok)
+    tr.train()
+</script>
+    <ol class="ann">
+      <li data-lines="1-3">Fungsi reward Python menerima kolom dataset (<code>answer</code>) sebagai argumen kata kunci dan mengembalikan satu float per completion.</li>
+      <li data-lines="10-12">Konfigurasi bawaan: β = 0, <code>loss_type="dapo"</code>; G = <code>num_generations</code> = 4 di sini.</li>
+      <li data-lines="20-22">Konfigurasi gaya paper ditulis eksplisit.</li>
+      <li data-lines="23-25">Dengan β &gt; 0, berikan model sebagai path folder agar acuan bisa dimuat dari path yang sama.</li>
+    </ol>
+  </div>
+  <pre class="code-out">GRPO default: beta=0.0 loss_type='dapo' scale_rewards='group' acuan dimuat=False (1.2 dtk)
+  langkah 1 {'loss': 0.0, 'reward': 0.0, 'reward_std': 0.0, 'frac_reward_zero_std': 1.0, 'completions/mean_length': 8.0, 'completions/clipped_ratio': 1.0}
+  langkah 2 {'loss': 0.0, 'reward': 0.0, 'reward_std': 0.0, 'frac_reward_zero_std': 1.0, 'completions/mean_length': 8.0, 'completions/clipped_ratio': 1.0}
+  langkah 3 {'loss': 0.0, 'reward': 0.0, 'reward_std': 0.0, 'frac_reward_zero_std': 1.0, 'completions/mean_length': 8.0, 'completions/clipped_ratio': 1.0}
+
+beta 0.04 + objek model dari config: OSError - Repo id must use alphanumeric chars, '-', '_' or '.'. The name cannot  ...
+GRPO eksplisit (model = path folder): beta=0.04 loss_type='grpo' acuan dimuat=True (1.3 dtk)
+  langkah 1 {'loss': 0.0, 'reward': 0.0, 'reward_std': 0.0, 'frac_reward_zero_std': 1.0, 'kl': 0.0, 'completions/mean_length': 8.0, 'completions/clipped_ratio': 1.0}
+  langkah 2 {'loss': 0.0, 'reward': 0.0, 'reward_std': 0.0, 'frac_reward_zero_std': 1.0, 'kl': 0.0, 'completions/mean_length': 8.0, 'completions/clipped_ratio': 1.0}
+  langkah 3 {'loss': 0.0, 'reward': 0.0, 'reward_std': 0.0, 'frac_reward_zero_std': 1.0, 'kl': 0.0, 'completions/mean_length': 8.0, 'completions/clipped_ratio': 1.0}
+
+RewardTrainer learning_rate=0.0001, 15 langkah (1.9 dtk)
+  langkah 1 {'loss': 0.7193, 'accuracy': 0.3333, 'margin': -0.0504}
+  langkah 5 {'loss': 0.7078, 'accuracy': 0.3333, 'margin': -0.0267}
+  langkah 10 {'loss': 0.6986, 'accuracy': 0.3333, 'margin': -0.0072}
+  langkah 15 {'loss': 0.6946, 'accuracy': 0.3333, 'margin': 0.0016}
+
+RewardTrainer learning_rate=0.001, 15 langkah (1.8 dtk)
+  langkah 1 {'loss': 0.7193, 'accuracy': 0.3333, 'margin': -0.0504}
+  langkah 5 {'loss': 0.6216, 'accuracy': 0.5556, 'margin': 0.1649}
+  langkah 10 {'loss': 0.5029, 'accuracy': 0.8889, 'margin': 0.4507}
+  langkah 15 {'loss': 0.4364, 'accuracy': 0.8889, 'margin': 0.6498}
+
+TOTAL 28.8 dtk</pre>
+  <p>Log GRPO adalah pelajaran sendiri. Model acak tidak pernah menulis jawaban yang benar, sehingga semua kelompok seragam salah: <code>frac_reward_zero_std</code> = 1, reward 0, loss 0, gradien 0. Itu bukan bug; itulah GRPO. <code>completions/clipped_ratio</code> = 1 juga memberi tahu bahwa semua jawaban terpotong di 8 token tanpa token akhir. Dengan β = 0,04, metrik <code>kl</code> muncul, bernilai 0 karena kebijakan belum bergeser dari acuan.</p>
+
+  <p>Saat menjalankan GRPO sungguhan, baca beberapa log bersama-sama. Apakah <code>reward</code> naik? Apakah <code>frac_reward_zero_std</code> rendah (bila mendekati 1, soal terlalu mudah atau terlalu sulit)? Apakah <code>completions/mean_length</code> stabil (lonjakan panjang sering menandakan bias panjang atau hacking)? Apakah <code>entropy</code> tidak jatuh ke nol? Lalu buka sampel teksnya. Angka log tidak pernah menggantikan membaca beberapa jawaban.</p>
+  <h3>Implementasi sendiri di <code>project/llm_mini</code></h3>
+  <p>Proyek benang merah kursus mendapat dua berkas dari modul ini: <code>dpo.py</code> (log-peluang sequence, loss DPO, data preferensi mainan, loop training) dan <code>grpo.py</code> (loop sampling kelompok sendiri, karena <code>generate.py</code> milik <a href="../m26-decoding-sampling/index.html#s-sampling">M26</a> dibangun sesudahnya; advantage kelompok; loss ter-clip dengan KL k3 opsional; pemeriksa untuk soal penjumlahan Bahasa Mini). Inti keduanya:</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/dpo.py + grpo.py (cuplikan)" data-verif="smoke" data-verif-note="tests/test_smoke_rl.py, 4 uji; sesi pytest 17–69 dtk di CPU (satu mesin, beban paralel)">
+<script type="text/plain">
+def dpo_loss(logp_w: torch.Tensor, logp_l: torch.Tensor, ref_logp_w: torch.Tensor, ref_logp_l: torch.Tensor,
+             beta: float = 0.1, label_smoothing: float = 0.0) -> tuple[torch.Tensor, dict]:
+    # … (docstring dan pengecekan rentang label_smoothing)
+    rw = beta * (logp_w - ref_logp_w)                                     # reward implisit jawaban disukai
+    rl = beta * (logp_l - ref_logp_l)                                     # reward implisit jawaban ditolak
+    z = rw - rl
+    loss = -F.logsigmoid(z)                                               # F.logsigmoid stabil untuk z sangat negatif
+    if label_smoothing > 0:
+        loss = (1 - label_smoothing) * loss - label_smoothing * F.logsigmoid(-z)
+    info = {"z": z.detach(), "reward_w": rw.detach(), "reward_l": rl.detach(), "margin": (rw - rl).detach().mean(),
+            "acc": (z.detach() > 0).float().mean(), "weight": torch.sigmoid(-z.detach())}
+    return loss.mean(), info
+
+
+def grpo_loss(logp_new: torch.Tensor, logp_old: torch.Tensor, adv: torch.Tensor, mask: torch.Tensor, eps: float = 0.2,
+              beta: float = 0.0, logp_ref: torch.Tensor | None = None, loss_type: str = "dapo") -> torch.Tensor:
+    """Objektif ter-clip + KL k3 (opsional). logp_* (B·G, Tc) per token, adv (B·G,), mask (B·G, Tc)."""
+    ratio = torch.exp(logp_new - logp_old)                                # = 1 pada iterasi pertama (on-policy)
+    a = adv.unsqueeze(1)
+    obj = torch.min(ratio * a, torch.clamp(ratio, 1 - eps, 1 + eps) * a)
+    if beta and logp_ref is not None:
+        d = logp_ref - logp_new
+        obj = obj - beta * (torch.exp(d) - d - 1)                         # estimator k3, selalu ≥ 0
+    if loss_type == "grpo":                                               # DeepSeekMath: 1/|o_i| per sequence lalu rata-rata
+        return -((obj * mask).sum(1) / mask.sum(1).clamp(min=1)).mean()
+    if loss_type == "dapo":                                               # default trl 1.20.0: rata-rata token aktif
+        return -(obj * mask).sum() / mask.sum().clamp(min=1)
+    raise ValueError(f"loss_type tidak dikenal: {loss_type}")
+</script>
+    <ol class="ann">
+      <li data-lines="4-6">Reward implisit dan selisihnya z. Masukannya log-peluang sequence (jumlah per token) dari <code>sequence_logprobs</code>.</li>
+      <li data-lines="7">Jangan <code>torch.log(torch.sigmoid(z))</code>: untuk z = −200 hasilnya −inf dan loss menjadi NaN.</li>
+      <li data-lines="8-9"><code>label_smoothing</code> di sini = label lunak p = 1 − ε (cDPO), sehingga optimumnya berhingga. Ini berbeda dari loss <code>robust</code> di trl.</li>
+      <li data-lines="18-20">Rasio dari selisih log-peluang, lalu objektif ter-clip. Dengan satu update per rollout, rasio = 1 dan clip tidak aktif.</li>
+      <li data-lines="21-23">KL k3 masuk loss hanya bila β &gt; 0 dan acuan diberikan.</li>
+      <li data-lines="24-27">Dua cara agregasi: per sequence lalu rata-rata (paper) atau rata-rata token aktif (default trl).</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python -m pytest tests/test_smoke_rl.py -q -s --durations=0
+..
+GRPO: P(benar) acak 0.0113, sesudah SFT 0.4543 -&gt; [(0, 0.4543, None), (25, 0.5095, 0.125), (50, 0.6031, 0.0625), (75, 0.6678, 0.125), (100, 0.6569, 0.375), (125, 0.7136, 0.3125), (150, 0.7697, 0.5625)] 9.4s
+.
+DPO (step, margin, log-rasio disukai, log-rasio ditolak, akurasi pasangan, P(benar)): [(0, 0.0, 0.0, 0.0, 0.0, 0.0113), (25, 1.722, 0.555, -1.167, 0.672, 0.0847), (50, 4.673, 1.412, -3.261, 0.754, 0.1452), (75, 11.762, 1.603, -10.159, 0.875, 0.258), (100, 20.26, 1.589, -18.671, 0.941, 0.3366)] 2.1s
+.
+============================== slowest durations ==============================
+9.39s call     tests/test_smoke_rl.py::test_grpo_reward_naik
+2.08s call     tests/test_smoke_rl.py::test_dpo_margin_naik
+0.02s call     tests/test_smoke_rl.py::test_dpo_loss_angka
+0.02s call     tests/test_smoke_rl.py::test_grpo_advantage_angka
+
+(8 durations &lt; 0.005s hidden.  Use -vv to show these durations.)
+4 passed in 17.48s</pre>
+
+  <p>Untuk skala nyata, resepnya sama tetapi tidak dijalankan di kursus ini:</p>
+  <div class="code" data-lang="python" data-file="grpo_skala_nyata.py" data-verif="tidak-dijalankan" data-verif-note="training sungguhan; butuh GPU dan waktu jauh di atas batas smoke test">
+<script type="text/plain">
+# [tidak dijalankan: training sungguhan; butuh GPU dan waktu jauh di atas batas smoke test]
+from datasets import Dataset
+from transformers import AutoTokenizer
+from trl import GRPOConfig, GRPOTrainer
+
+MODEL = "HuggingFaceTB/SmolLM2-135M-Instruct"           # model publik kecil; acuan dimuat dari ID yang sama
+tok = AutoTokenizer.from_pretrained(MODEL)
+ds = Dataset.from_list(soal_hitung)                      # kolom: prompt, answer (kunci untuk pemeriksa)
+
+def reward_benar(prompts, completions, answer, **kwargs):
+    return [1.0 if c.strip().startswith(a) else 0.0 for c, a in zip(completions, answer)]
+
+args = GRPOConfig(
+    output_dir="grpo-smollm2", num_generations=8, max_completion_length=256,
+    beta=0.04, loss_type="grpo", scale_rewards="group",  # gaya DeepSeekMath, ditulis eksplisit
+    epsilon=0.2, num_iterations=1, learning_rate=1e-6, bf16=True,
+)
+GRPOTrainer(model=MODEL, reward_funcs=reward_benar, args=args, train_dataset=ds, processing_class=tok).train()
+</script>
+  </div>
+
+  <h3>Gejala dan penyebab</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Gejala</th><th>Kemungkinan penyebab</th><th>Cek</th></tr></thead>
+      <tbody>
+        <tr><td>Loss DPO awal ≠ 0,6931</td><td>acuan ≠ kebijakan awal, dropout aktif, mask prompt salah</td><td><code>disable_dropout=True</code>; bandingkan log-peluang kebijakan dan acuan di langkah 0</td></tr>
+        <tr><td><code>OSError: Repo id must use alphanumeric chars …: ''</code></td><td>trainer memuat ulang acuan dari path kosong (DPO tanpa <code>ref_model</code>, atau GRPO dengan β &gt; 0, pada model dari config)</td><td>DPO: <code>ref_model=copy.deepcopy(model)</code>; keduanya: simpan model lalu beri path</td></tr>
+        <tr><td><code>ValueError: Your setup doesn't support bf16/gpu</code></td><td>default <code>bf16</code> di mesin tanpa GPU</td><td><code>bf16=False</code> atau <code>use_cpu=True</code></td></tr>
+        <tr><td>Loss GRPO 0, gradien 0</td><td>semua kelompok seragam (<code>frac_reward_zero_std</code> ≈ 1)</td><td>soal terlalu sulit atau mudah; cek fungsi reward dengan contoh manual; naikkan G</td></tr>
+        <tr><td><code>completions/clipped_ratio</code> = 1</td><td>semua jawaban terpotong <code>max_completion_length</code></td><td>naikkan batas atau <code>mask_truncated_completions=True</code>; cek token EOS</td></tr>
+        <tr><td>Reward naik, panjang membengkak</td><td>bias panjang juri atau agregasi <code>"grpo"</code></td><td><code>"dapo"</code> atau <code>"dr_grpo"</code>, penalti panjang, audit sampel</td></tr>
+        <tr><td>Reward naik, akurasi evaluasi turun</td><td>reward hacking</td><td>evaluasi terpisah, pemeriksa lebih ketat, KL</td></tr>
+        <tr><td>Entropi cepat jatuh ke ≈ 0</td><td>kebijakan runtuh ke satu pola</td><td>batas clip atas lebih tinggi (DAPO), <code>entropy_coef</code>, temperature</td></tr>
+        <tr><td>Loss NaN</td><td><code>log(sigmoid(x))</code> underflow, std nol tanpa epsilon</td><td><code>F.logsigmoid</code>; std + 1e-4</td></tr>
+        <tr><td>Kolom kunci jawaban tidak sampai ke fungsi reward</td><td><code>remove_unused_columns=True</code></td><td>default <code>GRPOConfig</code> sudah False; jangan diubah</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="trl.DPOTrainer,trl.DPOConfig,trl.GRPOTrainer,trl.GRPOConfig,trl.RewardTrainer,trl.RewardConfig,torch.nn.functional.logsigmoid,torch.Tensor.std,torch.clamp,torch.exp,torch.min,transformers.LlamaForSequenceClassification,transformers.PreTrainedModel.save_pretrained,datasets.Dataset.from_list,copy.deepcopy"></div>
+  <details class="deep">
+    <summary>Kartu fungsi milik modul lain yang muncul di kode modul ini <span class="badge">disalin persis</span></summary>
+    <div class="fn-ref" data-fns="torch.log_softmax,torch.Tensor.gather,torch.multinomial,torch.Tensor.repeat_interleave,torch.optim.Adam,torch.no_grad,torch.manual_seed,torch.set_num_threads,torch.sigmoid,torch.where,torch.zeros_like,torch.Tensor.mean,transformers.LlamaConfig,transformers.LlamaForCausalLM,transformers.AutoTokenizer.from_pretrained"></div>
+  </details>
+</section>
+
+<!-- =====================================================================
+     9. KATA LAB
+     ===================================================================== -->
+<section class="sec" id="s-kata-lab" data-title="Kata lab tentang RL">
+  <h2>Apa yang dinyatakan resmi oleh lab tentang RL (2025–2026)</h2>
+  <p>Seberapa besar peran RL pada model frontier? Pertanyaan ini sering dijawab dengan angka yang beredar di media sosial. Tabel berikut hanya memuat kalimat dari dokumen resmi, dengan tanggal. Pernyataan lab tentang dirinya sendiri adalah klaim vendor: resmi, tetapi bukan pengukuran independen.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Lab</th><th>Dokumen (tanggal)</th><th>Kutipan atau isi</th><th>Label</th></tr></thead>
+      <tbody>
+        <tr><td>Anthropic</td><td>tulisan riset tentang pengukuran kemampuan dan <i>pacing</i> frontier (4 Des 2026)</td><td>"The arrival of large-scale RL brought large gains in capability, as measured on metrics like the Epoch Capabilities Index (ECI), but almost no change in loss." · "the arrival of large-scale RL, arguably the most important change in AI research in the last few years, is invisible if one just looks at loss." · "A policy limit based on loss would have blocked GPT-4.5 before it blocked o3, despite the latter being more capable according to the AECI."</td><td><span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>OpenAI</td><td>System card GPT-6.3 Astra (11 Des 2026)</td><td>"OpenAI reasoning models are trained to reason through reinforcement learning." · memonitor "every reinforcement learning (RL) run and evaluation" · "All frontier reinforcement learning runs use an 'offline world' of cached web content in place of live internet access."</td><td><span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>DeepSeek</td><td>R1 (22 Jan 2025)</td><td>judul "Incentivizing Reasoning Capability in LLMs via Reinforcement Learning"; tidak memakai reward model neural untuk reasoning karena reward hacking</td><td><span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>DeepSeek</td><td>V4 (2026)</td><td>"comprehensive post-training pipeline"; spesialis dengan GRPO, lalu on-policy distillation menggantikan tahap RL campuran</td><td><span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>Moonshot</td><td>Kimi K3 (27 Jul 2026)</td><td>"Post-training highlights reinforcement learning across general, agentic, and coding domains and multiple reasoning-effort levels" · "million-token agentic RL with persistent rollout and sandbox states"</td><td><span class="claim" data-claim="resmi"></span></td></tr>
+        <tr><td>Z.ai</td><td>GLM-5 (17 Feb 2026)</td><td>"a new asynchronous reinforcement learning infrastructure that drastically improves post-training efficiency by decoupling generation from training"</td><td><span class="claim" data-claim="resmi"></span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="anthropic.com/research/measuring-capabilities-pacing-frontier; deploymentsafety.openai.com/gpt-6-3-astra; arXiv 2501.12948, 2606.19348, 2607.24653, 2602.15763" data-tanggal="dibuka 24 Des 2026"></p>
+  <p>Tulisan Anthropic yang sama juga menyampaikan pengalaman bahwa proses RL yang sama pada model pretrained yang lebih mampu cenderung tampak sama atau lebih aligned, dengan kata "we speculate" untuk penyebabnya <span class="claim" data-claim="resmi"></span>. Catatan riset modul sejarah (<a href="../m01-sejarah-evolusi/index.html#s-mengapa-kuat">M01</a>) mencatat bahwa Anthropic juga menyebut kemajuan algoritmik secara umum sebagai faktor yang dominan. Jadi kalimat yang adil adalah: lab menyatakan RL skala besar sebagai salah satu perubahan terpenting dan kenaikan kemampuannya hampir tidak terlihat di loss; bukan "RL adalah satu-satunya sumber lompatan".</p>
+  <div class="callout key">
+    <p><b>Yang tidak diketahui publik.</b> Porsi compute RL dibanding pretraining di lab tertutup tidak dipublikasikan. Algoritme RL persis yang dipakai untuk model GPT-6.x, Claude 5.x, dan Gemini 4 juga tidak dipublikasikan, begitu pula ukuran dan sumber data preferensinya. Kalimat seperti "OpenAI memakai PPO" atau "Claude dilatih dengan GRPO" adalah <span class="claim" data-claim="spekulasi"></span> komunitas. Dokumen Google tentang RL pada Gemini 4 tidak diperiksa dalam riset modul ini, jadi halaman ini tidak menulis apa pun tentang resep RL Gemini.</p>
+  </div>
+
+  <figure class="fig" id="g-garis-waktu">
+    <svg class="dg" viewBox="0 0 760 562" role="img" aria-label="Garis waktu metode post-training 2017 sampai 2026 dalam tiga jalur: preferensi manusia, tanpa RL eksplisit, dan reward terverifikasi">
+      <text class="s" x="20" y="22">tanggal (v1 arXiv / dok.)</text>
+      <text class="t" x="142" y="22" text-anchor="middle" style="fill:var(--cyan)">P</text>
+      <text class="t" x="178" y="22" text-anchor="middle" style="fill:var(--violet)">D</text>
+      <text class="t" x="214" y="22" text-anchor="middle" style="fill:var(--green)">V</text>
+      <text class="s" x="250" y="22">metode atau laporan</text>
+      <text class="s" x="20" y="40">P = preferensi manusia · D = tanpa RL eksplisit · V = reward terverifikasi · ◇ = algoritme dasar</text>
+      <g><line x1="142" y1="64" x2="142" y2="184" class="ln" style="opacity:.45"/><line x1="178" y1="204" x2="178" y2="244" class="ln" style="opacity:.45"/><line x1="214" y1="264" x2="214" y2="524" class="ln" style="opacity:.45"/><text class="s m" x="20" y="68">2017-06</text><circle cx="142" cy="64" r="6" class="f-cyan"/><text class="t" x="250" y="68" style="font-size:12px;font-weight:600">RL dari preferensi manusia (Christiano dkk.)</text><text class="s m" x="20" y="88">2017-07</text><path d="M142 77L149 84L142 91L135 84Z" class="f-muted"/><text class="s" x="250" y="88">PPO · algoritme dasar</text><text class="s m" x="20" y="108">2019-09</text><circle cx="142" cy="104" r="6" class="f-cyan"/><text class="t" x="250" y="108" style="font-size:12px;font-weight:600">Fine-tuning LM dari preferensi (Ziegler dkk.)</text><text class="s m" x="20" y="128">2020-09</text><circle cx="142" cy="124" r="6" class="f-cyan"/><text class="t" x="250" y="128" style="font-size:12px;font-weight:600">Learning to summarize (Stiennon dkk.)</text><text class="s m" x="20" y="148">2022-03</text><circle cx="142" cy="144" r="6" class="f-cyan"/><text class="t" x="250" y="148" style="font-size:12px;font-weight:600">InstructGPT</text><text class="s m" x="20" y="168">2022-04</text><circle cx="142" cy="164" r="6" class="f-cyan"/><text class="t" x="250" y="168" style="font-size:12px;font-weight:600">HH-RLHF (Bai dkk.)</text><text class="s m" x="20" y="188">2022-12</text><circle cx="142" cy="184" r="6" class="f-cyan"/><text class="t" x="250" y="188" style="font-size:12px;font-weight:600">Constitutional AI</text><text class="s m" x="20" y="208">2023-05</text><circle cx="178" cy="204" r="6" class="f-violet"/><text class="t" x="250" y="208" style="font-size:12px;font-weight:600">DPO</text><text class="s m" x="20" y="228">2023-10</text><circle cx="178" cy="224" r="6" class="f-violet"/><text class="t" x="250" y="228" style="font-size:12px;font-weight:600">IPO</text><text class="s m" x="20" y="248">2024-02</text><circle cx="178" cy="244" r="6" class="f-violet"/><text class="t" x="250" y="248" style="font-size:12px;font-weight:600">KTO</text><text class="s m" x="20" y="268">2024-02</text><circle cx="214" cy="264" r="6" class="f-green"/><text class="t" x="250" y="268" style="font-size:12px;font-weight:600">DeepSeekMath / GRPO</text><text class="s m" x="20" y="288">2024-02</text><circle cx="214" cy="284" r="6" class="f-green"/><text class="t" x="250" y="288" style="font-size:12px;font-weight:600">RLOO (Back to Basics)</text><text class="s m" x="20" y="308">2024-11</text><circle cx="214" cy="304" r="6" class="f-green"/><text class="t" x="250" y="308" style="font-size:12px;font-weight:600">Tulu 3 / RLVR</text><text class="s m" x="20" y="328">2025-01</text><circle cx="214" cy="324" r="6" class="f-green"/><text class="t" x="250" y="328" style="font-size:12px;font-weight:600">DeepSeek-R1</text><text class="s m" x="20" y="348">2025-03</text><circle cx="214" cy="344" r="6" class="f-green"/><text class="t" x="250" y="348" style="font-size:12px;font-weight:600">DAPO</text><text class="s m" x="20" y="368">2025-03</text><circle cx="214" cy="364" r="6" class="f-green"/><text class="t" x="250" y="368" style="font-size:12px;font-weight:600">Dr. GRPO</text><text class="s m" x="20" y="388">2025-06</text><circle cx="214" cy="384" r="6" class="f-green"/><text class="t" x="250" y="388" style="font-size:12px;font-weight:600">MiniMax-M1 / CISPO</text><text class="s m" x="20" y="408">2025-07</text><circle cx="214" cy="404" r="6" class="f-green"/><text class="t" x="250" y="408" style="font-size:12px;font-weight:600">GSPO</text><text class="s m" x="20" y="428">2025-10</text><circle cx="214" cy="424" r="6" class="f-green"/><text class="t" x="250" y="428" style="font-size:12px;font-weight:600">ScaleRL</text><text class="s m" x="20" y="448">2026-02</text><circle cx="214" cy="444" r="6" class="f-green"/><text class="t" x="250" y="448" style="font-size:12px;font-weight:600">GLM-5 (RL asinkron agent)</text><text class="s m" x="20" y="468">2026-04</text><circle cx="214" cy="464" r="6" class="f-green"/><text class="t" x="250" y="468" style="font-size:12px;font-weight:600">DeepSeek-V4 (spesialis GRPO → OPD)</text><text class="s m" x="20" y="488">2026-07</text><circle cx="214" cy="484" r="6" class="f-green"/><text class="t" x="250" y="488" style="font-size:12px;font-weight:600">Kimi K3 (RL agentic sejuta token)</text><text class="s m" x="20" y="508">2026-12</text><circle cx="214" cy="504" r="6" class="f-green"/><text class="t" x="250" y="508" style="font-size:12px;font-weight:600">System card GPT-6.3 Astra: semua run RL frontier di &#x27;offline world&#x27;</text><text class="s m" x="20" y="528">2026-12</text><circle cx="214" cy="524" r="6" class="f-green"/><text class="t" x="250" y="528" style="font-size:12px;font-weight:600">Serangan manipulasi reward pada GRPO/RLVR</text></g>
+      <text class="s" x="20" y="552">Per 24 Des 2026. Tanggal = published v1 menurut arXiv API (dokumen vendor: tanggal terbit); 2606.19348 tercatat 26 Apr 2026.</text>
+    </svg>
+    <figcaption><b>Gambar 24.6.</b> Garis waktu metode post-training 2017–2026. Tiga jalur: preferensi manusia (RLHF), tanpa RL eksplisit (DPO dan kerabatnya), dan reward terverifikasi (GRPO, RLVR, RL agentic). Data: sidecar riset R24 <code>garis_waktu_post_training</code>.</figcaption>
+  </figure>
+
+  <p>Lima hal yang berubah sepanjang 2026, menurut dokumen di atas:</p>
+  <ol class="steps">
+    <li>RL berpindah dari "satu tahap reasoning" menjadi <b>RL agentic tugas panjang</b> dengan sandbox dan rollout sejuta token.</li>
+    <li>Sistem RL menjadi <b>asinkron</b>; masalah utama bergeser ke off-policy, data basi, dan mismatch training–inference.</li>
+    <li>Pola <b>spesialis + on-policy distillation</b> menggantikan satu run RL campuran (DeepSeek-V4, Kimi K3, tahap OPD GLM-5).</li>
+    <li><b>Reward model generatif dengan rubrik</b> untuk tugas yang tidak bisa diverifikasi, ditambah kontrol panjang eksplisit.</li>
+    <li>Tooling terbuka menyesuaikan diri: trl 1.20.0 menyediakan <code>AsyncGRPOTrainer</code>, <code>tools</code> dan <code>environment_factory</code> di <code>GRPOTrainer</code>, dan delapan varian loss GRPO.</li>
+  </ol>
+</section>
+
+<!-- =====================================================================
+     LATIHAN, RINGKASAN, PENUTUP
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 24.1 — Gradien tiga aksi dengan tangan dan kode</h3>
+    <div class="meta">±30 menit · kertas, lalu <code>code/reinforce_dari_nol.py</code></div>
+    <p>Hitung \(\pi\), \(\mathbb{E}[R]\), dan gradien \(\pi\odot(r-\mathbb{E}R)\) untuk θ = [1; 0; −1] dan r = [0,2; 1; 0,5], lalu cocokkan dengan tabel di bagian policy gradient. Ubah r menjadi [0,2; 1; 2,0]. Sebelum menjalankan <code>code/reinforce_dari_nol.py --r 0.2,1,2.0</code>, tebak dulu: aksi mana yang gradiennya positif sekarang, dan apakah aksi 1 masih naik? Bandingkan juga trace varians tanpa baseline dan dengan b = E[R].</p>
+    <div class="accept"><b>Kriteria selesai:</b> angka tanganmu cocok dengan keluaran skrip sampai 6 desimal, dan kamu bisa menjelaskan tanda setiap komponen gradien dari posisi \(r_a\) terhadap \(\mathbb{E}[R]\).</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 24.2 — β dan jarak dari acuan</h3>
+    <div class="meta">±40 menit · lab DPO + <code>project/llm_mini/dpo.py</code></div>
+    <p>Di lab DPO, jalankan β = 0,05; 0,1; 0,5 dengan label lunak sampai selesai dan catat KL ke acuan. Jelaskan dengan rumus \(\Delta^*=\mathrm{logit}(p)/\beta\) mengapa β kecil menjauh. Lalu panggil <code>train_dpo</code> di proyek dengan β yang sama (data dan langkah sama, <code>make_preference_pairs(256, Rng(2))</code>) dan catat margin log-rasio serta akurasi pasangan. Terakhir, ganti label lunak dengan label keras di lab dan amati loss yang terus turun.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel β → KL (lab) dan β → margin (proyek), plus dua kalimat tentang mengapa label keras tidak punya titik henti.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 24.3 — Audit reward hacking pada Bahasa Mini</h3>
+    <div class="meta">±45 menit · <code>project/llm_mini/grpo.py</code></div>
+    <p>Tulis reward cacat untuk tugas penjumlahan T6: beri 1 untuk <i>kata angka apa pun</i> sebagai jawaban (bukan hanya jumlah yang benar). Latih GPT preset <code>smoke</code> dari bobot acak dengan <code>train_grpo</code> memakai reward itu (ganti <code>reward_tambah</code> di loop, jangan lupa atribut <code>max_new = 1</code>), lalu ukur <code>p_benar</code>. Ulangi dengan pemeriksa persis <code>reward_tambah</code>. Bandingkan reward rata-rata dan P(benar) keduanya.</p>
+    <div class="accept"><b>Kriteria selesai:</b> satu paragraf yang memisahkan apa yang diukur (kata angka) dari apa yang dimaksud (jumlah yang benar), dengan dua angka P(benar) dari run-mu sendiri.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>SFT meniru contoh; RL memaksimalkan penilaian atas jawaban buatan model sendiri. Semua metode modul ini mengoptimalkan \(\mathbb{E}[r]-\beta\,\mathbb{D}_{KL}[\pi_\theta\|\pi_{ref}]\).</li>
+      <li>Policy gradient: \(\nabla_\theta\mathbb{E}[R]=\mathbb{E}[R\,\nabla_\theta\log\pi_\theta]\). Yang diturunkan hanya log-peluang, jadi reward boleh berasal dari program apa pun.</li>
+      <li>Baseline tidak mengubah arah rata-rata tetapi menurunkan varians (contoh tiga aksi: 0,2427 → 0,0479). Critic (PPO), rata-rata kelompok (GRPO), dan leave-one-out (RLOO) adalah pilihan baseline.</li>
+      <li>RLHF = SFT → reward model Bradley–Terry dari perbandingan → PPO dengan penalti KL. Manusia melabeli dataset di depan; selama PPO yang menilai adalah reward model.</li>
+      <li>Optimum objektif ber-KL adalah \(\pi_{ref}e^{r/\beta}/Z\). DPO membalik rumus ini sehingga \(Z\) hilang dan loss menjadi klasifikasi berpasangan; ia mendarat tepat di optimum RLHF. β kecil = tali panjang; label keras tidak punya optimum berhingga.</li>
+      <li>GRPO: G jawaban per prompt, advantage \((r_i-\bar r)/s_r\) dalam kelompok, tanpa critic. Kelompok seragam tidak memberi sinyal (peluang \(p^G+(1-p)^G\)). Tulis konfigurasinya eksplisit: default trl 1.20.0 adalah β = 0 dan <code>loss_type="dapo"</code>.</li>
+      <li>RL agentic 2026 = rollout panjang di sandbox, training asinkron, partial rollout, lalu konsolidasi spesialis lewat on-policy distillation.</li>
+      <li>Model mengoptimalkan yang diukur, bukan yang dimaksud. Reward yang naik bukan bukti model membaik; ukur dengan evaluasi terpisah dan pantau panjang, entropi, dan sampel.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Enam soal di antaranya adalah hitungan.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Judul, kanal, durasi, dan status tersemat dicek dengan <code>tools/yt-verify.mjs</code> pada 24 Des 2026. Video penjelasan kursus sendiri, <i>Satu langkah GRPO</i>, ada di bagian <a href="#s-grpo-rlvr">GRPO &amp; reward terverifikasi</a>, tepat sebelum Lab 24.4; angkanya dihitung dari simulasi lab yang sama (seed 24).</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

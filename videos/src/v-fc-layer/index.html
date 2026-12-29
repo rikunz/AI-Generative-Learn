@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<!-- v-fc-layer (M04): "Satu layer linear: dari dot product sampai lipatan ruang", 90 detik, tanpa suara.
+     Storyboard: research/R04-neuron-mlp.md §8. Semua angka dihitung di halaman ini dari bobot yang sama dengan lab M04
+     (lab-neuron, lab-fc-anatomi, contoh kolaps §2.3, lab-ruang-dilipat); tidak ada hasil yang diketik tangan. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Satu layer linear: dari dot product sampai lipatan ruang</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-fc-layer" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M04</b><span>Neuron, Fully Connected Layer &amp; MLP</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/nn.js"></script>
+<script src="../common/kit.js"></script>
+<script>
+const { seg, lerp, id, clamp } = Kit, PI = Math.PI;
+const g = document.getElementById('cv').getContext('2d');
+const C = { acc: '#f25fb4', cyan: '#3ec7e9', yel: '#f6c445', vio: '#a68cff', gre: '#3fd093', ora: '#ff8a4c', ink: '#e9ecf3', ink2: '#c3cad7', mut: '#8b95a9', line: '#2a3142', line2: '#3a4358', panel: '#141821', panel2: '#1b2130' };
+const MONO = '"JetBrains Mono", Consolas, monospace', SANS = 'Inter, "Segoe UI", system-ui, sans-serif';
+
+/* ---------- format angka Indonesia ---------- */
+const nf = (v, d = 2) => { let s = (Math.round(v * 10 ** d) / 10 ** d).toFixed(d); if (s.includes('.')) s = s.replace(/0+$/, '').replace(/\.$/, ''); if (s === '-0') s = '0'; return s.replace('.', ',').replace('-', '−'); };
+const nfp = (v) => (v < 0 ? `(${nf(v)})` : nf(v)); // faktor negatif diberi kurung
+const fx = (v, d = 2) => id(Math.abs(v) < 0.5 * 10 ** -d ? 0 : v, d);
+const ribu = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+/* ---------- alat gambar ---------- */
+const T = (s, x, y, o = {}) => { g.save(); g.globalAlpha *= o.a ?? 1; g.font = `${o.w || 600} ${o.size || 30}px ${o.mono ? MONO : SANS}`; g.fillStyle = o.color || C.ink; g.textAlign = o.align || 'left'; g.textBaseline = 'middle'; g.fillText(s, x, y); g.restore(); };
+const seq = (parts, x, y, o = {}) => { g.save(); g.font = `${o.w || 700} ${o.size || 40}px ${o.sans ? SANS : MONO}`; g.textBaseline = 'middle'; g.textAlign = 'left'; const ws = parts.map(([s]) => g.measureText(s).width), W = ws.reduce((a, b) => a + b, 0); let cx = o.align === 'center' ? x - W / 2 : o.align === 'right' ? x - W : x; const base = g.globalAlpha; parts.forEach(([s, col, a = 1], i) => { g.globalAlpha = base * (o.a ?? 1) * a; g.fillStyle = col || C.ink; g.fillText(s, cx, y); cx += ws[i]; }); g.restore(); return W; };
+const box = (x, y, w, h, r, fill, stroke, lw = 2) => { g.beginPath(); g.roundRect(x, y, w, h, r); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); } };
+const arrow = (x0, y0, x1, y1, col, lw = 3, head = 16) => { const a = Math.atan2(y1 - y0, x1 - x0); g.strokeStyle = col; g.fillStyle = col; g.lineWidth = lw; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1 - Math.cos(a) * head * 0.7, y1 - Math.sin(a) * head * 0.7); g.stroke(); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x1 - head * Math.cos(a - 0.42), y1 - head * Math.sin(a - 0.42)); g.lineTo(x1 - head * Math.cos(a + 0.42), y1 - head * Math.sin(a + 0.42)); g.closePath(); g.fill(); };
+const dot = (x, y, r, fill, stroke) => { g.beginPath(); g.arc(x, y, r, 0, 2 * PI); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 2.5; g.stroke(); } };
+const fade = (t, a, b, fi = 0.5, fo = 0.4) => Math.min(seg(t, a, a + fi), 1 - seg(t, b - fo, b));
+const vec = (vals, x, y, o = {}) => { // vektor kolom berkurung, pusat di (x, y)
+  const ch = o.ch || 62, cw = o.cw || 118, h = ch * vals.length, top = y - h / 2;
+  g.save(); g.globalAlpha *= o.a ?? 1; g.strokeStyle = o.br || C.ink2; g.lineWidth = 3; [[x - cw / 2, 1], [x + cw / 2, -1]].forEach(([bx, s]) => { g.beginPath(); g.moveTo(bx + 12 * s, top); g.lineTo(bx, top); g.lineTo(bx, top + h); g.lineTo(bx + 12 * s, top + h); g.stroke(); });
+  vals.forEach((v, i) => T(typeof v === 'string' ? v : nf(v), x, top + ch * (i + 0.5), { mono: true, size: o.size || 36, w: 700, color: (o.colors && o.colors[i]) || o.color || C.ink, align: 'center', a: o.va ? o.va[i] : 1 }));
+  if (o.label) T(o.label, x, o.ly ?? top - 30, { size: 30, w: 650, color: o.lc || C.mut, align: 'center' });
+  g.restore();
+};
+
+/* ---------- data, sama dengan lab M04 ---------- */
+// adegan 1–2: vektor uji lab-neuron
+const N1 = { x: [2, 1], w: [1, 2], b: -2 }, z1 = N1.w[0] * N1.x[0] + N1.w[1] * N1.x[1] + N1.b;
+// adegan 3: bawaan lab-fc-anatomi (dua baris pertama = contoh 3 → 2 di §2.2)
+const W4 = [[0.5, -1, 2], [1.5, 0, -0.5], [-1, 1, 1], [0.2, 0.3, -0.4]], X3 = [1, 2, -1], B4 = [0.1, -0.2, 0, 0.5];
+const Y4 = W4.map((r, i) => r.reduce((s, w, j) => s + w * X3[j], B4[i]));
+// adegan 4: bukti kolaps §2.3
+const W1 = W4.slice(0, 2), b1 = B4.slice(0, 2), W2 = [[1, 2], [-1, 0.5]], b2 = [0.5, 0];
+const mv = (M, v) => M.map((r) => r.reduce((s, w, j) => s + w * v[j], 0)), add = (a, b) => a.map((v, i) => v + b[i]);
+const H1 = add(mv(W1, X3), b1), Yd = add(mv(W2, H1), b2), Wp = W2.map((r) => [0, 1, 2].map((j) => r[0] * W1[0][j] + r[1] * W1[1][j])), bp = add(mv(W2, b1), b2), Yp = add(mv(Wp, X3), bp);
+const Hr = H1.map((v) => Math.max(0, v)), Yr = add(mv(W2, Hr), b2);
+// adegan 5–6: lab-ruang-dilipat, 2 → 3 (ReLU) → 1, bobot dirancang tangan (R04 §7.3)
+const FOLD = { W1: [[0, 1], [-0.866025, -0.5], [0.866025, -0.5]], b1: [-0.36, -0.36, -0.36], b2: -0.02 };
+const relu = (z) => Math.max(0, z), lin = (z) => z;
+const s1 = (x1, x2) => FOLD.W1.map((w, k) => w[0] * x1 + w[1] * x2 + FOLD.b1[k]);
+const outOf = (x1, x2, f) => s1(x1, x2).map(f).reduce((a, v) => a + v, FOLD.b2);
+const posAt = (x1, x2, tt) => { const s = s1(x1, x2); if (tt <= 1) return [(1 - tt) * x1 + tt * s[0], (1 - tt) * x2 + tt * s[1], tt * s[2]]; const a = tt - 1; return s.map((z) => (1 - a) * z + a * relu(z)); };
+const P = (() => { const r = NN.rng(11), out = []; for (let i = 0; i < 300; i++) { const u1 = r.uniform(), u2 = r.uniform(), disk = i < 150, rad = disk ? 0.35 * u1 : 0.8 + 0.2 * u1, th = 2 * PI * u2; out.push([rad * Math.cos(th), rad * Math.sin(th), disk ? 0 : 1]); } return out; })();
+const benar = (f) => P.filter(([a, b, k]) => (outOf(a, b, f) > 0 ? 1 : 0) === k).length;
+const ACC = { relu: benar(relu), lin: benar(lin) }, DISK0 = P.filter(([a, b, k]) => !k && s1(a, b).every((z) => z <= 0)).length;
+const SUM1 = FOLD.b1.reduce((a, v) => a + v, 0); // baris W1 berjumlah nol, jadi lembar sesudah Linear ada di h1+h2+h3 = SUM1
+// adegan 7: GPT-2 small (config.json openai-community/gpt2; dihitung ulang di R04 §4)
+const G2 = { d: 768, L: 12, V: 50257, ctx: 1024, ff: 3072 };
+const fcBlok = (G2.d * 3 * G2.d + 3 * G2.d) + (G2.d * G2.d + G2.d) + (G2.d * G2.ff + G2.ff) + (G2.ff * G2.d + G2.d);
+const FC = G2.L * fcBlok + G2.V * G2.d, LAIN = G2.ctx * G2.d + G2.L * 2 * 2 * G2.d + 2 * G2.d, TOTAL = FC + LAIN, NFC = G2.L * 4 + 1;
+
+/* ---------- teks di layar ---------- */
+Kit.title('Satu neuron: jumlah berbobot + bias', 0.2, 11.6);
+Kit.eq('z = w_1x_1 + w_2x_2 + b', 1.6, 11.6, { left: '1330px', top: '262px' });
+Kit.sub(`Setiap input dikali bobotnya, hasilnya dijumlah, lalu ditambah bias: <b>1·2 + 2·1 − 2 = ${nf(z1)}</b>. Satu neuron hanya menghasilkan satu angka.`, 1.0, 11.6);
+Kit.title('Satu neuron = satu garis pemisah', 12.2, 24.6);
+Kit.sub('<b>w</b> menentukan arah garis: ia selalu tegak lurus padanya. <b>b</b> hanya menggeser garis sejajar dirinya. Di sisi yang diarsir, z &gt; 0.', 12.8, 24.6);
+Kit.title('Satu layer = banyak dot product serentak', 25.2, 41.6);
+Kit.sub('Setiap baris W adalah satu neuron dengan bobotnya sendiri. Empat baris berarti empat dot product, dihitung sekaligus: <b>y = Wx + b</b>.', 25.8, 41.6);
+Kit.eq('\\mathbf y = W\\mathbf x + \\mathbf b', 39.2, 41.6, { left: '1450px', top: '282px' });
+Kit.title('Tanpa aktivasi, dua layer = satu layer', 42.2, 54.6);
+Kit.eq("W_2(W_1\\mathbf x+\\mathbf b_1)+\\mathbf b_2=(W_2W_1)\\,\\mathbf x+(W_2\\mathbf b_1+\\mathbf b_2)=W'\\mathbf x+\\mathbf b'", 46.2, 50.4, { left: '96px', top: '204px', fontSize: '40px' });
+Kit.sub('Dua perkalian matriks bisa digabung: <b>W′ = W₂W₁</b> dan <b>b′ = W₂b₁ + b₂</b>. Hasilnya sama persis, jadi menumpuk layer linear tidak menambah kemampuan.', 42.8, 50.4);
+Kit.sub(`Sisipkan <span class="a">ReLU</span> di tengah, dan hasilnya berubah menjadi [${Yr.map((v) => nf(v)).join('; ')}]. Aktivasilah yang mencegah kolaps.`, 50.6, 54.6);
+Kit.title('Aktivasi melipat ruang', 55.2, 74.6);
+Kit.sub('Langkah pertama, <b>Linear W₁x + b₁</b>, hanya memiringkan dan menggeser bidang input ke ruang 3D. Lembarnya tetap datar dan garisnya tetap lurus.', 55.8, 65.4);
+Kit.sub('Langkah kedua, <span class="a">ReLU</span>, memipihkan setiap komponen negatif menjadi 0. Lembar terlipat ke sisi-sisi orthant, dan seluruh cakram jatuh ke satu titik.', 65.6, 74.6);
+Kit.title('Lipatan inilah yang memisahkan kelas', 75.2, 81.6);
+Kit.sub(`Bidang h₁ + h₂ + h₃ = 0,02 kini memisahkan cincin dari cakram: ${ACC.relu} dari ${P.length} titik benar. Dengan bobot yang sama tanpa aktivasi, akurasinya hanya ${nf((100 * ACC.lin) / P.length, 1)}%.`, 75.8, 81.6);
+Kit.title('LLM: tumpukan layer seperti ini', 82.2, 90);
+Kit.sub(`GPT-2 small: ${NFC} matriks FC (empat per blok, plus embedding yang dipakai ulang sebagai unembedding) memuat <b>${nf((100 * FC) / TOTAL, 2)}%</b> parameternya.`, 82.8, 90);
+
+/* ================= adegan 1 (0–12 dtk): satu neuron ================= */
+function scene1(t) {
+  const A = fade(t, 0.3, 12.0, 0.7, 0.4); if (A <= 0) return;
+  g.save(); g.globalAlpha = A;
+  const I = [[470, 430], [470, 690]], NC = [960, 560], NR = 96, eA = seg(t, 1.2, 2.2);
+  const pulses = [[2.6, 3.6], [4.4, 5.4]];
+  I.forEach(([x, y], k) => {
+    const [p0, p1] = pulses[k], lit = t > p0, ang = Math.atan2(NC[1] - y, NC[0] - x);
+    const sx = x + 64 * Math.cos(ang), sy = y + 64 * Math.sin(ang), ex = NC[0] - NR * Math.cos(ang), ey = NC[1] - NR * Math.sin(ang);
+    g.save(); g.globalAlpha = A * eA; g.strokeStyle = lit ? C.yel : C.line2; g.lineWidth = lit ? 5 : 3; g.beginPath(); g.moveTo(sx, sy); g.lineTo(lerp(sx, ex, eA), lerp(sy, ey, eA)); g.stroke(); g.restore();
+    T(`w${'₁₂'[k]} = ${nf(N1.w[k])}`, (sx + ex) / 2 - 6, (sy + ey) / 2 + (k ? 40 : -40), { size: 36, w: 750, color: C.yel, align: 'center', a: eA });
+    const u = seg(t, p0, p1); if (u > 0 && u < 1) dot(lerp(sx, ex, u), lerp(sy, ey, u), 11, C.yel);
+    const nA = seg(t, 0.7 + 0.3 * k, 1.5 + 0.3 * k);
+    g.save(); g.globalAlpha = A * nA; dot(x, y, 62, C.panel, lit ? C.cyan : C.line2); g.restore();
+    T(nf(N1.x[k]), x, y + 2, { mono: true, size: 52, w: 800, color: C.cyan, align: 'center', a: nA });
+    T(`x${'₁₂'[k]}`, x - 108, y, { size: 40, w: 700, color: C.cyan, align: 'center', a: nA });
+  });
+  // bias dari bawah
+  const bA = seg(t, 1.6, 2.4), bl = t > 6.2;
+  g.save(); g.globalAlpha = A * bA; g.strokeStyle = bl ? C.vio : C.line2; g.lineWidth = bl ? 5 : 3; g.beginPath(); g.moveTo(NC[0], 830); g.lineTo(NC[0], NC[1] + NR); g.stroke(); g.restore();
+  T(`b = ${nf(N1.b)}`, NC[0] + 30, 790, { size: 36, w: 750, color: C.vio, a: bA });
+  const ub = seg(t, 6.2, 7.2); if (ub > 0 && ub < 1) dot(NC[0], lerp(830, NC[1] + NR, ub), 11, C.vio);
+  // neuron
+  const cA = seg(t, 1.0, 1.8), done = seg(t, 8.0, 8.6);
+  g.save(); g.globalAlpha = A * cA; dot(NC[0], NC[1], NR, C.panel, done > 0 ? C.acc : C.ink2); g.restore();
+  T('Σ', NC[0], NC[1] + 4, { size: 76, w: 500, color: C.ink2, align: 'center', a: cA * (1 - done) });
+  T(nf(z1), NC[0], NC[1] + 4, { mono: true, size: 72, w: 800, color: C.acc, align: 'center', a: done });
+  T('neuron', NC[0], NC[1] - NR - 30, { size: 30, w: 650, color: C.mut, align: 'center', a: cA });
+  // keluaran
+  const oA = seg(t, 8.2, 9.0);
+  if (oA > 0) { g.save(); g.globalAlpha = A * oA; arrow(NC[0] + NR + 6, NC[1], lerp(NC[0] + NR + 6, 1230, oA), NC[1], C.acc, 5, 22); g.restore(); }
+  T(`z = ${nf(z1)}`, 1150, NC[1] - 40, { mono: true, size: 40, w: 800, color: C.acc, align: 'center', a: seg(t, 8.8, 9.4) });
+  // struk hitungan, kolom "=" sejajar
+  const RX = 1340, rows = [
+    [3.4, [['  ', C.mut], [nf(N1.w[0]), C.yel], [' · ', C.mut], [nf(N1.x[0]), C.cyan], ['   = ', C.mut], [nf(N1.w[0] * N1.x[0]).padStart(2), C.ink]]],
+    [5.2, [['+ ', C.mut], [nf(N1.w[1]), C.yel], [' · ', C.mut], [nf(N1.x[1]), C.cyan], ['   = ', C.mut], [nf(N1.w[1] * N1.x[1]).padStart(2), C.ink]]],
+    [7.0, [['+ ', C.mut], [`(${nf(N1.b)})`, C.vio], ['    = ', C.mut], [nf(N1.b).padStart(2), C.ink]]],
+  ];
+  rows.forEach(([a, parts], i) => seq(parts, RX, 420 + 76 * i, { size: 50, a: seg(t, a, a + 0.5) }));
+  const sA = seg(t, 8.0, 8.5);
+  g.save(); g.globalAlpha = A * sA; g.strokeStyle = C.ink2; g.lineWidth = 3; g.beginPath(); g.moveTo(RX, 640); g.lineTo(RX + 430, 640); g.stroke(); g.restore();
+  seq([['  z', C.acc], ['       = ', C.mut], [nf(z1).padStart(2), C.acc]], RX, 690, { size: 50, a: sA });
+  g.restore();
+}
+
+/* ================= adegan 2 (12–25 dtk): garis keputusan ================= */
+function scene2(t) {
+  const A = fade(t, 12.0, 25.0, 0.8, 0.4); if (A <= 0) return;
+  g.save(); g.globalAlpha = A;
+  const b = t < 16 ? -2 : t < 19.5 ? lerp(-2, 0, seg(t, 16, 18.5)) : lerp(0, 1.5, seg(t, 19.5, 22));
+  const O = [690, 570], U = 108, X = (x) => O[0] + U * x, Y = (y) => O[1] - U * y, R = { x0: 290, x1: 1250, y0: 250, y1: 860 };
+  const xmin = (R.x0 - O[0]) / U, xmax = (R.x1 - O[0]) / U, ymin = (O[1] - R.y1) / U, ymax = (O[1] - R.y0) / U, [w1, w2] = N1.w, nw = Math.hypot(w1, w2);
+  box(R.x0, R.y0, R.x1 - R.x0, R.y1 - R.y0, 18, 'rgba(20,24,33,.72)', C.line);
+  g.save(); g.beginPath(); g.roundRect(R.x0, R.y0, R.x1 - R.x0, R.y1 - R.y0, 18); g.clip();
+  g.strokeStyle = '#1e2432'; g.lineWidth = 1.5; for (let k = Math.ceil(xmin); k <= xmax; k++) { g.beginPath(); g.moveTo(X(k), R.y0); g.lineTo(X(k), R.y1); g.stroke(); } for (let k = Math.ceil(ymin); k <= ymax; k++) { g.beginPath(); g.moveTo(R.x0, Y(k)); g.lineTo(R.x1, Y(k)); g.stroke(); }
+  // setengah bidang z > 0 (Sutherland–Hodgman satu bidang)
+  const f = ([x, y]) => w1 * x + w2 * y + b, poly = [[xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax]], half = [];
+  poly.forEach((p, i) => { const q = poly[(i + 1) % 4], fp = f(p), fq = f(q); if (fp >= 0) half.push(p); if ((fp >= 0) !== (fq >= 0)) { const s = fp / (fp - fq); half.push([p[0] + s * (q[0] - p[0]), p[1] + s * (q[1] - p[1])]); } });
+  const hA = seg(t, 14.6, 15.6);
+  if (half.length > 2) { g.fillStyle = `rgba(62,199,233,${0.13 * hA})`; g.beginPath(); half.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); g.fill(); }
+  // sumbu
+  g.strokeStyle = C.mut; g.lineWidth = 2.5; g.beginPath(); g.moveTo(R.x0, O[1]); g.lineTo(R.x1, O[1]); g.moveTo(O[0], R.y0); g.lineTo(O[0], R.y1); g.stroke();
+  T('x₁', R.x1 - 34, O[1] - 26, { size: 32, w: 700, color: C.ink2 }); T('x₂', O[0] + 18, R.y0 + 30, { size: 32, w: 700, color: C.ink2 });
+  // label sisi: titik data yang tetap di sisinya untuk semua b di [−2; 1,5]
+  const p0 = [(-b * w1) / (nw * nw), (-b * w2) / (nw * nw)], uw = [w1 / nw, w2 / nw];
+  T('z > 0', X(3.6), Y(2.0), { size: 36, w: 750, color: C.cyan, align: 'center', a: hA });
+  T('z < 0', X(-2.6), Y(-1.9), { size: 36, w: 750, color: C.mut, align: 'center', a: hA });
+  // garis w·x + b = 0, digambar bertahap
+  const lA = seg(t, 13.0, 14.0), ya = (-b - w1 * xmin) / w2, yb = (-b - w1 * xmax) / w2;
+  g.strokeStyle = C.acc; g.lineWidth = 6; g.beginPath(); g.moveTo(X(xmin), Y(ya)); g.lineTo(X(lerp(xmin, xmax, lA)), Y(lerp(ya, yb, lA))); g.stroke();
+  // titik potong sumbu
+  const ia = seg(t, 13.6, 14.2) * (1 - seg(t, 15.6, 16.0));
+  dot(X(-b / w1), Y(0), 8, C.acc); dot(X(0), Y(-b / w2), 8, C.acc);
+  T('(2, 0)', X(-b / w1) - 20, Y(0) + 36, { mono: true, size: 28, w: 700, color: C.ink, align: 'right', a: ia }); T('(0, 1)', X(0) - 20, Y(-b / w2) + 36, { mono: true, size: 28, w: 700, color: C.ink, align: 'right', a: ia });
+  // jarak ke asal dan panah w
+  const dA = seg(t, 15.0, 15.8);
+  if (Math.hypot(...p0) > 0.05) { g.save(); g.globalAlpha = A * dA; g.setLineDash([10, 9]); g.strokeStyle = C.ink2; g.lineWidth = 2.5; g.beginPath(); g.moveTo(O[0], O[1]); g.lineTo(X(p0[0]), Y(p0[1])); g.stroke(); g.restore(); }
+  const wA = seg(t, 14.0, 14.8);
+  g.save(); g.globalAlpha = A * wA; arrow(X(p0[0]), Y(p0[1]), X(p0[0] + 1.35 * uw[0]), Y(p0[1] + 1.35 * uw[1]), C.yel, 6, 26); g.restore();
+  T('w', X(p0[0] + 1.5 * uw[0]) + 18, Y(p0[1] + 1.5 * uw[1]), { size: 40, w: 800, color: C.yel, a: wA });
+  // titik uji x = (2, 1)
+  const zx = w1 * N1.x[0] + w2 * N1.x[1] + b, tA = seg(t, 15.2, 16.0);
+  g.save(); g.globalAlpha = A * tA; dot(X(N1.x[0]), Y(N1.x[1]), 11, C.ink, C.panel); g.restore();
+  T(`x = (2, 1)`, X(N1.x[0]) + 22, Y(N1.x[1]) - 26, { mono: true, size: 28, w: 700, color: C.ink, a: tA });
+  g.restore();
+  // panel angka
+  const PX = 1300, pA = seg(t, 13.2, 14.0);
+  box(PX, 300, 520, 470, 22, 'rgba(20,24,33,.9)', C.line);
+  T('angka saat ini', PX + 36, 346, { size: 28, w: 650, color: C.mut, a: pA });
+  seq([['w  = ', C.mut], ['(1, 2)', C.yel]], PX + 36, 416, { size: 38, a: pA });
+  seq([['b  = ', C.mut], [fx(b), C.vio]], PX + 36, 480, { size: 38, a: pA });
+  seq([['garis: ', C.mut], ['x₁ + 2x₂ = ', C.acc], [fx(-b), C.acc]], PX + 36, 556, { size: 34, a: pA });
+  seq([['jarak ke asal |b|/‖w‖ = ', C.mut], [fx(Math.abs(b) / nw), C.ink]], PX + 36, 626, { size: 27, w: 600, a: pA * dA });
+  seq([['z di (2, 1) = ', C.mut], [fx(zx), C.cyan]], PX + 36, 696, { size: 34, a: pA * tA });
+  g.restore();
+}
+
+/* ================= adegan 3 (25–42 dtk): matriks W ================= */
+function scene3(t) {
+  const A = fade(t, 25.0, 42.0, 0.6, 0.4); if (A <= 0) return;
+  g.save(); g.globalAlpha = A;
+  const cw = 116, ch = 84, WX = 380, WY = 330, xc = WX + 3 * cw + 96, bc = xc + 190, yc = bc + 200, mid = WY + 2 * ch;
+  const slot = (i) => [29.6 + 2.4 * i, 29.6 + 2.4 * (i + 1)], act = [0, 1, 2, 3].findIndex((i) => t >= slot(i)[0] && t < slot(i)[1]), all = seg(t, 39.2, 39.8);
+  // baris = neuron, meluncur masuk
+  T('W  (4 × 3)', WX + 1.5 * cw, WY - 34, { size: 30, w: 700, color: C.mut, align: 'center', a: seg(t, 27.6, 28.2) });
+  W4.forEach((row, i) => {
+    const u = seg(t, 25.6 + 0.6 * i, 26.4 + 0.6 * i), off = (1 - u) * -260, on = act === i || all > 0;
+    T(`neuron ${i + 1}`, WX - 26 + off, WY + ch * (i + 0.5), { size: 26, w: 650, color: on ? C.acc : C.mut, align: 'right', a: u });
+    row.forEach((w, j) => {
+      g.save(); g.globalAlpha = A * u; box(WX + j * cw + 4 + off, WY + i * ch + 4, cw - 8, ch - 8, 10, act === i ? 'rgba(242,95,180,.16)' : C.panel, act === i ? C.acc : all > 0 ? 'rgba(242,95,180,.55)' : C.line, act === i ? 3 : 2); g.restore();
+      T(nf(w), WX + (j + 0.5) * cw + off, WY + ch * (i + 0.5), { mono: true, size: 36, w: 700, color: C.ink, align: 'center', a: u });
+    });
+  });
+  // x, b, y
+  const xA = seg(t, 28.0, 28.6), bA = seg(t, 28.4, 29.0), yA = seg(t, 28.8, 29.4);
+  const ly = WY - 34;
+  vec(X3, xc, mid, { ch, cw: 110, a: xA, label: 'x', lc: C.cyan, ly, colors: X3.map(() => C.cyan), br: act >= 0 || all > 0 ? C.cyan : C.ink2 });
+  T('+', xc + 95, mid, { size: 48, w: 700, color: C.ink2, align: 'center', a: bA });
+  vec(B4, bc, mid, { ch, cw: 110, a: bA, label: 'b', lc: C.vio, ly, colors: B4.map((_, i) => (act === i ? C.vio : C.ink2)) });
+  T('=', bc + 100, mid, { size: 48, w: 700, color: C.ink2, align: 'center', a: yA });
+  const yv = Y4.map((v, i) => { const s = slot(i)[0] + 1.8; return t >= s ? nf(v) : '·'; });
+  vec(yv, yc, mid, { ch, cw: 120, a: yA, label: 'y', lc: C.acc, ly, colors: Y4.map((_, i) => (t >= slot(i)[0] + 1.8 ? C.acc : C.mut)) });
+  // baris hitungan untuk neuron yang menyala
+  if (act >= 0) {
+    const [s0] = slot(act), r = W4[act], parts = [[`y${'₁₂₃₄'[act]} = `, C.acc]];
+    r.forEach((w, j) => { const a = seg(t, s0 + 0.25 + 0.35 * j, s0 + 0.55 + 0.35 * j); if (j) parts.push([' + ', C.mut, a]); parts.push([nfp(w), C.ink, a], ['·', C.mut, a], [nfp(X3[j]), C.cyan, a]); });
+    const ab = seg(t, s0 + 1.3, s0 + 1.6), ay = seg(t, s0 + 1.8, s0 + 2.1);
+    parts.push([` + ${nfp(B4[act])}`, C.vio, ab], [` = ${nf(Y4[act])}`, C.acc, ay]);
+    seq(parts, (WX - 135 + yc + 60) / 2, 790, { size: 40, align: 'center', a: fade(t, s0, slot(act)[1], 0.2, 0.25) });
+  }
+  // panel shape PyTorch
+  const pA = seg(t, 39.4, 40.0);
+  if (pA > 0) {
+    g.save(); g.globalAlpha = A * pA;
+    box(1440, 420, 400, 330, 22, 'rgba(20,24,33,.9)', C.line);
+    T('di PyTorch', 1476, 464, { size: 28, w: 650, color: C.mut });
+    T('nn.Linear(3, 4)', 1476, 524, { mono: true, size: 34, w: 700, color: C.ink });
+    seq([['weight ', C.mut], ['(4, 3)', C.acc]], 1476, 586, { size: 32 });
+    T('= (out, in)', 1476, 636, { mono: true, size: 28, w: 600, color: C.ink2 });
+    seq([['parameter ', C.mut], ['3·4 + 4 = 16', C.ink]], 1476, 700, { size: 28 });
+    g.restore();
+  }
+  g.restore();
+}
+
+/* ================= adegan 4 (42–55 dtk): kolaps ================= */
+function scene4(t) {
+  const A = fade(t, 42.0, 55.0, 0.6, 0.4); if (A <= 0) return;
+  g.save(); g.globalAlpha = A;
+  const CY = 450, m = seg(t, 46.6, 49.2), chain2 = seg(t, 50.6, 51.4);
+  const mat = (M, x, y, o = {}) => M.forEach((r, i) => T(r.map((v) => nf(v).padStart(o.pad || 4)).join(' '), x, y + i * 40, { mono: true, size: o.size || 30, w: 700, color: o.color || C.ink, align: 'center', a: o.a ?? 1 }));
+  const layer = (x, w, title, body, a, col) => { g.save(); g.globalAlpha = A * a; box(x, CY - 115, w, 230, 20, 'rgba(20,24,33,.92)', col, 3); g.restore(); T(title, x + w / 2, CY - 78, { size: 30, w: 750, color: col, align: 'center', a }); body(x + w / 2, a); };
+  // x
+  vec(X3, 190, CY, { ch: 58, cw: 104, label: 'x', lc: C.cyan, color: C.cyan, a: seg(t, 42.4, 43.0) });
+  const a1 = seg(t, 42.8, 43.4) * (1 - m), a2 = seg(t, 43.8, 44.4) * (1 - m), ah = seg(t, 43.4, 43.9) * (1 - m), ay = seg(t, 44.6, 45.2);
+  // dua layer terpisah (bergeser saling mendekat saat digabung)
+  const L1x = lerp(320, 520, m), L2x = lerp(900, 700, m);
+  layer(L1x, 360, 'Linear 3 → 2', (cx, a) => { T('W₁', cx - 112, CY - 10, { size: 30, w: 700, color: C.mut, align: 'center', a }); mat(W1, cx + 30, CY - 22, { a }); T(`b₁ = [${b1.map((v) => nf(v)).join('; ')}]`, cx, CY + 72, { mono: true, size: 26, w: 600, color: C.ink2, align: 'center', a }); }, a1, C.ink2);
+  layer(L2x, 360, 'Linear 2 → 2', (cx, a) => { T('W₂', cx - 112, CY - 10, { size: 30, w: 700, color: C.mut, align: 'center', a }); mat(W2, cx + 30, CY - 22, { a }); T(`b₂ = [${b2.map((v) => nf(v)).join('; ')}]`, cx, CY + 72, { mono: true, size: 26, w: 600, color: C.ink2, align: 'center', a }); }, a2, C.ink2);
+  // satu layer gabungan
+  layer(500, 580, "Linear 3 → 2 (gabungan)", (cx, a) => { T("W′", cx - 210, CY - 10, { size: 32, w: 750, color: C.gre, align: 'center', a }); mat(Wp, cx + 20, CY - 22, { a, pad: 5 }); T(`b′ = [${bp.map((v) => nf(v)).join('; ')}]`, cx, CY + 72, { mono: true, size: 26, w: 600, color: C.ink2, align: 'center', a }); }, seg(t, 48.4, 49.2), C.gre);
+  // panah dan vektor antara
+  g.save(); g.globalAlpha = A * seg(t, 42.8, 43.4); arrow(248, CY, lerp(316, 496, m), CY, C.mut, 3, 16); g.restore();
+  g.save(); g.globalAlpha = A * ah; arrow(684, CY, 724, CY, C.mut, 3, 14); arrow(856, CY, 896, CY, C.mut, 3, 14); g.restore();
+  vec(H1, 790, CY, { ch: 56, cw: 112, a: ah, size: 30, color: C.ink2 });
+  g.save(); g.globalAlpha = A * ay; arrow(lerp(1264, 1084, m), CY, 1340, CY, C.mut, 3, 16); g.restore();
+  vec(Yd, 1420, CY, { ch: 62, cw: 120, label: 'y', lc: C.acc, color: C.acc, a: ay });
+  // tanda sama persis
+  const ok = seg(t, 49.2, 49.8);
+  T(`sama persis: [${Yp.map((v) => nf(v)).join('; ')}]`, 1420, CY + 112, { size: 28, w: 750, color: C.gre, align: 'center', a: ok });
+  // rantai kedua: dengan ReLU di tengah
+  if (chain2 > 0) {
+    const y2 = 720, bx = (x, w, s, col) => { box(x, y2 - 40, w, 80, 14, 'rgba(20,24,33,.92)', col, 2.5); T(s, x + w / 2, y2, { size: 28, w: 750, color: col, align: 'center' }); };
+    g.save(); g.globalAlpha = A * chain2;
+    T('x', 190, y2, { size: 32, w: 750, color: C.cyan, align: 'center' });
+    arrow(214, y2, 300, y2, C.mut, 3, 14); bx(304, 220, 'Linear₁', C.ink2);
+    arrow(528, y2, 610, y2, C.mut, 3, 14); T(`[${H1.map((v) => nf(v)).join('; ')}]`, 569, y2 - 64, { mono: true, size: 24, w: 600, color: C.ink2, align: 'center' });
+    bx(614, 170, 'ReLU', C.acc);
+    arrow(788, y2, 870, y2, C.mut, 3, 14); T(`[${Hr.map((v) => nf(v)).join('; ')}]`, 829, y2 - 64, { mono: true, size: 24, w: 600, color: C.acc, align: 'center' });
+    bx(874, 220, 'Linear₂', C.ink2);
+    arrow(1098, y2, 1306, y2, C.mut, 3, 14);
+    T(`[${Yr.map((v) => nf(v)).join('; ')}]`, 1420, y2, { mono: true, size: 34, w: 800, color: C.yel, align: 'center' });
+    T('berbeda', 1420, y2 + 52, { size: 28, w: 750, color: C.yel, align: 'center', a: seg(t, 51.6, 52.2) });
+    g.restore();
+  }
+  g.restore();
+}
+
+/* ================= adegan 5–6 (55–82 dtk): ruang dilipat (3D) ================= */
+const v3 = { sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], norm: (a) => { const n = Math.hypot(...a); return a.map((v) => v / n); }, lerp: (a, b, u) => a.map((v, i) => v + (b[i] - v) * u), add: (a, b) => a.map((v, i) => v + b[i]), mul: (a, s) => a.map((v) => v * s) };
+const GRID = Array.from({ length: 9 }, (_, k) => -1.2 + 0.3 * k);
+const tOf = (t) => (t < 57.5 ? 0 : t < 63.5 ? seg(t, 57.5, 63.5) : t < 65.5 ? 1 : 1 + seg(t, 65.5, 71.5));
+// kamera [detik, azimut, elevasi]: lembar tidak pernah terlihat tepat dari samping (normal lembar berputar dari h3 ke (1,1,1))
+const CAM = [[55, 1.05, 0.95], [57.5, 1.05, 0.95], [63.5, 0.42, 0.5], [65.5, 0.4, 0.45], [71.5, 0.36, 0.32], [75, 0.4, 0.33], [82.5, 0.55, 0.36]];
+const camAt = (t) => { for (let i = 1; i < CAM.length; i++) if (t <= CAM[i][0]) { const [a0, z0, e0] = CAM[i - 1], [a1, z1, e1] = CAM[i], u = seg(t, a0, a1); return [lerp(z0, z1, u), lerp(e0, e1, u)]; } return CAM[CAM.length - 1].slice(1); };
+const OUTS = P.map(([a, b, k]) => [outOf(a, b, relu), k]), RING = OUTS.filter(([, k]) => k).map(([o]) => o), RMIN = Math.min(...RING), RMAX = Math.max(...RING);
+function scene3d(t) {
+  const A = Math.min(seg(t, 55.0, 55.8), 1 - seg(t, 81.6, 82.4)); if (A <= 0) return;
+  g.save(); g.globalAlpha = A;
+  const tt = tOf(t), [az, el] = camAt(t), s6 = seg(t, 75.4, 77.2);
+  const Tg = tt <= 1 ? v3.lerp([0, 0, 0], [-0.36, -0.36, -0.36], seg(tt, 0, 1)) : v3.lerp([-0.36, -0.36, -0.36], [0.26, 0.26, 0.22], seg(tt - 1, 0, 1));
+  const ppu = (tt <= 1 ? lerp(220, 158, seg(tt, 0, 1)) : lerp(158, 290, seg(tt - 1, 0, 1))) * lerp(1, 0.8, s6);
+  const D = 6, F = ppu * D, CX = 1180, CY = lerp(548, 492, s6), ce = Math.cos(el), cp = [Tg[0] + D * ce * Math.cos(az), Tg[1] + D * ce * Math.sin(az), Tg[2] + D * Math.sin(el)];
+  const fw = v3.norm(v3.sub(Tg, cp)), rt = v3.norm(v3.cross(fw, [0, 0, 1])), up = v3.cross(rt, fw);
+  const pj = (p) => { const q = v3.sub(p, cp), z = v3.dot(q, fw); return [CX + (F * v3.dot(q, rt)) / z, CY - (F * v3.dot(q, up)) / z, z]; };
+  const poly = (pts, fill, stroke, lw = 2) => { g.beginPath(); pts.map(pj).forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); } };
+  // sisi orthant positif (tipis, hanya saat ReLU)
+  const fo = 0.07 * seg(tt, 1.15, 1.9) * (1 - 0.5 * s6), Lx = 1.0;
+  if (fo > 0) [[[0, 0, 0], [Lx, 0, 0], [Lx, Lx, 0], [0, Lx, 0]], [[0, 0, 0], [Lx, 0, 0], [Lx, 0, Lx], [0, 0, Lx]], [[0, 0, 0], [0, Lx, 0], [0, Lx, Lx], [0, 0, Lx]]].forEach((q) => poly(q, `rgba(166,140,255,${fo})`, `rgba(166,140,255,${fo * 2.4})`, 1.5));
+  // sumbu
+  const o = pj([0, 0, 0]), AX = 1.15;
+  [[1, 0, 0], [0, 1, 0], [0, 0, 1]].forEach((e, k) => {
+    const n = pj(v3.mul(e, -1.0)); g.save(); g.setLineDash([8, 8]); g.strokeStyle = C.line2; g.lineWidth = 2; g.beginPath(); g.moveTo(o[0], o[1]); g.lineTo(n[0], n[1]); g.stroke(); g.restore();
+    const p = pj(v3.mul(e, AX)); arrow(o[0], o[1], p[0], p[1], C.ink2, 3, 18);
+    const l = pj(v3.mul(e, AX + 0.16)); T(`h${'₁₂₃'[k]}`, l[0], l[1], { size: 32, w: 750, color: C.ink2, align: 'center' });
+  });
+  // grid lembar
+  g.strokeStyle = 'rgba(139,149,169,.5)'; g.lineWidth = 1.8;
+  GRID.forEach((cc) => [0, 1].forEach((ax) => { g.beginPath(); for (let k = 0; k < 60; k++) { const s = -1.2 + (2.4 * k) / 59, [x, y] = pj(posAt(ax ? cc : s, ax ? s : cc, tt)); k ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }));
+  // titik (diurutkan jauh → dekat); bidang keputusan di adegan 6: sisi yang jauh dari kamera digambar dulu
+  const pts = P.map(([x1, x2, k]) => { const h = posAt(x1, x2, tt), [sx, sy, z] = pj(h); return { sx, sy, z, k, side: h[0] + h[1] + h[2] + FOLD.b2 > 0 }; }).sort((a, b) => b.z - a.z);
+  const drawPts = (sel) => pts.forEach((q) => { if (sel(q)) dot(q.sx, q.sy, (7 * D) / q.z, q.k ? C.ora : C.cyan); });
+  const pa = s6, nrm = v3.norm([1, 1, 1]), c0 = v3.mul([1, 1, 1], -FOLD.b2 / 3), e1 = v3.norm([1, -1, 0]), e2 = v3.cross(nrm, e1), Rd = 0.62;
+  if (pa > 0) {
+    const camSide = v3.dot(cp, [1, 1, 1]) + FOLD.b2 > 0, disc = Array.from({ length: 72 }, (_, k) => v3.add(c0, v3.add(v3.mul(e1, Rd * Math.cos((2 * PI * k) / 72)), v3.mul(e2, Rd * Math.sin((2 * PI * k) / 72)))));
+    drawPts((q) => q.side !== camSide);
+    poly(disc, `rgba(242,95,180,${0.22 * pa})`, `rgba(242,95,180,${0.95 * pa})`, 3);
+    drawPts((q) => q.side === camSide);
+    const lp = pj(v3.add(c0, v3.mul(e2, -Rd * 1.02)));
+    T('bidang h₁ + h₂ + h₃ = 0,02', lp[0] - 70, lp[1] + 34, { size: 28, w: 750, color: C.acc, align: 'right', a: pa });
+  } else drawPts(() => true);
+  // label cakram terlipat
+  const dl = seg(t, 71.6, 72.4) * (1 - seg(t, 75.2, 75.8));
+  if (dl > 0) {
+    const s = `${DISK0} titik cakram di (0, 0, 0)`, lx = o[0] - 70, ly = o[1] - 130;
+    g.save(); g.globalAlpha *= dl; g.strokeStyle = C.cyan; g.lineWidth = 2; g.beginPath(); g.moveTo(o[0] - 8, o[1] - 10); g.lineTo(lx + 6, ly + 22); g.stroke(); g.restore();
+    T(s, lx, ly, { size: 30, w: 750, color: C.cyan, align: 'right', a: dl });
+  }
+  panelNet(t, tt, pa);
+  strip(t);
+  g.restore();
+}
+// garis bilangan out: pemisahan yang dilihat layer keluaran
+function strip(t) {
+  const a = seg(t, 76.6, 77.4); if (a <= 0) return;
+  const X0 = 700, X1 = 1700, Y = 812, lo = -0.1, hi = 0.7, sx = (v) => X0 + ((X1 - X0) * (v - lo)) / (hi - lo);
+  g.save(); g.globalAlpha *= a;
+  T('out = h₁ + h₂ + h₃ − 0,02 untuk setiap titik', X0, Y - 50, { size: 25, w: 700, color: C.ink2 });
+  g.strokeStyle = C.line2; g.lineWidth = 2; g.beginPath(); g.moveTo(X0, Y); g.lineTo(X1, Y); g.stroke();
+  [0, 0.2, 0.4, 0.6].forEach((v) => { g.strokeStyle = C.line2; g.beginPath(); g.moveTo(sx(v), Y - 6); g.lineTo(sx(v), Y + 6); g.stroke(); T(nf(v, 1), sx(v), Y + 34, { mono: true, size: 20, w: 600, color: C.mut, align: 'center' }); });
+  g.strokeStyle = C.acc; g.lineWidth = 3; g.beginPath(); g.moveTo(sx(0), Y - 34); g.lineTo(sx(0), Y + 16); g.stroke();
+  OUTS.forEach(([v, k]) => dot(sx(v), Y + (k ? -14 : 14), 5, k ? C.ora : C.cyan));
+  T(`${P.length - RING.length} cakram: ${nf(OUTS.find(([, k]) => !k)[0])}`, sx(-0.02) - 16, Y + 14, { size: 22, w: 700, color: C.cyan, align: 'right' });
+  T(`${RING.length} cincin: ${nf(RMIN)} … ${nf(RMAX)}`, sx(RMAX) + 16, Y - 14, { size: 22, w: 700, color: C.ora });
+  g.restore();
+}
+function panelNet(t, tt, pa) {
+  const X0 = 96, Y0 = 270, W = 470, H = 540, pA = seg(t, 55.4, 56.2);
+  g.save(); g.globalAlpha *= pA;
+  box(X0, Y0, W, H, 22, 'rgba(20,24,33,.9)', C.line);
+  T('jaringan 2 → 3 → 1', X0 + 32, Y0 + 40, { size: 28, w: 700, color: C.mut });
+  T('bobot dirancang tangan', X0 + 32, Y0 + 74, { size: 22, w: 600, color: C.mut });
+  const IN = [[X0 + 80, Y0 + 190], [X0 + 80, Y0 + 290]], HID = [0, 1, 2].map((k) => [X0 + 235, Y0 + 150 + 90 * k]), OUT = [X0 + 390, Y0 + 240];
+  const s1on = tt > 0.001 && tt < 1.0001, s2on = tt > 1.0001, s3on = pa > 0;
+  IN.forEach((a) => HID.forEach((b) => { g.strokeStyle = s1on ? 'rgba(62,199,233,.85)' : C.line2; g.lineWidth = s1on ? 2.5 : 1.6; g.beginPath(); g.moveTo(a[0] + 20, a[1]); g.lineTo(b[0] - 24, b[1]); g.stroke(); }));
+  HID.forEach((b) => { g.strokeStyle = s3on ? 'rgba(242,95,180,.9)' : C.line2; g.lineWidth = s3on ? 2.5 : 1.6; g.beginPath(); g.moveTo(b[0] + 24, b[1]); g.lineTo(OUT[0] - 24, OUT[1]); g.stroke(); });
+  IN.forEach(([x, y], k) => { dot(x, y, 20, C.panel2, C.cyan); T(`x${'₁₂'[k]}`, x, y + 1, { size: 22, w: 700, color: C.cyan, align: 'center' }); });
+  HID.forEach(([x, y], k) => { dot(x, y, 24, s2on ? 'rgba(242,95,180,.22)' : C.panel2, s2on ? C.acc : C.ink2); T(`h${'₁₂₃'[k]}`, x, y + 1, { size: 22, w: 700, color: C.ink, align: 'center' }); });
+  dot(OUT[0], OUT[1], 24, s3on ? 'rgba(242,95,180,.22)' : C.panel2, s3on ? C.acc : C.ink2); T('out', OUT[0], OUT[1] + 1, { size: 19, w: 700, color: C.ink, align: 'center' });
+  T('ReLU', HID[2][0], HID[2][1] + 44, { size: 20, w: 700, color: s2on ? C.acc : C.mut, align: 'center' });
+  const [st, de] = pa > 0 ? ['Langkah 3 · out = h₁+h₂+h₃ − 0,02', 'out > 0 → cincin, selain itu cakram'] : tt < 0.001 ? ['Bidang input', `${P.length} titik di h₃ = 0`] : tt < 0.999 ? ['Langkah 1 · Linear W₁x + b₁', 'miring dan bergeser, tetap datar'] : tt < 1.001 ? ['Sesudah Linear', `lembar di h₁ + h₂ + h₃ = ${nf(SUM1)}`] : tt < 1.999 ? ['Langkah 2 · ReLU', 'komponen negatif → 0'] : ['Sesudah ReLU', `${DISK0} cakram di (0, 0, 0)`];
+  T(st, X0 + 32, Y0 + 420, { size: 26, w: 750, color: C.ink });
+  T(de, X0 + 32, Y0 + 458, { size: 24, w: 600, color: C.ink2 });
+  if (pa > 0) seq([['ReLU: ', C.mut], [`${ACC.relu}/${P.length} benar`, C.gre]], X0 + 32, Y0 + 502, { size: 26, sans: true, a: pa });
+  else T(`t = ${id(tt, 2)}`, X0 + 32, Y0 + 502, { mono: true, size: 26, w: 700, color: C.mut });
+  g.restore();
+}
+
+/* ================= adegan 7 (82–90 dtk): kilas balik peta anatomi LLM ================= */
+function scene7(t) {
+  const A = fade(t, 82.0, 90.5, 0.7, 0.3); if (A <= 0) return;
+  g.save(); g.globalAlpha = A;
+  const Y0 = 470, H = 92, fcGlow = seg(t, 83.6, 84.4);
+  const items = [
+    ['token', 110, 'mut'], ['embedding', 190, 'fc', 'wte'], ['gap'],
+    ['c_attn', 150, 'fc', 'Q, K, V'], ['softmax(QKᵀ/√d)V', 250, 'vio', 'bukan bobot'], ['c_proj', 130, 'fc'], ['c_fc', 120, 'fc', '768 → 3072'], ['GELU', 110, 'mut'], ['c_proj', 130, 'fc', '3072 → 768'], ['gap'],
+    ['unembedding', 200, 'fc', '= wte'], ['logit', 110, 'acc'],
+  ];
+  const GAP = 30, BG = 26, total = items.reduce((s, it) => s + (it[0] === 'gap' ? BG : it[1] + GAP), 0) - GAP;
+  let x = (1920 - total) / 2; const pos = [];
+  items.forEach((it, i) => { if (it[0] === 'gap') { x += BG; return; } pos.push([x, it, i]); x += it[1] + GAP; });
+  // kotak blok × 12
+  const bIn = pos.filter(([, it]) => ['c_attn', 'softmax(QKᵀ/√d)V', 'c_proj', 'c_fc', 'GELU'].includes(it[0])), bx0 = bIn[0][0] - 18, bx1 = bIn[bIn.length - 1][0] + bIn[bIn.length - 1][1][1] + 18;
+  const bA = seg(t, 82.6, 83.2);
+  g.save(); g.globalAlpha = A * bA; g.setLineDash([12, 10]); g.strokeStyle = C.line2; g.lineWidth = 2.5; g.beginPath(); g.roundRect(bx0, Y0 - 86, bx1 - bx0, H + 160, 18); g.stroke(); g.restore();
+  T(`blok × ${G2.L}  (norm dan residual tidak digambar)`, bx1 - 14, Y0 - 58, { size: 24, w: 650, color: C.mut, align: 'right', a: bA });
+  T('attention', (bIn[0][0] + bIn[2][0] + bIn[2][1][1]) / 2, Y0 + H + 52, { size: 24, w: 650, color: C.ink2, align: 'center', a: bA });
+  T('FFN', (bIn[3][0] + bIn[5][0] + bIn[5][1][1]) / 2, Y0 + H + 52, { size: 24, w: 650, color: C.ink2, align: 'center', a: bA });
+  pos.forEach(([bx, [name, w, kind, note]], k) => {
+    const a = seg(t, 82.2 + 0.09 * k, 82.7 + 0.09 * k), col = kind === 'fc' ? C.gre : kind === 'vio' ? C.vio : kind === 'acc' ? C.acc : C.mut;
+    g.save(); g.globalAlpha = A * a; box(bx, Y0, w, H, 14, kind === 'fc' ? `rgba(63,208,147,${0.1 + 0.16 * fcGlow})` : 'rgba(20,24,33,.92)', col, kind === 'fc' ? 2.5 + 1.5 * fcGlow : 2.5); g.restore();
+    T(name, bx + w / 2, Y0 + (note ? 34 : H / 2), { size: name.length > 12 ? 22 : 26, w: 750, color: kind === 'mut' ? C.ink2 : col, align: 'center', a });
+    if (note) T(note, bx + w / 2, Y0 + 66, { size: 19, w: 600, color: C.mut, align: 'center', a });
+    if (k < pos.length - 1) { const nx = pos[k + 1][0]; g.save(); g.globalAlpha = A * a; arrow(bx + w + 3, Y0 + H / 2, nx - 3, Y0 + H / 2, C.mut, 2.5, 11); g.restore(); }
+  });
+  // legenda
+  const lA = seg(t, 83.6, 84.2);
+  g.save(); g.globalAlpha = A * lA; box(560, Y0 + H + 96, 26, 22, 5, 'rgba(63,208,147,.3)', C.gre, 2); g.restore();
+  T('= fully connected layer: y = Wx + b, matriks bobot terlatih', 600, Y0 + H + 107, { size: 25, w: 650, color: C.ink2, a: lA });
+  // batang porsi parameter
+  const gr = seg(t, 85.2, 87.0), BX = 260, BW = 1400, BY = 790, frac = FC / TOTAL;
+  if (gr > 0) {
+    box(BX, BY, BW, 34, 8, 'rgba(20,24,33,.92)', C.line);
+    g.fillStyle = C.gre; g.beginPath(); g.roundRect(BX, BY, BW * frac * gr, 34, 8); g.fill();
+    T(`matriks FC: ${ribu(FC)} dari ${ribu(TOTAL)} parameter = ${nf(100 * frac, 2)}%`, BX, BY - 28, { size: 28, w: 750, color: C.gre, a: seg(t, 86.4, 87.0) });
+    T(`sisanya ${ribu(LAIN)}: posisi + LayerNorm`, BX + BW, BY + 64, { size: 22, w: 600, color: C.mut, align: 'right', a: seg(t, 86.8, 87.4) });
+  }
+  g.restore();
+}
+
+Kit.onFrame((t) => {
+  g.clearRect(0, 0, 1920, 1080);
+  if (t < 12.1) scene1(t);
+  if (t > 11.9 && t < 25.1) scene2(t);
+  if (t > 24.9 && t < 42.1) scene3(t);
+  if (t > 41.9 && t < 55.1) scene4(t);
+  if (t > 54.9 && t < 82.5) scene3d(t);
+  if (t > 81.9) scene7(t);
+});
+Kit.done();
+</script>
+</body>
+</html>

@@ -1,0 +1,1594 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M10 · Self-Attention &amp; Multi-Head Attention — Generative AI Engineering</title>
+<meta name="description" content="Scaled dot-product attention dari nol: query, key, value, alasan pembagi akar d, causal mask dan padding mask, multi-head, cross-attention, ekuivarian permutasi dan biaya kuadratik, sirkuit QK dan OV, empat implementasi yang identik, dan cara membaca peta attention GPT-2 sungguhan tanpa salah tafsir.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  /* gaya kecil khusus M10. Warna query: biru (variabel lokal, ikut tema); key: oranye; value: hijau; attention: ungu. */
+  :root { --m10-q: #6ea8ff; --m10-q-soft: rgb(110 168 255 / .14); }
+  :root[data-theme=light] { --m10-q: #2459c9; --m10-q-soft: rgb(36 89 201 / .10); }
+  .dg .box.q { fill: var(--m10-q-soft); stroke: var(--m10-q); }
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .box.muted { fill: var(--panel-2); stroke: var(--line-2); }
+  .dg .ln.q { stroke: var(--m10-q); } .dg .ln.orange { stroke: var(--orange); } .dg .ln.red { stroke: var(--red); }
+  .dg .ln.thick { stroke-width: 2.4; } .dg .ln.thin { stroke-width: 1; }
+  .dg .ah.q { fill: var(--m10-q); } .dg .ah.violet { fill: var(--violet); } .dg .ah.green { fill: var(--green); } .dg .ah.orange { fill: var(--orange); }
+  .dg .f-q { fill: var(--m10-q); } .dg .f-orange { fill: var(--orange); } .dg .f-panel { fill: var(--panel-2); } .dg .f-line { fill: var(--line); }
+  .dg .s.ink { fill: var(--ink-2); } .dg .s.f-bg { fill: var(--bg); font-weight: 700; } .dg .s.lg { font-size: 12.5px; } .dg .t.sm { font-size: 12px; }
+  .dg .cell { fill: var(--violet); } .dg .cellbg { fill: var(--panel-2); stroke: var(--line); stroke-width: 1; }
+  .dg .hatch { fill: url(#m10-hatch); stroke: var(--line); stroke-width: 1; }
+  .dg .arc { fill: none; stroke: var(--violet); stroke-linecap: round; }
+  .m10-num td, .m10-num th { font-variant-numeric: tabular-nums; }
+  .m10-num td.hl { color: var(--accent); font-weight: 700; }
+  .lab .stage-cap { font-size: 13.5px; color: var(--muted); margin: 8px 0 0; }
+  .lab > .src-date { margin: 0 18px 14px; }
+  .lab .info-panel table { width: 100%; border-collapse: collapse; }
+  .lab .info-panel code { font-size: 12px; overflow-wrap: anywhere; }
+  .lab-controls input[type=text] { width: 100%; min-width: 0; font: 500 13px var(--font-mono); padding: 5px 6px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); }
+  .m10-qkv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 700px) { .m10-qkv-grid { grid-template-columns: minmax(0, 1fr); } }
+  .m10-mat { border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 8px; background: var(--panel-2); min-width: 0; }
+  .m10-mat h5 { margin: 0 0 4px; font-size: 13px; font-family: var(--font-mono); }
+  .m10-mat.q h5 { color: var(--m10-q); } .m10-mat.k h5 { color: var(--orange); } .m10-mat.v h5 { color: var(--green); }
+  .m10-mat table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  .m10-mat th { font: 500 11.5px var(--font-mono); color: var(--muted); text-align: left; padding: 0 4px 0 0; width: 4.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m10-mat td { padding: 1px; } .m10-mat th { vertical-align: middle; }
+  .m10-mat input { width: 100%; min-width: 0; font: 500 12.5px var(--font-mono); padding: 3px 1px; text-align: center; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); -moz-appearance: textfield; appearance: textfield; }
+  .m10-mat input::-webkit-outer-spin-button, .m10-mat input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .m10-steps { display: flex; flex-wrap: wrap; gap: 6px; font: 500 12.5px var(--font-mono); }
+  .m10-steps span { padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line-2); color: var(--muted); }
+  .m10-steps span.on { border-color: var(--violet); color: var(--ink); background: var(--violet-soft); }
+  .m10-gal { display: flex; flex-wrap: wrap; gap: 6px; }
+  .m10-gal button { flex: 1 1 auto; font-size: 12.5px; padding: 5px 8px; min-height: 30px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel); color: var(--ink-2); cursor: pointer; }
+  .m10-gal button.on { border-color: var(--violet); background: var(--violet-soft); color: var(--ink); }
+  .m10-tokstrip { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 0; }
+  .m10-tokstrip button { font: 500 12px var(--font-mono); padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--ink-2); cursor: pointer; min-height: 26px; }
+  .m10-tokstrip button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+  .m10-trace { width: 100%; border-collapse: collapse; font: 500 12px var(--font-mono); }
+  .m10-trace th, .m10-trace td { padding: 3px 5px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .m10-trace th:first-child, .m10-trace td:first-child { text-align: left; color: var(--ink-2); }
+  .m10-trace td.max { color: var(--accent); font-weight: 700; }
+  .m10-scroll { overflow-x: auto; }
+  .m10-warn { color: var(--red); font-weight: 650; }
+  .m10-ok { color: var(--green); font-weight: 650; }
+  .hero-viz canvas { display: block; width: 100%; border-radius: 12px; }
+  .ctrl > .m10-out { font: 600 13px var(--font-mono); color: var(--accent); text-align: right; min-width: 3ch; }
+  .m10-hero-cap { font-size: 13px; color: var(--muted); margin: 6px 2px 0; line-height: 1.45; min-height: 2.9em; }
+  .m10-hero-cap b { color: var(--ink); }
+</style>
+</head>
+<body class="course" data-module="m10" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M10</span><span data-mod-part></span></div>
+      <h1>Self-Attention &amp; Multi-Head Attention</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> bagaimana setiap token "melihat" token lain, dan apa tepatnya yang dihitung? Jawabannya satu baris: \(\mathrm{softmax}(QK^\top/\sqrt{d_k})\,V\). Setiap token membuat <span data-g="Query">query</span>, mencocokkannya dengan <span data-g="Key">key</span> semua token, lalu mengambil campuran <span data-g="Value">value</span> mereka. Modul ini membongkar baris itu sampai kamu bisa menghitungnya dengan tangan, menulisnya dalam sepuluh baris PyTorch, dan membaca peta attention model sungguhan tanpa salah tafsir. Panel peta attention di bagian atas ini memperlihatkan bobot GPT-2 small sungguhan untuk satu kalimat (praterhitung lewat inferensi CPU, aset <code>gpt2-attn</code>): setiap garis adalah bobot attention satu head; klik panel untuk head berikutnya.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-dari-rnn">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-qkv-kalkulator">Langsung ke lab</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m10"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>10 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan langkah dari attention encoder–decoder ke self-attention: setiap posisi menjadi query terhadap semua posisi.</li>
+            <li>Menghitung \(\mathrm{softmax}(QK^\top/\sqrt{d_k})\,V\) dengan tangan dan menyebut shape setiap tensor, termasuk <code>(B, h, T, d_head)</code>.</li>
+            <li>Menurunkan alasan pembagi \(\sqrt{d_k}\) dari varians dot product, beserta akibatnya pada softmax dan gradien.</li>
+            <li>Menerapkan causal mask dan padding mask, dan menjelaskan apa yang salah bila mask terlupa.</li>
+            <li>Menghitung parameter multi-head attention (\(4d^2 + 4d\)) dan menyebut peran head yang terdokumentasi.</li>
+            <li>Membedakan self-attention dua arah, kausal, dan cross-attention.</li>
+            <li>Menyatakan sifatnya: ekuivarian permutasi, biaya \(O(T^2 d)\), panjang jalur \(O(1)\).</li>
+            <li>Memisahkan sirkuit QK (ke mana melihat) dari sirkuit OV (apa yang disalin).</li>
+            <li>Menulis attention dengan empat cara yang hasilnya identik, sampai <code>F.scaled_dot_product_attention</code>.</li>
+            <li>Membaca peta attention dengan hati-hati: tahu apa yang boleh dan tidak boleh disimpulkan.</li>
+          </ol>
+          <p class="small muted" style="margin:10px 0 0">Peta di samping: modul ini membedah kotak "mixer urutan" di setiap blok, satu-satunya tempat token bertukar informasi. Normalisasi, FFN, dan residual di sekelilingnya dibahas di M12; informasi posisi di M11.</p>
+        </div>
+        <div data-anatomy="seg-mixer"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1. s-dari-rnn
+     ===================================================================== -->
+<section class="sec" id="s-dari-rnn" data-title="Dari RNN ke self-attention">
+  <h2>Dari attention di atas RNN ke self-attention</h2>
+  <p>Di <a href="../m09-seq2seq-attention/index.html#s-bahdanau">M09</a> kamu melihat <span data-g="Attention">attention</span> lahir sebagai jembatan. Decoder RNN yang sedang menulis kata ke-\(t\) punya state \(s_{t-1}\). State itu bertanya ke semua anotasi encoder \(h_1, \dots, h_{T_x}\), memberi skor kecocokan ke masing-masing, mengubah skor menjadi bobot dengan <span data-g="Softmax">softmax</span>, lalu mengambil campuran berbobot anotasi itu sebagai <span data-g="Context vector">context vector</span>. Ada dua barisan di sana: barisan yang bertanya (decoder) dan barisan yang ditanya (encoder). Rekurensi tetap bekerja di keduanya.</p>
+  <p>Langkah ke <span data-g="Self-attention">self-attention</span> hanya satu: biarkan <b>setiap posisi dalam satu barisan</b> bertanya ke <b>semua posisi di barisan yang sama</b>. Kata "nasi" di "budi makan nasi" boleh langsung melihat "budi" dan "makan" tanpa menunggu informasi mereka diteruskan langkah demi langkah. Vaswani dkk. (2017, §2) mendefinisikannya begini: "Self-attention, sometimes called intra-attention is an attention mechanism relating different positions of a single sequence in order to compute a representation of the sequence."</p>
+
+  <figure class="fig wide" id="g0">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Dua panel. Kiri: attention M09, state decoder bertanya ke lima anotasi encoder dari barisan lain. Kanan: self-attention M10, token nasi bertanya ke semua token di barisannya sendiri, termasuk dirinya.">
+      <defs><marker id="g0-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah violet"/></marker></defs>
+      <text class="t" x="20" y="24">M09 · attention di atas RNN</text>
+      <text class="s" x="20" y="42">query dari barisan A (decoder), key dan value dari barisan B (encoder)</text>
+      <g data-tip="<b>State decoder</b><br>s<sub>t−1</sub> adalah query. Ia lahir dari state sebelumnya (rekurensi).">
+        <rect class="box cyan" x="110" y="64" width="62" height="36" rx="8"/><text class="s m ink" x="141" y="87" text-anchor="middle">s₀</text>
+        <rect class="box q" x="190" y="64" width="62" height="36" rx="8"/><text class="s m ink" x="221" y="87" text-anchor="middle">s₁</text>
+        <rect class="box cyan" x="270" y="64" width="62" height="36" rx="8"/><text class="s m ink" x="301" y="87" text-anchor="middle">s₂</text>
+        <path class="ln cyan" d="M172 82H188M252 82H268"/>
+      </g>
+      <text class="s" x="345" y="86">decoder</text>
+      <g data-tip="<b>Anotasi encoder</b><br>h<sub>j</sub> menjadi key sekaligus value. Kelimanya juga terhubung berantai oleh rekurensi.">
+        <rect class="box green" x="30" y="210" width="62" height="36" rx="8"/><text class="s m ink" x="61" y="233" text-anchor="middle">h₁</text>
+        <rect class="box green" x="110" y="210" width="62" height="36" rx="8"/><text class="s m ink" x="141" y="233" text-anchor="middle">h₂</text>
+        <rect class="box green" x="190" y="210" width="62" height="36" rx="8"/><text class="s m ink" x="221" y="233" text-anchor="middle">h₃</text>
+        <rect class="box green" x="270" y="210" width="62" height="36" rx="8"/><text class="s m ink" x="301" y="233" text-anchor="middle">h₄</text>
+        <rect class="box green" x="350" y="210" width="62" height="36" rx="8"/><text class="s m ink" x="381" y="233" text-anchor="middle">h₅</text>
+        <path class="ln green" d="M92 228H108M172 228H188M252 228H268M332 228H348"/>
+      </g>
+      <text class="s" x="30" y="268">encoder</text>
+      <g class="arc">
+        <path class="arc" stroke-width="1.6" stroke-opacity=".5" d="M221 100L61 208" marker-end="url(#g0-ah)"/>
+        <path class="arc" stroke-width="2.6" stroke-opacity=".9" d="M221 100L141 208" marker-end="url(#g0-ah)"/>
+        <path class="arc" stroke-width="2" stroke-opacity=".7" d="M221 100L221 208" marker-end="url(#g0-ah)"/>
+        <path class="arc" stroke-width="1.2" stroke-opacity=".4" d="M221 100L301 208" marker-end="url(#g0-ah)"/>
+        <path class="arc" stroke-width="1" stroke-opacity=".3" d="M221 100L381 208" marker-end="url(#g0-ah)"/>
+      </g>
+      <line class="ln dash" x1="470" y1="20" x2="470" y2="280"/>
+      <text class="t" x="500" y="24">M10 · self-attention</text>
+      <text class="s" x="500" y="42">query, key, dan value dari barisan yang sama</text>
+      <g data-tip="<b>Satu barisan</b><br>Setiap token sekaligus menjadi query, key, dan value. Tidak ada state yang diteruskan dari kiri ke kanan.">
+        <rect class="box yellow" x="508" y="210" width="78" height="36" rx="8"/><text class="s m ink" x="547" y="233" text-anchor="middle">budi</text>
+        <rect class="box yellow" x="596" y="210" width="78" height="36" rx="8"/><text class="s m ink" x="635" y="233" text-anchor="middle">makan</text>
+        <rect class="box q" x="684" y="210" width="78" height="36" rx="8"/><text class="s m ink" x="723" y="233" text-anchor="middle">nasi</text>
+        <rect class="box yellow" x="772" y="210" width="78" height="36" rx="8"/><text class="s m ink" x="811" y="233" text-anchor="middle">di</text>
+        <rect class="box yellow" x="860" y="210" width="78" height="36" rx="8"/><text class="s m ink" x="899" y="233" text-anchor="middle">rumah</text>
+      </g>
+      <g data-tip="<b>Busur attention</b><br>Token nasi bertanya ke kelima token, termasuk dirinya. Tebal busur ilustratif.">
+        <path class="arc" stroke-width="2" stroke-opacity=".7" d="M723 208Q635 90 549 207" marker-end="url(#g0-ah)"/>
+        <path class="arc" stroke-width="2.8" stroke-opacity=".95" d="M723 208Q679 140 637 207" marker-end="url(#g0-ah)"/>
+        <path class="arc" stroke-width="1.6" stroke-opacity=".55" d="M712 210C690 170 756 170 734 207" marker-end="url(#g0-ah)"/>
+        <path class="arc" stroke-width="1.2" stroke-opacity=".4" d="M723 208Q767 140 809 207" marker-end="url(#g0-ah)"/>
+        <path class="arc" stroke-width="1" stroke-opacity=".3" d="M723 208Q811 90 897 207" marker-end="url(#g0-ah)"/>
+      </g>
+      <text class="s" x="500" y="268">Busur yang sama bisa digambar dari setiap token. Semua posisi dihitung sekaligus.</text>
+    </svg>
+    <figcaption><b>Gambar 10.1.</b> Siapa bertanya kepada siapa. Kiri: attention M09, query dari decoder dan key/value dari encoder, rekurensi tetap ada di kedua barisan. Kanan: self-attention, setiap token bertanya ke semua token di barisannya sendiri. Tebal busur hanya ilustrasi; angka sungguhan mulai di bagian berikut.</figcaption>
+  </figure>
+
+  <h3>Apa yang hilang: rekurensi, dan bersamanya urutan</h3>
+  <p>RNN membawa urutan secara implisit. State ke-\(t\) lahir dari state ke-\((t-1)\), jadi model tahu bahwa "makan" datang sesudah "budi" karena informasinya memang mengalir ke arah itu. Self-attention membuang rantai ini. Rumusnya, yang akan kita turunkan di bagian berikut, memperlakukan masukan sebagai <b>himpunan</b> vektor. Bila dua token ditukar posisinya, setiap token tetap melihat himpunan tetangga yang sama dengan bobot yang sama. Sifat ini disebut ekuivarian permutasi dan dibuktikan di <a href="#s-sifat">bagian Sifat</a>. Akibatnya: tanpa tambahan informasi posisi, self-attention tidak bisa membedakan "budi makan nasi" dari "nasi makan budi". Cara menambahkannya dibahas di <a href="../m11-posisi/index.html#s-buta-urutan">M11</a>.</p>
+
+  <h3>Apa yang didapat: paralel dan jalur pendek</h3>
+  <p><b>Paralel.</b> RNN harus menghitung \(T\) langkah berurutan; langkah ke-5 menunggu langkah ke-4. Self-attention menghitung semua posisi dalam beberapa perkalian matriks yang bisa dikerjakan serentak. Pada GPU, inilah yang membuat Transformer bisa dilatih pada miliaran token.</p>
+  <p><b>Jalur pendek.</b> Informasi dari token pertama ke token ke-1.000 di RNN harus melewati 999 transformasi berantai. Di <a href="../m08-rnn-lstm/index.html#s-gradien-memudar">M08</a> kamu melihat akibatnya pada gradien: sinyal memudar atau meledak. Di self-attention, setiap pasangan posisi terhubung langsung dalam satu langkah attention. Vaswani dkk. (Tabel 1) menyebut panjang jalur maksimumnya \(O(1)\), dibanding \(O(n)\) untuk RNN.</p>
+  <p>Harga yang dibayar: setiap token berbicara dengan setiap token, jadi jumlah pasangan tumbuh kuadratik terhadap panjang teks. Angka konkretnya di <a href="#s-sifat">bagian Sifat</a> dan Lab 10.5.</p>
+
+  <p><b>Contoh dari Bahasa Mini.</b> Templat T4 Bahasa Mini (<a href="../m03-probabilitas-ngram/index.html#s-ngram">M03</a>) menghasilkan kalimat seperti "budi membeli buku . dia membaca buku itu .": benda kedua harus sama dengan benda pertama. RNN yang sedang menulis "buku" kedua harus membawa informasi "buku" pertama melewati empat langkah rekurensi (".", "dia", "membaca") di dalam satu vektor state yang juga harus mengingat hal lain. Self-attention cukup melihat langsung ke posisi "buku" pertama. GPT-2 small melakukannya persis begitu: saat membaca potongan " bu" kedua, head 5.5 menaruh bobot 0,937 pada "ku", token sesudah " bu" pertama, sehingga model bisa menebak "ku" akan datang lagi. (GPT-2 memecah "buku" menjadi " bu" + "ku" karena ia dilatih pada teks Inggris; angka dari aset Lab 10.6.)</p>
+
+  <div class="callout intuition">
+    <p>Di RNN, informasi berjalan estafet: setiap token menerima tongkat dari tetangga kirinya dan menambahkan sedikit. Di self-attention, setiap token punya saluran langsung ke setiap token lain dan memutuskan sendiri seberapa keras mendengarkan masing-masing.</p>
+  </div>
+
+  <h3>Bukan ditemukan oleh paper Transformer</h3>
+  <p>Miskonsepsi yang sering muncul: "self-attention ditemukan oleh paper Transformer". Gagasan attention di dalam satu barisan sudah dipakai sebelumnya. Cheng, Dong &amp; Lapata (arXiv 1601.06733, Januari 2016; EMNLP 2016) memakai intra-attention di dalam LSTM untuk membaca teks. Lin dkk. (arXiv 1703.03130, Maret 2017; ICLR 2017) membuat embedding kalimat berupa matriks 2-D, "with each row of the matrix attending on a different part of the sentence": beberapa pola attention sekaligus, cikal bakal multi-head. Vaswani dkk. menulis bahwa self-attention sudah dipakai untuk reading comprehension, ringkasan abstraktif, textual entailment, dan representasi kalimat.</p>
+  <p>Yang baru di Transformer adalah keberanian membuang rekurensi dan konvolusi sepenuhnya. Paper itu menyebut modelnya "the first transduction model relying entirely on self-attention". Attention berubah dari tambalan di atas RNN menjadi <b>satu-satunya</b> mekanisme pencampur antar-posisi. Garis waktu lengkap 2014–2017 ada di <a href="../m09-seq2seq-attention/index.html#s-menuju-transformer">M09</a>.</p>
+</section>
+
+<!-- =====================================================================
+     2. s-qkv
+     ===================================================================== -->
+<section class="sec" id="s-qkv" data-title="Query, key, value">
+  <h2>Query, key, value: tiga proyeksi dari vektor yang sama</h2>
+  <p>Bayangkan katalog perpustakaan. Setiap buku punya <b>label</b> di punggungnya dan <b>isi</b> di dalamnya. Kamu datang membawa <b>pertanyaan</b>. Pencarian keras memilih satu buku yang labelnya paling cocok lalu memberimu isi buku itu. Attention melakukan pencarian <b>lunak</b>: semua buku diambil, tetapi isinya dicampur dengan takaran sebanding kecocokan label dengan pertanyaanmu. Label adalah key, isi adalah value, pertanyaan adalah query.</p>
+  <p>Pada self-attention, setiap token memainkan ketiga peran sekaligus. Token "makan" bertanya (query), menawarkan labelnya agar ditemukan token lain (key), dan menyediakan isinya untuk diambil (value). Tiga peran itu dihasilkan oleh tiga proyeksi linear berbeda dari vektor token yang sama.</p>
+
+  <figure class="fig wide" id="g1">
+    <svg class="dg" viewBox="0 0 960 350" role="img" aria-label="Pencarian lunak: query makan dibandingkan dengan tiga key, skor diubah softmax menjadi bobot 0,2119, 0,5761, 0,2119, lalu value dicampur menjadi keluaran 0,42, 1,15, 0,42, 1.">
+      <defs><marker id="g1-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="g1-ahq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah q"/></marker>
+        <marker id="g1-ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker></defs>
+      <g data-tip="<b>Query token makan</b><br>q = x<sub>makan</sub> W<sub>Q</sub>. Di contoh ini diberikan langsung: [0, 1, 0, 1].">
+        <rect class="box q" x="16" y="138" width="172" height="74" rx="10"/>
+        <text class="t" x="102" y="166" text-anchor="middle">query: makan</text>
+        <text class="s m ink" x="102" y="190" text-anchor="middle">q = [0, 1, 0, 1]</text>
+      </g>
+      <text class="s" x="16" y="240">Pencarian keras: ambil satu kartu</text>
+      <text class="s m" x="16" y="256">→ v_makan = [0, 2, 0, 1]</text>
+      <text class="s" x="16" y="282">Pencarian lunak: campur semua kartu</text>
+      <text class="s m" x="16" y="298">→ [0,42; 1,15; 0,42; 1]</text>
+      <!-- kartu key–value -->
+      <g data-tip="<b>Kartu budi</b><br>key [1, 0, 0, 0], value [2, 0, 0, 1].<br>q·k = 0 → 0/√4 = 0.">
+        <rect class="box orange" x="300" y="34" width="150" height="62" rx="9"/><text class="s ink" x="312" y="56">key budi</text><text class="s m ink" x="312" y="78">[1, 0, 0, 0]</text>
+        <rect class="box green" x="458" y="34" width="150" height="62" rx="9"/><text class="s ink" x="470" y="56">value budi</text><text class="s m ink" x="470" y="78">[2, 0, 0, 1]</text>
+      </g>
+      <g data-tip="<b>Kartu makan</b><br>key [0, 1, 0, 1], value [0, 2, 0, 1].<br>q·k = 2 → 2/√4 = 1 (paling cocok: makan cocok dengan dirinya).">
+        <rect class="box orange" x="300" y="144" width="150" height="62" rx="9"/><text class="s ink" x="312" y="166">key makan</text><text class="s m ink" x="312" y="188">[0, 1, 0, 1]</text>
+        <rect class="box green" x="458" y="144" width="150" height="62" rx="9"/><text class="s ink" x="470" y="166">value makan</text><text class="s m ink" x="470" y="188">[0, 2, 0, 1]</text>
+      </g>
+      <g data-tip="<b>Kartu nasi</b><br>key [1, 0, 1, 0], value [0, 0, 2, 1].<br>q·k = 0 → 0/√4 = 0.">
+        <rect class="box orange" x="300" y="254" width="150" height="62" rx="9"/><text class="s ink" x="312" y="276">key nasi</text><text class="s m ink" x="312" y="298">[1, 0, 1, 0]</text>
+        <rect class="box green" x="458" y="254" width="150" height="62" rx="9"/><text class="s ink" x="470" y="276">value nasi</text><text class="s m ink" x="470" y="298">[0, 0, 2, 1]</text>
+      </g>
+      <path class="ln q" d="M188 175C240 175 250 65 298 65" marker-end="url(#g1-ahq)"/>
+      <path class="ln q thick" d="M188 175H298" marker-end="url(#g1-ahq)"/>
+      <path class="ln q" d="M188 175C240 175 250 285 298 285" marker-end="url(#g1-ahq)"/>
+      <text class="s m" x="214" y="104">skor 0</text>
+      <text class="s m" x="222" y="168">skor 1</text>
+      <text class="s m" x="214" y="262">skor 0</text>
+      <!-- bobot -->
+      <text class="t sm" x="630" y="24">bobot = softmax(skor)</text>
+      <g data-tip="<b>Softmax</b><br>e<sup>0</sup> = 1, e<sup>1</sup> = 2,7183, e<sup>0</sup> = 1; jumlah 4,7183.<br>Bobot: 0,2119; 0,5761; 0,2119 (berjumlah 1).">
+        <rect class="f-violet" x="630" y="52" width="38" height="26" rx="4" opacity=".85"/><text class="s m ink" x="676" y="70">0,2119</text>
+        <rect class="f-violet" x="630" y="162" width="104" height="26" rx="4" opacity=".85"/><text class="s m ink" x="742" y="180">0,5761</text>
+        <rect class="f-violet" x="630" y="272" width="38" height="26" rx="4" opacity=".85"/><text class="s m ink" x="676" y="290">0,2119</text>
+      </g>
+      <path class="ln green" d="M608 65C760 65 760 150 820 160" marker-end="url(#g1-ahg)"/>
+      <path class="ln green thick" d="M790 175H818" marker-end="url(#g1-ahg)"/>
+      <path class="ln green" d="M608 285C760 285 760 200 820 190" marker-end="url(#g1-ahg)"/>
+      <g data-tip="<b>Keluaran</b><br>o = 0,2119·[2,0,0,1] + 0,5761·[0,2,0,1] + 0,2119·[0,0,2,1]<br>= [0,4239; 1,1522; 0,4239; 1]. Kolom terakhir 1 karena bobot berjumlah 1.">
+        <rect class="box green" x="822" y="130" width="126" height="90" rx="10"/>
+        <text class="t sm" x="885" y="152" text-anchor="middle">keluaran o</text>
+        <text class="s m ink" x="885" y="172" text-anchor="middle">[0,42; 1,15;</text>
+        <text class="s m ink" x="885" y="190" text-anchor="middle">0,42; 1,00]</text>
+        <text class="s" x="885" y="208" text-anchor="middle">campuran value</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 10.2.</b> Self-attention sebagai pencarian lunak untuk query "makan". Skor = dot product query dengan tiap key, dibagi \(\sqrt{4} = 2\); softmax mengubahnya menjadi bobot; keluaran = rata-rata value berbobot. Semua angka dari contoh "budi makan nasi" di bawah (dan Lab 10.1). Diadaptasi dari gagasan "attention sebagai lookup yang bisa diturunkan" (Vaswani dkk. 2017 §3.2; D2L §10.1).</figcaption>
+  </figure>
+
+  <h3>Definisi formal</h3>
+  <p>Kumpulkan vektor \(T\) token sebagai baris matriks \(X \in \mathbb{R}^{T \times d}\). Di dalam Transformer, baris-baris ini adalah keadaan residual stream di posisi masing-masing (M12); untuk sekarang anggap saja sebagai <span data-g="Embedding">embedding</span> token. Tiga matriks bobot terlatih menghasilkan tiga peran:</p>
+  $$Q = XW_Q, \qquad K = XW_K, \qquad V = XW_V, \qquad W_Q, W_K \in \mathbb{R}^{d \times d_k},\ \ W_V \in \mathbb{R}^{d \times d_v}$$
+  <p>Skor kecocokan query \(i\) dengan key \(j\) adalah <span data-g="Dot product">dot product</span> \(q_i \cdot k_j\). Semua skor sekaligus adalah satu perkalian matriks, lalu setiap baris dinormalkan dengan softmax:</p>
+  $$S = \frac{QK^\top}{\sqrt{d_k}} \in \mathbb{R}^{T \times T}, \qquad A = \mathrm{softmax}_{\text{baris}}(S), \qquad O = AV \in \mathbb{R}^{T \times d_v}$$
+  <dl class="eq-explain">
+    <dt>\(T, d\)</dt><dd>jumlah token dan lebar vektor tiap token</dd>
+    <dt>\(d_k, d_v\)</dt><dd>lebar query/key dan lebar value; dalam satu head biasanya sama (\(d_\text{head}\))</dd>
+    <dt>\(S_{ij}\)</dt><dd>skor: seberapa cocok query token \(i\) dengan key token \(j\); boleh negatif</dd>
+    <dt>\(A_{ij}\)</dt><dd><span data-g="Attention weight">attention weight</span> \(= e^{S_{ij}} / \sum_{j'} e^{S_{ij'}}\): nonnegatif, setiap baris berjumlah 1</dd>
+    <dt>\(O\)</dt><dd>keluaran: baris \(o_i = \sum_j A_{ij}\, v_j\), satu vektor baru untuk setiap token</dd>
+  </dl>
+  <p>Karena bobot nonnegatif dan berjumlah 1, \(o_i\) adalah <b>kombinasi konveks</b> value: ia selalu berada di dalam "selubung" titik-titik value, tidak pernah di luarnya. Attention tidak menciptakan arah baru; ia memilih dan mencampur apa yang sudah ditawarkan token lain. Rumus lengkapnya diberi nama <span data-g="Scaled dot-product attention">scaled dot-product attention</span>; kata "scaled" merujuk pada pembagi \(\sqrt{d_k}\) yang alasannya diturunkan di <a href="#s-skala">bagian berikut</a>.</p>
+
+  <p>Dot product punya arti geometris (<a href="../m02-vektor-ruang/index.html#s-dot-cosine">M02</a>): \(q \cdot k = \|q\|\,\|k\|\cos\theta\). Skor tinggi berarti query dan key searah <b>dan</b> panjang. Satu akibat yang sering terlupa: mengalikan query dengan konstanta positif tidak mengubah urutan skor, tetapi menajamkan softmax. Pengali Q di Lab 10.1 melakukan persis itu. Model belajar mengatur ketajaman tiap head dengan mengatur norma \(W_Q\) dan \(W_K\).</p>
+  <p>Dengan batch, \(X\) menjadi tensor <code>(B, T, d)</code> dan semua rumus di atas berlaku per contoh: <code>Q @ K.transpose(-2, -1)</code> menghasilkan <code>(B, T, T)</code>. Softmax selalu dikenakan pada dimensi terakhir, yaitu dimensi key, karena yang harus berjumlah 1 adalah takaran yang diambil <b>satu query</b> dari semua key.</p>
+
+  <h3>Mengapa tiga matriks, bukan satu</h3>
+  <p>Coba hilangkan proyeksinya: \(Q = K = V = X\). Skor menjadi \(x_i \cdot x_j\), dan dua masalah langsung muncul. Pertama, skor menjadi simetris: \(i\) melihat \(j\) sekuat \(j\) melihat \(i\). Bahasa penuh relasi tidak simetris. "Kata kerja mencari subjeknya" berbeda dengan "subjek mencari kata kerjanya". Kedua, setiap token paling cocok dengan dirinya sendiri karena \(x_i \cdot x_i = \|x_i\|^2\) biasanya terbesar. Proyeksi terpisah memecahkan keduanya, dan sekaligus memisahkan "apa yang dicari" (query), "bagaimana aku ditemukan" (key), dan "apa yang kuberikan bila ditemukan" (value).</p>
+
+  <h3>Contoh angka: tiga token, \(d = 4\)</h3>
+  <p>Ambil tiga token Bahasa Mini "budi makan nasi". Agar bisa dihitung dengan tangan, Q, K, dan V diberikan langsung sebagai bilangan bulat. Dalam model sungguhan mereka hasil \(XW\); di Lab 10.1 kamu bisa mengubah setiap selnya.</p>
+  <div class="table-wrap">
+    <table class="m10-num">
+      <thead><tr><th>token</th><th>Q</th><th>K</th><th>V</th></tr></thead>
+      <tbody>
+        <tr><td>budi</td><td><code>[1, 0, 1, 0]</code></td><td><code>[1, 0, 0, 0]</code></td><td><code>[2, 0, 0, 1]</code></td></tr>
+        <tr><td>makan</td><td><code>[0, 1, 0, 1]</code></td><td><code>[0, 1, 0, 1]</code></td><td><code>[0, 2, 0, 1]</code></td></tr>
+        <tr><td>nasi</td><td><code>[1, 1, 0, 0]</code></td><td><code>[1, 0, 1, 0]</code></td><td><code>[0, 0, 2, 1]</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ol class="steps">
+    <li><b>Skor \(QK^\top\).</b> Baris budi: \(q_\text{budi} \cdot k_\text{budi} = 1\cdot1 + 0 + 1\cdot0 + 0 = 1\); \(q_\text{budi} \cdot k_\text{makan} = 0\); \(q_\text{budi} \cdot k_\text{nasi} = 1\cdot1 + 1\cdot1 = 2\). Hasilnya \([1, 0, 2]\). Baris makan \([0, 2, 0]\), baris nasi \([1, 1, 1]\).</li>
+    <li><b>Bagi \(\sqrt{d_k} = \sqrt{4} = 2\).</b> Baris budi \([0{,}5;\ 0;\ 1]\), makan \([0;\ 1;\ 0]\), nasi \([0{,}5;\ 0{,}5;\ 0{,}5]\).</li>
+    <li><b>Softmax per baris.</b> Baris budi: \(e^{0,5} = 1{,}6487\), \(e^{0} = 1\), \(e^{1} = 2{,}7183\), jumlah \(5{,}3670\), jadi bobot \([0{,}3072;\ 0{,}1863;\ 0{,}5065]\). Baris makan: \([1;\ 2{,}7183;\ 1]/4{,}7183 = [0{,}2119;\ 0{,}5761;\ 0{,}2119]\). Baris nasi: semua skor sama, jadi bobot seragam \([\tfrac13;\ \tfrac13;\ \tfrac13]\).</li>
+    <li><b>Campur value \(O = AV\).</b> \(o_\text{budi} = 0{,}3072\cdot[2,0,0,1] + 0{,}1863\cdot[0,2,0,1] + 0{,}5065\cdot[0,0,2,1] = [0{,}6144;\ 0{,}3726;\ 1{,}0130;\ 1]\). Dengan cara sama \(o_\text{makan} = [0{,}4239;\ 1{,}1522;\ 0{,}4239;\ 1]\) dan \(o_\text{nasi} = [0{,}6667;\ 0{,}6667;\ 0{,}6667;\ 1]\).</li>
+  </ol>
+  <p>Perhatikan kolom terakhir V: semua token diberi 1. Keluarannya selalu tepat 1, karena \(\sum_j A_{ij} \cdot 1 = 1\). Trik kecil ini adalah cek bahwa bobot memang berjumlah 1. Perhatikan juga budi: ia paling banyak mengambil dari nasi (0,5065), bukan dari dirinya, karena query budi paling cocok dengan key nasi. Itulah gunanya proyeksi terpisah.</p>
+  <p>Shape untuk satu head: \(X\) <code>(T, d)</code> → \(Q, K\) <code>(T, d_k)</code>, \(V\) <code>(T, d_v)</code> → \(S, A\) <code>(T, T)</code> → \(O\) <code>(T, d_v)</code>. Matriks <code>T × T</code> adalah satu-satunya tempat informasi berpindah antar token. Semua operasi lain bekerja per baris.</p>
+  <p>Versi dengan causal mask (setiap token hanya boleh melihat dirinya dan token sebelumnya) menghasilkan bobot \([1; 0; 0]\), \([0{,}2689;\ 0{,}7311;\ 0]\), \([\tfrac13;\ \tfrac13;\ \tfrac13]\) dan keluaran \(o_\text{budi} = [2; 0; 0; 1]\) (value-nya sendiri), \(o_\text{makan} = [0{,}5379;\ 1{,}4621;\ 0;\ 1]\). Mekanismenya dibahas di <a href="#s-mask">bagian Mask</a>. Semua angka di atas dihitung ulang oleh <code>code/attention_dari_nol.py</code> dan identik dengan <code>F.scaled_dot_product_attention</code> (selisih 0,0 dalam float64).</p>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-self-attention.png" src="../../videos/v-self-attention.mp4" aria-label="Video: satu langkah self-attention, angka demi angka, pada contoh budi makan nasi"></video>
+    <figcaption><b>Video 113 detik, bernarasi.</b> Contoh "budi makan nasi" di atas, langkah demi langkah: sembilan dot product mengisi \(QK^\top\) = [[1, 0, 2], [0, 2, 0], [1, 1, 1]], dibagi \(\sqrt4 = 2\), softmax baris budi \(e^{0{,}5}, e^0, e^1\) → [0,307; 0,186; 0,506], lalu keluaran budi [0,614; 0,373; 1,013; 1] sebagai tumpukan value. Penutupnya causal mask: baris budi menjadi [1; 0; 0] dan keluarannya sama dengan value-nya sendiri. Angkanya sama dengan lab di bawah. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-qkv-kalkulator" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kalkulator Q, K, V</h3></div>
+    <p class="lab-goal">Yang harus disadari: keluaran tiap token adalah campuran value token lain, dan takarannya ditentukan kecocokan query–key. Ubah sel Q, K, atau V, nyalakan causal mask, atau perbesar pengali Q, lalu lihat bobot dan keluaran berubah langkah demi langkah.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m10-qkv-grid" data-role="grid"></div>
+        <div class="m10-steps" data-role="steps"></div>
+        <canvas data-role="mat" aria-label="Empat panel matriks: skor QK transpose, skor sesudah skala dan mask, bobot attention, dan keluaran"></canvas>
+        <canvas data-role="mix" aria-label="Kontribusi value setiap token pada keluaran baris yang dipilih"></canvas>
+        <p class="stage-cap"><b>Atas:</b> skor, skor terskala (+ mask), bobot hasil softmax, dan keluaran \(O = AV\). Klik baris di panel mana pun untuk menelusurinya. <b>Bawah:</b> keluaran baris terpilih sebagai tumpukan sumbangan value setiap token.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="toggle"><input type="checkbox" data-c="causal"> Causal mask</label>
+        <label class="toggle" data-role="nodiag-wrap" style="display:none"><input type="checkbox" data-c="nodiag"> Larang juga diagonal (kasus tepi)</label>
+        <label class="toggle"><input type="checkbox" data-c="scale" checked> Bagi √d</label>
+        <label class="ctrl"><span>Pengali Q</span><output></output><input type="range" data-c="mul" min="0" max="10" step="0.5" value="1"></label>
+        <label class="ctrl"><span>Baris yang ditelusuri</span><select data-c="row"></select></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="step">Langkah berikut</button><button class="btn sm" type="button" data-c="all">Semua langkah</button></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="add">Tambah token</button><button class="btn sm" type="button" data-c="del">Kurangi token</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (tanpa mask): baris budi berbobot 0,307 / 0,186 / 0,506 dan \(o_\text{budi}\) = [0,614; 0,373; 1,013; 1,000], sama dengan hitungan tangan di atas. Kolom keempat keluaran selalu 1 karena V kolom keempat berisi 1 semua.</li>
+        <li>Nyalakan causal mask: budi hanya punya dirinya, jadi bobotnya [1; 0; 0] dan keluarannya persis value-nya sendiri [2; 0; 0; 1]. Baris makan menjadi 0,269 / 0,731 / 0. Baris nasi tidak berubah, karena token terakhir memang melihat semua.</li>
+        <li>Geser pengali Q ke 10: baris budi menjadi 0,007 / 0,000 / 0,993, hampir one-hot (pencarian keras). Geser ke 0: semua skor 0 dan setiap baris seragam ⅓. Pengali Q bekerja seperti kebalikan temperature.</li>
+        <li>Dengan causal mask menyala, centang "Larang juga diagonal": baris pertama tidak punya satu key pun yang sah. Softmax naif menghitung 0/0 = NaN; <code>F.scaled_dot_product_attention</code> di torch 2.16 CPU mengembalikan 0 untuk baris itu.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "query, key, dan value adalah tiga jenis token."</b> Tidak ada token khusus. Ketiganya tiga <b>proyeksi</b> dari vektor yang sama, dan setiap token punya ketiganya. Matriks \(W_Q, W_K, W_V\) yang berbeda itulah yang membuat satu token bisa "mencari sesuatu" sambil "menawarkan hal lain".</p>
+  </div>
+  <p>Di <a href="#s-sirkuit">bagian Sirkuit</a> kamu akan melihat peta attention GPT-2 sungguhan. Sebelum itu, ada satu detail kecil di rumus yang ternyata menentukan apakah model bisa belajar sama sekali: pembagi \(\sqrt{d_k}\).</p>
+</section>
+
+<!-- =====================================================================
+     3. s-skala
+     ===================================================================== -->
+<section class="sec" id="s-skala" data-title="Pembagi akar d">
+  <h2>Pembagi \(\sqrt{d_k}\): varians, saturasi, gradien</h2>
+  <p>Dot product menjumlahkan \(d_k\) suku. Makin banyak suku, makin lebar sebaran jumlahnya. Skor yang lebar membuat softmax "berteriak": satu bobot mendekati 1, sisanya mendekati 0. Pada keadaan itu, seperti akan kita turunkan, gradien yang mengalir ke \(W_Q\) dan \(W_K\) hampir mati. Pembagi \(\sqrt{d_k}\) mengembalikan sebaran skor ke ukuran yang sama berapa pun lebar head-nya.</p>
+
+  <h3>Penurunan: \(\mathrm{Var}(q \cdot k) = d_k\)</h3>
+  <figure class="fig" id="video-akar-dk">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-akar-dk.jpg" src="../../videos/v-akar-dk.mp4" aria-label="Video: Mengapa skor attention dibagi akar d"></video>
+    <figcaption><b>Video 184 detik, bernarasi.</b> Skor attention dibaca sebagai langkah acak: 16 kemungkinan dihitung tangan dulu, lalu d = 64 dan 1.024 dengan simulasi yang sama seperti lab di bawah. Pembagi √d dicabut, dipasang lagi, lalu diganti d supaya akibatnya terlihat. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Asumsi yang dipakai Vaswani dkk. (catatan kaki 4): komponen \(q_1, \dots, q_{d_k}\) dan \(k_1, \dots, k_{d_k}\) saling bebas, masing-masing dengan rata-rata 0 dan varians 1. Ambil satu suku \(q_i k_i\). Karena \(q_i\) dan \(k_i\) bebas, rata-rata hasil kali sama dengan hasil kali rata-rata:</p>
+  $$\mathbb{E}[q_i k_i] = \mathbb{E}[q_i]\,\mathbb{E}[k_i] = 0 \cdot 0 = 0$$
+  <p>Variansnya adalah rata-rata kuadrat dikurangi kuadrat rata-rata. Kuadrat rata-ratanya 0, dan \(\mathbb{E}[q_i^2] = \mathrm{Var}(q_i) + \mathbb{E}[q_i]^2 = 1\):</p>
+  $$\mathrm{Var}(q_i k_i) = \mathbb{E}[q_i^2 k_i^2] - 0^2 = \mathbb{E}[q_i^2]\,\mathbb{E}[k_i^2] = 1 \cdot 1 = 1$$
+  <p>Suku-suku untuk \(i\) yang berbeda saling bebas, sehingga variansnya tinggal dijumlahkan. Membagi dengan konstanta \(c\) membagi varians dengan \(c^2\):</p>
+  $$\mathrm{Var}(q \cdot k) = \sum_{i=1}^{d_k} \mathrm{Var}(q_i k_i) = d_k, \qquad \mathrm{Var}\!\left(\frac{q \cdot k}{\sqrt{d_k}}\right) = \frac{d_k}{(\sqrt{d_k})^2} = 1$$
+  <dl class="eq-explain">
+    <dt>\(d_k\)</dt><dd>lebar query dan key dalam satu head (64 di GPT-2 small, 128 di banyak model 2023–2025)</dd>
+    <dt>\(\mathrm{Var}\)</dt><dd>varians; simpangan bakunya \(\sqrt{d_k}\): 8 untuk \(d_k = 64\), 32 untuk \(d_k = 1.024\)</dd>
+  </dl>
+  <p>Cek numerik dengan 20.000 pasangan vektor Gaussian (<code>code/attention_dari_nol.py</code>, bagian 6): varians \(q \cdot k\) = 4,00 / 64,49 / 1.023,46 untuk \(d_k\) = 4 / 64 / 1.024, dan sesudah dibagi \(\sqrt{d_k}\) menjadi 1,0010 / 1,0077 / 0,9995. Di <a href="../m02-vektor-ruang/index.html#s-dot-cosine">M02</a> kamu sudah melihat cek serupa dari sisi geometri dot product; di sini kita melihat akibatnya pada softmax.</p>
+
+  <p><b>Mengapa akar, bukan \(d_k\)?</b> Membagi dengan \(d_k\) juga mengecilkan skor, tetapi terlalu jauh: variansnya menjadi \(d_k/d_k^2 = 1/d_k\). Untuk \(d_k = 1.024\) simpangan bakunya hanya \(1/32 \approx 0{,}031\), sehingga semua skor nyaris sama dan softmax hampir seragam di awal training. Untuk kembali ke ketajaman yang sama, skor harus diperbesar 32 kali, misalnya dengan memperbesar \(W_Q\) dan \(W_K\) masing-masing sekitar 5,7 kali. Secara umum, membagi dengan \(d_k^{\,a}\) memberi varians \(d_k^{\,1-2a}\), yang sama dengan 1 untuk semua \(d_k\) hanya bila \(a = \tfrac12\).</p>
+
+  <h3>Akibatnya pada softmax dan gradien</h3>
+  <p>Turunan softmax \(p = \mathrm{softmax}(s)\) terhadap skornya adalah Jacobian</p>
+  $$\frac{\partial p_i}{\partial s_j} = p_i(\delta_{ij} - p_j), \qquad J = \mathrm{diag}(p) - pp^\top$$
+  <p>dengan \(\delta_{ij} = 1\) bila \(i = j\) dan 0 bila tidak. Misalkan softmax hampir one-hot: \(p_k \approx 1\) dan yang lain \(\approx 0\). Entri diagonal \(p_k(1 - p_k) \approx 0\), entri \(p_i p_j\) untuk pasangan lain juga \(\approx 0\). Seluruh Jacobian mendekati matriks nol. Gradien dari loss ke skor dikalikan Jacobian ini, lalu diteruskan ke \(W_Q\) dan \(W_K\). Bila Jacobian nol, query dan key berhenti belajar walaupun loss masih besar. Ini bentuk lain dari <span data-g="Vanishing gradient">vanishing gradient</span>.</p>
+  <p>Untuk mengukur "seberapa besar" Jacobian dengan satu angka, kita pakai norma Frobenius \(\|J\|_F = \sqrt{\textstyle\sum_{i,j} J_{ij}^2}\): akar jumlah kuadrat semua entrinya. Catatan jujur: norma Jacobian juga kecil untuk softmax yang sangat rata. Untuk \(p\) seragam di 16 posisi, \(\|J\|_F = 0{,}2421\) (16 entri diagonal \(\tfrac{15}{256}\) dan 240 entri lain \(-\tfrac{1}{256}\)), sedikit di bawah keadaan "setengah yakin" (sekitar 0,30 di tabel bawah). Gradien terbesar ada di tengah, bukan di ujung yang rata. Masalah yang dicegah pembagi adalah <b>saturasi</b> (ujung one-hot), bukan kerataan.</p>
+  <div class="table-wrap">
+    <table class="m10-num">
+      <thead><tr><th>\(d_k\)</th><th>sd skor mentah</th><th>entropy tanpa pembagi (nat)</th><th>‖J‖<sub>F</sub> tanpa</th><th>% baris jenuh tanpa</th><th>entropy dengan pembagi</th><th>‖J‖<sub>F</sub> dengan</th><th>% jenuh dengan</th></tr></thead>
+      <tbody>
+        <tr><td>4</td><td>2,037</td><td>1,7413</td><td>0,3208</td><td>0,5</td><td>2,3732</td><td>0,2980</td><td>0</td></tr>
+        <tr><td>16</td><td>3,914</td><td>0,9362</td><td>0,2930</td><td>4</td><td>2,3891</td><td>0,3017</td><td>0</td></tr>
+        <tr><td>64</td><td>8,106</td><td>0,3898</td><td>0,1630</td><td>31</td><td>2,3370</td><td>0,3068</td><td>0</td></tr>
+        <tr><td>256</td><td>15,830</td><td>0,2230</td><td>0,1178</td><td>58,5</td><td>2,3656</td><td>0,3039</td><td>0</td></tr>
+        <tr><td>1.024</td><td>32,223</td><td class="hl">0,1250</td><td class="hl">0,0714</td><td class="hl">69</td><td>2,3656</td><td>0,3063</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small muted">Simulasi R10 (diulang di browser oleh Lab 10.2): 200 percobaan × 16 key, q dan k ~ N(0, 1), RNG kursus seed 2017 di-reset per \(d_k\). "Jenuh" = bobot maksimum &gt; 0,99. Entropy maksimum untuk 16 posisi = ln 16 = 2,7726 nat.</p>
+  <p>Baca tabelnya dari atas ke bawah. Tanpa pembagi, simpangan baku skor tumbuh seperti \(\sqrt{d_k}\), entropy runtuh dari 1,74 ke 0,13 nat, dan pada \(d_k = 1.024\) sebanyak 69% baris sudah jenuh. Norma Jacobian turun ke 0,07, seperempat dari nilai dengan pembagi. Dengan pembagi, ketiga ukuran itu praktis konstan di semua \(d_k\). Itulah yang dicari: perilaku softmax tidak bergantung pada lebar head.</p>
+
+  <div class="lab" id="lab-akar-d" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Mengapa dibagi akar d</h3></div>
+    <p class="lab-goal">Yang harus disadari: tanpa pembagi, softmax menjadi hampir one-hot dan gradien hilang, makin parah saat \(d_k\) naik. Simulasi berjalan di browser: 200 percobaan, satu query dan 16 key acak per percobaan.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="hist" aria-label="Histogram skor mentah dan skor terskala"></canvas>
+        <div class="stage-grid">
+          <canvas data-role="bars" aria-label="Batang entropy, norma Jacobian, dan persen baris jenuh dengan dan tanpa pembagi"></canvas>
+          <canvas data-role="trial" aria-label="Enam belas bobot attention untuk satu percobaan, dengan dan tanpa pembagi"></canvas>
+        </div>
+        <p class="stage-cap"><b>Atas:</b> sebaran 3.200 skor (200 percobaan × 16 key); sumbu x mentah tetap ±100 agar pelebarannya terlihat. <b>Kiri bawah:</b> rata-rata entropy (garis putus = ln 16), norma Jacobian, dan persen baris jenuh. <b>Kanan bawah:</b> 16 bobot satu percobaan.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>d<sub>k</sub></span><b class="m10-out" data-role="dkout"></b><input type="range" data-c="dk" min="0" max="8" step="1" value="4" aria-label="d_k (skala log)"></label>
+        <label class="toggle"><input type="checkbox" data-c="raw" checked> Tampilkan tanpa pembagi</label>
+        <label class="ctrl"><span>Percobaan yang ditampilkan</span><output></output><input type="range" data-c="trial" min="0" max="199" step="1" value="0"></label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pada \(d_k\) = 64 (default): simpangan baku skor mentah 8,106, entropy tanpa pembagi 0,390 nat dan 31% baris jenuh; dengan pembagi entropy 2,337 nat dan 0% jenuh.</li>
+        <li>Geser ke 1.024: tanpa pembagi entropy jatuh ke 0,125 nat, bobot maksimum rata-rata 0,949, ‖J‖<sub>F</sub> 0,071, dan 69% baris jenuh. Angka "dengan pembagi" hampir tidak bergerak.</li>
+        <li>Geser ke 4: tanpa pembagi pun hanya 0,5% baris jenuh. Masalahnya baru terasa pada head selebar model sungguhan (64 ke atas).</li>
+        <li>Matikan "tampilkan tanpa pembagi": histogram skor terskala tetap sempit (sd ±1) di semua \(d_k\).</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Yang ditulis paper, dan yang ditambahkan model 2025–2026</h3>
+  <p>Vaswani dkk. (§3.2.1) mencatat bahwa attention aditif (M09) mengungguli dot product tanpa skala pada \(d_k\) besar, mengutip Britz dkk. (2017, arXiv 1703.03906), lalu menulis: "We suspect that for large values of \(d_k\), the dot products grow large in magnitude, pushing the softmax function into regions where it has extremely small gradients." Kata "suspect" penting. Paper menyajikannya sebagai dugaan beralasan, bukan teorema, dan asumsi varians 1 hanya kira-kira benar saat inisialisasi. Selama training, norma query dan key bisa tumbuh jauh di atas 1.</p>
+  <p>Karena itu model 2025–2026 menambah pengendali lain di atas \(\sqrt{d_k}\): QK-norm (normalisasi q dan k sebelum dot product, dipakai Gemma 3 dan Qwen3) dan QK-clip di optimizer MuonClip (Kimi K2). Keduanya kelanjutan langsung dari masalah yang sama: menjaga skor tidak meledak.</p>
+
+  <div class="callout intuition">
+    <p>\(\sqrt{d_k}\) adalah <span data-g="Temperature">temperature</span> yang dipasang permanen: \(\mathrm{softmax}(s/\tau)\) dengan \(\tau = \sqrt{d_k}\). Di M09 lebar kernel memainkan peran yang sama; di <a href="../m26-decoding-sampling/index.html#s-sampling">M26</a> temperature muncul lagi saat memilih token. Pengali Q di Lab 10.1 adalah kebalikan temperature: pengali 10 sama dengan temperature 0,1.</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "\(\sqrt{d_k}\) membuat bobot berjumlah 1."</b> Yang membuat bobot berjumlah 1 adalah softmax, berapa pun skornya. Pembagi hanya mengatur <b>ketajaman</b>: seberapa jauh bobot terkonsentrasi di satu posisi.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     4. s-mask
+     ===================================================================== -->
+<section class="sec" id="s-mask" data-title="Causal mask &amp; padding mask">
+  <h2>Causal mask dan padding mask</h2>
+  <p>Language model memprediksi token \(t+1\) dari token \(\le t\). Saat training, kita tidak memproses kalimat token demi token. Semua posisi dihitung sekaligus dari satu barisan: posisi 1 memprediksi token 2, posisi 2 memprediksi token 3, dan seterusnya, dalam satu forward pass (pola <span data-g="Teacher forcing">teacher forcing</span> paralel, dibahas di <a href="../m13-gpt-dari-nol/index.html#s-data-batch">M13</a>). Masalahnya: self-attention yang kamu lihat sejauh ini membiarkan posisi \(t\) melihat seluruh barisan, termasuk token \(t+1\) yang justru harus ia tebak.</p>
+
+  <h3>Causal mask: \(-\infty\) sebelum softmax</h3>
+  <p><span data-g="Causal mask">Causal mask</span> menutup pandangan ke masa depan. Untuk setiap pasangan dengan \(j > i\), skor diganti \(-\infty\) <b>sebelum</b> softmax:</p>
+  $$\tilde S_{ij} = \begin{cases} S_{ij} & j \le i \\ -\infty & j > i \end{cases}, \qquad A = \mathrm{softmax}_{\text{baris}}(\tilde S)$$
+  <p>Karena \(e^{-\infty} = 0\), bobot ke masa depan menjadi tepat 0, dan sisa bobot otomatis dinormalkan ulang di antara posisi yang sah. Pola posisi sah berbentuk segitiga bawah, diagonal ikut (token boleh melihat dirinya). Di PyTorch: <code>torch.tril(torch.ones(T, T, dtype=torch.bool))</code>. Vaswani dkk. (§3.2.3): "We implement this inside of scaled dot-product attention by masking out (setting to \(-\infty\)) all values in the input of the softmax which correspond to illegal connections."</p>
+
+  <figure class="fig wide" id="g3">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Causal mask segitiga: matriks skor enam token dengan minus tak hingga di atas diagonal, lalu matriks bobot sesudah softmax dengan nol di atas diagonal dan setiap baris berjumlah satu. Inset: GPT-2 head 4.3 memberi bobot 0,922 dari it ke animal di dua kalimat yang hanya berbeda di kata terakhir.">
+      <defs><pattern id="m10-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" class="f-panel"/><line x1="0" y1="0" x2="0" y2="6" stroke="var(--line-2)" stroke-width="2"/></pattern>
+        <marker id="g3-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="70" y="22">skor terskala → mask</text>
+      <text class="t" x="440" y="22">bobot = softmax per baris</text>
+      <g class="m" font-size="11">
+        <!-- label kolom kiri -->
+        <text class="s m" x="94" y="48" text-anchor="middle">budi</text><text class="s m" x="134" y="48" text-anchor="middle">makan</text><text class="s m" x="174" y="48" text-anchor="middle">nasi</text><text class="s m" x="214" y="48" text-anchor="middle">di</text><text class="s m" x="254" y="48" text-anchor="middle">rumah</text><text class="s m" x="294" y="48" text-anchor="middle">.</text>
+        <text class="s m" x="68" y="80" text-anchor="end">budi</text><text class="s m" x="68" y="120" text-anchor="end">makan</text><text class="s m" x="68" y="160" text-anchor="end">nasi</text><text class="s m" x="68" y="200" text-anchor="end">di</text><text class="s m" x="68" y="240" text-anchor="end">rumah</text><text class="s m" x="68" y="280" text-anchor="end">.</text>
+      </g>
+      <g data-tip="<b>Skor terskala</b> (contoh ilustratif, bilangan bulat agar mudah dihitung).<br>Sel di atas diagonal = posisi masa depan, diganti −∞ sebelum softmax.">
+        <!-- baris 0 -->
+        <rect class="cellbg" x="74" y="56" width="40" height="40"/><text class="s m ink" x="94" y="80" text-anchor="middle">0</text>
+        <rect class="hatch" x="114" y="56" width="40" height="40"/><rect class="hatch" x="154" y="56" width="40" height="40"/><rect class="hatch" x="194" y="56" width="40" height="40"/><rect class="hatch" x="234" y="56" width="40" height="40"/><rect class="hatch" x="274" y="56" width="40" height="40"/>
+        <!-- baris 1 -->
+        <rect class="cellbg" x="74" y="96" width="40" height="40"/><text class="s m ink" x="94" y="120" text-anchor="middle">1</text><rect class="cellbg" x="114" y="96" width="40" height="40"/><text class="s m ink" x="134" y="120" text-anchor="middle">0</text>
+        <rect class="hatch" x="154" y="96" width="40" height="40"/><rect class="hatch" x="194" y="96" width="40" height="40"/><rect class="hatch" x="234" y="96" width="40" height="40"/><rect class="hatch" x="274" y="96" width="40" height="40"/>
+        <!-- baris 2 -->
+        <rect class="cellbg" x="74" y="136" width="40" height="40"/><text class="s m ink" x="94" y="160" text-anchor="middle">0</text><rect class="cellbg" x="114" y="136" width="40" height="40"/><text class="s m ink" x="134" y="160" text-anchor="middle">2</text><rect class="cellbg" x="154" y="136" width="40" height="40"/><text class="s m ink" x="174" y="160" text-anchor="middle">1</text>
+        <rect class="hatch" x="194" y="136" width="40" height="40"/><rect class="hatch" x="234" y="136" width="40" height="40"/><rect class="hatch" x="274" y="136" width="40" height="40"/>
+        <!-- baris 3 -->
+        <rect class="cellbg" x="74" y="176" width="40" height="40"/><text class="s m ink" x="94" y="200" text-anchor="middle">0</text><rect class="cellbg" x="114" y="176" width="40" height="40"/><text class="s m ink" x="134" y="200" text-anchor="middle">1</text><rect class="cellbg" x="154" y="176" width="40" height="40"/><text class="s m ink" x="174" y="200" text-anchor="middle">1</text><rect class="cellbg" x="194" y="176" width="40" height="40"/><text class="s m ink" x="214" y="200" text-anchor="middle">0</text>
+        <rect class="hatch" x="234" y="176" width="40" height="40"/><rect class="hatch" x="274" y="176" width="40" height="40"/>
+        <!-- baris 4 -->
+        <rect class="cellbg" x="74" y="216" width="40" height="40"/><text class="s m ink" x="94" y="240" text-anchor="middle">0</text><rect class="cellbg" x="114" y="216" width="40" height="40"/><text class="s m ink" x="134" y="240" text-anchor="middle">0</text><rect class="cellbg" x="154" y="216" width="40" height="40"/><text class="s m ink" x="174" y="240" text-anchor="middle">1</text><rect class="cellbg" x="194" y="216" width="40" height="40"/><text class="s m ink" x="214" y="240" text-anchor="middle">2</text><rect class="cellbg" x="234" y="216" width="40" height="40"/><text class="s m ink" x="254" y="240" text-anchor="middle">1</text>
+        <rect class="hatch" x="274" y="216" width="40" height="40"/>
+        <!-- baris 5 -->
+        <rect class="cellbg" x="74" y="256" width="40" height="40"/><text class="s m ink" x="94" y="280" text-anchor="middle">0</text><rect class="cellbg" x="114" y="256" width="40" height="40"/><text class="s m ink" x="134" y="280" text-anchor="middle">0</text><rect class="cellbg" x="154" y="256" width="40" height="40"/><text class="s m ink" x="174" y="280" text-anchor="middle">2</text><rect class="cellbg" x="194" y="256" width="40" height="40"/><text class="s m ink" x="214" y="280" text-anchor="middle">1</text><rect class="cellbg" x="234" y="256" width="40" height="40"/><text class="s m ink" x="254" y="280" text-anchor="middle">2</text><rect class="cellbg" x="274" y="256" width="40" height="40"/><text class="s m ink" x="294" y="280" text-anchor="middle">1</text>
+      </g>
+      <g class="m" font-size="11"><text class="s m ink" x="134" y="80" text-anchor="middle">−∞</text><text class="s m ink" x="174" y="80" text-anchor="middle">−∞</text><text class="s m ink" x="214" y="80" text-anchor="middle">−∞</text><text class="s m ink" x="254" y="80" text-anchor="middle">−∞</text><text class="s m ink" x="294" y="80" text-anchor="middle">−∞</text><text class="s m ink" x="174" y="120" text-anchor="middle">−∞</text><text class="s m ink" x="214" y="120" text-anchor="middle">−∞</text><text class="s m ink" x="254" y="120" text-anchor="middle">−∞</text><text class="s m ink" x="294" y="120" text-anchor="middle">−∞</text><text class="s m ink" x="214" y="160" text-anchor="middle">−∞</text><text class="s m ink" x="254" y="160" text-anchor="middle">−∞</text><text class="s m ink" x="294" y="160" text-anchor="middle">−∞</text><text class="s m ink" x="254" y="200" text-anchor="middle">−∞</text><text class="s m ink" x="294" y="200" text-anchor="middle">−∞</text><text class="s m ink" x="294" y="240" text-anchor="middle">−∞</text></g>
+      <path class="ln" d="M322 176H368" marker-end="url(#g3-ah)"/><text class="s m" x="345" y="166" text-anchor="middle">softmax</text>
+      <!-- matriks bobot -->
+      <g class="m" font-size="11">
+        <text class="s m" x="464" y="48" text-anchor="middle">budi</text><text class="s m" x="504" y="48" text-anchor="middle">makan</text><text class="s m" x="544" y="48" text-anchor="middle">nasi</text><text class="s m" x="584" y="48" text-anchor="middle">di</text><text class="s m" x="624" y="48" text-anchor="middle">rumah</text><text class="s m" x="664" y="48" text-anchor="middle">.</text>
+      </g>
+      <g data-tip="<b>Bobot sesudah softmax</b><br>Sel ter-mask tepat 0; setiap baris berjumlah 1.<br>Baris makan: softmax([1, 0]) = [0,73; 0,27].">
+        <rect class="cell" x="444" y="56" width="40" height="40" fill-opacity="1"/><text class="s m f-bg" x="464" y="80" text-anchor="middle">1,00</text>
+        <rect class="cellbg" x="484" y="56" width="200" height="40"/>
+        <rect class="cell" x="444" y="96" width="40" height="40" fill-opacity=".76"/><text class="s m f-bg" x="464" y="120" text-anchor="middle">0,73</text><rect class="cell" x="484" y="96" width="40" height="40" fill-opacity=".32"/><text class="s m ink" x="504" y="120" text-anchor="middle">0,27</text>
+        <rect class="cellbg" x="524" y="96" width="160" height="40"/>
+        <rect class="cell" x="444" y="136" width="40" height="40" fill-opacity=".16"/><text class="s m ink" x="464" y="160" text-anchor="middle">0,09</text><rect class="cell" x="484" y="136" width="40" height="40" fill-opacity=".72"/><text class="s m f-bg" x="504" y="160" text-anchor="middle">0,67</text><rect class="cell" x="524" y="136" width="40" height="40" fill-opacity=".3"/><text class="s m ink" x="544" y="160" text-anchor="middle">0,24</text>
+        <rect class="cellbg" x="564" y="136" width="120" height="40"/>
+        <rect class="cell" x="444" y="176" width="40" height="40" fill-opacity=".2"/><text class="s m ink" x="464" y="200" text-anchor="middle">0,13</text><rect class="cell" x="484" y="176" width="40" height="40" fill-opacity=".44"/><text class="s m ink" x="504" y="200" text-anchor="middle">0,37</text><rect class="cell" x="524" y="176" width="40" height="40" fill-opacity=".44"/><text class="s m ink" x="544" y="200" text-anchor="middle">0,37</text><rect class="cell" x="564" y="176" width="40" height="40" fill-opacity=".2"/><text class="s m ink" x="584" y="200" text-anchor="middle">0,13</text>
+        <rect class="cellbg" x="604" y="176" width="80" height="40"/>
+        <rect class="cell" x="444" y="216" width="40" height="40" fill-opacity=".14"/><text class="s m ink" x="464" y="240" text-anchor="middle">0,07</text><rect class="cell" x="484" y="216" width="40" height="40" fill-opacity=".14"/><text class="s m ink" x="504" y="240" text-anchor="middle">0,07</text><rect class="cell" x="524" y="216" width="40" height="40" fill-opacity=".26"/><text class="s m ink" x="544" y="240" text-anchor="middle">0,18</text><rect class="cell" x="564" y="216" width="40" height="40" fill-opacity=".56"/><text class="s m f-bg" x="584" y="240" text-anchor="middle">0,50</text><rect class="cell" x="604" y="216" width="40" height="40" fill-opacity=".26"/><text class="s m ink" x="624" y="240" text-anchor="middle">0,18</text>
+        <rect class="cellbg" x="644" y="216" width="40" height="40"/>
+        <rect class="cell" x="444" y="256" width="40" height="40" fill-opacity=".12"/><text class="s m ink" x="464" y="280" text-anchor="middle">0,05</text><rect class="cell" x="484" y="256" width="40" height="40" fill-opacity=".12"/><text class="s m ink" x="504" y="280" text-anchor="middle">0,05</text><rect class="cell" x="524" y="256" width="40" height="40" fill-opacity=".4"/><text class="s m ink" x="544" y="280" text-anchor="middle">0,33</text><rect class="cell" x="564" y="256" width="40" height="40" fill-opacity=".2"/><text class="s m ink" x="584" y="280" text-anchor="middle">0,12</text><rect class="cell" x="604" y="256" width="40" height="40" fill-opacity=".4"/><text class="s m ink" x="624" y="280" text-anchor="middle">0,33</text><rect class="cell" x="644" y="256" width="40" height="40" fill-opacity=".2"/><text class="s m ink" x="664" y="280" text-anchor="middle">0,12</text>
+        <text class="s m" x="584" y="80" text-anchor="middle">0 (ter-mask)</text>
+      </g>
+      <text class="s" x="444" y="316">baris "budi" hanya melihat dirinya → bobot 1</text>
+      <text class="s" x="444" y="334">baris "." (terakhir) melihat semua token</text>
+      <!-- inset GPT-2 -->
+      <g data-tip="<b>Bukti pada GPT-2 small</b> (aset gpt2-attn dan skrip ekstraksi, 25 Des 2026)<br>Head 4.3, baris ' it' → ' animal': 0,9221 di kedua kalimat; selisih seluruh baris ' it' di 144 head = 0.">
+        <rect class="box muted" x="714" y="56" width="236" height="240" rx="12"/>
+        <text class="t sm" x="728" y="80">GPT-2 small, head 4.3</text>
+        <text class="s" x="728" y="100">baris " it" (posisi 9)</text>
+        <text class="s m ink" x="728" y="130">…street because it was too</text>
+        <text class="s m ink" x="728" y="148"><tspan class="f-acc">tired</tspan>.  → it→animal 0,922</text>
+        <text class="s m ink" x="728" y="182">…street because it was too</text>
+        <text class="s m ink" x="728" y="200"><tspan class="f-acc">wide</tspan>.   → it→animal 0,922</text>
+        <text class="s" x="728" y="236">Kata sesudah " it" belum terlihat,</text>
+        <text class="s" x="728" y="254">jadi baris " it" identik. Decoder</text>
+        <text class="s" x="728" y="272">kausal tak bisa memakai "tired/wide".</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 10.3.</b> Causal mask untuk enam token. Kiri: skor terskala (bilangan bulat ilustratif) dengan \(-\infty\) di atas diagonal. Tengah: bobot hasil softmax, dihitung dari skor kiri; sel ter-mask tepat 0 dan setiap baris berjumlah 1. Kanan: bukti pada model sungguhan, dari aset <code>gpt2-attn</code> dan <code>code/ekstrak_attention_gpt2.py</code>.</figcaption>
+  </figure>
+
+  <p><b>Mengapa sebelum softmax, bukan sesudah.</b> Bila bobot dinolkan sesudah softmax, dua hal rusak. Baris tidak lagi berjumlah 1, dan token masa depan sudah ikut memengaruhi penyebut softmax, sehingga informasi tetap bocor lewat normalisasi. Mengalikan bobot dengan mask lalu menormalkan ulang memang setara secara matematis, tetapi \(-\infty\) sebelum softmax lebih murah dan stabil.</p>
+  <p><b>Bukti pada model nyata.</b> Contoh "the animal didn't cross the street because it was too tired" terkenal sebagai ilustrasi koreferensi: "it" merujuk ke "animal" (karena tired) atau ke "street" (bila kalimatnya berakhir "wide"). Contoh itu berasal dari encoder dua arah, yang melihat seluruh kalimat. GPT-2 adalah decoder kausal. Di posisi " it", kata "tired" atau "wide" belum ada. Hasilnya terlihat di Gambar 10.3: head 4.3 memberi bobot 0,922 dari " it" ke " animal" di kedua kalimat, dan seluruh baris " it" di 144 head identik (selisih 0). Model kausal baru bisa memakai kata penentu itu di posisi sesudahnya.</p>
+
+  <h3>Padding mask: jangan rata-ratakan token kosong</h3>
+  <p>Dalam satu batch, kalimat pendek diisi token padding sampai sepanjang kalimat terpanjang (<a href="../m06-tokenisasi/index.html#s-special-token">M06</a>). Di library Hugging Face, <span data-g="Padding mask">padding mask</span> muncul sebagai <code>attention_mask</code>: 1 untuk token asli, 0 untuk PAD. Mekanismenya sama dengan causal mask: skor ke key yang berupa padding diganti \(-\infty\), sehingga tidak ada query yang mengambil value dari token kosong.</p>
+  $$\tilde S_{b,i,j} = -\infty \quad \text{bila token } j \text{ di contoh } b \text{ adalah padding}$$
+  <p>Padding mask berbentuk <code>(B, S)</code>: satu baris per contoh, satu kolom per key. Ia disiarkan (<span data-g="Broadcasting">broadcasting</span>) ke semua query dan semua head. Causal mask dan padding mask digabung dengan OR pada posisi terlarang: sebuah pasangan dilarang bila ia masa depan <b>atau</b> key-nya padding. Query yang berada di posisi padding tetap menghasilkan keluaran (sampah), tetapi keluaran itu diabaikan oleh loss (M13).</p>
+
+  <p>Dalam kode, kedua mask digabung lewat broadcasting. Mask kausal berbentuk <code>(T, S)</code>, padding mask <code>(B, S)</code>. Ubah padding mask menjadi <code>(B, 1, 1, S)</code> agar disiarkan ke semua head dan semua query, lalu gabungkan dengan mask kausal <code>(1, 1, T, S)</code>: hasilnya <code>(B, 1, T, S)</code>, cocok dengan skor <code>(B, h, T, S)</code>. Dengan konvensi SDPA (True = boleh), gabungannya adalah AND dari dua mask "boleh"; dengan konvensi <code>masked_fill</code> (True = dilarang), gabungannya OR dari dua mask "dilarang". Latihan 10.3 memintamu menuliskannya.</p>
+
+  <h3>Baris yang ter-mask penuh: hasilnya bergantung API</h3>
+  <p>Bagaimana bila semua key sebuah query terlarang? Ini terjadi pada <code>key_padding_mask</code> yang seluruhnya True, pada mask yang salah dibangun (<code>diagonal=-1</code>), atau pada skema padding tertentu. Baris skornya berisi \(-\infty\) semua, dan softmax naif menghitung \(e^{-\infty}/\sum e^{-\infty} = 0/0\). Hasilnya tidak seragam antar API. <code>code/attention_dari_nol.py</code> dan <code>code/multihead.py</code> mengujinya di torch 2.16.0 CPU:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Cara menghitung</th><th>Keluaran baris ter-mask penuh</th></tr></thead>
+      <tbody>
+        <tr><td>softmax manual (<code>masked_fill</code> −∞ lalu <code>torch.softmax</code>)</td><td><b>NaN</b>, dan NaN menular ke seluruh batch lewat backprop</td></tr>
+        <tr><td><code>F.scaled_dot_product_attention</code> (backend MATH dan FLASH_ATTENTION)</td><td><b>0</b>, dengan gradien 0</td></tr>
+        <tr><td><code>nn.MultiheadAttention</code>, jalur cepat (<code>eval()</code> + <code>no_grad</code>)</td><td><b>NaN</b></td></tr>
+        <tr><td><code>nn.MultiheadAttention</code>, training, <code>need_weights=True</code> (default)</td><td><b>NaN</b></td></tr>
+        <tr><td><code>nn.MultiheadAttention</code>, training, <code>need_weights=False</code> (jalur SDPA)</td><td><b>0</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Jadi jangan menulis "baris ter-mask penuh selalu NaN". Pegangan praktisnya: pastikan setiap baris punya minimal satu posisi sah. Pada causal mask biasa ini otomatis terpenuhi, karena diagonal selalu sah.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "causal mask hanya dipakai saat inferensi."</b> Kebalikannya. Mask paling penting saat <b>training</b>, ketika semua posisi dihitung paralel dan token berikutnya ada di depan mata. Saat generasi token demi token dengan KV cache (M13, M17), query baru hanya satu dan semua key yang ada memang masa lalu, sehingga langkah itu tidak butuh mask segitiga. Prompt yang diproses sekaligus di awal tetap butuh mask. Lab berikut menunjukkan apa yang terjadi bila mask terlupa saat training.</p>
+  </div>
+
+  <div class="lab" id="lab-causal-mask" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Causal mask &amp; kebocoran masa depan</h3></div>
+    <p class="lab-goal">Yang harus disadari: tanpa mask, model bisa menyontek token berikutnya. Loss training turun di bawah batas yang mungkin dicapai secara jujur, lalu runtuh saat generasi. Data: rantai Markov 3 token (a, b, c) yang loss terbaiknya diketahui persis. Model jujur memakai \(P(\cdot \mid x_t)\); head penyontek memberi bobot \(w\) ke posisi \(t+1\).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid">
+          <canvas data-role="mat" aria-label="Matriks bobot attention 12 kali 12 untuk barisan contoh; sel di atas diagonal abu-abu bila di-mask"></canvas>
+          <canvas data-role="loss" aria-label="Loss training dan loss generasi terhadap bobot menyontek w, dengan garis lantai jujur"></canvas>
+        </div>
+        <p class="stage-cap"><b>Kiri:</b> bobot attention untuk 12 token contoh. Model jujur melihat dirinya (diagonal) karena distribusi token berikutnya hanya bergantung pada token sekarang; penyontek menaruh bobot \(w\) di diagonal atas. <b>Kanan:</b> loss eksak (tanpa sampling) terhadap \(w\); garis putus = lantai jujur 0,983 nat/token.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="toggle"><input type="checkbox" data-c="mask" checked> Causal mask</label>
+        <label class="ctrl" data-role="wctrl"><span>Bobot menyontek w (ke posisi t+1)</span><output></output><input type="range" data-c="w" min="0" max="0.99" step="0.01" value="0.9"></label>
+        <div class="btn-row"><button class="btn sm primary" type="button" data-c="gen">Coba generasi</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Dengan mask (default), bobot ke masa depan dipaksa 0 dan loss training = lantai jujur 0,983 nat/token, entropy rate eksak rantai ini.</li>
+        <li>Matikan mask. Dengan w = 0,9 loss training turun ke 0,062; dengan w = 0,99 ke 0,006. Angka di bawah lantai mustahil dicapai model jujur: model menyalin jawaban.</li>
+        <li>Klik "Coba generasi": saat membangkitkan teks, token t+1 belum ada, jadi bobot w jatuh ke token sendiri. Loss melonjak ke 2,535 (w = 0,9) atau 4,338 (w = 0,99), jauh di atas lantai.</li>
+        <li>Pelajaran: mask dipakai saat training, bukan hanya saat inferensi. Loss training yang "terlalu bagus" adalah tanda pertama mask terlupa atau terbalik.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     5. s-multihead
+     ===================================================================== -->
+<section class="sec" id="s-multihead" data-title="Multi-head attention">
+  <h2>Multi-head attention: bagi, hitung paralel, gabung</h2>
+  <p>Satu head menghasilkan satu distribusi bobot per query: satu cara melihat. Bahasa butuh banyak relasi sekaligus. Token "itu" mungkin perlu tahu token tepat sebelumnya, kata benda yang dirujuknya, tanda kutip yang sedang terbuka, dan kemunculan sebelumnya dari kata yang sama. Satu distribusi softmax harus memilih atau merata-ratakan semua kebutuhan itu. Vaswani dkk. (§3.2.2): "Multi-head attention allows the model to jointly attend to information from different representation subspaces at different positions. With a single attention head, averaging inhibits this."</p>
+
+  <h3>Definisi dan shape</h3>
+  <p><span data-g="Multi-head attention">Multi-head attention</span> menjalankan \(h\) attention paralel, masing-masing dengan proyeksinya sendiri, lalu menggabungkan hasilnya:</p>
+  $$\mathrm{head}_i = \mathrm{Attention}\big(XW_Q^{(i)},\ XW_K^{(i)},\ XW_V^{(i)}\big), \qquad \mathrm{MultiHead}(X) = \mathrm{Concat}(\mathrm{head}_1, \dots, \mathrm{head}_h)\,W_O$$
+  <dl class="eq-explain">
+    <dt>\(h\)</dt><dd>jumlah head; 12 di GPT-2 small, 8 di Transformer base 2017</dd>
+    <dt>\(W_Q^{(i)}, W_K^{(i)}, W_V^{(i)}\)</dt><dd>proyeksi milik <span data-g="Attention head">attention head</span> ke-\(i\), masing-masing \(d \times d_\text{head}\)</dd>
+    <dt>\(d_\text{head}\)</dt><dd>lebar satu head; dalam bentuk klasik \(d_\text{head} = d/h\) (768 / 12 = 64)</dd>
+    <dt>\(W_O\)</dt><dd>proyeksi keluaran \((h\,d_\text{head}) \times d\) yang mencampur hasil semua head kembali ke lebar \(d\)</dd>
+  </dl>
+  <p>Dalam implementasi, \(h\) matriks \(W_Q^{(i)}\) ditumpuk menjadi satu matriks \(d \times d\), begitu juga K dan V. Satu perkalian menghasilkan Q untuk semua head, lalu tensor di-<em>reshape</em>: <code>(B, T, d)</code> → <code>view</code> → <code>(B, T, h, d_head)</code> → <code>transpose(1, 2)</code> → <code>(B, h, T, d_head)</code>. Dimensi head kini berperan seperti dimensi batch: skor semua head dihitung dalam satu operasi, <code>(B, h, T, d_head) @ (B, h, d_head, T)</code> → <code>(B, h, T, T)</code>. Sesudah campur, langkahnya dibalik: <code>(B, h, T, d_head)</code> → <code>transpose</code> → <code>(B, T, h, d_head)</code> → <code>view</code> → <code>(B, T, d)</code>, lalu \(W_O\). Peta shape lengkapnya di Gambar 10.8.</p>
+
+  <figure class="fig wide" id="g4">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Multi-head attention GPT-2 small layer 4: q, k, v selebar 768 dipotong menjadi 12 head masing-masing 64 dimensi; tiap head menghasilkan peta attention sendiri (heatmap nyata dari aset gpt2-attn); keluaran 12 head digabung lalu masuk W_O.">
+      <defs><marker id="g4-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="60" y="22">q, k, v = x·W (masing-masing 768 kolom) → dipotong menjadi 12 head × 64 dimensi</text>
+      <g data-tip="<b>Pemecahan head</b><br><code>view(B, T, 12, 64).transpose(1, 2)</code>: tidak ada parameter baru, hanya cara membaca kolom.">
+        <rect class="box violet" x="60" y="34" width="840" height="30" rx="6"/>
+        <path class="ln" d="M130 34V64M200 34V64M270 34V64M340 34V64M410 34V64M480 34V64M550 34V64M620 34V64M690 34V64M760 34V64M830 34V64"/>
+        <text class="s m ink" x="95" y="54" text-anchor="middle">0–63</text><text class="s m ink" x="165" y="54" text-anchor="middle">64–127</text><text class="s m ink" x="865" y="54" text-anchor="middle">704–767</text>
+      </g>
+      <path class="ln" d="M95 66V110M165 66V110M235 66V110M305 66V110M375 66V110M445 66V110M515 66V110M585 66V110M655 66V110M725 66V110M795 66V110M865 66V110" stroke-dasharray="2 3"/>
+      <g data-tip="<b>12 peta attention nyata</b> (GPT-2 small, layer 4, kalimat 'The animal didn't cross the street because it was too tired.', 14 token termasuk token awal)<br>8 dari 12 head menaruh rata-rata lebih dari separuh bobot di token pertama; 4.11 melihat token sebelumnya (diagonal bawah), 4.7 melihat dirinya (diagonal).">
+<path class="cellbg" d="M67 118H71V122H75V126H79V130H83V134H87V138H91V142H95V146H99V150H103V154H107V158H111V162H115V166H119V170H123V174H67Z"/>
+<path class="cell" fill-opacity="0.22" d="M83 138h4v4h-4zM79 150h4v4h-4zM103 158h4v4h-4zM107 166h4v4h-4zM99 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M71 134h4v4h-4zM83 134h4v4h-4zM83 150h4v4h-4zM87 150h4v4h-4zM91 150h4v4h-4zM99 154h4v4h-4zM103 154h4v4h-4zM107 158h4v4h-4zM103 162h4v4h-4zM115 166h4v4h-4zM107 170h4v4h-4zM115 170h4v4h-4zM119 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.41" d="M71 122h4v4h-4zM71 126h4v4h-4zM71 130h4v4h-4zM67 146h4v4h-4zM67 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.51" d="M79 134h4v4h-4zM91 146h4v4h-4zM107 162h4v4h-4zM111 162h4v4h-4z"/>
+<path class="cell" fill-opacity="0.61" d="M87 138h4v4h-4zM67 162h4v4h-4z"/>
+<path class="cell" fill-opacity="0.71" d="M67 134h4v4h-4zM67 138h4v4h-4zM87 146h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M67 150h4v4h-4zM111 166h4v4h-4zM67 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M67 122h4v4h-4zM67 126h4v4h-4zM67 130h4v4h-4zM67 154h4v4h-4zM67 158h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M67 118h4v4h-4zM87 142h4v4h-4z"/>
+<path class="cellbg" d="M137 118H141V122H145V126H149V130H153V134H157V138H161V142H165V146H169V150H173V154H177V158H181V162H185V166H189V170H193V174H137Z"/>
+<path class="cell" fill-opacity="0.22" d="M141 122h4v4h-4zM145 126h4v4h-4zM141 138h4v4h-4zM165 146h4v4h-4zM141 150h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M149 134h4v4h-4zM149 142h4v4h-4zM157 142h4v4h-4zM161 142h4v4h-4zM149 146h4v4h-4zM161 146h4v4h-4zM169 150h4v4h-4zM137 158h4v4h-4zM137 162h4v4h-4zM177 162h4v4h-4zM173 166h4v4h-4zM177 166h4v4h-4zM189 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.41" d="M141 126h4v4h-4zM141 130h4v4h-4zM137 154h4v4h-4zM137 166h4v4h-4zM181 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.51" d="M141 134h4v4h-4zM149 138h4v4h-4zM153 138h4v4h-4zM153 142h4v4h-4zM153 146h4v4h-4zM153 150h4v4h-4z"/>
+<path class="cell" fill-opacity="0.61" d="M137 142h4v4h-4z"/>
+<path class="cell" fill-opacity="0.71" d="M137 134h4v4h-4zM137 138h4v4h-4zM137 146h4v4h-4zM137 150h4v4h-4zM169 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M137 130h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M137 126h4v4h-4zM169 154h4v4h-4zM169 158h4v4h-4zM169 162h4v4h-4zM137 170h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M137 118h4v4h-4zM137 122h4v4h-4z"/>
+<path class="cellbg" d="M207 118H211V122H215V126H219V130H223V134H227V138H231V142H235V146H239V150H243V154H247V158H251V162H255V166H259V170H263V174H207Z"/>
+<path class="cell" fill-opacity="0.22" d="M211 142h4v4h-4zM239 158h4v4h-4zM235 162h4v4h-4zM235 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M211 122h4v4h-4zM211 134h4v4h-4zM211 138h4v4h-4zM211 146h4v4h-4zM211 150h4v4h-4zM211 154h4v4h-4zM239 154h4v4h-4zM211 158h4v4h-4zM239 162h4v4h-4zM211 166h4v4h-4zM239 166h4v4h-4zM259 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.41" d="M211 126h4v4h-4zM211 130h4v4h-4zM211 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M207 162h4v4h-4zM207 166h4v4h-4zM207 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M207 126h4v4h-4zM207 130h4v4h-4zM207 134h4v4h-4zM207 142h4v4h-4zM207 146h4v4h-4zM207 150h4v4h-4zM207 154h4v4h-4zM207 158h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M207 118h4v4h-4zM207 122h4v4h-4zM207 138h4v4h-4z"/>
+<path class="cellbg" d="M277 118H281V122H285V126H289V130H293V134H297V138H301V142H305V146H309V150H313V154H317V158H321V162H325V166H329V170H333V174H277Z"/>
+<path class="cell" fill-opacity="0.22" d="M297 142h4v4h-4zM301 150h4v4h-4zM297 170h4v4h-4zM317 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M281 126h4v4h-4zM277 138h4v4h-4zM281 146h4v4h-4zM281 150h4v4h-4zM289 150h4v4h-4zM277 158h4v4h-4zM313 158h4v4h-4zM309 162h4v4h-4zM321 162h4v4h-4zM277 166h4v4h-4zM317 166h4v4h-4zM281 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.41" d="M285 126h4v4h-4zM277 134h4v4h-4zM277 150h4v4h-4zM285 162h4v4h-4zM313 162h4v4h-4zM317 162h4v4h-4zM277 170h4v4h-4zM313 170h4v4h-4zM325 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.51" d="M285 142h4v4h-4zM285 146h4v4h-4zM285 150h4v4h-4zM285 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.61" d="M297 150h4v4h-4zM277 162h4v4h-4zM285 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.71" d="M313 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M277 142h4v4h-4zM277 146h4v4h-4zM285 158h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M277 126h4v4h-4zM285 134h4v4h-4zM285 138h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M277 118h4v4h-4zM277 122h4v4h-4zM285 130h4v4h-4zM285 154h4v4h-4z"/>
+<path class="cellbg" d="M347 118H351V122H355V126H359V130H363V134H367V138H371V142H375V146H379V150H383V154H387V158H391V162H395V166H399V170H403V174H347Z"/>
+<path class="cell" fill-opacity="0.22" d="M355 130h4v4h-4zM371 146h4v4h-4zM355 154h4v4h-4zM363 158h4v4h-4zM379 158h4v4h-4zM383 162h4v4h-4zM387 166h4v4h-4zM351 170h4v4h-4zM355 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M355 126h4v4h-4zM363 150h4v4h-4zM379 150h4v4h-4zM379 154h4v4h-4zM383 154h4v4h-4zM383 158h4v4h-4zM387 158h4v4h-4zM363 162h4v4h-4z"/>
+<path class="cell" fill-opacity="0.51" d="M391 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.71" d="M347 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M347 158h4v4h-4zM347 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M347 126h4v4h-4zM347 134h4v4h-4zM347 146h4v4h-4zM347 150h4v4h-4zM347 154h4v4h-4zM347 162h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M347 118h4v4h-4zM347 122h4v4h-4zM347 130h4v4h-4zM347 138h4v4h-4zM347 142h4v4h-4z"/>
+<path class="cellbg" d="M417 118H421V122H425V126H429V130H433V134H437V138H441V142H445V146H449V150H453V154H457V158H461V162H465V166H469V170H473V174H417Z"/>
+<path class="cell" fill-opacity="0.22" d="M437 138h4v4h-4zM449 154h4v4h-4zM453 154h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M425 126h4v4h-4zM421 138h4v4h-4zM429 138h4v4h-4zM441 146h4v4h-4zM433 150h4v4h-4zM449 150h4v4h-4zM433 154h4v4h-4zM449 158h4v4h-4zM453 158h4v4h-4zM453 162h4v4h-4zM453 166h4v4h-4zM465 166h4v4h-4zM461 170h4v4h-4zM465 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.41" d="M421 122h4v4h-4zM425 130h4v4h-4zM421 134h4v4h-4zM441 142h4v4h-4zM445 146h4v4h-4zM461 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.51" d="M421 126h4v4h-4zM437 142h4v4h-4z"/>
+<path class="cell" fill-opacity="0.61" d="M421 130h4v4h-4z"/>
+<path class="cell" fill-opacity="0.71" d="M417 130h4v4h-4zM417 142h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M417 126h4v4h-4zM417 146h4v4h-4zM417 166h4v4h-4zM417 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M417 122h4v4h-4zM417 134h4v4h-4zM417 138h4v4h-4zM417 150h4v4h-4zM417 154h4v4h-4zM417 158h4v4h-4zM417 162h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M417 118h4v4h-4z"/>
+<path class="cellbg" d="M487 118H491V122H495V126H499V130H503V134H507V138H511V142H515V146H519V150H523V154H527V158H531V162H535V166H539V170H543V174H487Z"/>
+<path class="cell" fill-opacity="0.22" d="M499 130h4v4h-4zM511 142h4v4h-4zM499 150h4v4h-4zM511 154h4v4h-4zM523 154h4v4h-4zM499 158h4v4h-4zM503 158h4v4h-4zM515 158h4v4h-4zM527 158h4v4h-4zM515 162h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M491 126h4v4h-4zM491 130h4v4h-4zM491 134h4v4h-4zM495 134h4v4h-4zM499 134h4v4h-4zM495 138h4v4h-4zM499 138h4v4h-4zM503 138h4v4h-4zM495 142h4v4h-4zM507 142h4v4h-4zM495 146h4v4h-4zM511 146h4v4h-4zM491 150h4v4h-4zM495 150h4v4h-4zM503 150h4v4h-4zM511 150h4v4h-4zM515 150h4v4h-4zM499 154h4v4h-4zM503 154h4v4h-4zM519 154h4v4h-4zM495 158h4v4h-4zM507 158h4v4h-4zM519 158h4v4h-4zM523 158h4v4h-4zM511 162h4v4h-4zM507 166h4v4h-4zM519 166h4v4h-4zM531 166h4v4h-4zM495 170h4v4h-4zM519 170h4v4h-4zM523 170h4v4h-4zM527 170h4v4h-4zM531 170h4v4h-4zM535 170h4v4h-4zM539 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.41" d="M495 130h4v4h-4zM507 150h4v4h-4zM495 154h4v4h-4zM519 162h4v4h-4z"/>
+<path class="cell" fill-opacity="0.51" d="M487 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.61" d="M487 150h4v4h-4zM487 154h4v4h-4z"/>
+<path class="cell" fill-opacity="0.71" d="M487 158h4v4h-4zM487 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M487 130h4v4h-4zM487 146h4v4h-4zM487 162h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M487 126h4v4h-4zM487 134h4v4h-4zM487 138h4v4h-4zM487 142h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M487 118h4v4h-4zM487 122h4v4h-4z"/>
+<path class="cellbg" d="M557 118H561V122H565V126H569V130H573V134H577V138H581V142H585V146H589V150H593V154H597V158H601V162H605V166H609V170H613V174H557Z"/>
+<path class="cell" fill-opacity="0.22" d="M565 134h4v4h-4zM573 150h4v4h-4zM589 162h4v4h-4zM593 162h4v4h-4zM589 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M561 122h4v4h-4zM561 126h4v4h-4zM569 134h4v4h-4zM573 138h4v4h-4zM577 142h4v4h-4zM565 146h4v4h-4zM581 146h4v4h-4zM577 150h4v4h-4zM581 150h4v4h-4zM589 154h4v4h-4zM597 162h4v4h-4zM557 166h4v4h-4zM601 166h4v4h-4zM557 170h4v4h-4zM605 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.41" d="M565 130h4v4h-4zM557 150h4v4h-4zM585 150h4v4h-4zM593 158h4v4h-4z"/>
+<path class="cell" fill-opacity="0.51" d="M557 126h4v4h-4zM557 134h4v4h-4zM557 138h4v4h-4zM557 154h4v4h-4zM557 158h4v4h-4zM557 162h4v4h-4z"/>
+<path class="cell" fill-opacity="0.61" d="M557 130h4v4h-4zM569 130h4v4h-4zM557 142h4v4h-4zM557 146h4v4h-4zM585 146h4v4h-4zM589 150h4v4h-4z"/>
+<path class="cell" fill-opacity="0.71" d="M577 138h4v4h-4zM581 142h4v4h-4zM593 154h4v4h-4zM597 158h4v4h-4zM601 162h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M565 126h4v4h-4zM573 134h4v4h-4zM605 166h4v4h-4zM609 170h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M557 118h4v4h-4zM557 122h4v4h-4z"/>
+<path class="cellbg" d="M627 118H631V122H635V126H639V130H643V134H647V138H651V142H655V146H659V150H663V154H667V158H671V162H675V166H679V170H683V174H627Z"/>
+<path class="cell" fill-opacity="0.22" d="M635 126h4v4h-4zM647 150h4v4h-4zM655 150h4v4h-4zM659 154h4v4h-4zM659 158h4v4h-4zM659 162h4v4h-4zM647 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M635 130h4v4h-4zM635 134h4v4h-4zM635 146h4v4h-4zM659 150h4v4h-4zM635 170h4v4h-4zM655 170h4v4h-4zM659 170h4v4h-4zM675 170h4v4h-4zM679 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.71" d="M627 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M627 134h4v4h-4zM627 146h4v4h-4zM627 150h4v4h-4zM627 154h4v4h-4zM627 158h4v4h-4zM627 162h4v4h-4zM627 166h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M627 118h4v4h-4zM627 122h4v4h-4zM627 126h4v4h-4zM627 130h4v4h-4zM627 138h4v4h-4zM627 142h4v4h-4z"/>
+<path class="cellbg" d="M697 118H701V122H705V126H709V130H713V134H717V138H721V142H725V146H729V150H733V154H737V158H741V162H745V166H749V170H753V174H697Z"/>
+<path class="cell" fill-opacity="0.22" d="M717 138h4v4h-4zM729 162h4v4h-4zM741 162h4v4h-4zM741 166h4v4h-4zM717 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M701 126h4v4h-4zM705 134h4v4h-4zM709 134h4v4h-4zM705 138h4v4h-4zM713 138h4v4h-4zM713 142h4v4h-4zM709 146h4v4h-4zM721 146h4v4h-4zM725 146h4v4h-4zM709 150h4v4h-4zM709 154h4v4h-4zM721 154h4v4h-4zM729 154h4v4h-4zM717 158h4v4h-4zM721 158h4v4h-4zM729 158h4v4h-4zM733 158h4v4h-4zM713 162h4v4h-4zM733 162h4v4h-4zM737 162h4v4h-4zM733 166h4v4h-4zM709 170h4v4h-4zM713 170h4v4h-4zM733 170h4v4h-4zM737 170h4v4h-4zM741 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.41" d="M705 130h4v4h-4zM709 142h4v4h-4zM717 142h4v4h-4zM717 146h4v4h-4zM697 150h4v4h-4zM713 150h4v4h-4zM697 154h4v4h-4zM737 166h4v4h-4zM745 166h4v4h-4zM697 170h4v4h-4zM729 170h4v4h-4zM745 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.51" d="M713 154h4v4h-4zM717 154h4v4h-4zM697 158h4v4h-4z"/>
+<path class="cell" fill-opacity="0.61" d="M709 138h4v4h-4zM717 150h4v4h-4zM713 158h4v4h-4zM697 166h4v4h-4z"/>
+<path class="cell" fill-opacity="0.71" d="M697 138h4v4h-4zM697 142h4v4h-4zM697 146h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M697 162h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M697 126h4v4h-4zM697 130h4v4h-4zM697 134h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M697 118h4v4h-4zM697 122h4v4h-4z"/>
+<path class="cellbg" d="M767 118H771V122H775V126H779V130H783V134H787V138H791V142H795V146H799V150H803V154H807V158H811V162H815V166H819V170H823V174H767Z"/>
+<path class="cell" fill-opacity="0.22" d="M779 134h4v4h-4zM799 154h4v4h-4zM779 170h4v4h-4zM799 170h4v4h-4zM807 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.32" d="M783 134h4v4h-4zM799 158h4v4h-4zM819 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.80" d="M767 170h4v4h-4z"/>
+<path class="cell" fill-opacity="0.90" d="M767 134h4v4h-4zM767 154h4v4h-4zM767 158h4v4h-4zM767 166h4v4h-4z"/>
+<path class="cell" fill-opacity="1.00" d="M767 118h4v4h-4zM767 122h4v4h-4zM767 126h4v4h-4zM767 130h4v4h-4zM767 138h4v4h-4zM767 142h4v4h-4zM767 146h4v4h-4zM767 150h4v4h-4zM767 162h4v4h-4z"/>
+<path class="cellbg" d="M837 118H841V122H845V126H849V130H853V134H857V138H861V142H865V146H869V150H873V154H877V158H881V162H885V166H889V170H893V174H837Z"/>
+<path class="cell" fill-opacity="1.00" d="M837 118h4v4h-4zM837 122h4v4h-4zM841 126h4v4h-4zM845 130h4v4h-4zM849 134h4v4h-4zM853 138h4v4h-4zM857 142h4v4h-4zM861 146h4v4h-4zM865 150h4v4h-4zM869 154h4v4h-4zM873 158h4v4h-4zM877 162h4v4h-4zM881 166h4v4h-4zM885 170h4v4h-4z"/>
+      </g>
+      <g class="m" font-size="11">
+        <text class="s m ink" x="95" y="190" text-anchor="middle">4.0</text><text class="s m ink" x="165" y="190" text-anchor="middle">4.1</text><text class="s m ink" x="235" y="190" text-anchor="middle">4.2</text><text class="s m ink" x="305" y="190" text-anchor="middle">4.3</text><text class="s m ink" x="375" y="190" text-anchor="middle">4.4</text><text class="s m ink" x="445" y="190" text-anchor="middle">4.5</text><text class="s m ink" x="515" y="190" text-anchor="middle">4.6</text><text class="s m ink" x="585" y="190" text-anchor="middle">4.7</text><text class="s m ink" x="655" y="190" text-anchor="middle">4.8</text><text class="s m ink" x="725" y="190" text-anchor="middle">4.9</text><text class="s m ink" x="795" y="190" text-anchor="middle">4.10</text><text class="s m ink" x="865" y="190" text-anchor="middle">4.11</text>
+      </g>
+      <text class="s" x="305" y="206" text-anchor="middle">campuran</text><text class="s" x="585" y="206" text-anchor="middle">diri sendiri</text><text class="s" x="865" y="206" text-anchor="middle">sebelumnya</text>
+      <text class="s" x="480" y="222" text-anchor="middle">8 dari 9 head lain: mayoritas bobot ke token pertama</text>
+      <path class="ln" d="M95 228V262M165 228V262M235 228V262M305 228V262M375 228V262M445 228V262M515 228V262M585 228V262M655 228V262M725 228V262M795 228V262M865 228V262" stroke-dasharray="2 3"/>
+      <g data-tip="<b>Gabung (concat)</b><br>Keluaran 12 head, masing-masing (B, T, 64), disusun kembali menjadi (B, T, 768). Perlu <code>.contiguous()</code> sebelum <code>view</code>.">
+        <rect class="box green" x="60" y="264" width="840" height="30" rx="6"/>
+        <path class="ln" d="M130 264V294M200 264V294M270 264V294M340 264V294M410 264V294M480 264V294M550 264V294M620 264V294M690 264V294M760 264V294M830 264V294"/>
+        <text class="s m ink" x="480" y="284" text-anchor="middle">concat(head₁ … head₁₂) · (B, T, 768)</text>
+      </g>
+      <path class="ln" d="M480 296V322" marker-end="url(#g4-ah)"/>
+      <g data-tip="<b>W<sub>O</sub></b> (c_proj GPT-2): 768 × 768 + bias = 590.592 parameter. Mencampur hasil semua head.">
+        <rect class="box violet" x="380" y="324" width="200" height="34" rx="8"/><text class="t sm" x="480" y="346" text-anchor="middle">W_O → (B, T, 768)</text>
+      </g>
+      <text class="s lg" x="60" y="388">Parameter 4d² + 4d berapa pun h: menambah head hanya memotong d yang sama menjadi potongan lebih kecil.</text>
+    </svg>
+    <figcaption><b>Gambar 10.4.</b> Multi-head attention di GPT-2 small, layer 4. Kolom q, k, v dipotong menjadi 12 head; tiap head menghitung peta attention sendiri (12 heatmap adalah bobot sungguhan dari aset <code>gpt2-attn</code>, makin pekat makin besar; segitiga karena kausal). Keluaran digabung lalu dicampur oleh \(W_O\). Diadaptasi dari Vaswani dkk. 2017 Gambar 2 (kanan) dan gagasan visual 3Blue1Brown bab 6.</figcaption>
+  </figure>
+
+  <h3>Parameter: \(4d^2 + 4d\), tidak bergantung pada \(h\)</h3>
+  <p>Hitung satu per satu. \(W_Q\) terdiri dari \(h\) blok \(d \times d_\text{head}\), jadi totalnya \(d \times (h\,d_\text{head}) = d \times d\). Sama untuk \(W_K\) dan \(W_V\). \(W_O\) berukuran \((h\,d_\text{head}) \times d = d \times d\). Bias: \(d\) untuk masing-masing dari empat proyeksi.</p>
+  $$N_\text{MHA} = \underbrace{3d^2}_{W_Q, W_K, W_V} + \underbrace{d^2}_{W_O} + \underbrace{3d + d}_{\text{bias}} = 4d^2 + 4d$$
+  <p>Huruf \(h\) tidak muncul. Menambah head tidak menambah parameter; ia memotong lebar \(d\) yang sama menjadi potongan lebih sempit. <code>code/multihead.py</code> memeriksanya dengan <code>nn.MultiheadAttention</code>:</p>
+  <div class="table-wrap">
+    <table class="m10-num">
+      <thead><tr><th>d</th><th>h</th><th>\(d_\text{head}\)</th><th>parameter terhitung</th><th>\(4d^2 + 4d\)</th><th>contoh</th></tr></thead>
+      <tbody>
+        <tr><td>16</td><td>1 / 4 / 16</td><td>16 / 4 / 1</td><td>1.088 (ketiganya)</td><td>1.088</td><td>mainan</td></tr>
+        <tr><td>512</td><td>8</td><td>64</td><td>1.050.624</td><td>1.050.624</td><td>Transformer base 2017</td></tr>
+        <tr><td>768</td><td>1 / 12</td><td>768 / 64</td><td>2.362.368 (keduanya)</td><td>2.362.368</td><td>GPT-2 small per blok</td></tr>
+        <tr><td>1.024</td><td>16</td><td>64</td><td>4.198.400</td><td>4.198.400</td><td>Transformer big 2017</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>FLOPs juga tidak bergantung pada \(h\): skor semua head butuh \(h \cdot T^2 \cdot d_\text{head} = T^2 d\) kali-tambah. Yang <b>bergantung</b> pada \(h\) adalah jumlah matriks attention: \(h \cdot T^2\) bobot yang harus disimpan bila kernel tidak menggabungkan langkahnya (M17). Dari 12 ke 24 head pada \(d = 768\): \(d_\text{head}\) turun dari 64 ke 32, parameter tetap, matriks attention berlipat dua.</p>
+
+  <h3>Berapa head yang baik, dan apakah semuanya penting</h3>
+  <p>Vaswani dkk. (Tabel 3 baris A) menguji jumlah head dengan komputasi dijaga tetap, pada data dev newstest2013 En→De:</p>
+  <div class="table-wrap">
+    <table class="m10-num">
+      <thead><tr><th>h</th><th>\(d_k = d_v\)</th><th>perplexity dev</th><th>BLEU dev</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>512</td><td>5,29</td><td>24,9</td></tr>
+        <tr><td>4</td><td>128</td><td>5,00</td><td>25,5</td></tr>
+        <tr><td>8 (base)</td><td>64</td><td>4,92</td><td class="hl">25,8</td></tr>
+        <tr><td>16</td><td>32</td><td>4,91</td><td class="hl">25,8</td></tr>
+        <tr><td>32</td><td>16</td><td>5,01</td><td>25,4</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Vaswani dkk. 2017, arXiv 1706.03762, Tabel 3 (perplexity per wordpiece; jangan dibandingkan dengan perplexity per kata)" data-tanggal="dibaca 24 Des 2026"></p>
+  <p>Paper menyimpulkan: "While single-head attention is 0.9 BLEU worse than the best setting, quality also drops off with too many heads." Satu head jelas kurang; terlalu banyak head membuat tiap head terlalu sempit. Di sisi lain, tidak semua head yang dilatih benar-benar dipakai. Voita dkk. (arXiv 1905.09418, ACL 2019) memangkas 38 dari 48 head encoder model En–Ru dan BLEU hanya turun 0,15; head yang terspesialisasi bertahan paling lama. Michel, Levy &amp; Neubig (arXiv 1905.10650, NeurIPS 2019) menemukan banyak head bisa dibuang saat test, dan "some layers can even be reduced to a single head".</p>
+
+  <h3>Head yang berbeda, tugas berbeda: peran yang terdokumentasi di GPT-2</h3>
+  <p>Penelitian interpretability menemukan head GPT-2 small dengan peran jelas. Klaim di kolom "peran" berasal dari paper yang memakai intervensi (path patching), tidak dari pola peta saja. Kolom terakhir diukur ulang di mesin kursus oleh <code>code/ekstrak_attention_gpt2.py</code> (8 barisan 25 token acak yang diulang dua kali, token awal di depan).</p>
+  <div class="table-wrap">
+    <table class="m10-num">
+      <thead><tr><th>Head</th><th>Peran</th><th>Sumber klaim</th><th>Terukur di mesin kursus</th></tr></thead>
+      <tbody>
+        <tr><td>4.11, 2.2</td><td>previous-token head: melihat token tepat sebelumnya</td><td>Wang dkk. 2022, App. D</td><td>bobot rata-rata ke t−1: 4.11 = 0,983 (peringkat 1 dari 144), 2.2 = 0,485</td></tr>
+        <tr><td>3.0, 0.1</td><td>duplicate-token head: melihat kemunculan sebelumnya dari token yang sama</td><td>Wang dkk. 2022, App. C</td><td>bobot ke salinan sebelumnya: 3.0 = 0,637, 0.1 = 0,382</td></tr>
+        <tr><td>5.5, 6.9</td><td>induction head: melihat token <b>sesudah</b> kemunculan sebelumnya, lalu menyalinnya</td><td>Wang dkk. 2022, App. H; konsep: Olsson dkk. 2022</td><td>skor induksi: 5.5 = 0,917 (peringkat 1), 6.9 = 0,887 (peringkat 2)</td></tr>
+        <tr><td>9.6, 9.9, 10.0</td><td>name mover: menyalin nama yang benar ke posisi akhir</td><td>Wang dkk. 2022 §3.1</td><td>lihat <a href="#s-sirkuit">bagian Sirkuit</a></td></tr>
+        <tr><td>10.7, 11.10</td><td>negative name mover / copy suppression</td><td>Wang dkk. 2022 §3.1; McDougall dkk. 2023</td><td>lihat <a href="#s-sirkuit">bagian Sirkuit</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Wang dkk. 2022 (arXiv 2211.00593); McDougall dkk. 2023 (arXiv 2310.04625); pengukuran: inferensi CPU openai-community/gpt2 rev 607a30d" data-tanggal="25 Des 2026"></p>
+  <p>Pola-pola ini sangat berbeda satu sama lain. Ada juga pola yang tidak diklaim literatur sebagai "peran", tetapi jelas terukur: head 5.7 rata-rata menaruh 0,934 bobot di token pertama, head 0.3 menaruh 0,974 di dirinya sendiri. Kamu akan menjelajahi semuanya di Lab 10.6.</p>
+
+  <p>Contoh paling jelas bahwa beberapa head mencari hal berbeda <b>pada saat yang sama</b> datang dari kalimat Bahasa Mini tadi, "budi membeli buku . dia membaca buku itu .". Di posisi potongan " bu" kedua, tiga head GPT-2 melihat tiga tempat berbeda: head 4.11 melihat token tepat sebelumnya, "aca" (1,000); head 3.0 melihat " bu" pertama, salinan dirinya (0,667); head 5.5 melihat "ku", token sesudah salinan itu (0,937). Gabungan ketiganya adalah resep menyalin dari konteks: "di mana aku pernah muncul, dan apa yang datang sesudahnya?". Lab berikut membangun dua dari tiga pencarian ini dengan tangan; Lab 10.6 memperlihatkan aslinya (kalimat "bahasa-mini", token " bu" kedua).</p>
+
+  <h3>Model modern tidak selalu klasik</h3>
+  <p>Rumus \(4d^2 + 4d\) berlaku untuk bentuk klasik dengan \(h \cdot d_\text{head} = d\) dan jumlah KV head sama dengan jumlah query head. Model 2025–2026 sering menyimpang dari keduanya. Qwen3-8B masih "klasik" di lebar head: 32 × 128 = 4.096 = hidden 4.096, tetapi hanya punya 8 KV head. Qwen3.5-0.8B memakai 8 × 256 = 2.048 untuk hidden 1.024, dengan 2 KV head. Qwen4-35B-A3B memakai 16 × 256 = 4.096 untuk hidden 2.048. Rumus umumnya \(2\,d\,h\,d_\text{head} + 2\,d\,h_{kv}\,d_\text{head}\) (Q dan O, lalu K dan V dengan \(h_{kv}\) KV head). KV head yang lebih sedikit disebut grouped-query attention dan dibahas di <a href="../m17-efisiensi-attention/index.html#s-mqa-gqa">M17</a>; cara membaca angkanya dari <code>config.json</code> di <a href="../m20-bedah-model-terbuka/index.html#s-baca-config">M20</a>.</p>
+  <p class="src-date" data-sumber="config.json Qwen/Qwen3-8B, Qwen/Qwen3.5-0.8B (text_config), Qwen/Qwen4-35B-A3B; salinan cache HF proyek (R10 §5.1)" data-tanggal="24 Des 2026"></p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "multi-head adalah beberapa salinan attention yang sama."</b> Setiap head punya \(W_Q, W_K, W_V\) sendiri dan bekerja di subruang sendiri. Pola terukurnya berbeda jauh: 4.11 hampir selalu ke token sebelumnya, 5.7 ke token pertama, 5.5 ke token sesudah kemunculan sebelumnya. Satu detail menarik: bila semua head diinisialisasi persis sama, gradiennya juga sama dan mereka tetap salinan selamanya. Inisialisasi acaklah yang memecah simetri itu (<a href="../m05-backprop-optimisasi/index.html#s-inisialisasi">M05</a>).</p>
+  </div>
+
+  <div class="lab" id="lab-multihead-subruang" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Head berbeda, tugas berbeda</h3></div>
+    <p class="lab-goal">Yang harus disadari: beberapa head memungkinkan beberapa jenis pencarian berjalan bersamaan, masing-masing di subruangnya sendiri. Dua head dengan bobot rancangan tangan (\(d = 10\), \(h = 2\), \(d_\text{head} = 5\), 400 parameter) pada tugas sintetis: head 1 mencari <b>token sebelumnya</b>, head 2 mencari <b>salinan paling awal dari token yang sama</b>. Setiap angka bisa ditelusuri.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid">
+          <canvas data-role="h1" aria-label="Peta attention head 1, token sebelumnya"></canvas>
+          <canvas data-role="h2" aria-label="Peta attention head 2, salinan paling awal"></canvas>
+        </div>
+        <canvas data-role="y" aria-label="Keluaran multi-head: blok token sebelumnya dan blok posisi salinan"></canvas>
+        <div class="m10-scroll" data-role="trace"></div>
+        <p class="stage-cap">\(x_t\) = [one-hot token A–D (dimensi 0–3); one-hot posisi 0–5 (dimensi 4–9)]. Head 1: skor \(= \beta_1 \cdot [j = t-1]\). Head 2: skor \(= \beta_2 \cdot [\text{token}_j = \text{token}_t] - \gamma j\). Keluaran head 1 = token sebelumnya; keluaran head 2 = posisi salinan.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Barisan (1–6 huruf A–D)</span><input type="text" data-c="seq" value="ABCABD" maxlength="6" aria-label="Barisan token"></label>
+        <label class="ctrl"><span>β₁ (kekuatan head 1)</span><output></output><input type="range" data-c="b1" min="0" max="24" step="1" value="16"></label>
+        <label class="ctrl"><span>β₂ (kekuatan head 2)</span><output></output><input type="range" data-c="b2" min="0" max="64" step="1" value="48"></label>
+        <label class="ctrl"><span>γ (hukuman posisi head 2)</span><output></output><input type="range" data-c="g" min="0" max="16" step="0.5" value="8"></label>
+        <label class="ctrl"><span>Baris yang ditelusuri</span><select data-c="row"></select></label>
+        <label class="toggle"><input type="checkbox" data-c="off1"> Matikan head 1</label>
+        <label class="toggle"><input type="checkbox" data-c="off2"> Matikan head 2</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default "ABCABD", baris 3 (A kedua): head 1 memberi 0,998 ke posisi 2 (C, token sebelumnya); skornya sesudah dibagi √5 adalah [0; 0; 7,155; 0]. Head 2 memberi 1,000 ke posisi 0 (A pertama): skor mentah [48; −8; −16; 24].</li>
+        <li>Baris 5 (D, tanpa salinan sebelumnya): head 2 jatuh ke dirinya, 0,972. Ketik "AABB": baris 1 head 2 memberi 0,973 ke posisi 0; baris 3 memberi 0,973 ke posisi 2 (B pertama).</li>
+        <li>Suku \(-\gamma j\) membuat head 2 memilih salinan <b>paling awal</b>, bukan yang terbaru. Ketik "DCBAD": baris 4 memberi 1,000 ke posisi 0.</li>
+        <li>Rusak rancangannya: β₂ = 24, γ = 8 (β₂ &lt; 4γ). Token lain di posisi 0 mulai menyaingi salinan. Matikan satu head: blok keluarannya menjadi nol, tetapi head lain tetap bekerja. Kedua pencarian memang berjalan terpisah.</li>
+      </ul>
+    </details>
+  </div>
+  <p>Mengapa rancangan ini bekerja? Sesudah dibagi \(\sqrt{5}\), head 1 memberi skor 7,155 untuk \(j = t-1\) dan 0 untuk yang lain, jadi bobotnya \(\ge 0{,}996\). Head 2: salinan yang lebih awal mengalahkan diri sendiri dengan selisih \(\gamma(t - j)/\sqrt5 \ge 3{,}58\), dan mengalahkan token lain dengan selisih paling kecil \((\beta_2 - 4\gamma)/\sqrt5 = 7{,}16\). Bila tidak ada salinan, diri sendiri menang karena \(48 - 8t > 0\) untuk \(t \le 5\). Bobot yang sama disalin ke <code>nn.MultiheadAttention(10, 2, bias=False)</code> oleh <code>code/multihead.py</code> dan memberi angka identik.</p>
+</section>
+
+<!-- =====================================================================
+     6. s-cross
+     ===================================================================== -->
+<section class="sec" id="s-cross" data-title="Self vs cross-attention">
+  <h2>Self-attention, cross-attention, encoder, dan decoder</h2>
+  <p>Rumus attention tidak peduli dari mana Q, K, dan V berasal. Tiga pemakaian yang disebut Vaswani dkk. (§3.2.3) hanya berbeda pada sumber tensor dan mask-nya:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Jenis</th><th>Q dari</th><th>K, V dari</th><th>Mask</th><th>Shape bobot</th><th>Contoh</th></tr></thead>
+      <tbody>
+        <tr><td>Self-attention encoder (dua arah)</td><td>barisan X</td><td>barisan X yang sama</td><td>hanya padding</td><td>T × T, penuh</td><td>BERT, encoder Transformer 2017</td></tr>
+        <tr><td>Self-attention decoder (kausal)</td><td>barisan Y</td><td>barisan Y yang sama</td><td>causal + padding</td><td>T × T, segitiga bawah</td><td>GPT-2, semua LLM decoder-only</td></tr>
+        <tr><td>Cross-attention</td><td>decoder (Y)</td><td>keluaran encoder (X)</td><td>hanya padding sumber, <b>tanpa causal</b></td><td>\(T_\text{dec} \times T_\text{enc}\), tidak persegi</td><td>decoder Transformer 2017, T5, Whisper</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><span data-g="Cross-attention">Cross-attention</span> adalah attention Bahdanau dan Luong dari <a href="../m09-seq2seq-attention/index.html#s-cara-pandang">M09</a> yang diberi proyeksi Q, K, V dan dijalankan dengan banyak head. Vaswani dkk. menulisnya sebagai "encoder-decoder attention": "the queries come from the previous decoder layer, and the memory keys and values come from the output of the encoder". Satu-satunya perbedaan rumus dengan self-attention: K dan V dihitung dari barisan lain.</p>
+  $$Q = Y W_Q \in \mathbb{R}^{T_\text{dec} \times d_k}, \quad K = X W_K,\ V = X W_V \in \mathbb{R}^{T_\text{enc} \times d_k}, \quad A = \mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right) \in \mathbb{R}^{T_\text{dec} \times T_\text{enc}}$$
+  <p>Contoh shape: decoder sudah menulis 5 token, encoder membaca kalimat 8 token, \(h = 4\). Bobot per head berbentuk <code>(B, 4, 5, 8)</code>: baris = query decoder, kolom = key encoder. Setiap baris tetap berjumlah 1; kolom tidak. Matriks yang kamu jelajahi di <a href="../m09-seq2seq-attention/index.html#lab-alignment">lab alignment M09</a> (MarianMT) adalah cross-attention persis seperti ini.</p>
+
+  <figure class="fig wide" id="g6">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Tiga panel matriks attention: encoder dua arah penuh 5 kali 5, decoder kausal segitiga bawah 5 kali 5, dan cross-attention persegi panjang 3 kali 5 dengan query dari decoder dan key value dari encoder.">
+      <text class="t" x="30" y="26">(a) self-attention encoder</text>
+      <text class="s" x="30" y="44">dua arah · T × T penuh</text>
+      <g data-tip="<b>Encoder dua arah</b><br>Setiap token melihat semua token, kiri maupun kanan. Hanya padding yang di-mask. Contoh: BERT.">
+        <rect class="cell" x="60" y="66" width="36" height="36" fill-opacity=".55"/><rect class="cell" x="96" y="66" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="132" y="66" width="36" height="36" fill-opacity=".35"/><rect class="cell" x="168" y="66" width="36" height="36" fill-opacity=".15"/><rect class="cell" x="204" y="66" width="36" height="36" fill-opacity=".25"/>
+        <rect class="cell" x="60" y="102" width="36" height="36" fill-opacity=".3"/><rect class="cell" x="96" y="102" width="36" height="36" fill-opacity=".45"/><rect class="cell" x="132" y="102" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="168" y="102" width="36" height="36" fill-opacity=".4"/><rect class="cell" x="204" y="102" width="36" height="36" fill-opacity=".15"/>
+        <rect class="cell" x="60" y="138" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="96" y="138" width="36" height="36" fill-opacity=".5"/><rect class="cell" x="132" y="138" width="36" height="36" fill-opacity=".3"/><rect class="cell" x="168" y="138" width="36" height="36" fill-opacity=".15"/><rect class="cell" x="204" y="138" width="36" height="36" fill-opacity=".35"/>
+        <rect class="cell" x="60" y="174" width="36" height="36" fill-opacity=".15"/><rect class="cell" x="96" y="174" width="36" height="36" fill-opacity=".25"/><rect class="cell" x="132" y="174" width="36" height="36" fill-opacity=".55"/><rect class="cell" x="168" y="174" width="36" height="36" fill-opacity=".3"/><rect class="cell" x="204" y="174" width="36" height="36" fill-opacity=".2"/>
+        <rect class="cell" x="60" y="210" width="36" height="36" fill-opacity=".25"/><rect class="cell" x="96" y="210" width="36" height="36" fill-opacity=".15"/><rect class="cell" x="132" y="210" width="36" height="36" fill-opacity=".3"/><rect class="cell" x="168" y="210" width="36" height="36" fill-opacity=".45"/><rect class="cell" x="204" y="210" width="36" height="36" fill-opacity=".4"/>
+      </g>
+      <text class="s" x="30" y="272">query = key = value: barisan X</text>
+      <text class="s ink" x="30" y="292">BERT, encoder Transformer 2017</text>
+      <text class="t" x="340" y="26">(b) self-attention decoder</text>
+      <text class="s" x="340" y="44">kausal · segitiga bawah</text>
+      <g data-tip="<b>Decoder kausal</b><br>Token hanya melihat dirinya dan token sebelumnya; sel di atas diagonal di-mask. Contoh: GPT-2 dan semua LLM decoder-only.">
+        <rect class="cell" x="370" y="66" width="36" height="36" fill-opacity="1"/><rect class="hatch" x="406" y="66" width="36" height="36"/><rect class="hatch" x="442" y="66" width="36" height="36"/><rect class="hatch" x="478" y="66" width="36" height="36"/><rect class="hatch" x="514" y="66" width="36" height="36"/>
+        <rect class="cell" x="370" y="102" width="36" height="36" fill-opacity=".45"/><rect class="cell" x="406" y="102" width="36" height="36" fill-opacity=".6"/><rect class="hatch" x="442" y="102" width="36" height="36"/><rect class="hatch" x="478" y="102" width="36" height="36"/><rect class="hatch" x="514" y="102" width="36" height="36"/>
+        <rect class="cell" x="370" y="138" width="36" height="36" fill-opacity=".25"/><rect class="cell" x="406" y="138" width="36" height="36" fill-opacity=".5"/><rect class="cell" x="442" y="138" width="36" height="36" fill-opacity=".35"/><rect class="hatch" x="478" y="138" width="36" height="36"/><rect class="hatch" x="514" y="138" width="36" height="36"/>
+        <rect class="cell" x="370" y="174" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="406" y="174" width="36" height="36" fill-opacity=".3"/><rect class="cell" x="442" y="174" width="36" height="36" fill-opacity=".45"/><rect class="cell" x="478" y="174" width="36" height="36" fill-opacity=".3"/><rect class="hatch" x="514" y="174" width="36" height="36"/>
+        <rect class="cell" x="370" y="210" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="406" y="210" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="442" y="210" width="36" height="36" fill-opacity=".3"/><rect class="cell" x="478" y="210" width="36" height="36" fill-opacity=".4"/><rect class="cell" x="514" y="210" width="36" height="36" fill-opacity=".3"/>
+      </g>
+      <text class="s" x="340" y="272">query = key = value: barisan Y</text>
+      <text class="s ink" x="340" y="292">GPT-2, LLM decoder-only</text>
+      <text class="t" x="650" y="26">(c) cross-attention</text>
+      <text class="s" x="650" y="44">T_dec × T_enc · tanpa causal mask</text>
+      <g data-tip="<b>Cross-attention</b><br>Query dari decoder (3 token, biru), key/value dari encoder (5 token, oranye). Seluruh kalimat sumber sudah diketahui, jadi tidak ada causal mask.">
+        <rect class="box orange" x="700" y="56" width="180" height="16" rx="3"/><text class="s m ink" x="790" y="68" text-anchor="middle">key/value: 5 token encoder</text>
+        <rect class="box q" x="650" y="80" width="44" height="108" rx="3"/><text class="s m ink" x="672" y="138" text-anchor="middle" transform="rotate(-90 672 134)">query</text>
+        <rect class="cell" x="700" y="80" width="36" height="36" fill-opacity=".6"/><rect class="cell" x="736" y="80" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="772" y="80" width="36" height="36" fill-opacity=".1"/><rect class="cell" x="808" y="80" width="36" height="36" fill-opacity=".15"/><rect class="cell" x="844" y="80" width="36" height="36" fill-opacity=".1"/>
+        <rect class="cell" x="700" y="116" width="36" height="36" fill-opacity=".15"/><rect class="cell" x="736" y="116" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="772" y="116" width="36" height="36" fill-opacity=".55"/><rect class="cell" x="808" y="116" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="844" y="116" width="36" height="36" fill-opacity=".1"/>
+        <rect class="cell" x="700" y="152" width="36" height="36" fill-opacity=".1"/><rect class="cell" x="736" y="152" width="36" height="36" fill-opacity=".45"/><rect class="cell" x="772" y="152" width="36" height="36" fill-opacity=".15"/><rect class="cell" x="808" y="152" width="36" height="36" fill-opacity=".2"/><rect class="cell" x="844" y="152" width="36" height="36" fill-opacity=".35"/>
+      </g>
+      <text class="s" x="650" y="214">baris = query decoder (3), kolom = key encoder (5)</text>
+      <text class="s" x="650" y="232">setiap baris berjumlah 1; kolom tidak</text>
+      <text class="s" x="650" y="272">query: barisan Y · key, value: barisan X</text>
+      <text class="s ink" x="650" y="292">decoder Transformer 2017, T5, Whisper</text>
+      <text class="s" x="30" y="320">Warna sel ilustratif. Yang penting: bentuk matriks dan bagian yang di-mask.</text>
+    </svg>
+    <figcaption><b>Gambar 10.5.</b> Tiga pemakaian attention berdampingan. (a) Encoder dua arah: matriks penuh. (b) Decoder kausal: segitiga bawah. (c) Cross-attention: query dari decoder (biru), key dan value dari encoder (oranye), matriks persegi panjang tanpa causal mask. Diadaptasi dari Vaswani dkk. 2017, Gambar 1 dan §3.2.3.</figcaption>
+  </figure>
+
+  <p>Ada konsekuensi praktis. Selama decoding, keluaran encoder tidak berubah, jadi K dan V cross-attention di setiap layer cukup dihitung sekali lalu dipakai ulang di setiap langkah; yang dihitung ulang hanya query dari token decoder yang baru. Contoh dari M09: MarianMT punya 6 layer decoder, masing-masing dengan 8 head cross-attention selebar 64. Untuk kalimat sumber 8 token, setiap head menyimpan K dan V berukuran 8 × 64 sepanjang terjemahan.</p>
+  <p>Cross-attention tidak butuh causal mask karena seluruh kalimat sumber sudah diketahui sebelum decoding dimulai. Decoder model encoder–decoder punya keduanya: self-attention kausal atas token yang sudah ia tulis, lalu cross-attention ke keluaran encoder. Di PyTorch, <code>nn.MultiheadAttention</code> menerima <code>query</code>, <code>key</code>, dan <code>value</code> sebagai tiga argumen terpisah; untuk sumber dengan lebar berbeda pakai <code>kdim</code> dan <code>vdim</code>.</p>
+  <p>LLM decoder-only tidak punya cross-attention sama sekali. "Membaca prompt" dikerjakan oleh self-attention kausal yang sama: prompt dan jawaban berada di satu barisan, dan token jawaban bisa melihat token prompt karena prompt berada di masa lalunya. Satu mekanisme melayani terjemahan, tanya-jawab, dan percakapan.</p>
+  <p>Pola yang sama muncul di model multimodal: token teks melakukan cross-attention ke token gambar (<a href="../m34-vision-language/index.html#s-projector">M34</a>). Keluarga encoder-only, decoder-only, dan encoder–decoder, serta alasan decoder-only menang untuk LLM, dibahas di <a href="../m14-pretraining-keluarga/index.html#s-decoder-menang">M14</a>.</p>
+</section>
+
+<!-- =====================================================================
+     7. s-sifat
+     ===================================================================== -->
+<section class="sec" id="s-sifat" data-title="Sifat &amp; biaya">
+  <h2>Sifat-sifat: buta urutan, biaya kuadratik, jalur pendek</h2>
+
+  <h3>Ekuivarian permutasi</h3>
+  <p>Ambil matriks permutasi \(P\): matriks identitas yang barisnya diacak, sehingga \(PX\) adalah \(X\) dengan urutan baris (token) diacak. Tanpa mask dan tanpa informasi posisi, self-attention memenuhi</p>
+  $$\mathrm{SA}(PX) = \mathrm{softmax}\!\Big(\frac{PXW_Q\,(PXW_K)^\top}{\sqrt{d_k}}\Big)\,PXW_V = \mathrm{softmax}\!\Big(P\,\frac{QK^\top}{\sqrt{d_k}}\,P^\top\Big)\,PV = P\,\mathrm{softmax}\!\Big(\frac{QK^\top}{\sqrt{d_k}}\Big)P^\top P\,V = P\,\mathrm{SA}(X)$$
+  <p>Langkah antaranya: \((PXW_K)^\top = W_K^\top X^\top P^\top\), jadi skornya menjadi \(PSP^\top\), yaitu \(S\) dengan baris dan kolom diacak dengan cara yang sama. Softmax per baris tidak peduli urutan kolom, sehingga \(\mathrm{softmax}(PSP^\top) = P\,\mathrm{softmax}(S)\,P^\top\). Terakhir, \(P^\top P = I\) karena permutasi bisa dibalik. Hasilnya: mengacak token hanya mengacak keluaran dengan cara yang sama. Inilah <span data-g="Permutation equivariance">permutation equivariance</span>.</p>
+  <p>Cek numerik (<code>code/attention_dari_nol.py</code>, bagian 5; \(T = 5\), \(d = 8\), permutasi [2, 0, 4, 1, 3], float64): \(\max|\mathrm{SA}(PX) - P\,\mathrm{SA}(X)| = 8{,}9 \cdot 10^{-16}\) tanpa mask, yaitu nol dalam batas presisi mesin. Dengan causal mask selisihnya 5,62: mask merusak kesetaraan karena "siapa boleh melihat siapa" bergantung pada urutan.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "self-attention sudah tahu urutan kata."</b> Tanpa informasi posisi, tidak. "budi makan nasi" dan "nasi makan budi" memberi keluaran yang sama untuk setiap kata, hanya urutan barisnya yang berbeda. Itu alasan <a href="../m11-posisi/index.html#s-buta-urutan">M11</a> ada. Nuansa yang jujur: causal mask sendiri sudah memecah simetri. Haviv dkk. (arXiv 2203.16634, 2022) menunjukkan language model kausal tanpa positional encoding eksplisit tetap kompetitif dan diam-diam mempelajari posisi absolut; mereka menduga "causal attention enables the model to infer the number of predecessors that each token can attend to". Encoder dua arah tanpa posisi benar-benar buta urutan.</p>
+  </div>
+
+  <h3>Kompleksitas: tabel dari paper asli</h3>
+  <p>Vaswani dkk. (Tabel 1) membandingkan tiga jenis layer pada tiga ukuran: biaya per layer, jumlah operasi yang harus berurutan, dan panjang jalur maksimum antara dua posisi. Di tabel itu \(n\) = panjang barisan (kita menulisnya \(T\)), \(d\) = lebar representasi, \(k\) = lebar kernel konvolusi, \(r\) = lebar lingkungan untuk attention terbatas.</p>
+
+  <figure class="fig wide" id="g7">
+    <svg class="dg" viewBox="0 0 960 372" role="img" aria-label="Tabel kompleksitas Vaswani 2017: self-attention O(n kuadrat d), operasi sekuensial O(1), jalur O(1); recurrent O(n d kuadrat), O(n), O(n); convolutional O(k n d kuadrat), O(1), O(log_k n); self-attention terbatas O(r n d), O(1), O(n/r). Di bawahnya angka untuk T = 8.192 dan d = 768.">
+      <text class="t" x="20" y="28">Layer</text><text class="t" x="290" y="28">Kompleksitas per layer</text><text class="t" x="500" y="28">Operasi sekuensial</text><text class="t" x="660" y="28">Panjang jalur maks.</text><text class="t" x="842" y="28">bentuk jalur</text>
+      <line class="ln" x1="16" y1="40" x2="944" y2="40"/>
+      <g data-tip="<b>Self-attention</b><br>Setiap pasangan dihitung: n² skor × d. Semua posisi sekaligus; dua posisi mana pun terhubung dalam satu langkah.">
+        <rect class="box violet" x="16" y="46" width="928" height="56" rx="8"/>
+        <text class="t" x="28" y="79">Self-Attention</text><text class="t m" x="290" y="79">O(n²·d)</text><text class="t m" x="500" y="79">O(1)</text><text class="t m" x="660" y="79">O(1)</text>
+        <g stroke="var(--violet)" stroke-width="1.2"><path d="M880 58L897 70L890 90L870 90L863 70ZM880 58L890 90M880 58L870 90M897 70L870 90M897 70L863 70M890 90L863 70"/></g>
+        <g class="f-violet"><circle cx="880" cy="58" r="4"/><circle cx="897" cy="70" r="4"/><circle cx="890" cy="90" r="4"/><circle cx="870" cy="90" r="4"/><circle cx="863" cy="70" r="4"/></g>
+      </g>
+      <g data-tip="<b>Recurrent</b><br>Satu perkalian d×d per langkah, n langkah berurutan; informasi posisi pertama ke terakhir melewati n−1 langkah.">
+        <rect class="box muted" x="16" y="108" width="928" height="56" rx="8"/>
+        <text class="t" x="28" y="141">Recurrent</text><text class="t m" x="290" y="141">O(n·d²)</text><text class="t m" x="500" y="141">O(n)</text><text class="t m" x="660" y="141">O(n)</text>
+        <path d="M842 136H922" stroke="var(--green)" stroke-width="1.4"/>
+        <g class="f-green"><circle cx="842" cy="136" r="4"/><circle cx="862" cy="136" r="4"/><circle cx="882" cy="136" r="4"/><circle cx="902" cy="136" r="4"/><circle cx="922" cy="136" r="4"/></g>
+      </g>
+      <g data-tip="<b>Convolutional</b><br>Kernel lebar k per layer. Dengan konvolusi dilatasi, jalur antar dua posisi tumbuh logaritmik: O(log_k n).">
+        <rect class="box muted" x="16" y="170" width="928" height="56" rx="8"/>
+        <text class="t" x="28" y="203">Convolutional</text><text class="t m" x="290" y="203">O(k·n·d²)</text><text class="t m" x="500" y="203">O(1)</text><text class="t m" x="660" y="203">O(log_k(n))</text>
+        <path d="M847 212L862 196L877 212M887 212L902 196L917 212M862 196L882 182L902 196" stroke="var(--yellow)" stroke-width="1.3" fill="none"/>
+        <g class="f-yellow"><circle cx="847" cy="212" r="3.5"/><circle cx="877" cy="212" r="3.5"/><circle cx="887" cy="212" r="3.5"/><circle cx="917" cy="212" r="3.5"/><circle cx="862" cy="196" r="3.5"/><circle cx="902" cy="196" r="3.5"/><circle cx="882" cy="182" r="3.5"/></g>
+      </g>
+      <g data-tip="<b>Self-attention terbatas</b><br>Setiap token hanya melihat r tetangga: biaya linear terhadap n, jalur O(n/r). Cikal bakal sliding-window attention (M17).">
+        <rect class="box muted" x="16" y="232" width="928" height="56" rx="8"/>
+        <text class="t" x="28" y="265">Self-Attention (restricted)</text><text class="t m" x="290" y="265">O(r·n·d)</text><text class="t m" x="500" y="265">O(1)</text><text class="t m" x="660" y="265">O(n/r)</text>
+        <path d="M842 266Q852 252 862 266M862 266Q872 252 882 266M882 266Q892 252 902 266M902 266Q912 252 922 266" stroke="var(--violet)" stroke-width="1.3" fill="none" stroke-dasharray="3 2"/>
+        <g class="f-violet"><circle cx="842" cy="266" r="4"/><circle cx="862" cy="266" r="4"/><circle cx="882" cy="266" r="4"/><circle cx="902" cy="266" r="4"/><circle cx="922" cy="266" r="4"/></g>
+      </g>
+      <text class="t sm" x="20" y="318">Angka konkret, T = 8.192, d = 768 (per layer, per sekuens; 1 kali-tambah = 2 FLOPs):</text>
+      <text class="s lg ink" x="20" y="340">attention: skor + campur 4T²d = 2,06·10¹¹ FLOPs, proyeksi 8Td² = 3,87·10¹⁰ FLOPs; operasi berurutan: 1</text>
+      <text class="s lg ink" x="20" y="360">RNN Elman: 4Td² = 1,93·10¹⁰ FLOPs, tetapi 8.192 langkah harus dihitung berurutan</text>
+    </svg>
+    <figcaption><b>Gambar 10.6.</b> Kompleksitas per layer, operasi sekuensial, dan panjang jalur maksimum, disalin dari Vaswani dkk. 2017 Tabel 1 (n = panjang barisan, d = lebar, k = lebar kernel, r = lebar lingkungan), ditambah ikon bentuk jalur dan angka konkret hasil rumus di bawah. Pada T = 8.192, attention butuh FLOPs sekitar 13 kali RNN (2,45·10¹¹ vs 1,93·10¹⁰), tetapi bisa dihitung sekaligus.</figcaption>
+  </figure>
+
+  <p>Dua catatan untuk membaca tabel itu. Pertama, \(O(n^2 \cdot d)\) hanya menghitung skor dan pencampuran; proyeksi Q, K, V, O menambah \(O(n d^2)\). Paper sendiri menulis self-attention lebih cepat daripada recurrent "when the sequence length n is smaller than the representation dimensionality d". Kedua, baris "restricted" adalah cikal bakal sliding-window attention (<a href="../m17-efisiensi-attention/index.html#s-sliding-window">M17</a>).</p>
+
+  <h3>Hitung FLOPs dan titik impas</h3>
+  <p>Aturan hitung: satu perkalian-tambah = 2 FLOPs. Untuk satu layer dan satu sekuens sepanjang \(T\):</p>
+  $$\underbrace{4 \cdot 2Td^2}_{\text{proyeksi } W_Q, W_K, W_V, W_O} + \underbrace{2T^2d}_{QK^\top} + \underbrace{2T^2d}_{AV} = 8Td^2 + 4T^2d, \qquad \text{RNN Elman: } 2 \cdot 2Td^2 = 4Td^2$$
+  <p>Suku kuadratik menyamai suku proyeksi saat \(4T^2d = 8Td^2\), yaitu \(T = 2d\). Untuk GPT-2 small (\(d = 768\)) titik impasnya \(T = 1.536\). Pada \(T = 1.024\): proyeksi 4,83·10⁹ FLOPs, skor + campur 3,22·10⁹, RNN 2,42·10⁹. Pada \(T = 8.192\): proyeksi 3,87·10¹⁰, skor + campur 2,06·10¹¹. Suku kuadratik sudah 5,3 kali proyeksi, dan terus memburuk karena ia tumbuh empat kali lipat setiap kali konteks digandakan.</p>
+
+  <h3>Memori matriks attention</h3>
+  <p>Satu matriks attention berisi \(T^2\) angka. Dalam fp16 (2 byte per angka), untuk satu head dan satu sekuens:</p>
+  <div class="table-wrap">
+    <table class="m10-num">
+      <thead><tr><th>T</th><th>elemen \(T^2\)</th><th>byte (fp16)</th><th>satuan mudah</th><th>× 144 head GPT-2 small</th></tr></thead>
+      <tbody>
+        <tr><td>1.024</td><td>1.048.576</td><td>2.097.152</td><td>2 MiB</td><td>0,28 GiB</td></tr>
+        <tr><td>8.192</td><td>67.108.864</td><td>134.217.728</td><td>128 MiB</td><td>18 GiB</td></tr>
+        <tr><td>131.072</td><td>17.179.869.184</td><td>34.359.738.368</td><td>32 GiB</td><td>4.608 GiB</td></tr>
+        <tr><td>1.048.576</td><td>1.099.511.627.776</td><td>2.199.023.255.552</td><td>2 TiB</td><td>294.912 GiB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Angka ini untuk matriks yang benar-benar ditulis ke memori. Satu matriks untuk konteks sejuta token sudah 2 TiB, jauh di atas memori GPU mana pun. Model konteks panjang bisa berjalan karena dua hal. FlashAttention (M17) menghitung hasil yang sama persis per blok tanpa pernah menyimpan matriks utuh, sehingga memorinya linear terhadap \(T\). Untuk sejuta token, algoritmanya sendiri juga harus diubah, karena FLOPs kuadratik tetap ada (<a href="../m18-attention-sejuta-token/index.html#s-kenapa-sejuta">M18</a>).</p>
+
+  <div class="code" data-lang="python" data-file="flash_gpu.py" data-verif="tidak-dijalankan" data-verif-note="butuh GPU NVIDIA dengan kernel FlashAttention; mesin kursus hanya CPU">
+<script type="text/plain">
+# [tidak dijalankan: butuh GPU NVIDIA dengan kernel FlashAttention; mesin kursus hanya CPU]
+import torch
+import torch.nn.functional as F
+from torch.nn.attention import sdpa_kernel, SDPBackend
+
+q = k = v = torch.randn(1, 32, 8192, 128, device="cuda", dtype=torch.bfloat16)   # (B, h, T, d_head)
+with sdpa_kernel(SDPBackend.FLASH_ATTENTION):        # paksa kernel fused: matriks T×T tidak pernah disimpan
+    y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+# versi naif menulis 32 × 8192² × 2 byte = 4 GiB hanya untuk bobot satu layer
+</script>
+    <ol class="ann">
+      <li data-lines="4"><code>sdpa_kernel</code> dan <code>SDPBackend.FLASH_ATTENTION</code> ada di torch 2.16.0 (dicek dengan introspeksi); di CPU kursus SDPA memilih backend sendiri.</li>
+      <li data-lines="7-8">Hasilnya sama dengan rumus naif dalam toleransi floating point; yang berubah hanya memori dan kecepatan. Mekanismenya di M17.</li>
+    </ol>
+  </div>
+
+  <div class="lab" id="lab-kompleksitas" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Biaya kuadratik attention</h3></div>
+    <p class="lab-goal">Yang harus disadari: memori dan FLOPs attention tumbuh kuadratik terhadap \(T\). Pada konteks panjang, suku \(T^2\) mengalahkan semua biaya lain. Angka di bawah untuk implementasi naif yang menyimpan setiap matriks attention; FlashAttention (M17) tidak menyimpannya.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="mem" aria-label="Grafik log-log memori matriks attention terhadap panjang konteks, dengan garis RAM laptop 16 GB dan GPU 80 GB"></canvas>
+        <canvas data-role="flops" aria-label="Batang FLOPs per layer: proyeksi, skor dan campur, dan RNN"></canvas>
+        <p class="stage-cap"><b>Atas:</b> memori semua matriks attention \(= h \cdot T^2 \cdot \text{byte} \cdot B \cdot L\) terhadap \(T\) (skala log); titik = T saat ini. <b>Bawah:</b> FLOPs satu layer satu sekuens; batang skala log.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Panjang konteks T</span><b class="m10-out" data-role="tout"></b><input type="range" data-c="t" min="4" max="20" step="1" value="10" aria-label="Panjang konteks T (pangkat 2)"></label>
+        <label class="ctrl"><span>Lebar model d</span><select data-c="d"><option>64</option><option>128</option><option>256</option><option>512</option><option selected>768</option><option>1024</option><option>2048</option><option>4096</option><option>8192</option></select></label>
+        <label class="ctrl"><span>Head h</span><select data-c="h"><option>1</option><option>2</option><option>4</option><option>8</option><option selected>12</option><option>16</option><option>32</option><option>64</option><option>128</option></select></label>
+        <label class="ctrl"><span>Layer L</span><select data-c="L"><option>1</option><option>6</option><option selected>12</option><option>24</option><option>32</option><option>48</option><option>64</option><option>96</option><option>128</option></select></label>
+        <label class="ctrl"><span>Batch B</span><select data-c="B"><option selected>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option><option>64</option></select></label>
+        <div class="ctrl"><span>Presisi</span><div class="seg" data-c="prec"><button type="button" data-value="4">fp32</button><button type="button" data-value="2" class="on">fp16/bf16</button><button type="button" data-value="1">fp8</button></div></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default GPT-2 small (T = 1.024, d = 768, h = 12, L = 12, fp16): semua matriks attention = 301.989.888 byte (288 MiB = 0,28 GiB). Satu head satu layer = 2.097.152 byte (2 MiB).</li>
+        <li>Geser T ke 8.192 (8×): memori naik 64× menjadi 18 GiB; FLOPs skor + campur per layer 2,06·10¹¹, lima kali proyeksi (3,87·10¹⁰).</li>
+        <li>Cari titik impas: dengan d = 768, kedua suku FLOPs sama di T = 1.536 = 2d. Ganti d ke 4096: impas bergeser ke 8.192.</li>
+        <li>Ganti h dari 12 ke 24 (pilih 16 atau 32): parameter tidak berubah (lihat bagian Multi-head), tetapi memori matriks attention ikut naik sebanding h.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Di mana parameternya?</h3>
+  <p>Satu miskonsepsi lagi perlu dibereskan sebelum kita membedah isi head: "Transformer hampir seluruhnya attention". Attention adalah satu-satunya tempat token berkomunikasi, tetapi sebagian besar parameter tinggal di FFN (M12). GPT-2 small per blok: attention 2.362.368 parameter, FFN 4.722.432, LayerNorm 3.072. FFN 66,63%, attention 33,33%. Qwen3-8B (hidden 4.096, 32 head, 8 KV head, head_dim 128, intermediate 12.288): attention 41.943.296 termasuk QK-norm, FFN 150.994.944, jadi FFN 78,3% per layer. Model 260 ribu parameter yang dipakai sejak M01: attention 12.288 dari 45.440 parameter per layer (27,0%), FFN 72,7%. Setidaknya dua pertiga parameter blok ada di FFN, dan porsinya makin besar di model modern. Rincian hitungannya di <a href="../m12-blok-transformer/index.html#s-hitung-parameter">M12</a>.</p>
+</section>
+
+<!-- =====================================================================
+     8. s-sirkuit
+     ===================================================================== -->
+<section class="sec" id="s-sirkuit" data-title="Sirkuit QK &amp; OV">
+  <h2>Sirkuit QK dan OV: ke mana melihat, apa yang disalin</h2>
+  <p>Elhage dkk. (2021) memandang Transformer sebagai aliran residual (residual stream) yang dibaca dan ditulis oleh komponen-komponennya: "Both the attention and MLP layers each 'read' their input from the residual stream (by performing a linear projection), and then 'write' their result to the residual stream by adding a linear projection back in." Blok lengkapnya dibahas di <a href="../m12-blok-transformer/index.html#s-residual-stream">M12</a>. Untuk modul ini cukup satu gambaran: setiap posisi punya satu vektor yang mengalir naik dari layer ke layer, dan sebuah head <b>membaca</b> dari banyak posisi lalu <b>menulis</b> ke posisi query.</p>
+
+  <h3>Dua perkalian matriks yang tersembunyi di setiap head</h3>
+  <p>Tulis ulang satu head dengan konvensi vektor baris seperti PyTorch (\(x_i\) adalah vektor baris di posisi \(i\)). Skornya:</p>
+  $$s_{ij} = \frac{(x_iW_Q)(x_jW_K)^\top}{\sqrt{d_\text{head}}} = \frac{x_i\,\overbrace{W_QW_K^\top}^{W_{QK}\ (d \times d)}\,x_j^\top}{\sqrt{d_\text{head}}}$$
+  <p>Keluaran head di posisi \(i\), sesudah dikalikan potongan \(W_O\) miliknya, adalah yang ditambahkan ke residual stream:</p>
+  $$\Delta r_i = \sum_j A_{ij}\,(x_jW_V)\,W_O^{(h)} = \sum_j A_{ij}\; x_j\,\overbrace{W_VW_O^{(h)}}^{W_{OV}\ (d \times d)}$$
+  <dl class="eq-explain">
+    <dt>\(W_{QK} = W_QW_K^\top\)</dt><dd><span data-g="QK circuit">sirkuit QK</span>: satu matriks \(d \times d\) yang menentukan skor antara dua posisi, jadi menentukan <b>ke mana head melihat</b></dd>
+    <dt>\(W_{OV} = W_VW_O^{(h)}\)</dt><dd><span data-g="OV circuit">sirkuit OV</span>: menentukan <b>apa yang ditulis</b> ke posisi \(i\) bila posisi \(j\) diperhatikan; \(W_O^{(h)}\) = blok baris \(W_O\) milik head \(h\)</dd>
+    <dt>rank</dt><dd>kedua matriks ber-<span data-g="Rank">rank</span> paling tinggi \(d_\text{head}\): 64 dari 768 di GPT-2, jadi satu head hanya membaca dan menulis subruang sempit</dd>
+  </dl>
+  <p>Hitung ukurannya untuk GPT-2 small. \(W_{QK}\) adalah matriks 768 × 768 (589.824 angka), tetapi ia tidak pernah disimpan utuh. Ia dibangun dari \(W_Q^{(h)}\) dan \(W_K^{(h)}\), masing-masing 768 × 64, total 98.304 angka, sehingga rank-nya paling tinggi 64. Hal yang sama berlaku untuk \(W_{OV}\). Satu head hanya bisa membaca dan menulis paling banyak 64 dari 768 arah residual stream; 12 head di satu layer bersama-sama menjangkau paling banyak 768 arah. Ini cara lain melihat mengapa multi-head bukan salinan: setiap head membaca dan menulis subruangnya sendiri.</p>
+  <p>Elhage dkk. menulis kedua matriks dalam konvensi vektor kolom sebagai \(W_Q^\top W_K\) dan \(W_OW_V\); isinya sama. Kalimat kuncinya: "Attention heads can be understood as having two largely independent computations: a QK ('query-key') circuit which computes the attention pattern, and an OV ('output-value') circuit which computes how each token affects the output if attended to." Pola attention yang kamu lihat di peta hanya separuh cerita. Separuh lainnya ada di \(W_{OV}\), yang tidak terlihat di peta mana pun.</p>
+
+  <figure class="fig wide" id="g5">
+    <svg class="dg" viewBox="0 0 960 390" role="img" aria-label="Sirkuit QK dan OV. Residual stream digambar sebagai pita. Head membaca posisi i dan j: jalur QK menghitung bobot dari query posisi i dan key posisi j, jalur OV menyalin value posisi j melalui W_V W_O lalu menulisnya ke posisi i. Panel kanan: head 9.9 bobot 0,665 ke Mary, kontribusi +2,13; head 10.7 bobot 0,825, kontribusi −2,25.">
+      <defs><marker id="g5-ahq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah q"/></marker>
+        <marker id="g5-aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah orange"/></marker>
+        <marker id="g5-ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker>
+        <marker id="g5-ahv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah violet"/></marker></defs>
+      <g data-tip="<b>Residual stream</b><br>Satu vektor (768 angka di GPT-2) per posisi; komponen membaca darinya dan menambahkan hasilnya kembali (M12).">
+        <rect class="box cyan" x="30" y="296" width="620" height="38" rx="8"/>
+        <text class="s ink" x="40" y="320">residual stream</text>
+        <text class="s m ink" x="150" y="356" text-anchor="middle">When</text><text class="s m ink" x="210" y="356" text-anchor="middle"> Mary</text><text class="s m ink" x="275" y="356" text-anchor="middle">and</text><text class="s m ink" x="335" y="356" text-anchor="middle"> John</text><text class="s m ink" x="420" y="356" text-anchor="middle">…</text><text class="s m ink" x="490" y="356" text-anchor="middle">drink</text><text class="s m ink" x="590" y="356" text-anchor="middle"> to</text>
+        <circle cx="210" cy="315" r="6" class="f-orange"/><circle cx="590" cy="315" r="6" class="f-q"/>
+        <text class="s m" x="210" y="376" text-anchor="middle">posisi j</text><text class="s m" x="590" y="376" text-anchor="middle">posisi i (query)</text>
+      </g>
+      <g data-tip="<b>Sirkuit QK</b><br>s<sub>ij</sub> = x<sub>i</sub> W<sub>Q</sub> W<sub>K</sub><sup>⊤</sup> x<sub>j</sub><sup>⊤</sup> / √d<sub>head</sub> → softmax → bobot A<sub>ij</sub>. Menentukan ke mana head melihat.">
+        <rect class="box q" x="290" y="34" width="250" height="70" rx="10"/>
+        <text class="t" x="415" y="60" text-anchor="middle">sirkuit QK</text>
+        <text class="s m ink" x="415" y="82" text-anchor="middle">xᵢ W_Q W_Kᵀ xⱼᵀ / √d_head → Aᵢⱼ</text>
+        <text class="s" x="415" y="97" text-anchor="middle">"ke mana melihat"</text>
+      </g>
+      <g data-tip="<b>Sirkuit OV</b><br>x<sub>j</sub> W<sub>V</sub> W<sub>O</sub><sup>(h)</sup>: vektor yang ditulis ke posisi i, dikalikan bobot A<sub>ij</sub>. Menentukan apa yang disalin (atau ditekan).">
+        <rect class="box green" x="290" y="168" width="250" height="70" rx="10"/>
+        <text class="t" x="415" y="194" text-anchor="middle">sirkuit OV</text>
+        <text class="s m ink" x="415" y="216" text-anchor="middle">Aᵢⱼ · xⱼ W_V W_O</text>
+        <text class="s" x="415" y="231" text-anchor="middle">"apa yang dipindahkan"</text>
+      </g>
+      <path class="ln q" d="M590 294C590 200 560 110 541 92" marker-end="url(#g5-ahq)"/>
+      <text class="s" x="600" y="200">query dari i</text>
+      <path class="ln orange" d="M210 294C210 150 250 90 288 80" marker-end="url(#g5-aho)"/>
+      <text class="s" x="130" y="160">key dari j</text>
+      <path class="ln green" d="M216 294C230 250 260 220 288 210" marker-end="url(#g5-ahg)"/>
+      <text class="s" x="168" y="262">value dari j</text>
+      <path class="ln violet" d="M415 106V166" marker-end="url(#g5-ahv)"/>
+      <text class="s" x="422" y="140">bobot Aᵢⱼ mengatur takaran</text>
+      <path class="ln green thick" d="M541 214C570 230 586 260 588 292" marker-end="url(#g5-ahg)"/>
+      <text class="s" x="574" y="282" text-anchor="end">ditambahkan ke posisi i</text>
+      <!-- panel angka -->
+      <g data-tip="<b>Prompt IOI</b> 'When Mary and John went to the store, John gave a drink to'. GPT-2: P(' Mary') = 0,677. Angka dari aset gpt2-attn (bobot) dan direct logit attribution di code/ekstrak_attention_gpt2.py.">
+        <rect class="box muted" x="676" y="34" width="270" height="300" rx="12"/>
+        <text class="t sm" x="690" y="58">posisi akhir " to", prompt IOI</text>
+        <rect class="box green" x="690" y="72" width="242" height="104" rx="9"/>
+        <text class="t" x="702" y="96">head 9.9 · name mover</text>
+        <text class="s m ink" x="702" y="120">QK: bobot ke " Mary" 0,665</text>
+        <text class="s m ink" x="702" y="142">OV: +2,13 ke logit Mary − John</text>
+        <text class="s" x="702" y="164">melihat Mary lalu menyalinnya</text>
+        <rect class="box red" x="690" y="190" width="242" height="104" rx="9"/>
+        <text class="t" x="702" y="214">head 10.7 · copy suppression</text>
+        <text class="s m ink" x="702" y="238">QK: bobot ke " Mary" 0,825</text>
+        <text class="s m ink" x="702" y="260">OV: −2,25 ke logit Mary − John</text>
+        <text class="s" x="702" y="282">melihat Mary lebih kuat, tetapi menekannya</text>
+        <text class="s" x="690" y="318">bobot = sirkuit QK; tanda = sirkuit OV</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 10.7.</b> Sirkuit QK dan OV satu head. QK memakai query posisi \(i\) dan key posisi \(j\) untuk menghitung bobot; OV membawa value posisi \(j\) melalui \(W_VW_O\) dan menulisnya ke posisi \(i\). Kanan: dua head GPT-2 yang sama-sama melihat " Mary" tetapi menulis arah berlawanan. Diadaptasi dari Elhage dkk. (2021), bagian "Splitting Attention Head terms into Query-Key and Output-Value Circuits".</figcaption>
+  </figure>
+
+  <h3>Contoh pada model nyata: dua head melihat hal yang sama, menulis kebalikannya</h3>
+  <p>Prompt "When Mary and John went to the store, John gave a drink to" dipakai Wang dkk. (2022) untuk mempelajari indirect object identification (IOI): model harus menjawab " Mary", nama yang tidak diulang. GPT-2 small memberi " Mary" peluang 0,677 dan " John" 0,0235; selisih logit Mary − John = 3,362. Tabel berikut mengukur, di posisi terakhir " to", bobot attention beberapa head dan kontribusi langsung keluarannya ke selisih logit itu:</p>
+  <div class="table-wrap">
+    <table class="m10-num">
+      <thead><tr><th>Head</th><th>Peran menurut literatur</th><th>bobot → " Mary"</th><th>bobot → " John" kedua</th><th>kontribusi ke logit(Mary) − logit(John)</th></tr></thead>
+      <tbody>
+        <tr><td>9.9</td><td>name mover</td><td>0,665</td><td>0,061</td><td>+2,125</td></tr>
+        <tr><td>9.6</td><td>name mover</td><td>0,672</td><td>0,027</td><td>+2,105</td></tr>
+        <tr><td>10.0</td><td>name mover</td><td>0,332</td><td>0,053</td><td>+0,838</td></tr>
+        <tr><td>10.7</td><td>negative name mover / copy suppression</td><td class="hl">0,825</td><td>0,027</td><td class="hl">−2,248</td></tr>
+        <tr><td>11.10</td><td>negative name mover</td><td>0,533</td><td>0,108</td><td>−0,803</td></tr>
+        <tr><td>8.6</td><td>S-inhibition</td><td>0,030</td><td>0,788</td><td>(tidak dihitung)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="inferensi CPU openai-community/gpt2 rev 607a30d (MIT), code/ekstrak_attention_gpt2.py, identik dengan R10 §2.8; peran: Wang dkk. 2022, McDougall dkk. 2023" data-tanggal="25 Des 2026"></p>
+  <p>Kontribusi langsung dihitung begini: keluaran head di posisi akhir dikalikan blok \(W_O\) miliknya, dinormalkan dengan skala LayerNorm akhir yang dibekukan, lalu diproyeksikan ke selisih vektor unembedding \(W_U[\text{Mary}] - W_U[\text{John}]\). Metode ini disebut direct logit attribution dan dibahas di <a href="../m41-interp-dasar/index.html#s-logit-lens">M41</a>; di sini angkanya cukup sebagai ilustrasi.</p>
+  <p>Pelajarannya tajam. Sirkuit QK head 9.9 dan 10.7 sama-sama menunjuk " Mary"; 10.7 bahkan lebih kuat (0,825 vs 0,665). Sirkuit OV keduanya berlawanan: 9.9 menyalin Mary ke arah jawaban (+2,13), 10.7 menekannya (−2,25). McDougall dkk. (2023, arXiv 2310.04625) menyebut perilaku 10.7 "copy suppression": "If components in earlier layers predict a certain token, and this token appears earlier in the context, the head suppresses it." Dari peta attention saja, kedua head tampak melakukan hal yang sama.</p>
+
+  <div class="callout intuition">
+    <p>Attention memindahkan informasi antar posisi; FFN mengolahnya di tempat. Itu pembagian kerja di setiap blok (M12). Head bisa disusun berantai: previous-token head menulis "token sebelumnya adalah A" ke posisi B, lalu induction head di layer lebih atas mencari posisi yang "sebelumnya A" dan menyalin token di sana (Olsson dkk. 2022, arXiv 2209.11895). Di GPT-2, 4.11 berperan sebagai previous-token head dan 5.5 sebagai induction head. Sirkuit lengkapnya dibedah di <a href="../m41-interp-dasar/index.html#s-induction-head">M41</a>.</p>
+  </div>
+
+  <div class="lab" id="lab-attention-arcs-3d" data-tags="3D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Busur attention GPT-2</h3></div>
+    <p class="lab-goal">Yang harus disadari: head yang berbeda punya pola yang sangat berbeda, dan banyak di antaranya posisional (token sebelumnya, token pertama, diri sendiri). Bobot sungguhan GPT-2 small untuk 16 kalimat, 12 layer × 12 head. Mulai dari galeri head berpola terkenal, lalu jelajahi bebas. Klik token di bawah kanvas untuk memilih baris.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m10-gal" data-role="gal"></div>
+        <div class="v3-host" data-role="v3"></div>
+        <canvas data-role="bv" aria-label="Tampilan 2D gaya BertViz: dua kolom token dan garis berbobot" style="display:none"></canvas>
+        <div class="m10-tokstrip" data-role="toks"></div>
+        <p class="stage-cap">Token berjajar dari kiri ke kanan; busur dari token query (oranye) ke token yang dilihatnya, tebal dan pekat ∝ bobot; bola di atas token = bobot ke dirinya sendiri. "⟨awal⟩" = <code>&lt;|endoftext|&gt;</code> yang dipasang di depan; "·" = spasi di awal token.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Kalimat</span><select data-c="sent"></select></label>
+        <label class="ctrl"><span>Layer</span><output></output><input type="range" data-c="layer" min="0" max="11" step="1" value="4"></label>
+        <label class="ctrl"><span>Head</span><select data-c="head"></select></label>
+        <div class="ctrl"><span>Mode</span><div class="seg" data-c="mode"><button type="button" data-value="dari" class="on">dari token</button><button type="button" data-value="ke">ke token</button><button type="button" data-value="semua">semua baris</button></div></div>
+        <label class="ctrl"><span>Ambang bobot</span><output></output><input type="range" data-c="thr" min="0" max="0.5" step="0.01" value="0.05"></label>
+        <label class="toggle"><input type="checkbox" data-c="bv"> Tampilan 2D gaya BertViz</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="praterhitung: openai-community/gpt2 rev 607a30d (MIT), inferensi CPU dengan attn_implementation='eager', code/ekstrak_attention_gpt2.py → aset gpt2-attn (uint8, galat ≤ 0,002)" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (galeri "4.11 token sebelumnya", kalimat "panjang", mode "semua baris"): setiap token punya satu busur pendek ke token tepat sebelumnya. Pilih mode "dari token": dari " engineers" satu busur tebal ke " tired" dengan bobot 1,000.</li>
+        <li>Klik "5.5 induction" (kalimat induksi): " quick" kedua melihat " brown" (0,910), token <b>sesudah</b> " quick" pertama. Klik "3.0 duplicate": " Alice" kedua melihat "Alice" pertama (0,878).</li>
+        <li>Klik "9.9 name mover" lalu "10.7 copy suppression": keduanya melihat " Mary" dari " to" (0,667 dan 0,824 di aset uint8; 0,665 dan 0,825 dalam float, seperti di tabel bagian ini), tetapi panel info menunjukkan kontribusi +2,125 vs −2,248. Bobot tidak memberi tahu tanda.</li>
+        <li>Klik "5.7 token pertama", lalu pilih head lain di layer 5–8: banyak head menaruh sebagian besar bobot di "⟨awal⟩". Pilih head "semua (12 warna)" dengan mode "dari token" untuk membandingkan 12 head sekaligus.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     9. s-implementasi
+     ===================================================================== -->
+<section class="sec" id="s-implementasi" data-title="Implementasi">
+  <h2>Implementasi: dari loop ke <code>F.scaled_dot_product_attention</code></h2>
+  <p>Ada empat cara menulis attention di PyTorch, dari yang paling eksplisit sampai yang paling cepat. Hasil keempatnya sama dalam batas presisi floating point:</p>
+  <ol class="steps">
+    <li><b>Loop Python.</b> Dua loop: query \(i\), key \(j\); softmax manual dengan pengurangan maksimum. Untuk pemahaman saja: \(O(T^2 d)\) operasi Python.</li>
+    <li><b>Matriks.</b> <code>Q @ K.T / math.sqrt(d_k)</code>, <code>masked_fill</code>, <code>softmax(dim=-1)</code>, <code>@ V</code>. Tiga baris inti.</li>
+    <li><b><code>F.scaled_dot_product_attention</code>.</b> Satu panggilan yang memilih kernel otomatis (C++ math, FlashAttention, dan lain-lain).</li>
+    <li><b><code>nn.MultiheadAttention</code>.</b> Termasuk proyeksi \(W_Q, W_K, W_V, W_O\) dan pemecahan head.</li>
+  </ol>
+
+  <div class="code" data-lang="python" data-file="code/attention_dari_nol.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+import math, torch
+import torch.nn.functional as F
+
+def attn_loop(Q, K, V, causal=False):          # Q, K: (T, d_k), V: (T, d_v)
+    T, dk = Q.shape
+    out = torch.zeros(T, V.shape[1], dtype=Q.dtype)
+    for i in range(T):                           # setiap query
+        skor = []
+        for j in range(T):                       # setiap key
+            s = sum(Q[i, a] * K[j, a] for a in range(dk)) / math.sqrt(dk)
+            skor.append(float("-inf") if (causal and j > i) else float(s))
+        m = max(skor)
+        ex = [math.exp(s - m) for s in skor]     # softmax stabil: kurangi maksimum
+        Z = sum(ex)
+        for j in range(T):
+            out[i] += (ex[j] / Z) * V[j]         # rata-rata berbobot value
+    return out
+
+def attn_mat(Q, K, V, causal=False):
+    S = Q @ K.T / math.sqrt(Q.shape[-1])                        # (T, T)
+    if causal:
+        T = S.shape[0]
+        S = S.masked_fill(~torch.tril(torch.ones(T, T, dtype=torch.bool)), float("-inf"))
+    return torch.softmax(S, dim=-1) @ V
+
+def attn_sdpa(Q, K, V, causal=False):
+    return F.scaled_dot_product_attention(Q[None], K[None], V[None], is_causal=causal)[0]
+
+torch.manual_seed(0)
+for dt in (torch.float32, torch.float64):
+    Q, K, V = (torch.randn(5, 8, dtype=dt) for _ in range(3))
+    for c in (False, True):
+        a, b, s = attn_loop(Q, K, V, c), attn_mat(Q, K, V, c), attn_sdpa(Q, K, V, c)
+        print(f"{str(dt):14s} causal={c!s:5s} |loop - matriks| = {(a - b).abs().max().item():.2e}  "
+              f"|matriks - SDPA| = {(b - s).abs().max().item():.2e}")
+</script>
+    <ol class="ann">
+      <li data-lines="10-11">Skor satu pasangan: dot product dibagi \(\sqrt{d_k}\); posisi masa depan langsung diberi \(-\infty\) sebelum softmax.</li>
+      <li data-lines="12-14">Softmax stabil: kurangi skor terbesar sebelum eksponensial agar tidak meluap; hasilnya identik secara matematis.</li>
+      <li data-lines="20-24">Versi matriks. <code>masked_fill</code> mengisi posisi True dengan −∞, jadi yang dioper adalah <code>~tril</code> (posisi terlarang).</li>
+      <li data-lines="26-27">SDPA butuh dimensi batch di depan; <code>is_causal=True</code> membuat mask segitiga sendiri.</li>
+      <li data-lines="33-35">Bandingkan ketiganya dalam float32 dan float64, dengan dan tanpa mask.</li>
+    </ol>
+  </div>
+  <pre class="code-out">torch.float32  causal=False |loop - matriks| = 1.19e-07  |matriks - SDPA| = 2.38e-07
+torch.float32  causal=True  |loop - matriks| = 1.19e-07  |matriks - SDPA| = 2.38e-07
+torch.float64  causal=False |loop - matriks| = 2.78e-16  |matriks - SDPA| = 2.22e-16
+torch.float64  causal=True  |loop - matriks| = 2.22e-16  |matriks - SDPA| = 2.22e-16</pre>
+  <p>Selisih float32 sekitar 10⁻⁷ dan float64 sekitar 10⁻¹⁶: ukuran pembulatan masing-masing tipe. Bila implementasimu berbeda lebih dari itu, ada bug. Untuk vektor uji presisi, selalu bandingkan dalam float64.</p>
+
+  <p><b>Kapan memakai yang mana.</b> Loop hanya untuk belajar dan untuk menguji potongan kecil. Versi matriks dipakai saat kamu butuh bobot \(A\): analisis, visualisasi, atau mask yang tidak biasa. <code>F.scaled_dot_product_attention</code> dipakai untuk training dan inferensi; backend fused-nya (FlashAttention, memory-efficient) tidak menyimpan matriks <code>T × T</code> (M17). <code>nn.MultiheadAttention</code> praktis untuk prototipe cepat, tetapi konvensi mask dan jebakan <code>is_causal</code>-nya membuat banyak kode menulis layer sendiri di atas SDPA, seperti <code>CausalSelfAttention</code> di bawah. Library Hugging Face menyediakan pilihan serupa lewat <code>attn_implementation</code>: <code>"eager"</code> (versi matriks, bobot tersedia) atau <code>"sdpa"</code> (default transformers v5).</p>
+
+  <h3>Konvensi mask: jebakan nomor satu</h3>
+  <p>PyTorch punya dua API attention dengan arti mask boolean yang <b>bertolak belakang</b>. Docstring SDPA sendiri memperingatkan: "If migrating from MHA, ensure you invert your boolean mask".</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>API</th><th>mask boolean True berarti</th><th>mask float</th><th>causal bawaan</th></tr></thead>
+      <tbody>
+        <tr><td><code>F.scaled_dot_product_attention</code> (<code>attn_mask</code>)</td><td><b>boleh dilihat</b></td><td>ditambahkan ke skor</td><td><code>is_causal=True</code> (tidak boleh bersama <code>attn_mask</code>)</td></tr>
+        <tr><td><code>nn.MultiheadAttention</code> (<code>attn_mask</code>, <code>key_padding_mask</code>)</td><td><b>dilarang</b></td><td>ditambahkan ke skor</td><td><code>is_causal</code> hanya petunjuk; <code>attn_mask</code> tetap wajib</td></tr>
+        <tr><td><code>Tensor.masked_fill(mask, v)</code></td><td>posisi yang <b>diisi</b> v</td><td>—</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Mask gaya SDPA (<code>tril</code>) yang dioper apa adanya ke <code>nn.MultiheadAttention</code> tidak memicu error. Artinya terbalik: baris 0 justru melihat semua token kecuali dirinya (<code>code/multihead.py</code>: bobot [0; 0,374; 0,215; 0,182; 0,229]), dan baris terakhir ter-mask penuh sehingga keluarannya NaN.</p>
+
+  <div class="code" data-lang="python" data-file="code/multihead.py (cuplikan)" data-verif="dijalankan">
+<script type="text/plain">
+import torch, torch.nn as nn, torch.nn.functional as F
+
+class MyMHA(nn.Module):
+    def __init__(self, d, h):
+        super().__init__()
+        assert d % h == 0, "d harus habis dibagi h"
+        self.d, self.h, self.dh = d, h, d // h
+        self.qkv = nn.Linear(d, 3 * d)           # baris keluaran: W_Q | W_K | W_V
+        self.proj = nn.Linear(d, d)              # W_O
+
+    def forward(self, x, causal=False):
+        B, T, d = x.shape
+        q, k, v = self.qkv(x).split(d, dim=-1)                                    # 3 × (B, T, d)
+        q, k, v = (t.view(B, T, self.h, self.dh).transpose(1, 2) for t in (q, k, v))    # (B, h, T, d_head)
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=causal)             # (B, h, T, d_head)
+        return self.proj(y.transpose(1, 2).contiguous().view(B, T, d))            # gabung → (B, T, d)
+
+torch.manual_seed(0)
+d, h, B, T = 16, 4, 2, 5
+ref, mine = nn.MultiheadAttention(d, h, batch_first=True).eval(), MyMHA(d, h).eval()
+with torch.no_grad():
+    mine.qkv.weight.copy_(ref.in_proj_weight); mine.qkv.bias.copy_(ref.in_proj_bias)
+    mine.proj.weight.copy_(ref.out_proj.weight); mine.proj.bias.copy_(ref.out_proj.bias)
+    x = torch.randn(B, T, d)
+    cm = torch.triu(torch.ones(T, T, dtype=torch.bool), diagonal=1)    # MHA: True = DILARANG
+    y, w = ref(x, x, x, attn_mask=cm, average_attn_weights=False)
+    print("kausal: selisih =", f"{(y - mine(x, causal=True)).abs().max().item():.2e}", "| bobot", tuple(w.shape))
+    y_hint, _ = ref(x, x, x, is_causal=True, need_weights=False)        # hint TANPA attn_mask
+    y_none, _ = ref(x, x, x, need_weights=False)
+    print("is_causal tanpa mask (eval): selisih vs tanpa mask =", (y_hint - y_none).abs().max().item())
+ref.train()
+try:
+    ref(x, x, x, is_causal=True)
+except RuntimeError as e:
+    print("is_causal tanpa mask (train): RuntimeError:", str(e).split(". ")[0])
+</script>
+    <ol class="ann">
+      <li data-lines="8">Satu <code>Linear(d, 3d)</code> untuk ketiga proyeksi. Urutan baris bobotnya sama dengan <code>in_proj_weight</code> MHA: Q, K, lalu V.</li>
+      <li data-lines="13-14">Pecah head: <code>(B, T, d)</code> → <code>(B, T, h, d_head)</code> → <code>(B, h, T, d_head)</code>.</li>
+      <li data-lines="16">Gabung head. <code>transpose</code> membuat tensor tidak bersambung di memori, jadi <code>view</code> butuh <code>.contiguous()</code>.</li>
+      <li data-lines="25">Mask untuk MHA: <code>triu(diagonal=1)</code>, True = posisi terlarang. Untuk SDPA kebalikannya.</li>
+      <li data-lines="28-30">Jebakan senyap: <code>is_causal=True</code> tanpa <code>attn_mask</code> di mode eval + <code>no_grad</code> (jalur cepat) diabaikan. Selisih dengan versi tanpa mask tepat 0.</li>
+      <li data-lines="31-35">Di mode training jebakan yang sama melempar error. Jadi bug ini bisa lolos uji inferensi dan baru muncul saat training, atau sebaliknya tidak pernah muncul di inferensi.</li>
+    </ol>
+  </div>
+  <pre class="code-out">kausal: selisih = 7.45e-08 | bobot (2, 4, 5, 5)
+is_causal tanpa mask (eval): selisih vs tanpa mask = 0.0
+is_causal tanpa mask (train): RuntimeError: Need attn_mask if specifying the is_causal hint</pre>
+  <div class="callout warn">
+    <p><b>Selalu berikan <code>attn_mask</code> sungguhan ke <code>nn.MultiheadAttention</code>.</b> Pada mode <code>eval()</code> + <code>no_grad</code>, <code>is_causal=True</code> tanpa mask diabaikan diam-diam: keluarannya persis sama dengan tanpa mask, selisih 0,68 dari versi kausal yang benar. Jebakan ini lebih berbahaya daripada <code>batch_first=False</code>, karena tidak ada pesan apa pun. Docstring torch 2.16 kini menyebut layer ini "a reference implementation for foundational understanding"; untuk arsitektur baru, tulis layer sendiri di atas SDPA seperti <code>MyMHA</code> di atas.</p>
+  </div>
+
+  <figure class="fig wide" id="g2">
+    <svg class="dg" viewBox="0 0 960 590" role="img" aria-label="Diagram shape attention GPT-2 small dari x berbentuk 1, 15, 768 sampai keluaran 1, 15, 768: c_attn, split, pemecahan head menjadi 1, 12, 15, 64, skor 1, 12, 15, 15, mask, softmax, campur, gabung head, dan c_proj, dengan jumlah parameter.">
+      <defs><marker id="g2-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Masukan</b><br>Residual stream sesudah LayerNorm (model pre-LN, M12). Contoh: 1 kalimat, 15 token, lebar 768."><rect class="box cyan" x="40" y="14" width="440" height="38" rx="8"/><text class="t m" x="56" y="38">x</text><text class="s m ink" x="464" y="38" text-anchor="end">(B, T, d) = (1, 15, 768)</text></g>
+      <path class="ln" d="M260 52V66" marker-end="url(#g2-ah)"/>
+      <g data-tip="<b>c_attn</b>: satu matmul untuk W_Q | W_K | W_V. GPT-2 menyimpan bobot Conv1D berbentuk (in, out) = (768, 2304)."><rect class="box green" x="40" y="68" width="440" height="38" rx="8"/><text class="t m" x="56" y="92">qkv = x · W + b   (c_attn)</text><text class="s m ink" x="464" y="92" text-anchor="end">(1, 15, 2304)</text></g>
+      <path class="ln" d="M260 106V120" marker-end="url(#g2-ah)"/>
+      <g data-tip="<b>split</b>: potong 3 × 768 kolom → q, k, v (view, tanpa salinan)."><rect class="box" x="40" y="122" width="440" height="38" rx="8"/><text class="t m" x="56" y="146">q, k, v = qkv.split(768, dim=2)</text><text class="s m ink" x="464" y="146" text-anchor="end">3 × (1, 15, 768)</text></g>
+      <path class="ln" d="M260 160V174" marker-end="url(#g2-ah)"/>
+      <g data-tip="<b>Pecah head</b>: view(B, T, 12, 64).transpose(1, 2). Dimensi head berperan seperti batch."><rect class="box violet" x="40" y="176" width="440" height="38" rx="8"/><text class="t m" x="56" y="200">view + transpose(1, 2)</text><text class="s m ink" x="464" y="200" text-anchor="end">(1, 12, 15, 64)</text></g>
+      <path class="ln" d="M260 214V228" marker-end="url(#g2-ah)"/>
+      <g data-tip="<b>Skor</b>: q @ kᵀ / √64 (skala 1/8 = 0,125). Satu-satunya langkah yang mencampur posisi berbeda."><rect class="box violet" x="40" y="230" width="440" height="40" rx="8" stroke-width="2.6"/><text class="t m" x="56" y="255">S = q · kᵀ / √64</text><text class="s m ink" x="464" y="255" text-anchor="end">(1, 12, 15, 15)</text></g>
+      <path class="ln" d="M260 270V284" marker-end="url(#g2-ah)"/>
+      <g data-tip="<b>Mask kausal</b>: posisi j &gt; i diberi −∞ (atau nilai sangat negatif)."><rect class="box" x="40" y="286" width="440" height="38" rx="8"/><text class="t m" x="56" y="310">S + mask (−∞ di j &gt; i)</text><text class="s m ink" x="464" y="310" text-anchor="end">(1, 12, 15, 15)</text></g>
+      <path class="ln" d="M260 324V338" marker-end="url(#g2-ah)"/>
+      <g data-tip="<b>Softmax</b> per baris (dim −1); dropout attention p = 0,1 hanya saat training."><rect class="box violet" x="40" y="340" width="440" height="38" rx="8"/><text class="t m" x="56" y="364">A = softmax(S, dim=−1)</text><text class="s m ink" x="464" y="364" text-anchor="end">(1, 12, 15, 15)</text></g>
+      <path class="ln" d="M260 378V392" marker-end="url(#g2-ah)"/>
+      <g data-tip="<b>Campur</b>: rata-rata berbobot value per head."><rect class="box violet" x="40" y="394" width="440" height="38" rx="8"/><text class="t m" x="56" y="418">O = A · v</text><text class="s m ink" x="464" y="418" text-anchor="end">(1, 12, 15, 64)</text></g>
+      <path class="ln" d="M260 432V446" marker-end="url(#g2-ah)"/>
+      <g data-tip="<b>Gabung head</b>: transpose(1, 2).contiguous().view(B, T, 768)."><rect class="box" x="40" y="448" width="440" height="38" rx="8"/><text class="t m" x="56" y="472">transpose + .contiguous().view</text><text class="s m ink" x="464" y="472" text-anchor="end">(1, 15, 768)</text></g>
+      <path class="ln" d="M260 486V500" marker-end="url(#g2-ah)"/>
+      <g data-tip="<b>c_proj</b> = W_O (768 × 768) + bias; dropout residual saat training; hasil ditambahkan ke residual stream."><rect class="box green" x="40" y="502" width="440" height="38" rx="8"/><text class="t m" x="56" y="526">y = O · W_O + b   (c_proj)</text><text class="s m ink" x="464" y="526" text-anchor="end">(1, 15, 768)</text></g>
+      <!-- anotasi -->
+      <text class="s lg ink" x="510" y="92">1.769.472 bobot + 2.304 bias = 1.771.776 parameter</text>
+      <text class="s lg ink" x="510" y="146">tanpa parameter; hanya memotong kolom</text>
+      <text class="s lg ink" x="510" y="200">(B, h, T, d_head): 12 head × 64 = 768 · tanpa parameter</text>
+      <text class="t sm" x="510" y="246">satu-satunya tempat token bertukar informasi</text>
+      <text class="s lg ink" x="510" y="264">matriks T × T per head; memori ∝ h·T²</text>
+      <text class="s lg ink" x="510" y="364">setiap baris berjumlah 1</text>
+      <text class="s lg ink" x="510" y="472">butuh .contiguous() sebelum view</text>
+      <text class="s lg ink" x="510" y="526">589.824 bobot + 768 bias = 590.592 parameter</text>
+      <text class="s lg ink" x="510" y="544">total sublayer: 2.362.368 = 4·768² + 4·768</text>
+      <text class="s" x="40" y="572">cross-attention: q dari (B, T_dec, d), k dan v dari (B, T_enc, d) → S berbentuk (B, h, T_dec, T_enc)</text>
+    </svg>
+    <figcaption><b>Gambar 10.8.</b> Peta shape satu sublayer attention GPT-2 small untuk satu kalimat 15 token. Kotak ungu menandai langkah per head; kotak hijau adalah proyeksi berparameter. Diadaptasi dari kode <code>GPT2Attention</code> (transformers 5.27.1) dan tabel R10 §3.1.</figcaption>
+  </figure>
+
+  <h3><code>CausalSelfAttention</code> untuk proyek <code>llm_mini</code></h3>
+  <p>Proyek benang merah kursus mendapat lapisan attention-nya di sini: <code>project/llm_mini/attention.py</code>. Antarmukanya sudah ditetapkan sejak awal agar modul berikutnya tidak perlu menulis ulang: selain kasus GPT-2 klasik, ia menerima <code>n_kv_head</code> (KV head lebih sedikit, M17), <code>rope</code> (posisi lewat rotasi q dan k, M11), serta <code>cache</code> dan <code>start_pos</code> (KV cache untuk generasi, M13). Nama modul <code>c_attn</code> dan <code>c_proj</code> sengaja sama dengan GPT-2 supaya M13 bisa memuat bobot GPT-2 (dengan transpose, karena <code>Conv1D</code> GPT-2 menyimpan bobot berbentuk (in, out), kebalikan <code>nn.Linear</code>).</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/attention.py (cuplikan forward)" data-verif="smoke" data-verif-note="code/uji_attention.py, 7 uji, ±2–3 detik CPU">
+<script type="text/plain">
+def forward(self, x, rope=None, cache=None, start_pos=0, return_attn=False):
+    B, T, C = x.shape
+    H, Hkv, hd = self.n_head, self.n_kv_head, self.hd
+    q, k, v = self.c_attn(x).split([H * hd, Hkv * hd, Hkv * hd], dim=2)
+    q = q.view(B, T, H, hd).transpose(1, 2)                  # (B, H, T, hd)
+    k = k.view(B, T, Hkv, hd).transpose(1, 2)                # (B, Hkv, T, hd)
+    v = v.view(B, T, Hkv, hd).transpose(1, 2)
+    if rope is not None:                                     # posisi lewat rotasi q dan k (M11)
+        from .rope import apply_rope
+        cos, sin = rope
+        q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
+    if cache is not None:                                    # KV cache: simpan, lalu pakai semua key s.d. posisi ini
+        k_buf, v_buf = cache
+        k_buf[:, :, start_pos:start_pos + T] = k
+        v_buf[:, :, start_pos:start_pos + T] = v
+        k, v = k_buf[:, :, :start_pos + T], v_buf[:, :, :start_pos + T]
+    S = k.shape[2]
+    if return_attn:                                          # jalur eksplisit: bobot bisa dilihat
+        if Hkv != H:
+            k, v = k.repeat_interleave(H // Hkv, dim=1), v.repeat_interleave(H // Hkv, dim=1)
+        att = (q @ k.transpose(-2, -1)) / math.sqrt(hd)      # (B, H, T, S)
+        att = att.masked_fill(~self._mask_kausal(T, S, x.device), float("-inf")).softmax(dim=-1)
+        y = self.attn_dropout(att) @ v
+    else:                                                    # jalur cepat: SDPA
+        p, gqa = (self.dropout if self.training else 0.0), Hkv != H
+        if S == T:
+            y = F.scaled_dot_product_attention(q, k, v, dropout_p=p, is_causal=True, enable_gqa=gqa)
+        else:                                                # KV cache: mask rata kanan bawah (T = 1: tanpa mask)
+            m = None if T == 1 else self._mask_kausal(T, S, x.device)
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=m, dropout_p=p, enable_gqa=gqa)
+        att = None
+    y = self.resid_dropout(self.c_proj(y.transpose(1, 2).contiguous().view(B, T, C)))
+    return (y, att) if return_attn else y
+</script>
+    <ol class="ann">
+      <li data-lines="4">Proyeksi gabungan. Untuk MHA klasik (<code>Hkv == H</code>) lebarnya 3C, persis GPT-2; untuk GQA, K dan V lebih sempit.</li>
+      <li data-lines="8-11">RoPE memakai konvensi pasangan bertetangga milik <code>rope.py</code> (M11). Modul ini hanya memanggilnya.</li>
+      <li data-lines="12-16">KV cache: k dan v posisi baru ditulis ke buffer, lalu attention memakai semua key sampai posisi ini.</li>
+      <li data-lines="21-23">Jalur eksplisit untuk lab dan interpretability: bobot dikembalikan. Diagonal selalu sah, jadi tidak ada baris ter-mask penuh.</li>
+      <li data-lines="25-27">Dropout SDPA tidak mati sendiri saat eval, jadi dimatikan secara eksplisit.</li>
+      <li data-lines="28-30">Dengan cache dan beberapa query sekaligus, <code>is_causal=True</code> salah (rata kiri atas). Mask eksplisit rata kanan bawah dipakai: query ke-i boleh melihat key \(j \le S - T + i\).</li>
+    </ol>
+  </div>
+  <pre class="code-out">LOLOS  test_shape_dan_parameter   y (2, 10, 64), att (2, 4, 10, 10), parameter MHA 16,640 (= 4C²+4C), GQA h_kv=2 12,480
+LOLOS  test_cepat_sama_eksplisit  selisih jalur SDPA vs eksplisit = 1.2e-07
+LOLOS  test_kausal                posisi 0–8 berubah 0.0; posisi 9 berubah 0.154
+LOLOS  test_kv_cache              token demi token 3.0e-07; prefill 6 + 4 (eksplisit) 1.0e-07; (SDPA) 4.5e-08; att (2, 4, 4, 10)
+LOLOS  test_gqa                   n_kv_head = 1: SDPA enable_gqa vs repeat_interleave = 6.0e-08
+LOLOS  test_rope                  SDPA vs eksplisit 8.9e-08; bobot tak berubah bila semua posisi digeser +5: 4.5e-08
+LOLOS  test_training_mainan       loss awal 2.092 (ln 8 = 2.079) → langkah 10 0.704 → langkah 25 0.000 → langkah 200 0.0000
+7/7 lolos, 0 dilewati, 0 gagal, 2.3 s</pre>
+  <p>Cuplikan di atas adalah isi <code>forward</code> tanpa docstring (komentar dipersingkat). Uji smoke-nya memeriksa hal yang bermakna. Mengubah token terakhir tidak mengubah keluaran posisi lain sedikit pun (selisih 0,0): bukti kausalitas. Generasi token demi token dengan cache sama dengan sekali jalan. Model mainan "salin token sebelumnya" mulai dari loss 2,092 ≈ ln 8 lalu turun ke 0: gradien mengalir ke semua parameter. Uji RoPE memakai <code>rope.py</code> yang diisi M11, dan memastikan bobot tidak berubah bila semua posisi digeser (RoPE hanya peduli jarak).</p>
+
+  <div class="code" data-lang="python" data-file="introspeksi_signature.py" data-verif="introspeksi">
+<script type="text/plain">
+import inspect, torch, torch.nn as nn, torch.nn.functional as F
+print(torch.__version__)
+doc = F.scaled_dot_product_attention.__doc__.split("\n")         # builtin: signature dari docstring
+print(" ".join(s.strip() for s in doc[:2]))
+print(inspect.signature(nn.MultiheadAttention.__init__))
+print(inspect.signature(nn.MultiheadAttention.forward))
+print(torch.backends.mha.get_fastpath_enabled())
+</script>
+  </div>
+  <pre class="code-out">2.16.0+cpu
+scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False) -> Tensor:
+(self, embed_dim, num_heads, dropout=0.0, bias=True, add_bias_kv=False, add_zero_attn=False, kdim=None, vdim=None, batch_first=False, device=None, dtype=None) -> None
+(self, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, key_padding_mask: torch.Tensor | None = None, need_weights: bool = True, attn_mask: torch.Tensor | None = None, average_attn_weights: bool = True, is_causal: bool = False) -> tuple[torch.Tensor, torch.Tensor | None]
+True</pre>
+
+  <h3>Tips debugging</h3>
+  <ul>
+    <li><b>NaN di keluaran attention:</b> cari baris ter-mask penuh (padding kiri, <code>diagonal=-1</code>, <code>key_padding_mask</code> semua True). SDPA langsung memberi 0; softmax manual dan jalur MHA tertentu memberi NaN.</li>
+    <li><b>Loss terlalu bagus saat training, teks sampah saat generasi:</b> mask terlupa atau terbalik. Uji kausalitas seperti <code>test_kausal</code>: ubah token terakhir, keluaran posisi lain harus berubah tepat 0,0.</li>
+    <li><b>Shape salah tanpa error:</b> <code>nn.MultiheadAttention</code> default <code>batch_first=False</code>. Bila B = T, kesalahan ini tidak terdeteksi.</li>
+    <li><b><code>view</code> gagal sesudah <code>transpose</code>:</b> pakai <code>.contiguous().view(...)</code> atau <code>.reshape(...)</code>.</li>
+    <li><b>Dropout aktif saat evaluasi:</b> <code>F.scaled_dot_product_attention(dropout_p=0.1)</code> tetap dropout di <code>eval()</code>.</li>
+    <li><b>KV cache dengan <code>is_causal=True</code> dan query lebih pendek dari key:</b> mask rata kiri atas membuat query terakhir hanya melihat key awal. Pakai <code>causal_lower_right</code>, mask eksplisit, atau tanpa mask untuk satu query (<code>code/attention_dari_nol.py</code> bagian 4 menunjukkan bedanya).</li>
+  </ul>
+
+  <div class="callout industry">
+    <p><b>Di produksi, attention hampir selalu lewat kernel fused.</b> PyTorch memilih backend SDPA otomatis (math, FlashAttention, memory-efficient, cuDNN), dan library inferensi punya kernel sendiri. Akibat praktisnya: bobot attention tidak tersedia secara default. transformers v5 memuat model dengan <code>sdpa</code>, sehingga <code>output_attentions=True</code> mengembalikan tuple kosong. Untuk analisis, muat model dengan <code>attn_implementation="eager"</code> (lihat <a href="#s-membaca-peta">bagian berikut</a>). Di sebagian model 2026, bentuk \(\mathrm{Concat}(\text{heads})\,W_O\) juga diberi gerbang sigmoid per head sebelum \(W_O\) (gated attention, Qiu dkk. 2025, arXiv 2505.06708; <code>config.json</code> Qwen3.5-0.8B memuat <code>"attn_output_gate": true</code>). Rinciannya di M17 dan M20.</p>
+  </div>
+
+  <h3>Melatih satu head dari nol</h3>
+  <p>Semua bobot sejauh ini diberikan: bilangan bulat di contoh, rancangan tangan di Lab 10.4, atau hasil training GPT-2 oleh orang lain. Lab terakhir melatih satu head attention di browser. Tugasnya "ambil label": konteks berisi enam pasangan (kunci, label), posisi query membawa salah satu kunci, dan model harus mengeluarkan label pasangannya. Model hanya punya satu head (\(d_\text{head} = 8\)) dan 492 parameter, dilatih dengan Adam memakai gradien yang diturunkan dengan tangan (Jacobian softmax yang sama dengan <a href="#s-skala">bagian Skala</a>). Gradien manual ini dicek terhadap autograd PyTorch oleh <code>code/belajar_attention.py</code>: selisih maksimum 3,5·10⁻¹⁷.</p>
+
+  <div class="lab" id="lab-attention-belajar" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Attention belajar mencari</h3></div>
+    <p class="lab-goal">Yang harus disadari: peta attention terbentuk selama training. Bobot ke posisi yang cocok naik dari sekitar 1/7 ke sekitar 0,8 pada langkah 50 dan sekitar 0,9 sesudah 100 langkah (probe 1). Mode B adalah kejutan untuk bagian berikut: model mencapai akurasi 100% tanpa memperhatikan jawabannya. Training berjalan di browser (satu head, gradien manual, Adam), tidak mulai sendiri.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid">
+          <canvas data-role="loss" aria-label="Kurva loss training"></canvas>
+          <canvas data-role="now" aria-label="Bobot attention probe saat ini untuk tujuh posisi, posisi target ditandai"></canvas>
+        </div>
+        <canvas data-role="map" aria-label="Peta bobot attention probe terhadap langkah training: tujuh baris posisi, sumbu horizontal langkah"></canvas>
+        <p class="stage-cap"><b>Kiri atas:</b> loss (cross-entropy, nat); garis putus "acuan Python" = rekaman <code>code/belajar_attention.py</code> (data, seed, dan learning rate 0,05 yang sama; dijalankan 25 Des 2026), jadi kurva live dengan pengaturan bawaan menimpanya. <b>Kanan atas:</b> bobot attention query ke 7 posisi untuk contoh probe; posisi yang cocok ditandai. <b>Bawah:</b> peta bobot probe sepanjang training, terbentuk dari kiri ke kanan.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Tugas</span><div class="seg" data-c="task"><button type="button" data-value="A" class="on">A · ambil label</button><button type="button" data-value="B">B · sebut posisi</button></div></div>
+        <div class="btn-row"><button class="btn sm primary" type="button" data-c="run">Mulai</button><button class="btn sm" type="button" data-c="reset">Ulangi</button></div>
+        <label class="ctrl"><span>Learning rate</span><output></output><input type="range" data-c="lr" min="0.005" max="0.2" step="0.005" value="0.05"></label>
+        <label class="ctrl"><span>Langkah per frame</span><output></output><input type="range" data-c="speed" min="1" max="10" step="1" value="2"></label>
+        <label class="ctrl"><span>Contoh probe</span><select data-c="probe"><option value="0">probe 1</option><option value="1">probe 2</option><option value="2">probe 3</option><option value="3">probe 4</option></select></label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Tugas A, klik Mulai. Loss langkah 1 = 1,419 (dekat ln 4 = 1,386, tebakan acak atas 4 label). Sekitar langkah 30–50 loss jatuh tajam; pada langkah 50 loss ±0,010 dan keempat probe benar. Probe 1 (target posisi 1) pada langkah 50 memberi ±0,80 ke posisi 1.</li>
+        <li>Lihat peta bawah: baris posisi target menyala dan baris lain meredup. Sesudah 400 langkah, rata-rata bobot ke posisi yang cocok (1.000 contoh evaluasi) mendekati 0,94.</li>
+        <li>Ganti ke tugas B lalu Mulai. Akurasi tetap mencapai 4/4 dan loss turun ke ±0,002, tetapi bobot ke posisi yang cocok justru hampir 0 (±0,003): model melihat semua posisi <b>kecuali</b> yang cocok, lalu membaca "posisi mana yang hilang" dari campuran value. Bobot attention menunjukkan cara model menghitung, bukan jawabannya.</li>
+        <li>Eksperimen bebas: learning rate 0,2 belum diuji riset. Amati apakah loss berosilasi.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.nn.functional.scaled_dot_product_attention,torch.nn.MultiheadAttention,torch.tril,torch.triu,torch.Tensor.masked_fill,torch.Tensor.split,torch.Tensor.contiguous,torch.nn.attention.bias.causal_lower_right"></div>
+  <p class="small muted">Fungsi lain di kode modul ini dijelaskan di modul pemiliknya: <a href="../m03-probabilitas-ngram/index.html#fn-torch-softmax"><code>torch.softmax</code></a> dan <a href="../m03-probabilitas-ngram/index.html#fn-torch-nn-functional-cross-entropy"><code>torch.nn.functional.cross_entropy</code></a> (M03); <a href="../m02-vektor-ruang/index.html#fn-torch-tensor-view"><code>Tensor.view</code></a>, <a href="../m02-vektor-ruang/index.html#fn-torch-tensor-transpose"><code>Tensor.transpose</code></a>, <a href="../m02-vektor-ruang/index.html#fn-torch-allclose"><code>torch.allclose</code></a>, dan <a href="../m02-vektor-ruang/index.html#fn-torch-tensor"><code>torch.tensor</code></a> (M02); <a href="../m04-neuron-mlp/index.html#fn-torch-nn-linear"><code>torch.nn.Linear</code></a> dan <a href="../m04-neuron-mlp/index.html#fn-torch-nn-module"><code>torch.nn.Module</code></a> (M04); <a href="../m05-backprop-optimisasi/index.html#fn-torch-manual-seed"><code>torch.manual_seed</code></a>, <a href="../m05-backprop-optimisasi/index.html#fn-torch-no-grad"><code>torch.no_grad</code></a>, dan <a href="../m05-backprop-optimisasi/index.html#fn-torch-nn-dropout"><code>torch.nn.Dropout</code></a> (M05); <a href="../m08-rnn-lstm/index.html#fn-torch-stack"><code>torch.stack</code></a> (M08); <a href="../m06-tokenisasi/index.html#fn-transformers-autotokenizer-from-pretrained"><code>AutoTokenizer.from_pretrained</code></a> (M06); <code>AutoModelForCausalLM</code> (<a href="../m14-pretraining-keluarga/index.html#s-gpt">M14</a>).</p>
+</section>
+
+<!-- =====================================================================
+     10. s-membaca-peta
+     ===================================================================== -->
+<section class="sec" id="s-membaca-peta" data-title="Membaca peta attention">
+  <h2>Membaca peta attention dengan benar</h2>
+  <p><span data-g="Attention map">Attention map</span> adalah matriks bobot \(A\) satu head, pada satu layer, untuk satu masukan. Peta seperti di Lab 10.6 mudah dibuat dan enak dilihat, sehingga sering dibaca berlebihan. Bagian ini merangkum apa yang boleh dan tidak boleh disimpulkan, masing-masing dengan bukti yang sudah kamu lihat di modul ini.</p>
+
+  <h3>Mengambil peta dari model sungguhan</h3>
+  <p>Satu jebakan teknis dulu. Sejak transformers v5, model dimuat dengan implementasi <code>sdpa</code> secara default, dan kernel itu tidak mengembalikan bobot. Permintaan <code>output_attentions=True</code> pada forward menghasilkan tuple kosong, tanpa pesan apa pun pada verbositas default.</p>
+  <div class="code" data-lang="python" data-file="ambil_peta_gpt2.py" data-verif="dijalankan" data-verif-note="inferensi CPU GPT-2 small dari cache .work/cache/hf, HF_HUB_OFFLINE=1">
+<script type="text/plain">
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+name, rev = "openai-community/gpt2", "607a30d783dfa663caf39e06633721c8d4cfcd7e"
+tok = AutoTokenizer.from_pretrained(name, revision=rev)
+teks = "When Mary and John went to the store, John gave a drink to"
+ids = torch.tensor([[tok.eos_token_id] + tok(teks)["input_ids"]])      # <|endoftext|> di depan
+
+m = AutoModelForCausalLM.from_pretrained(name, revision=rev).eval()      # default transformers v5: sdpa
+with torch.no_grad():
+    out = m(ids, output_attentions=True)
+print(m.config._attn_implementation, "→ len(attentions) =", len(out.attentions))
+
+m = AutoModelForCausalLM.from_pretrained(name, revision=rev, attn_implementation="eager").eval()
+with torch.no_grad():
+    A = torch.stack(m(ids, output_attentions=True).attentions)[:, 0]    # (12 layer, 12 head, T, T)
+print(m.config._attn_implementation, "→", tuple(A.shape))
+print("' to' → ' Mary': head 9.9 =", round(A[9, 9, -1, 2].item(), 3), "| head 10.7 =", round(A[10, 7, -1, 2].item(), 3))
+</script>
+    <ol class="ann">
+      <li data-lines="6">Token <code>&lt;|endoftext|&gt;</code> (id 50256) dipasang di depan sebagai token awal, kebiasaan analisis interpretability. Aset lab memakai resep yang sama.</li>
+      <li data-lines="8-11">Model default: <code>sdpa</code>, dan bobotnya tidak ada. Tidak ada peringatan.</li>
+      <li data-lines="13-15">Dengan <code>attn_implementation="eager"</code>: 12 tensor, satu per layer, masing-masing <code>(1, 12, T, T)</code>, setiap baris berjumlah 1.</li>
+    </ol>
+  </div>
+  <pre class="code-out">sdpa → len(attentions) = 0
+eager → (12, 12, 15, 15)
+' to' → ' Mary': head 9.9 = 0.665 | head 10.7 = 0.825</pre>
+  <p>Dua jalan keluar lain juga terbukti (<code>code/jebakan_peta_attention.py</code>): <code>model.set_attn_implementation("eager")</code> sesudah model dimuat, atau <code>from_pretrained(..., output_attentions=True)</code> yang otomatis memilih eager. Yang terakhir justru mencetak log menyesatkan, "The following generation flags are not valid and may be ignored: ['output_attentions']", padahal permintaannya berhasil. BertViz (Vig 2019) yang diberi tuple kosong gagal dengan pesan yang tidak menyebut sebabnya: <code>RuntimeError: stack expects a non-empty TensorList</code>. Dengan model eager, <code>head_view</code> menghasilkan 915.375 karakter HTML yang memuat require.js, jQuery, dan d3 dari cdnjs. Karena itu BertViz butuh internet dan tidak bisa disematkan di halaman offline ini; Lab 10.6 membangun tampilan setara dari aset sendiri.</p>
+  <div class="fn-ref" data-fns="bertviz.head_view"></div>
+
+  <h3>Tujuh aturan membaca</h3>
+  <ol class="steps">
+    <li><b>Satu baris = satu query.</b> "Dari token ini" = baris; "ke token ini" = kolom. Baris berjumlah 1, kolom tidak. Kolom yang terang berarti banyak query melihat token itu, bukan bahwa token itu "berbobot 1".</li>
+    <li><b>Bobot bukan kontribusi.</b> Keluaran head adalah \(\sum_j A_{ij}v_jW_O\). Value bisa kecil, atau searah dengan sesuatu yang kemudian ditekan. Head 10.7 memberi bobot 0,825 ke " Mary" dan kontribusinya −2,25. Kobayashi dkk. (arXiv 2004.10102, EMNLP 2020) menunjukkan "attention weights alone are only one of the two factors": memperhitungkan norma \(\|A_{ij}v_jW_O\|\) mengubah kesimpulan, misalnya BERT ternyata "pays poor attention to special tokens".</li>
+    <li><b>Bobot bukan penjelasan kausal.</b> Jain &amp; Wallace (arXiv 1902.10186, NAACL 2019): bobot attention "frequently uncorrelated with gradient-based measures of feature importance", dan distribusi attention yang sangat berbeda bisa menghasilkan prediksi yang sama. Wiegreffe &amp; Pinter (arXiv 1908.04626, EMNLP 2019) membantah sebagian: klaim itu bergantung pada definisi "explanation"; mereka mengusulkan empat uji dan menyimpulkan "prior work does not disprove the usefulness of attention mechanisms for explainability". Sikap yang kita ambil: peta adalah <b>petunjuk untuk hipotesis</b>. Bukti datang dari intervensi seperti ablasi dan patching (<a href="../m41-interp-dasar/index.html#s-patching">M41</a>).</li>
+    <li><b>Di layer dalam, informasi sudah tercampur.</b> Vektor di posisi \(j\) pada layer 9 sudah membawa informasi dari banyak token lain, jadi "melihat token \(j\)" tidak sama dengan "melihat kata \(j\)". Abnar &amp; Zuidema (arXiv 2005.00928, 2020) menyebut bobot mentah "unreliable as explanations probes" dan mengusulkan attention rollout dan attention flow.</li>
+    <li><b>Bobot besar ke token pertama bukan berarti token pertama penting.</b> Head 5.7 rata-rata menaruh 0,934 bobotnya di "⟨awal⟩". Clark dkk. (arXiv 1906.04341) melihat pola serupa pada BERT, yang banyak memperhatikan token pemisah. Penjelasan yang umum: head memakai token seperti itu sebagai tempat "membuang" bobot ketika tidak ada yang perlu diambil. Fenomena ini disebut attention sink (<a href="../m17-efisiensi-attention/index.html#s-attention-sink">M17</a>).</li>
+    <li><b>Model yang benar bisa punya peta yang "aneh".</b> Tugas B di Lab 10.7: akurasi 100% dengan bobot ke jawaban ±0,003. Model menemukan solusi yang tidak pernah kita bayangkan saat melihat petanya.</li>
+    <li><b>Satu kalimat bukan bukti peran head.</b> Head 4.3 menunjuk " animal" dari " it" (0,922), tetapi juga " keys" dari " are" (0,800) dan " weather" dari " is" (0,955). Pada kalimat pasif "The street was not crossed by the animal because it…" ia memberi " animal" 0,683 dan " street" 0,180. Polanya mungkin "kata benda utama sebelumnya", mungkin hal lain. Paper yang mengklaim peran head memakai ratusan contoh dan intervensi.</li>
+  </ol>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "bobot attention menunjukkan token mana yang penting bagi jawaban."</b> Bantahannya tiga lapis, semuanya sudah kamu lihat. (1) Bobot bukan kontribusi: head 10.7 berbobot 0,825 ke Mary dengan kontribusi −2,25. (2) Prediksi bisa tetap sama dengan distribusi attention yang berbeda (Jain &amp; Wallace 2019). (3) Model bisa menyelesaikan tugas tanpa melihat jawabannya (tugas B Lab 10.7, bobot ±0,003).</p>
+  </div>
+
+  <h3>Pola yang memang bisa dibaca, dengan hati-hati</h3>
+  <p>Peta tetap berguna. Clark dkk. (2019) menemukan head BERT yang memperhatikan "the direct objects of verbs, determiners of nouns, objects of prepositions, and coreferent mentions with remarkably high accuracy", serta head dengan offset posisi tetap. Vaswani dkk. (§4) menulis bahwa banyak head "appear to exhibit behavior related to the syntactic and semantic structure of the sentences". Pola posisional yang kuat dan konsisten di banyak masukan, seperti 4.11 (token sebelumnya, 0,983 pada token acak) atau 5.5 (induksi, 0,917), adalah hipotesis yang layak diuji. Ingat juga pola mana yang sudah dibuktikan dengan intervensi (tabel peran di bagian Multi-head) dan mana yang baru pengamatan (4.3, 5.7, 0.3).</p>
+  <p>Kembali ke Lab 10.6 dan coba tiga latihan membaca. Pilih kalimat "kutip" dan cari head yang dari <code>,"</code> penutup melihat <code> "</code> pembuka (petunjuk: mulai dari layer 4 dan 5). Pilih kalimat "kode" dan lihat bagaimana tiga token spasi di indentasi diperlakukan. Pilih kalimat Indonesia "indonesia": GPT-2 memecah "Kucing" menjadi "K" + "ucing"; perhatikan head mana yang menyambungkan potongan subword. Untuk setiap temuan, tulis hipotesisnya, lalu cek di kalimat lain sebelum percaya.</p>
+
+  <div class="callout industry">
+    <p><b>Alat untuk melihat attention, per 24 Des 2026.</b> BertViz (Apache-2.0; rilis PyPI terakhir 1.4.1) untuk notebook, butuh internet dan model eager. CircuitsVis (MIT) sebagai alternatif komponen notebook. Transformer Explainer (Polo Club, MIT) menjalankan GPT-2 di browser dan menunjukkan satu jalur hitung lengkap. LLM Visualization (Bycroft, repo MIT) memvisualkan setiap operasi nano-GPT dalam 3D. Yang belum disediakan alat-alat itu, dan karena itu dibangun di modul ini: membandingkan 144 head GPT-2 pada kalimat yang sama, lengkap dengan skor pola terukur dan kontribusi head. Untuk analisis serius di luar peta, pakai TransformerLens atau nnsight (M41).</p>
+  </div>
+  <p class="src-date" data-sumber="GitHub API (bertviz, transformer-explainer, llm-viz, CircuitsVis) dan metadata PyPI bertviz, R10 §5.5" data-tanggal="24 Des 2026"></p>
+</section>
+
+<!-- =====================================================================
+     latihan, ringkasan, penutup
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 10.1 — Hitung tangan, lalu cek</h3>
+    <div class="meta">±25 menit · kertas, lalu Python</div>
+    <p>Ganti V di contoh "budi makan nasi" dengan matriks identitas 3 × 3 (tambahkan satu kolom nol agar tetap 4 kolom). Tunjukkan bahwa keluaran \(O\) sama persis dengan matriks bobot \(A\). Jalankan fungsi <code>attn_mat</code> dan <code>attn_sdpa</code> dari <code>code/attention_dari_nol.py</code> pada matriks itu, dengan dan tanpa causal mask. Lalu jawab: mengapa "V = identitas" adalah cara cepat membaca bobot dari fungsi yang hanya mengembalikan keluaran, seperti SDPA? (Bagian 4 skrip yang sama memakai trik ini untuk <code>is_causal</code> dengan L ≠ S.)</p>
+    <div class="accept"><b>Kriteria selesai:</b> baris budi keluaran = [0,3072; 0,1863; 0,5065; 0] tanpa mask dan [1; 0; 0; 0] dengan mask; selisih <code>attn_mat</code> vs SDPA di bawah 1e-12 dalam float64.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 10.2 — Cari previous-token head sendiri</h3>
+    <div class="meta">±30 menit · Python, GPT-2 small di CPU</div>
+    <p>Pakai pola di <code>code/ekstrak_attention_gpt2.py</code> untuk menghitung rata-rata \(A_{l,h}[t, t-1]\) atas semua posisi \(t \ge 2\) pada kalimat "After the long meeting ended, the tired engineers finally went home to rest." untuk 144 head. Urutkan, lalu bandingkan peringkatnya dengan skor acuan (4.11 = 0,983 pada barisan acak; skor semua head ada di <code>VAI.assets['gpt2-attn'].scores.prev</code>). Diskusikan mengapa angka pada kalimat alami bisa berbeda dari angka pada token acak.</p>
+    <div class="accept"><b>Kriteria selesai:</b> 4.11 berada di peringkat 1; kamu bisa menyebut minimal satu head yang skornya jauh lebih tinggi atau lebih rendah di kalimat alami daripada di token acak, beserta dugaan alasannya.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 10.3 — Tambahkan padding mask</h3>
+    <div class="meta">±40 menit · Python</div>
+    <p>Salin <code>CausalSelfAttention</code> lalu tambahkan argumen <code>key_padding_mask</code> berbentuk <code>(B, T)</code> (True = padding). Gabungkan dengan mask kausal memakai konvensi SDPA (True = boleh): pasangan sah bila kausal <b>dan</b> key bukan padding. Uji: batch dua kalimat sepanjang 5 dan 3 token (yang kedua dipadding kanan sampai 5) harus memberi keluaran yang sama untuk token asli seperti menjalankan tiap kalimat sendirian.</p>
+    <div class="accept"><b>Kriteria selesai:</b> selisih token asli di bawah 1e-6. Tulis juga apa yang terjadi pada posisi padding, dan apakah ada baris yang ter-mask penuh bila padding ditaruh di <b>kiri</b>.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Self-attention: setiap posisi menjadi query terhadap semua posisi di barisan yang sama. \(\mathrm{softmax}(QK^\top/\sqrt{d_k})\,V\); setiap keluaran adalah rata-rata berbobot value, dengan bobot dari kecocokan query–key.</li>
+      <li>Shape: <code>(B, T, d)</code> → <code>(B, h, T, d_head)</code> → skor <code>(B, h, T, T)</code> → campur → <code>(B, T, d)</code>. Matriks T × T adalah satu-satunya tempat token bertukar informasi.</li>
+      <li>\(\mathrm{Var}(q \cdot k) = d_k\); pembagi \(\sqrt{d_k}\) mencegah softmax jenuh. Pada \(d_k = 1.024\) tanpa pembagi, 69% baris jenuh dan norma Jacobian turun ke seperempatnya.</li>
+      <li>Causal mask (\(-\infty\) sebelum softmax) paling penting saat training. Tanpa mask, loss turun di bawah lantai jujur lalu runtuh saat generasi. Baris ter-mask penuh: NaN atau 0 tergantung API.</li>
+      <li>Multi-head: \(4d^2 + 4d\) parameter berapa pun \(h\); head berbeda melakukan pencarian berbeda (4.11 token sebelumnya, 5.5 induksi, 3.0 duplikat). Model modern bisa memakai \(h \cdot d_\text{head} \ne d\) dan KV head lebih sedikit (M17).</li>
+      <li>Tanpa posisi, self-attention ekuivarian permutasi. Biayanya \(8Td^2 + 4T^2d\) FLOPs dan \(T^2\) memori per head; panjang jalurnya \(O(1)\).</li>
+      <li>Sirkuit QK menentukan ke mana head melihat; sirkuit OV menentukan apa yang ditulis. Peta attention hanya memperlihatkan QK: petunjuk untuk hipotesis, bukan bukti.</li>
+      <li>Di PyTorch: mask boolean SDPA True = boleh, MHA True = dilarang; <code>is_causal</code> MHA tanpa <code>attn_mask</code> diabaikan diam-diam di eval; untuk peta di transformers v5 pakai <code>attn_implementation="eager"</code>.</li>
+    </ul>
+  </div>
+  <p>Modul berikutnya menambal kebutaan urutan dengan informasi posisi, dari sinusoidal sampai RoPE (<a href="../m11-posisi/index.html#s-buta-urutan">M11</a>). Sesudah itu attention dipasang bersama normalisasi, FFN, dan residual menjadi satu blok Transformer (<a href="../m12-blok-transformer/index.html#s-residual-stream">M12</a>).</p>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, dan durasi dicek dengan <code>tools/yt-verify.mjs</code> (riset 24 Des 2026, dicek ulang 25 Des 2026). Video penjelasan milik kursus, "satu langkah self-attention, angka demi angka", memakai contoh "budi makan nasi" yang sama dan ada di <a href="#s-qkv">bagian Query, key, value</a>.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/img.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/models/gpt2-attn.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

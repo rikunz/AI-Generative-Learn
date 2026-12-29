@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<!-- v-lora (M23): update low-rank dalam 75 detik, tanpa suara. Storyboard: research/R23-peft-lora.md §8 (60 detik di storyboard;
+     diperpanjang ke 75 detik supaya teks terbaca).
+     Angka: q_proj Llama-3.1-8B 4.096 × 4.096 (config resmi, R23 §7.3) dan jumlah parameter LoRA per rank seperti hero dan Lab 23.3;
+     ΔW = B·A di 3D memakai loraApply3, DEF3, dan titik NN.rng(23) yang disalin dari modules/m23-peft-lora/labs.js (Lab 23.1);
+     spektrum dan uji fungsional dari aset assets/models/delta-finetune.js (SmolLM2-135M → -Instruct, Lab 23.2).
+     "B = 0 → keluaran identik" dan "merge/unmerge" adalah sifat yang diuji project/tests/test_smoke_lora.py (8 lolos).
+     CEK di bawah melempar error bila angka menyimpang dari lab, selftest M23, atau aset. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Update low-rank: LoRA dalam 75 detik</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; } .eq { font-size: 40px; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-lora" data-width="1920" data-height="1080" data-duration="75">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="75"></canvas>
+  <div class="kick clip" data-start="0" data-duration="75"><b>M23</b><span>LoRA, QLoRA &amp; Model Merging</span></div>
+  <div class="foot clip" data-start="0" data-duration="75">angka dari Lab 23.1–23.3 dan aset delta-finetune</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/nn.js"></script>
+<script src="../../../assets/models/delta-finetune.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, ribu, seg } = K;
+
+/* ---------- rumus dari modules/m23-peft-lora/labs.js (Lab 23.1) ---------- */
+const add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sc3 = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const nrm3 = (a) => Math.hypot(a[0], a[1], a[2]);
+const mv3 = (M, x) => M.map((row) => row[0] * x[0] + row[1] * x[1] + row[2] * x[2]);
+const loraApply3 = (W, A, B, alpha, x) => {
+  const r = A.length, s = r ? alpha / r : 0, ax = A.map((row) => dot3(row, x)), dy = [0, 1, 2].map((i) => s * B[i].reduce((acc, bik, kk) => acc + bik * ax[kk], 0));
+  return { y: add3(mv3(W, x), dy), dy };
+};
+const I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const DEF3 = () => ({ 1: { A: [[1, 0, 0]], B: [[0], [1], [0]] }, 2: { A: [[1, 0, 0], [0, 0, 1]], B: [[0, 0.5], [1, 0], [0, 0]] } });
+const S3 = DEF3(), rg = NN.rng(23), X = [];
+for (let i = 0; i < 200; i++) { const a = [rg.normal(), rg.normal(), rg.normal()], n = nrm3(a); X.push(sc3(a, 1 / n)); }
+
+/* ---------- angka ---------- */
+const D = 4096, R = 16, QPROJ = D * D, LORA_Q = R * (D + D), P8B = 8030261248;
+const PER_R = 32 * ((4096 + 4096) * 2 + (4096 + 1024) * 2 + (4096 + 14336) * 3), LORA_ALL = R * PER_R;
+const DF = VAI.assets['delta-finetune'], SP = DF.spektrum['L0.q_proj'], RQ = DF.ringkasan.find((r) => r.n === 'L0.q_proj');
+const energy = (s) => { const sq = s.map((v) => v * v), tot = sq.reduce((a, b) => a + b, 0); let c = 0; return sq.map((v) => (c += v) / tot); };
+const ED = energy(SP.d), EW = energy(SP.w), EG = energy(SP.g), E16 = 1 - RQ.err['16'] ** 2;
+const FN = DF.fungsional, F0 = FN.find((f) => f.rank === 0), F64 = FN.find((f) => f.rank === 64), FB = FN.find((f) => f.rank === 'base_murni');
+const REC64 = (F0.kl - F64.kl) / F0.kl;
+const near = (a, b, e) => Math.abs(a - b) < e;
+const y1a = loraApply3(I3, S3[1].A, S3[1].B, 1, [1, 2, 3]), y1n = loraApply3(I3, S3[1].A, S3[1].B, 1, [0, 1, 0]), y2a = loraApply3(I3, S3[2].A, S3[2].B, 2, [1, 2, 3]);
+const CEK = QPROJ === 16777216 && LORA_Q === 131072 && PER_R === 2621440 && LORA_ALL === 41943040
+  && near(y1a.y[1], 3, 1e-12) && near(nrm3(y1n.dy), 0, 1e-12) && near(y2a.y[0], 2.5, 1e-12) && near(y2a.dy[0], 1.5, 1e-12)
+  && SP.d.length === 576 && RQ.r50 === 5 && RQ.r90 === 37 && RQ.r99 === 187 && RQ.W_r90 === 65 && near(E16, 0.7905, 1e-4) && near(ED[15], 0.7905, 5e-4)
+  && near(F0.kl, 0.9663, 1e-9) && near(F64.kl, 0.1495, 1e-9) && near(F64.top1_sama, 0.8366, 1e-9) && near(FB.kl, 1.1262, 1e-9) && near(REC64, 0.845, 0.001);
+if (!CEK) throw new Error('angka tidak cocok dengan Lab 23.1–23.3 atau aset delta-finetune');
+const pct = (v, d = 1) => fx(100 * v, d) + '%';
+
+/* ---------- teks layar ---------- */
+Kit.title('Fine-tuning penuh: semua angka bergerak', 0.2, 8.6);
+Kit.sub(`Satu matriks q_proj Llama 3.1 8B berukuran ${ribu(D)} × ${ribu(D)} = ${ribu(QPROJ)} angka. Fine-tuning penuh memperbarui semuanya, ditambah state optimizer untuk tiap angka.`, 0.9, 8.6);
+Kit.title('LoRA: bekukan W, latih B dan A', 9.1, 20.6);
+Kit.sub(`Dengan rank r = ${R}: B berukuran ${ribu(D)} × ${R}, A berukuran ${R} × ${ribu(D)}. Yang dilatih hanya ${ribu(LORA_Q)} angka (${pct(LORA_Q / QPROJ, 2)}); W tidak disentuh.`, 9.6, 20.6);
+Kit.title('B mulai dari nol: keluaran awal identik', 21.1, 31.6);
+Kit.sub('A diisi acak, B diisi nol. Akibatnya (α/r)·B·A·x = 0 dan model sama persis dengan base di langkah pertama. Langkah pertama pun hanya menggerakkan B.', 21.6, 31.6);
+Kit.title('Perubahan hanya di ruang kolom B', 32.1, 47.6);
+Kit.sub('Rank 1: semua panah perubahan sejajar satu arah b, dan masukan di null(A) tidak bergeser sama sekali. Rank 2: perubahan terkurung di satu bidang.', 32.6, 47.6);
+Kit.title('Selesai training: lebur ke W', 48.1, 58.6);
+Kit.sub("W' = W + (α/r)·B·A adalah satu matriks biasa lagi, jadi inferensi tidak bertambah lambat. Mengurangkannya kembali (unmerge) memulihkan base, sampai galat pembulatan.", 48.6, 58.6);
+Kit.title('Update nyata tidak selalu low-rank', 59.1, 75);
+Kit.sub(`ΔW SmolLM2 di L0.q_proj termasuk yang paling low-rank: rank 16 menangkap ${pct(E16)} energinya. Secara fungsional rank 64 sudah memulihkan ±${fx(100 * REC64, 0)}% efeknya. Coba di Lab 23.2.`, 59.6, 75);
+
+/* ---------- pembantu matriks ---------- */
+const hash = (i, k) => { let h = (i * 374761393 + k * 668265263) >>> 0; h = ((h ^ (h >>> 13)) * 1274126177) >>> 0; return (h ^ (h >>> 16)) / 4294967296; };
+const MX = 280, MY = 300, MS = 480, MN = 40, MC = MS / MN;
+function matW(t, mode) {      // mode: 0 = dilatih (berkedip), 1 = beku (abu)
+  const frame = Math.floor(t * 6);
+  for (let i = 0; i < MN; i++) for (let j = 0; j < MN; j++) {
+    const v = hash(i * MN + j, mode === 0 ? frame : 0);
+    const col = mode === 0 ? `rgba(${Math.round(62 + 104 * v)},${Math.round(199 - 59 * v)},${Math.round(233 + 22 * v)},${0.45 + 0.5 * hash(j * MN + i, frame + 7)})` : `rgba(${Math.round(70 + 40 * v)},${Math.round(76 + 40 * v)},${Math.round(92 + 40 * v)},0.95)`;
+    box(MX + j * MC, MY + i * MC, MC - 1, MC - 1, 1.5, col, null);
+  }
+}
+function lock(x, y, s) { g.save(); g.strokeStyle = C.ink2; g.lineWidth = 4; g.beginPath(); g.arc(x, y - s * 0.35, s * 0.32, PI, 0); g.stroke(); box(x - s * 0.45, y - s * 0.35, s * 0.9, s * 0.7, 6, 'rgba(195,202,215,.9)', null); g.restore(); }
+
+/* ---------- adegan 1–3, 5: W, B, A ---------- */
+const BX = MX + MS + 90, BW = 30, AX = BX + 70, AH = 30;
+function mats(t) {
+  const A0 = fade(t, 0.4, 32.0, 0.5, 0.5), A5 = fade(t, 48.4, 59.0, 0.5, 0.5); if (A0 <= 0 && A5 <= 0) return;
+  const frozen = seg(t, 9.6, 10.8), showBA = t >= 9.0 && t < 59.0 ? seg(t, 11.0, 12.6) : 0, zero = t >= 21 && t < 32 ? seg(t, 22.0, 23.2) : 0, merge = t >= 48 ? seg(t, 50.5, 53.5) : 0;
+  alpha(Math.max(A0, A5), () => {
+    matW(t, frozen > 0.5 || t >= 48 ? 1 : 0);
+    if (frozen > 0 && t < 48) alpha(frozen, () => { lock(MX + MS / 2, MY + MS / 2, 70); T('beku', MX + MS / 2, MY + MS / 2 + 62, { size: 24, w: 800, color: C.ink, align: 'center' }); });
+    T(`W: ${ribu(D)} × ${ribu(D)}`, MX + MS / 2, MY - 26, { mono: true, size: 22, w: 800, color: C.ink2, align: 'center' });
+    // ΔW = B·A sebagai pola rank-1 di atas W (adegan 5)
+    if (t >= 48) alpha(merge, () => { for (let i = 0; i < MN; i++) for (let j = 0; j < MN; j++) { const bi = Math.sin(i * 0.37) * 0.5 + 0.5, aj = Math.cos(j * 0.29) * 0.5 + 0.5, v = bi * aj; box(MX + j * MC, MY + i * MC, MC - 1, MC - 1, 1.5, `rgba(242,95,180,${0.15 + 0.55 * v})`, null); } });
+    if (showBA > 0) alpha(showBA * (t >= 48 ? 1 - merge : 1), () => {
+      T('+', BX - 45, MY + MS / 2, { size: 56, w: 800, color: C.mut, align: 'center' });
+      const bfill = zero > 0.5 ? 'rgba(58,67,88,.95)' : C.acc;
+      box(BX, MY, BW, MS, 6, bfill, null); T('B', BX + BW / 2, MY - 26, { mono: true, size: 24, w: 800, color: C.acc, align: 'center' });
+      T(`${ribu(D)} × ${R}`, BX + BW / 2, MY + MS + 26, { mono: true, size: 18, w: 700, color: C.mut, align: 'center' });
+      box(AX, MY + 10, MS, AH, 6, C.acc, null); T('A', AX + MS / 2, MY - 26, { mono: true, size: 24, w: 800, color: C.acc, align: 'center' });
+      T(`${R} × ${ribu(D)}`, AX + MS / 2, MY + 10 + AH + 24, { mono: true, size: 18, w: 700, color: C.mut, align: 'center' });
+      if (zero > 0) alpha(zero, () => { for (let k = 0; k < 12; k++) T('0', BX + BW / 2, MY + 24 + k * 38, { mono: true, size: 18, w: 800, color: C.ink2, align: 'center' }); T('acak (Kaiming)', AX + MS / 2, MY + 10 + AH / 2 + 1, { size: 17, w: 800, color: '#1c0512', align: 'center' }); });
+    });
+  });
+  // angka di kanan
+  const RX = AX, RY = MY + 130;
+  alpha(fade(t, 1.5, 8.8, 0.6, 0.4), () => { T('angka yang diperbarui', RX, RY, { size: 22, w: 650, color: C.mut }); T(ribu(QPROJ), RX, RY + 54, { mono: true, size: 54, w: 800, color: C.acc }); T('100% matriks · + state optimizer per angka', RX, RY + 104, { size: 21, w: 700, color: C.ink2 }); });
+  alpha(fade(t, 13.0, 20.8, 0.6, 0.4), () => {
+    T('angka yang dilatih', RX, RY, { size: 22, w: 650, color: C.mut });
+    seq([[`${R} × (${ribu(D)} + ${ribu(D)}) = `, C.ink2], [ribu(LORA_Q), C.acc]], RX, RY + 50, { size: 30 });
+    T(`${pct(LORA_Q / QPROJ, 2)} dari ${ribu(QPROJ)}`, RX, RY + 96, { size: 22, w: 700, color: C.ink2 });
+    alpha(seg(t, 16.0, 16.8), () => { T('semua lapis linear, seluruh model:', RX, RY + 170, { size: 21, w: 650, color: C.mut }); T(`${ribu(LORA_ALL)} = ${pct(LORA_ALL / P8B, 3)} dari 8,03 miliar`, RX, RY + 206, { mono: true, size: 24, w: 800, color: C.ink }); });
+  });
+  alpha(fade(t, 23.6, 31.8, 0.6, 0.4), () => {
+    seq([['y = W·x + ', C.ink2], ['(α/r)·B·A·x', C.acc]], RX, RY, { size: 30 });
+    alpha(seg(t, 24.6, 25.4), () => seq([['B = 0  →  ', C.ink2], ['(α/r)·B·A·x = 0', C.gre]], RX, RY + 56, { size: 30 }));
+    alpha(seg(t, 26.0, 26.8), () => seq([['y = W·x', C.gre], ['  (base, persis)', C.ink2]], RX, RY + 112, { size: 30 }));
+    alpha(seg(t, 27.6, 28.4), () => { T('Diuji proyek: tests/test_smoke_lora.py', RX, RY + 180, { size: 20, w: 700, color: C.mut }); T('logit identik bit per bit · langkah 1 hanya menggerakkan B', RX, RY + 212, { size: 20, w: 700, color: C.ink2 }); });
+  });
+  alpha(fade(t, 53.8, 58.8, 0.6, 0.4), () => {
+    seq([["W' = W + ", C.ink2], ['(α/r)·B·A', C.acc]], RX, RY, { size: 34 });
+    T('satu matriks biasa: tanpa latensi tambahan saat inferensi', RX, RY + 56, { size: 22, w: 700, color: C.ink2 });
+    T("unmerge: W' − (α/r)·B·A = W lagi (diuji test_smoke_lora.py)", RX, RY + 100, { size: 20, w: 700, color: C.mut });
+  });
+}
+
+/* ---------- adegan 4: ruang 3D ---------- */
+const CX = 620, CY = 560, SCL = 190;
+function proj(p, yaw, pitch) {   // p = [x, y, z] matematika; z ke atas
+  const x1 = p[0] * Math.cos(yaw) - p[1] * Math.sin(yaw), y1 = p[0] * Math.sin(yaw) + p[1] * Math.cos(yaw), z1 = p[2];
+  const sy = z1 * Math.cos(pitch) - y1 * Math.sin(pitch), depth = y1 * Math.cos(pitch) + z1 * Math.sin(pitch);
+  return { x: CX + SCL * x1, y: CY - SCL * sy, d: depth };
+}
+function space(t) {
+  const A = fade(t, 32.4, 48.0, 0.5, 0.5); if (A <= 0) return;
+  const r2 = seg(t, 40.0, 41.6), yaw = lerp(0.55, 1.15, seg(t, 32.4, 47.6)), pitch = 0.42, rk = r2 < 0.5 ? 1 : 2, al = rk === 1 ? 1 : 2, S = S3[rk];
+  alpha(A, () => {
+    // sumbu
+    [[[1.3, 0, 0], 'x'], [[0, 1.3, 0], 'y'], [[0, 0, 1.3], 'z']].forEach(([e, lab]) => { const a = proj([0, 0, 0], yaw, pitch), b = proj(e, yaw, pitch); line(a.x, a.y, b.x, b.y, 'rgba(139,149,169,.55)', 2); T(lab, b.x + 12, b.y, { mono: true, size: 20, w: 800, color: C.mut }); });
+    // r = 1: bidang null(A) = {x = 0}; r = 2: bidang ruang kolom B = {z = 0}
+    const quad = (pts, fill, stroke) => { g.save(); g.beginPath(); pts.forEach((p, i) => { const q = proj(p, yaw, pitch); i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y); }); g.closePath(); g.fillStyle = fill; g.fill(); g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); g.restore(); };
+    alpha(1 - r2, () => { quad([[0, -1.05, -1.05], [0, 1.05, -1.05], [0, 1.05, 1.05], [0, -1.05, 1.05]], 'rgba(62,199,233,.08)', 'rgba(62,199,233,.5)'); const a = proj([0, -1.35, 0], yaw, pitch), b = proj([0, 1.35, 0], yaw, pitch); line(a.x, a.y, b.x, b.y, C.acc, 4); const lb = proj([0, -1.05, 1.05], yaw, pitch); T('null(A): bidang x = 0, tidak bergeser', lb.x, lb.y - 22, { size: 19, w: 750, color: C.cyan, align: 'center' }); const lc = proj([0, -1.35, 0], yaw, pitch); T('arah b', lc.x + 12, lc.y - 16, { size: 20, w: 800, color: C.acc }); });
+    alpha(r2, () => { quad([[-1.05, -1.05, 0], [1.05, -1.05, 0], [1.05, 1.05, 0], [-1.05, 1.05, 0]], 'rgba(242,95,180,.08)', 'rgba(242,95,180,.55)'); const lb = proj([1.05, -1.05, 0], yaw, pitch); T('ruang kolom B (bidang)', lb.x, lb.y + 26, { size: 19, w: 750, color: C.acc, align: 'center' }); });
+    // titik dan panah
+    const pts = X.map((x, i) => { const o = loraApply3(I3, S.A, S.B, al, x), px = proj(x, yaw, pitch), py = proj(o.y, yaw, pitch); return { i, px, py, d: px.d }; }).sort((a, b) => a.d - b.d);
+    pts.forEach(({ i, px, py }) => { dot(px.x, px.y, 3, 'rgba(195,202,215,.55)', null); dot(py.x, py.y, 3.2, 'rgba(63,208,147,.85)', null); if (i < 30) { const len = Math.hypot(py.x - px.x, py.y - px.y); if (len > 6) arrow(px.x, px.y, py.x, py.y, 'rgba(242,95,180,.85)', 2, 9); } });
+  });
+  // panel kanan
+  const RX = 1180, RY = 340;
+  alpha(A, () => {
+    const rk = r2 < 0.5 ? 1 : 2;
+    seq([['rank r = ', C.mut], [String(rk), C.acc], [rk === 1 ? ' · α = 1' : ' · α = 2', C.mut]], RX, RY, { size: 30 });
+    T('W = I · 200 titik di bola satuan · panah untuk 30 titik', RX, RY + 44, { size: 18, w: 650, color: C.mut });
+    if (rk === 1) {
+      T('x = (1, 2, 3) → Δ = (0; 1; 0)', RX, RY + 110, { mono: true, size: 24, w: 800, color: C.ink });
+      T('x = (0, 1, 0) di null(A) → |Δ| = 0', RX, RY + 156, { mono: true, size: 24, w: 800, color: C.cyan });
+      T('semua Δ sejajar satu garis: rank 1', RX, RY + 214, { size: 22, w: 750, color: C.acc });
+    } else {
+      T('x = (1, 2, 3) → Δ = (1,5; 1; 0)', RX, RY + 110, { mono: true, size: 24, w: 800, color: C.ink });
+      T('komponen z selalu 0: Δ di bidang xy', RX, RY + 156, { mono: true, size: 22, w: 800, color: C.acc });
+      T('rank 2 = dua arah bebas, bukan tiga', RX, RY + 214, { size: 22, w: 750, color: C.acc });
+    }
+  });
+}
+
+/* ---------- adegan 6: spektrum + uji fungsional ---------- */
+function spectrum(t) {
+  const A = seg(t, 59.4, 60.2); if (A <= 0) return;
+  alpha(A, () => {
+    // kiri: energi kumulatif (sumbu x log)
+    const x0 = 160, y0 = 760, w = 760, h = 400, lx = (r) => x0 + w * Math.log(r) / Math.log(576), ly = (e) => y0 - h * e;
+    T('L0.q_proj · energi kumulatif E(r)', x0, 300, { size: 21, w: 750, color: C.mut });
+    line(x0, y0, x0 + w, y0, C.line2, 2); line(x0, y0, x0, y0 - h, C.line2, 2);
+    [1, 10, 100, 576].forEach((r) => T(String(r), lx(r), y0 + 22, { mono: true, size: 15, w: 700, color: C.mut, align: 'center' }));
+    [0, 0.5, 1].forEach((e) => T(fx(e, 1), x0 - 12, ly(e), { mono: true, size: 15, w: 700, color: C.mut, align: 'right' }));
+    T('rank r (log)', x0 + w / 2, y0 + 48, { size: 17, w: 650, color: C.mut, align: 'center' });
+    const curve = (E, col, dash, prog) => { g.save(); if (dash) g.setLineDash(dash); g.strokeStyle = col; g.lineWidth = 3.5; g.beginPath(); const n = Math.max(2, Math.round(E.length * prog)); for (let i = 0; i < n; i++) { const X1 = lx(i + 1), Y1 = ly(E[i]); i ? g.lineTo(X1, Y1) : g.moveTo(X1, Y1); } g.stroke(); g.restore(); };
+    const pr = seg(t, 60.0, 63.0);
+    curve(EG, 'rgba(195,202,215,.6)', [8, 6], pr); curve(EW, '#c3cad7', null, pr); curve(ED, C.acc, null, pr);
+    [['ΔW = Instruct − base', C.acc], ['W base sendiri', '#c3cad7'], ['matriks acak (bentuk & norma sama)', 'rgba(195,202,215,.75)']].forEach(([lab, col], i) => { box(x0 + 20, 332 + i * 30, 26, 6, 2, col, null); T(lab, x0 + 56, 335 + i * 30, { size: 17, w: 700, color: col }); });
+    alpha(seg(t, 63.0, 63.8), () => { const X1 = lx(16), Y1 = ly(E16); line(X1, y0, X1, Y1, 'rgba(246,196,69,.8)', 2, [5, 5]); dot(X1, Y1, 7, C.yel, null); box(X1 + 10, Y1 + 14, 196, 32, 6, 'rgba(11,13,18,.9)', null); T(`r = 16: ${pct(E16)}`, X1 + 18, Y1 + 30, { mono: true, size: 20, w: 800, color: C.yel }); T(`r90: ΔW ${RQ.r90} · W ${RQ.W_r90} · acak ${RQ.rand_r90}`, x0 + 20, 438, { mono: true, size: 17, w: 700, color: C.mut }); });
+    // kanan: KL per rank
+    const bx = 1060, by = 760, bw = 700, bh = 360, items = FN.filter((f) => f.rank !== 'base_murni'), mx = FB.kl;
+    alpha(seg(t, 65.0, 65.8), () => {
+      T('uji fungsional: KL(Instruct ‖ versi rank-r) per token', bx, 300, { size: 21, w: 750, color: C.mut });
+      line(bx, by, bx + bw, by, C.line2, 2);
+      const cw = bw / (items.length + 1);
+      items.forEach((f, i) => { const hgt = bh * f.kl / mx, x = bx + i * cw + 8, hl = f.rank === 64; box(x, by - Math.max(2, hgt), cw - 16, Math.max(2, hgt), 4, hl ? C.acc : 'rgba(166,140,255,.75)', null); T(fx(f.kl, 2), x + (cw - 16) / 2, by - hgt - 14, { mono: true, size: 15, w: 800, color: hl ? C.acc : C.ink2, align: 'center' }); T(f.rank === 'full' ? 'penuh' : String(f.rank), x + (cw - 16) / 2, by + 20, { mono: true, size: 15, w: 750, color: hl ? C.acc : C.mut, align: 'center' }); });
+      const xb = bx + items.length * cw + 8, hb = bh; box(xb, by - hb, cw - 16, hb, 4, '#8b95a9', null); T(fx(FB.kl, 2), xb + (cw - 16) / 2, by - hb - 14, { mono: true, size: 15, w: 800, color: C.ink2, align: 'center' }); T('base', xb + (cw - 16) / 2, by + 20, { mono: true, size: 15, w: 750, color: C.mut, align: 'center' });
+    });
+    alpha(seg(t, 67.0, 67.8), () => { T(`rank 64: KL ${fx(F0.kl, 2)} → ${fx(F64.kl, 2)} = ±${fx(100 * REC64, 0)}% efek pulih`, bx, 820, { size: 22, w: 800, color: C.acc }); T(`token teratas sama dengan Instruct: ${pct(F64.top1_sama, 0)}`, bx, 852, { size: 19, w: 700, color: C.ink2 }); });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); mats(t); space(t); spectrum(t); });
+Kit.done();
+</script>
+</body>
+</html>

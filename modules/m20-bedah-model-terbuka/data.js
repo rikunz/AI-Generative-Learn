@@ -1,0 +1,231 @@
+/* =========================================================================
+   M20 — Bedah Model Terbuka: dari config.json ke Diagram · data modul
+   Sumber fakta: research/R20-bedah-model-terbuka.md (final, 24 Des 2026) + verifikasi builder 25 Des 2026.
+   ========================================================================= */
+VAI.registerModule('m20', {
+  /* ---------------- glosarium (istilah milik M20 menurut OWNERSHIP.md) ---------------- */
+  glossary: [
+    { term: 'config.json', aka: ['config', 'konfigurasi model', 'berkas konfigurasi'], def: 'Berkas JSON di akar repositori model yang memuat hyperparameter arsitektur: lebar <code>hidden_size</code>, jumlah layer, head dan KV head, lebar FFN atau jumlah expert, vocabulary, konteks, skema posisi, dan pola jenis layer. <code>transformers</code> memilih kelas konfigurasi lewat <code>model_type</code> dan kelas model lewat <code>architectures</code>. Ini denah, bukan seluruh arsitektur: letak norm, aktivasi gerbang, dan sebagian default ada di kode.' },
+    { term: 'Metadata safetensors', aka: ['header safetensors', 'safetensors.total'], def: 'Informasi bobot yang bisa dibaca tanpa mengunduh bobot. Ada dua: (1) header berkas <code>.safetensors</code> (nama, dtype, shape, offset tiap tensor; jumlah elemen <b>fisik</b>), dibaca lewat HTTP range; (2) ringkasan API Hub <code>safetensors.total</code>, jumlah <b>logis</b> menurut aturan server (FP4 yang dikemas dihitung ×2, tensor skala dibuang, buffer ikut, tensor skalar dihitung 0).' },
+    { term: 'Buffer', aka: ['buffer model', 'register_buffer'], def: 'Tensor yang tersimpan bersama model tetapi tidak dilatih: mask causal GPT-2 (<code>h.N.attn.bias</code>, 12 × 1.024²), frekuensi RoPE (<code>inv_freq</code> Kimi K2, 3.416 elemen), tabel hash token→expert (<code>tid2eid</code> DeepSeek-V4-Flash, 2.327.040), konstanta hash n-gram Qwen4 (35). Buffer membuat jumlah elemen tersimpan lebih besar daripada jumlah parameter.' },
+    { term: 'N-gram embedding', aka: ['Engram', 'memori bersyarat', 'conditional memory', 'tabel n-gram'], def: 'Tabel embedding besar yang diindeks dengan hash dari beberapa token terakhir (bigram, trigram, …), lalu ditambahkan ke residual stream di layer tertentu setelah disaring gerbang kontekstual. Versi modernnya, Engram (Cheng dkk., arXiv 2601.07372), disebut <i>conditional memory</i>: lookup O(1) yang menambah parameter tanpa menambah FLOPs berarti. Qwen4-35B-A3B menyimpan 20.480.458.752 parameter tabel n-gram (36,04% bobotnya).' },
+    { term: 'Multi-token prediction', aka: ['MTP', 'prediksi multi-token'], def: 'Objektif training yang meminta model menebak beberapa token ke depan dari satu posisi: lewat n kepala paralel di atas batang bersama (Gloeckle dkk. 2024) atau modul berurutan yang menjaga rantai kausal (DeepSeek-V3). Modulnya bisa dibuang saat inferensi atau dipakai sebagai draft head. Di checkpoint ia tampil sebagai tensor ber-awalan <code>mtp.</code> atau layer indeks ke-L.' },
+    { term: 'Draft head', aka: ['kepala draf', 'drafter'], def: 'Kepala atau modul kecil yang menempel pada model utama dan mengusulkan beberapa token sekaligus; model utama memverifikasinya dalam satu forward pass (speculative decoding), sehingga keluaran akhir tidak berubah. Contoh resmi: DSpark di Mistral Large 4 (3 layer MLA dense BF16, blok 3 token, sampai 1,9× throughput menurut kartunya).' },
+    { term: 'Lisensi model', aka: ['lisensi bobot', 'model license'], def: 'Syarat hukum pemakaian bobot sebuah checkpoint, terpisah dari lisensi kode: permisif (MIT, Apache-2.0), modified MIT, lisensi kustom berambang pendapatan atau pengguna, atau lisensi komunitas. Dicatat <b>per checkpoint</b>: DeepSeek-V3 (Des 2024) memakai DeepSeek License Agreement v1.0 untuk bobot, sedangkan DeepSeek-V3-0324 MIT.' },
+    { term: 'Model gated', aka: ['repo gated', 'gated repo', 'gated: manual'], def: 'Repositori yang berkasnya baru bisa diunduh setelah pengguna menyetujui syarat (API: <code>gated: "manual"</code> atau <code>"auto"</code>). Metadata API tetap terbaca (Llama 3.1 8B: <code>safetensors.total</code> 8.030.261.248), tetapi unduhan tanpa izin memberi HTTP 401 dan <code>AutoConfig</code> melempar <code>OSError</code>.' },
+    { term: 'Pola jenis layer', aka: ['layer pattern', 'layer_types', 'tata letak layer'], def: 'Urutan jenis mixer dan FFN per layer dalam satu model, mis. 3 linear attention : 1 attention penuh, jendela 128 berselang dengan penuh, atau dense di layer awal lalu MoE. Di config ditulis paling tidak dengan lima cara: daftar string <code>layer_types</code>, daftar angka <code>compress_ratios</code>, daftar indeks (<code>full_attn_layers</code>), string huruf (<code>hybrid_override_pattern</code>), atau daftar biner (<code>moe_layer_freq</code>).' },
+  ],
+
+  /* ---------------- kartu fungsi ---------------- */
+  fns: [
+    {
+      id: 'transformers.AutoConfig.from_pretrained', lib: 'transformers', kind: 'classmethod', aliases: ['AutoConfig.from_pretrained', 'AutoConfig'],
+      sig: 'AutoConfig.from_pretrained(pretrained_model_name_or_path: str | os.PathLike[str], **kwargs)',
+      what: 'Membaca <code>config.json</code> (dari Hub, folder lokal, atau path berkas) lalu membuat objek konfigurasi tervalidasi. Kelasnya dipilih dari <code>model_type</code>.',
+      params: [
+        ['pretrained_model_name_or_path', 'str · PathLike', 'Id repo Hub (<code>"HuggingFaceTB/SmolLM2-135M"</code>), folder hasil <code>save_pretrained</code>, atau path berkas JSON.'],
+        ['revision', 'str · "main"', 'Cabang, tag, atau hash commit. Pin ke sha agar angka tidak berubah diam-diam.'],
+        ['cache_dir, force_download, proxies', '— · None/False', 'Lokasi cache, unduh ulang, proxy per protokol.'],
+        ['return_unused_kwargs', 'bool · False', 'Bila True kembalikan <code>(config, unused_kwargs)</code>.'],
+        ['trust_remote_code', 'bool · False', 'Izinkan kode kustom dari repo. <b>Kebijakan kursus: tetap False.</b>'],
+        ['**kwargs lain', '—', 'Nilai atribut untuk menimpa isi berkas, mis. <code>num_hidden_layers=2</code>.'],
+      ],
+      returns: 'Instance subkelas <code>PreTrainedConfig</code> (mis. <code>LlamaConfig</code>, <code>Qwen4MoeConfig</code> dengan <code>text_config</code>, <code>DeepseekV4Config</code>), atau tuple bila <code>return_unused_kwargs=True</code>.',
+      pitfalls: [
+        'Repo gated → <code>OSError</code> (401). Repo berkode kustom tanpa <code>trust_remote_code</code> → <code>ValueError</code> (Kimi K3). <code>model_type</code> yang belum dikenal versi terpasang → <code>ValueError</code> (GLM-5.4 <code>glm_loop</code> di transformers 5.27.1).',
+        'Nilai di objek bisa berbeda dari berkas mentah: <code>layer_types</code> Qwen4 <code>full_attention</code> di berkas menjadi <code>indexed_attention</code>; default kelas (<code>seed</code> 1234) muncul walau tidak ada di berkas.',
+        '<code>rope_theta</code> + <code>rope_scaling</code> digabung ke <code>rope_parameters</code> untuk <code>LlamaConfig</code>, tetapi <code>DeepseekV4Config</code> tetap punya <code>rope_theta</code>. <code>n_inner=None</code> GPT-2 berarti 4·<code>n_embd</code> dari kode, bukan nol.',
+      ],
+      example: 'c = AutoConfig.from_pretrained("HuggingFaceTB/SmolLM2-135M")\ntype(c).__name__, c.rope_parameters   # (\'LlamaConfig\', {\'rope_theta\': 100000, \'rope_type\': \'default\'})',
+      doc: 'https://huggingface.co/docs/transformers/model_doc/auto', version: 'transformers 5.27.1 (inspect.signature)',
+    },
+    {
+      id: 'huggingface_hub.model_info', lib: 'huggingface_hub', aliases: ['model_info'],
+      sig: "model_info(repo_id: 'str', *, revision: 'str | None' = None, timeout: 'float | None' = None, securityStatus: 'bool | None' = None, files_metadata: 'bool' = False, expand: 'list[ExpandModelProperty_T] | None' = None, token: 'bool | str | None' = None) -> 'ModelInfo'",
+      what: 'Mengambil metadata repo model dari API Hub: lisensi, status gated, sha commit, tanggal, dan ringkasan safetensors. Tidak mengunduh berkas.',
+      params: [
+        ['repo_id', 'str', '<code>"org/nama"</code>.'],
+        ['revision', 'str · None', 'Revisi yang ditanyakan.'],
+        ['timeout', 'float · None', 'Batas waktu permintaan.'],
+        ['securityStatus, files_metadata', 'bool · None/False', 'Status keamanan; ukuran dan info LFS tiap berkas. Tidak boleh digabung dengan <code>expand</code>.'],
+        ['expand', 'list[str] · None', 'Hanya properti ini, antara lain <code>safetensors</code>, <code>cardData</code>, <code>gated</code>, <code>createdAt</code>, <code>lastModified</code>, <code>sha</code>, <code>config</code>, <code>siblings</code>, <code>usedStorage</code>.'],
+        ['token', 'bool · str · None', 'Token; <code>False</code> menonaktifkan autentikasi.'],
+      ],
+      returns: '<code>ModelInfo</code> dengan field <code>sha</code>, <code>created_at</code>, <code>last_modified</code>, <code>gated</code> (<code>False</code>, <code>"auto"</code>, <code>"manual"</code>), <code>card_data</code> (<code>license</code>, <code>license_name</code>, …), <code>safetensors</code> = <code>SafeTensorsInfo(parameters: dict[str, int], total: int)</code>.',
+      pitfalls: [
+        '<code>safetensors.total</code> adalah hitungan <b>logis</b> server: FP4 dikemas dihitung ×2, tensor skala dibuang, buffer ikut, tensor berdimensi nol dihitung 0 (aturan disimpulkan dari pencocokan, bukan dokumentasi).',
+        '<code>safetensors</code> bernilai <code>None</code> untuk format non-standar (Mistral Large 4 <code>consolidated</code>). <code>created_at</code> = tanggal repo dibuat, bukan tanggal rilis.',
+        'Repo gated tetap memberi metadata. Lisensi kustom muncul sebagai <code>license: other</code> + <code>license_name</code>, kadang tanpa nama (GLM-5.4), jadi berkas LICENSE tetap harus dibaca.',
+      ],
+      example: 'mi = model_info("HuggingFaceTB/SmolLM2-135M", expand=["safetensors", "cardData", "gated", "sha"])\nmi.safetensors.total, mi.card_data.get("license")   # (134515008, \'apache-2.0\')',
+      doc: 'https://huggingface.co/docs/huggingface_hub/package_reference/hf_api', version: 'huggingface_hub 2.8.0 (inspect.signature)',
+    },
+    {
+      id: 'huggingface_hub.hf_hub_download', lib: 'huggingface_hub', aliases: ['hf_hub_download'],
+      sig: 'hf_hub_download(repo_id: str, filename: str, *, subfolder: str | None = None, repo_type: str | None = None, revision: str | None = None, library_name: str | None = None, library_version: str | None = None, cache_dir: str | pathlib.Path | None = None, local_dir: str | pathlib.Path | None = None, user_agent: dict | str | None = None, force_download: bool = False, etag_timeout: float = 10, token: bool | str | None = None, local_files_only: bool = False, headers: dict[str, str] | None = None, endpoint: str | None = None, tqdm_class: type[tqdm.std.tqdm] | None = None, dry_run: bool = False) -> str | huggingface_hub.file_download.DryRunFileInfo',
+      what: 'Mengunduh satu berkas dari repo Hub ke cache lokal (<code>HF_HOME</code>) dan mengembalikan path-nya. Cara aman membaca <code>config.json</code> mentah tanpa menjalankan kode apa pun dari repo.',
+      params: [
+        ['repo_id, filename', 'str', 'Repo dan nama berkas, mis. <code>"config.json"</code>.'],
+        ['subfolder, repo_type', 'str · None', 'Folder di dalam repo; <code>None</code>/<code>"model"</code>, <code>"dataset"</code>, <code>"space"</code>.'],
+        ['revision', 'str · None', 'Cabang, tag, atau hash commit.'],
+        ['cache_dir / local_dir', 'str · Path · None', 'Lokasi cache; <code>local_dir</code> mereplikasi struktur repo.'],
+        ['force_download, local_files_only', 'bool · False', 'Abaikan cache; atau hanya dari cache (offline).'],
+        ['token', 'bool · str · None', 'Token akses untuk repo gated.'],
+        ['dry_run', 'bool · False', 'Jangan unduh; kembalikan <code>DryRunFileInfo</code> (<code>file_size</code>, <code>will_download</code>, …).'],
+      ],
+      returns: 'Path lokal (<code>str</code>) di cache, atau <code>DryRunFileInfo</code> (<code>commit_hash</code>, <code>file_size</code>, <code>filename</code>, <code>is_cached</code>, <code>local_path</code>, <code>will_download</code>) bila <code>dry_run=True</code>.',
+      pitfalls: [
+        'Repo gated → <code>GatedRepoError</code>/401. Baca struktur dari mirror bila perlu, tetapi lisensi dan total tetap dari repo resmi.',
+        'Unduhan bobot besar tanpa sengaja: untuk berkas <code>.safetensors</code> selalu coba <code>dry_run=True</code> dulu (SmolLM2-135M: 269.060.552 byte).',
+        'Hub kadang memutus koneksi (<code>ConnectError [WinError 10054]</code> teramati saat riset): bungkus dengan retry. Di Windows tanpa Developer Mode muncul peringatan symlink; cache menyalin berkas, tidak fatal.',
+      ],
+      example: 'p = hf_hub_download("HuggingFaceTB/SmolLM2-135M", "config.json")\ncfg = json.load(open(p, encoding="utf-8"))\ncfg["num_key_value_heads"]   # 3',
+      doc: 'https://huggingface.co/docs/huggingface_hub/package_reference/file_download', version: 'huggingface_hub 2.8.0 (inspect.signature)',
+    },
+    {
+      id: 'huggingface_hub.get_safetensors_metadata', lib: 'huggingface_hub', aliases: ['get_safetensors_metadata'],
+      sig: 'huggingface_hub.get_safetensors_metadata(repo_id: str, *, repo_type: str | None = None, revision: str | None = None, token: bool | str | None = None, timeout: float | None = 10) -> SafetensorsRepoMetadata',
+      what: 'Membaca header safetensors sebuah repo lewat HTTP tanpa mengunduh bobot. Kartu milik M12; disalin di sini karena dipakai kode modul ini.',
+      params: [
+        ['repo_id', 'str', 'Mis. <code>"openai-community/gpt2"</code>.'],
+        ['repo_type, revision', 'str · None', 'Jenis repo dan commit/branch.'],
+        ['token', 'bool · str · None', 'Dibutuhkan untuk repo gated.'],
+        ['timeout', 'float · 10', 'Batas waktu permintaan (detik).'],
+      ],
+      returns: 'Objek dengan atribut <code>metadata</code>, <code>sharded</code>, <code>weight_map</code>, <code>files_metadata</code> (nama berkas → <code>metadata</code>, <code>parameter_count</code>, <code>tensors</code>), dan <code>parameter_count</code> (dict dtype → jumlah).',
+      pitfalls: [
+        'Menghitung <b>elemen tersimpan</b>: buffer dan salinan tied ikut. GPT-2: <code>{\'F32\': 137022720}</code>; gpt-oss-20b: U8 10.152.345.600 = blok MXFP4 + skala, bukan nilai FP4 logis.',
+        'Butuh jaringan; repo gated butuh token. Repo dengan ratusan ribu tensor (Kimi K2: 139.644) bisa butuh beberapa menit.',
+      ],
+      example: 'm = get_safetensors_metadata("openai-community/gpt2")\nm.parameter_count   # {\'F32\': 137022720}',
+      doc: 'https://huggingface.co/docs/huggingface_hub/package_reference/hf_api', version: 'huggingface_hub 2.8.0 (inspect.signature) · kartu M12',
+    },
+    /* ---- fungsi lain yang muncul di kode hash n-gram (Bagian 20.4) ---- */
+    {
+      id: 'torch.tensor', lib: 'torch',
+      sig: 'torch.tensor(data, *, dtype=None, device=None, requires_grad=False, pin_memory=False) -> Tensor',
+      what: 'Membuat tensor baru dari list, tuple, array NumPy, atau skalar. Data <b>selalu disalin</b>. Kartu milik M02, disalin karena dipakai kode hash n-gram di modul ini.',
+      params: [
+        ['data', 'list · tuple · ndarray · skalar', 'Isi tensor; shape mengikuti susunan bersarangnya.'],
+        ['dtype', 'torch.dtype · None', 'None = disimpulkan dari data: bilangan bulat → <code>int64</code>, desimal → <code>float32</code>.'],
+        ['device', 'device · None', 'CPU di kursus ini.'],
+        ['requires_grad', 'bool · False', 'Ikut dicatat autograd (dibahas di M05).'],
+        ['pin_memory', 'bool · False', 'Hanya relevan untuk GPU.'],
+      ],
+      returns: 'Tensor baru tanpa riwayat autograd; <code>torch.tensor([[1., 2.], [3., 4.]])</code> berbentuk <code>(2, 2)</code>.',
+      pitfalls: [
+        'ID token ditulis sebagai bilangan bulat, jadi <code>torch.tensor([1000])</code> berdtype <code>int64</code>: hash Qwen4 memang butuh int64.',
+        '<code>torch.tensor(np.array([1., 2.]))</code> berdtype <code>float64</code>, bukan float32: dtype NumPy ikut terbawa.',
+      ],
+      example: 'torch.tensor([1, 2, 3]).dtype     # torch.int64\ntorch.tensor([1., 2.]).dtype      # torch.float32',
+      doc: 'https://docs.pytorch.org/docs/2.16/generated/torch.tensor.html', version: 'torch 2.16.0 (docstring; builtin C) · kartu M02',
+    },
+    {
+      id: 'torch.remainder', lib: 'torch', aliases: ['remainder'],
+      sig: 'torch.remainder(input, other, *, out=None) -> Tensor',
+      what: 'Sisa pembagian elemen demi elemen dengan tanda mengikuti pembagi, sama seperti operator <code>%</code> Python. Qwen4 memakainya untuk memetakan campuran hash n-gram ke baris tabel tiap kepala.',
+      params: [
+        ['input', 'Tensor', 'Pembilang, mis. campuran hash int64.'],
+        ['other', 'Tensor · Number', 'Pembagi; di Qwen4 vektor ukuran tabel prima per kepala yang di-broadcast.'],
+        ['out', 'Tensor · None', 'Tensor keluaran opsional.'],
+      ],
+      returns: 'Tensor berbentuk hasil broadcast <code>input</code> dan <code>other</code>; dtype mengikuti promosi tipe (int64 untuk hash).',
+      pitfalls: [
+        'Tanda hasil mengikuti pembagi: <code>remainder(−7, 3)</code> = 2, sedangkan <code>torch.fmod(−7, 3)</code> = −1. Operator <code>%</code> JavaScript (juga pada <code>BigInt</code>) mengikuti tanda pembilang: <code>-7 % 3</code> = −1.',
+        'Pada hash Qwen4 pembilangnya selalu nonnegatif, jadi perbedaan tanda tidak muncul; replika JavaScript tetap butuh <code>BigInt</code> karena nilainya melampaui 2<sup>53</sup>.',
+      ],
+      example: 'torch.remainder(torch.tensor([-7, 7]), 3)    # tensor([2, 1])\ntorch.fmod(torch.tensor([-7]), 3)             # tensor([-1])',
+      doc: 'https://docs.pytorch.org/docs/stable/generated/torch.remainder.html', version: 'torch 2.16.0+cpu (signature dari docstring; inspect.signature tidak tersedia untuk fungsi bawaan)',
+    },
+    {
+      id: 'transformers.models.qwen4_moe.modeling_qwen4_moe._build_layer_multipliers', lib: 'transformers', aliases: ['_build_layer_multipliers'],
+      sig: '_build_layer_multipliers(unigram_vocab_size, ngram_size, ple_layer_index, seed: int) -> torch.Tensor',
+      what: 'Fungsi internal Qwen4 di transformers: membuat <code>ngram_size</code> pengali ganjil untuk hash perkalian-XOR n-gram, dari splitmix64 berbasis <code>seed</code>.',
+      params: [
+        ['unigram_vocab_size', 'int', '<code>vocab_size</code> (248.320). Pengali dibatasi di bawah <code>((1 &lt;&lt; 63) − 1) // vocab_size</code>, sehingga hasil kali dengan ID token yang sah tidak meluap int64.'],
+        ['ngram_size', 'int', '<code>ngram_size</code> config (3): tiga pengali untuk token t, t−1, t−2.'],
+        ['ple_layer_index', 'int', 'Urutan layer penyuntikan (0 untuk yang pertama di <code>ple_layer_ids</code>); menggeser basis seed.'],
+        ['seed', 'int', 'Seed hash. Default kelas <code>Qwen4MoeTextConfig</code> = 1234; tidak tertulis di <code>config.json</code>.'],
+      ],
+      returns: 'Tensor int64 berbentuk <code>(ngram_size,)</code>. Untuk Qwen4-35B-A3B: [23703573157769, 20109073645365, 8052911324071].',
+      pitfalls: [
+        'Fungsi privat (awalan <code>_</code>): nama dan perilakunya bisa berubah antarversi. Untuk audit, catat versi transformers.',
+        'Nilai pengali melampaui 2<sup>53</sup>: replika JavaScript wajib memakai <code>BigInt</code>.',
+      ],
+      example: '_build_layer_multipliers(248320, 3, 0, 1234).tolist()\n# [23703573157769, 20109073645365, 8052911324071]',
+      doc: 'https://github.com/huggingface/transformers/blob/v5.27.1/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py', version: 'transformers 5.27.1 (inspect.signature)',
+    },
+    {
+      id: 'transformers.models.qwen4_moe.modeling_qwen4_moe._find_nth_prime_after', lib: 'transformers', aliases: ['_find_nth_prime_after'],
+      sig: '_find_nth_prime_after(start: int, count: int) -> int',
+      what: 'Fungsi internal Qwen4 di transformers: bilangan prima ke-<code>count</code> yang lebih besar dari <code>start</code>. Dipakai untuk ukuran tabel tiap kepala n-gram.',
+      params: [
+        ['start', 'int', 'Titik awal: <code>ngram_vocab_size_base − 1</code> = 9.999.999.'],
+        ['count', 'int', 'Urutan prima sesudah <code>start</code>; kepala global ke-i memakai <code>count = i + 1</code>.'],
+      ],
+      returns: '<code>int</code>. Untuk Qwen4: count 1 → 10.000.019, count 16 → 10.000.339.',
+      pitfalls: [
+        'Fungsi privat; uji primanya pembagian percobaan sampai akar, cukup cepat untuk angka sekitar 10 juta.',
+        'Jumlah 16 ukuran (160.003.086) lalu dibulatkan ke kelipatan <code>make_ngram_vocab_size_divisible_by</code> (512) menjadi 160.003.584 baris.',
+      ],
+      example: '[_find_nth_prime_after(9_999_999, i + 1) for i in (0, 15)]\n# [10000019, 10000339]',
+      doc: 'https://github.com/huggingface/transformers/blob/v5.27.1/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py', version: 'transformers 5.27.1 (inspect.signature)',
+    },
+  ],
+
+  /* ---------------- kuis: answer = indeks 0-based ---------------- */
+  quiz: [
+    { q: 'Berapa parameter satu blok GPT-2 small (\\(d = 768\\), FFN \\(4d\\), semua linear dan LayerNorm berbias)?', options: ['7.077.888', '7.087.872', '5.898.240', '9.437.184'], answer: 1, explain: 'Attention \\(4d^2 + 4d\\) = 2.362.368, FFN \\(8d^2 + 5d\\) = 4.722.432, dua LayerNorm \\(4d\\) = 3.072; total \\(12d^2 + 13d\\) = 7.087.872. Angka 7.077.888 = \\(12d^2\\) tanpa bias.' },
+    { q: 'Metadata safetensors GPT-2 small melaporkan 137.022.720, padahal parameternya 124.439.808. Mengapa?', options: ['<code>lm_head</code> disimpan terpisah', '12 buffer mask causal 1.024 × 1.024 ikut tersimpan', 'Embedding posisi disimpan dua kali', 'State optimizer ikut tersimpan'], answer: 1, explain: '\\(12 \\times 1.048.576 = 12.582.912\\), persis selisihnya. Tensor <code>h.N.attn.bias</code> berbentuk [1, 1, 1.024, 1.024] adalah buffer, bukan parameter terlatih.' },
+    { q: 'Model gaya Llama dengan \\(d = 4.096\\), \\(H = 32\\), \\(K = 8\\), \\(d_h = 128\\). Berapa \\(P_{attn}\\) per layer?', options: ['50.331.648', '41.943.040', '33.554.432', '67.108.864'], answer: 1, explain: '\\(4096\\cdot4096 + 2\\cdot4096\\cdot1024 + 4096\\cdot4096\\) = 41.943.040. Angka 67.108.864 adalah MHA penuh (\\(4d^2\\)).' },
+    { q: 'Llama 3.1 8B dan Mistral 7B v0.3 punya blok identik (4.096 / 32 layer / 32 head / 8 KV / FFN 14.336), keduanya untied. Vocabulary 128.256 vs 32.768. Berapa selisih total parameternya?', options: ['0', '391.118.848', '782.237.696', '1.050.673.152'], answer: 2, explain: '\\((128.256 - 32.768) \\times 4.096 \\times 2\\) (embedding + <code>lm_head</code>) = 782.237.696. Seluruh selisih datang dari satu field: <code>vocab_size</code>.' },
+    { q: 'API Hub melaporkan U8 19.110.297.600 untuk gpt-oss-20b, sedangkan header berkas melaporkan U8 10.152.345.600. Penjelasan yang benar?', options: ['API menghitung nilai FP4 logis (dua per byte) dan membuang tensor skala', 'Header tidak memuat expert', 'API menyertakan state optimizer', 'Header dihitung dalam bit'], answer: 0, explain: 'Blok 32 nilai FP4 = 16 byte + 1 byte skala: \\(19.110.297.600/2 + 19.110.297.600/32 = 10.152.345.600\\).' },
+    { q: 'DeepSeek-V4-Flash: 43 layer, tiap layer 256 expert routed (top-6) + 1 shared, satu expert 25.165.824 parameter. Berapa parameter expert yang aktif per token?', options: ['6.492.782.592', '7.574.913.024', '277.025.390.592', '1.082.130.432'], answer: 1, explain: '\\(43 \\times (6 + 1) \\times 25.165.824\\) = 7.574.913.024. Opsi pertama lupa shared expert; opsi ketiga menghitung semua expert routed.' },
+    { q: 'Pernyataan yang benar tentang n-gram embedding (Engram)?', options: ['Beberapa token terakhir di-hash ke tabel besar, lalu hasil lookup digerbang oleh hidden state', 'Tabelnya dibangun ulang setiap token', 'Ia menggantikan attention', 'Biaya lookup sebanding dengan ukuran tabel'], answer: 0, explain: 'Lookup O(1) lewat hash multi-kepala ke tabel berukuran bilangan prima; gerbang kontekstual menekan isi yang tidak cocok dengan konteks.' },
+    { q: 'Qwen4-35B-A3B menyimpan tabel n-gram 20.480.458.752 parameter dari total 56.823.261.843. Porsinya kira-kira?', options: ['12%', '24%', '36%', '50%'], answer: 2, explain: '20,48 / 56,82 = 36,04%. Kartu modelnya menulis "35B" untuk backbone dan "20B" untuk tabel n-gram secara terpisah.' },
+    { q: 'DeepSeek menyebut V3 "671B", tetapi checkpoint berisi 684.489.845.504 parameter. Penyebabnya?', options: ['Modul MTP ikut tersimpan, termasuk salinan embedding dan head', 'Vision encoder', 'Skala FP8 dihitung', 'State optimizer'], answer: 0, explain: 'Model utama 671.026.419.200 + MTP 13.463.426.304 (11.610.068.224 unik + 2 × 926.679.040 salinan). README resmi: "685B = 671B + 14B MTP".' },
+    { q: 'OLMoE-1B-7B: 16 layer, \\(H = K = 16\\), \\(d_h = 128\\), QK-norm atas seluruh proyeksi. Bila QK-norm dilupakan, hitunganmu kurang berapa?', options: ['4.096', '65.536', '131.072', '0, QK-norm tidak berparameter'], answer: 1, explain: 'Per layer <code>q_norm</code> \\(H d_h = 2.048\\) + <code>k_norm</code> \\(K d_h = 2.048\\) = 4.096; × 16 layer = 65.536. Total yang benar 6.919.161.856.' },
+    { q: 'Apa peran draft head pada speculative decoding?', options: ['Mengusulkan beberapa token yang lalu diverifikasi model utama, sehingga keluaran tidak berubah', 'Menggantikan model utama untuk prompt pendek', 'Menaikkan kualitas jawaban', 'Hanya dipakai saat training'], answer: 0, explain: 'Kartu Mistral Large 4: DSpark mempercepat "without changing the target model\'s outputs". Rincian algoritmanya di M26.' },
+    { q: 'Mengapa lisensi model dicatat per checkpoint, bukan per keluarga?', options: ['Checkpoint satu keluarga bisa berlisensi berbeda, mis. DeepSeek-V3 (lisensi model DeepSeek) vs DeepSeek-V3-0324 (MIT)', 'Hub mewajibkannya', 'Lisensi menentukan jumlah parameter', 'Agar ukuran berkas kecil'], answer: 0, explain: 'Arsitekturnya sama, berkas lisensinya berbeda. Pola yang sama terlihat di Qwen3.8: 27B Apache-2.0, 2.4T-A95B lisensi kustom.' },
+    { q: 'Apa yang dinyatakan resmi Google tentang arsitektur Gemini 4 Argon (kartu model, dibaca 24 Des 2026)?', options: ['"a large scale sparse mixture-of-experts (MoE)", tanpa angka ukuran', '1,8T parameter dengan 16 expert', 'Transformer dense 120 layer', 'Tidak ada keterangan arsitektur sama sekali'], answer: 0, explain: 'Hanya satu kalimat tanpa angka. Opsi kedua dan ketiga adalah contoh spekulasi yang tidak boleh ditulis sebagai fakta.' },
+  ],
+
+  /* ---------------- video: lolos tools/yt-verify.mjs (dicek ulang 25 Des 2026) ---------------- */
+  videos: [
+    { id: 'CepbWmGie0E', title: 'A Visual Tour of Modern LLM Architectures', channel: 'Sebastian Raschka', duration: '38:37', lang: 'Inggris', year: 2026, section: 's-baca-config · s-objek-bedah', why: 'Galeri arsitektur yang menghubungkan diagram ke paper, config, dan kode: GPT-2 XL sebagai titik awal (07:03), MLA (18:40), hybrid attention dan Qwen3-Next (30:24). Bandingkan dengan menara di Lab 20.1.' },
+    { id: 'rNlULI-zGcw', title: 'The Big LLM Architecture Comparison', channel: 'Sebastian Raschka', duration: '1:26:37', lang: 'Inggris', year: 2025, section: 's-objek-bedah', why: 'Keputusan arsitektur dibedah satu per satu: DeepSeek V3/R1 (00:01:52), Qwen3 (00:50:03), Kimi 2 (01:05:03), GPT-OSS (01:08:19). Sumber sekunder; cocokkan setiap angka dengan config.' },
+    { id: 'l8pRSuU81PU', title: "Let's reproduce GPT-2 (124M)", channel: 'Andrej Karpathy', duration: '4:01:26', lang: 'Inggris', year: 2024, section: 's-hitung-persis', why: 'Membuka checkpoint GPT-2 resmi (00:03:39) dan membahas weight tying wte–lm_head (01:06:14), dua hal yang menentukan angka 124.439.808.' },
+    { id: 'l8gWQlrVOKQ', title: 'How LLMs Get Faster Without Changing Their Outputs | Speculative Decoding', channel: 'Jia-Bin Huang', duration: '24:34', lang: 'Inggris', year: 2026, section: 's-mtp', why: 'Draft lalu verifikasi (0:51), MTP sebagai drafter (12:44), EAGLE-3 (17:19). Pendamping bagian draft head.' },
+    { id: 'raTbhtKZTZA', title: 'OpenAI vs. Deepseek vs. Qwen: Comparing Open Source LLM Architectures', channel: 'Y Combinator', duration: '12:31', lang: 'Inggris', year: 2025, section: 's-objek-bedah (ringkas)', why: 'Ringkasan 12 menit: gpt-oss (02:37), MLA (08:39), perbandingan ukuran model (09:39). Cocok sebagai pengantar sebelum lab banding.' },
+  ],
+
+  /* ---------------- referensi ---------------- */
+  refs: [
+    { type: 'paper', title: 'Conditional Memory via Scalable Lookup: A New Axis of Sparsity for Large Language Models', authors: 'Cheng, Tian, Zeng, Dai, … Liang (DeepSeek-AI)', year: 2026, url: 'https://arxiv.org/abs/2601.07372', note: '<b>Cara membaca:</b> abstrak, lalu §2 (empat sub-bagian pendek, persamaan 1–6) sambil membuka kelas <code>Qwen4MoeTextNGramEmbedding</code> di transformers 5.27.1: setiap persamaan punya padanan baris kode. Dari §3.1 (hukum bentuk U) cukup definisi ρ dan paragraf hasil. Tabel benchmark bisa dilewati pada putaran pertama. v1 12 Jan 2026, v2 12 Jul 2026; kode: github.com/deepseek-ai/Engram.' },
+    { type: 'paper', title: 'Better & Faster Large Language Models via Multi-token Prediction', authors: 'Gloeckle, Youbi Idrissi, Rozière, Lopez-Paz, Synnaeve', year: 2024, url: 'https://arxiv.org/abs/2404.19737', note: '<b>Cara membaca:</b> gambar arsitektur dan definisi loss di awal paper adalah inti; bagian kecepatan inferensi menjelaskan self-speculative decoding. Perhatikan bahwa kepala-kepalanya paralel dan independen, berbeda dengan modul berurutan DeepSeek-V3.' },
+    { type: 'paper', title: 'DeepSeek-V3 Technical Report', authors: 'DeepSeek-AI', year: 2024, url: 'https://arxiv.org/abs/2412.19437', note: '<b>Cara membaca:</b> untuk modul ini cukup §2.2 (MTP Modules, Training Objective, MTP in Inference) dan tabel konfigurasi arsitektur. Cocokkan setiap dimensi dengan <code>config.json</code> dan hitungan MLA 187.107.328 per layer di Bagian 20.2. Versi v2: 18 Feb 2025.' },
+    { type: 'model', title: 'Qwen/Qwen4-35B-A3B — kartu model', authors: 'Qwen', year: 2026, url: 'https://huggingface.co/Qwen/Qwen4-35B-A3B', note: '<b>Cara membaca:</b> bukan paper, tetapi dokumen arsitektur terbaik untuk latihan. Blok "Model Overview" bisa dicocokkan baris demi baris dengan config dan header: tata letak 10 × (3 Gated DeltaNet + 1 sparse attention), "N-gram Embedding: 10,000,000", pembaruan MTP 2026/12/07. Config mentah: huggingface.co/Qwen/Qwen4-35B-A3B/raw/main/config.json.' },
+    { type: 'paper', title: 'DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence', authors: 'DeepSeek-AI', year: 2026, url: 'https://arxiv.org/abs/2606.19348', note: 'Abstrak: "1.6T parameters (49B activated)" dan "284B parameters (13B activated)". API arXiv mencatat v1 26 Apr 2026, walau awalan ID 2606 biasanya berarti Juni; anomali ini belum terjelaskan.' },
+    { type: 'paper', title: 'Kimi K3: Open Frontier Intelligence', authors: 'Moonshot AI', year: 2026, url: 'https://arxiv.org/abs/2607.24653', note: 'Abstrak: 2,8T parameter, 104 miliar aktif, 16 dari 896 expert routed. Versi terbaru v2 (7 Agu 2026).' },
+    { type: 'paper', title: 'Mixtral of Experts', authors: 'Jiang dkk. (Mistral AI)', year: 2024, url: 'https://arxiv.org/abs/2401.04088', note: 'Abstrak: "access to 47B parameters, but only uses 13B active parameters". Hitungan dari config: 46.702.792.704 total, 12.748.853.248 aktif tanpa embedding masukan.' },
+    { type: 'paper', title: 'Fast Inference from Transformers via Speculative Decoding', authors: 'Leviathan, Kalman, Matias', venue: 'ICML', year: 2023, url: 'https://arxiv.org/abs/2211.17192', note: 'Asal rumus harapan token per langkah verifikasi yang dipakai sebagai ilustrasi di Bagian 20.5; penurunannya milik M26.' },
+    { type: 'paper', title: 'Language Models are Unsupervised Multitask Learners (GPT-2)', authors: 'Radford dkk. (OpenAI)', year: 2019, url: 'https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf', note: 'Paper menulis 117M untuk model terkecil; README resmi <code>openai/gpt-2</code> mengakui hitungan awal itu keliru. Angka yang benar: 124.439.808.' },
+    { type: 'paper', title: 'LLaMA: Open and Efficient Foundation Language Models', authors: 'Touvron dkk.', year: 2023, url: 'https://arxiv.org/abs/2302.13971', note: 'Asal resep blok "gaya Llama" (RMSNorm pra-norm, SwiGLU, RoPE) yang rumusnya dipakai di Bagian 20.2.' },
+    { type: 'model', title: 'deepseek-ai/DeepSeek-V4-Flash dan DeepSeek-V4.1-Flash-1214 — kartu model', authors: 'DeepSeek-AI', year: 2026, url: 'https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash', note: 'Kartu V4-Flash: "284B / 13B", "FP4 + FP8 Mixed". Kartu V4.1 (huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) tidak menulis jumlah parameter dan tidak menjelaskan Engram maupun field <code>dspark_*</code>.' },
+    { type: 'model', title: 'deepseek-ai/DeepSeek-V3 — README dan LICENSE-MODEL', authors: 'DeepSeek-AI', year: 2024, url: 'https://huggingface.co/deepseek-ai/DeepSeek-V3', note: 'README: "685B = 671B + 14B MTP". Bobot di bawah DeepSeek License Agreement v1.0 (23 Okt 2023), kode MIT.' },
+    { type: 'model', title: 'mistralai/Mistral-Large-4-1T-A52B — kartu model', authors: 'Mistral AI', year: 2026, url: 'https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B', note: 'Bukti eksplisit draft head DSpark di checkpoint; 49B aktif (52B dengan embedding dan keluaran); Mistral Ecosystem Open-Weight License.' },
+    { type: 'model', title: 'moonshotai/Kimi-K3 — kartu model dan LICENSE', authors: 'Moonshot AI', year: 2026, url: 'https://huggingface.co/moonshotai/Kimi-K3', note: 'Tabel arsitektur (KDA + Gated MLA, 896 expert), MXFP4 dengan quantization-aware training, Kimi K3 License berambang MaaS.' },
+    { type: 'model', title: 'openai/gpt-oss-20b — kartu model', authors: 'OpenAI', year: 2025, url: 'https://huggingface.co/openai/gpt-oss-20b', note: '"21B / 3.6B active", MXFP4 untuk bobot expert, "run within 16GB of memory".' },
+    { type: 'model', title: 'moonshotai/Kimi-K2-Instruct — kartu model', authors: 'Moonshot AI', year: 2025, url: 'https://huggingface.co/moonshotai/Kimi-K2-Instruct', note: '"32 billion activated parameters and 1 trillion total parameters"; checkpoint menyimpan buffer <code>inv_freq</code>.' },
+    { type: 'model', title: 'google/gemma-4-31B-it, MiniMaxAI/MiniMax-M3, zai-org/GLM-5.4 — kartu model', authors: 'Google · MiniMax · Z.ai', year: 2026, url: 'https://huggingface.co/google/gemma-4-31B-it', note: 'Bahan latihan bedah mandiri: huggingface.co/MiniMaxAI/MiniMax-M3 dan huggingface.co/zai-org/GLM-5.4 (field <code>loop_*</code> belum terverifikasi).' },
+    { type: 'doc', title: 'Lisensi kustom 2026: GLM-5.4, Qwen3.8-2.4T-A95B, Step-5-Preview', authors: 'Z.ai · Qwen · StepFun', year: 2026, url: 'https://huggingface.co/zai-org/GLM-5.4/blob/main/LICENSE', note: 'Juga huggingface.co/Qwen/Qwen3.8-2.4T-A95B/blob/main/LICENSE dan huggingface.co/stepfun-ai/Step-5-Preview/blob/main/LICENSE.txt. Kursus hanya mengutip teks, bukan nasihat hukum.' },
+    { type: 'doc', title: 'Gemini 4 Argon — model card', authors: 'Google DeepMind', year: 2026, url: 'https://deepmind.google/models/model-cards/gemini-4-argon/', note: 'Satu kalimat arsitektur: "a large scale sparse mixture-of-experts (MoE)". Kartu Carbon (deepmind.google/models/model-cards/gemini-4-carbon/) merujuk ke kartu ini.' },
+    { type: 'doc', title: 'GPT-6.3 Astra System Card', authors: 'OpenAI', year: 2026, url: 'https://deploymentsafety.openai.com/gpt-6-3-astra', note: '§1.1 "Model Data and Training" hanya membahas data dan reinforcement learning, tanpa arsitektur.' },
+    { type: 'doc', title: 'Anthropic Transparency Hub', authors: 'Anthropic', year: 2026, url: 'https://www.anthropic.com/transparency', note: 'Heading "Model architecture and training methodology" berisi pretraining dan post-training, tanpa jumlah parameter atau layer.' },
+    { type: 'repo', title: 'Netron — penampil graf model', authors: 'lutzroeder', url: 'https://github.com/lutzroeder/netron', note: 'Membuka berkas Safetensors dan ONNX sebagai graf/daftar tensor. Melengkapi lab menara: Netron memperlihatkan tensor nyata, lab memperlihatkan pola dan hitungan.' },
+    { type: 'repo', title: 'Model Explorer — visualizer graf model', authors: 'Google AI Edge', url: 'https://github.com/google-ai-edge/model-explorer', note: 'Paket <code>ai-edge-model-explorer</code> 0.2.0 terpasang di venv kursus. Cocok untuk graf besar berlapis.' },
+    { type: 'blog', title: 'The Big LLM Architecture Comparison', authors: 'Sebastian Raschka', year: 2026, url: 'https://magazine.sebastianraschka.com/p/the-big-llm-architecture-comparison', note: 'Sumber sekunder sebagai pembanding diagram. Angka tetap dicek ke config.' },
+    { type: 'doc', title: 'LLM Architecture Gallery', authors: 'Sebastian Raschka', url: 'https://sebastianraschka.com/llm-architecture-gallery/', note: 'Galeri diagram arsitektur pihak ketiga, ditautkan dari deskripsi video "A Visual Tour of Modern LLM Architectures" (halaman dicek terjangkau 25 Des 2026). Pakai sebagai pembanding gambar menara di modul ini; jumlah parameter dan pola layer tetap dicocokkan ke config resmi.' },
+    { type: 'doc', title: 'Auto classes (AutoConfig) dan HfApi — dokumentasi Hugging Face', authors: 'Hugging Face', url: 'https://huggingface.co/docs/transformers/model_doc/auto', note: 'Signature di kartu fungsi diambil dari paket terpasang (transformers 5.27.1, huggingface_hub 2.8.0), bukan dari halaman ini.' },
+  ],
+});

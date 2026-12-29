@@ -1,0 +1,1424 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M23 · Fine-tuning Efisien: LoRA, QLoRA &amp; Model Merging — Generative AI Engineering</title>
+<meta name="description" content="Menyesuaikan model tanpa melatih semua bobot: LoRA diturunkan dari aproksimasi low-rank, pilihan rank, alpha, dan modul target, QLoRA, DoRA dan rsLoRA, penggabungan adapter dan model, lupa katastrofik, dan kenyataan 2026 bahwa fine-tuning mandiri terutama tersedia untuk model terbuka.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .box.gray { fill: var(--panel-3); stroke: var(--line-2); }
+  .dg .box.frozen { stroke: var(--muted); stroke-dasharray: 0; }
+  .dg .hatch-ln { stroke: var(--muted); stroke-width: 1.1; opacity: .55; }
+  .dg .ln.red { stroke: var(--red); } .dg .ln.orange { stroke: var(--orange); } .dg .ln.thick { stroke-width: 2.6; } .dg .ln.ink { stroke: var(--ink-2); }
+  .dg .ah.cyan { fill: var(--cyan); } .dg .ah.green { fill: var(--green); } .dg .ah.red { fill: var(--red); } .dg .ah.orange { fill: var(--orange); } .dg .ah.violet { fill: var(--violet); }
+  .dg .f-orange { fill: var(--orange); } .dg .f-panel { fill: var(--panel); } .dg .f-ink2 { fill: var(--ink-2); }
+  .dg .num { fill: var(--accent); font-size: 12px; font-weight: 800; }
+  .dg .t.sm { font-size: 12px; } .dg .s.xs { font-size: 10px; }
+  .m23-num td, .m23-num th { font-variant-numeric: tabular-nums; }
+  .m23-num td.r, .m23-num th.r { text-align: right; }
+  .lab .stage-cap { font-size: 13.5px; color: var(--muted); margin: 8px 0 0; }
+  .lab > .src-date { margin: 0 18px 14px; }
+  .lab .info-panel table { width: 100%; border-collapse: collapse; }
+  .lab .info-panel td { padding: 2px 4px; vertical-align: top; font-size: 13px; }
+  .lab .info-panel code { font-size: 12px; overflow-wrap: anywhere; }
+  .m23-warn { margin: 0 18px 12px; padding: 8px 12px; border-left: 3px solid var(--red); background: var(--red-soft); border-radius: 6px; font-size: 13.5px; color: var(--ink-2); }
+  .m23-warn:empty { display: none; }
+  .m23-note { margin: 0 18px 12px; padding: 8px 12px; border-left: 3px solid var(--yellow); background: var(--yellow-soft); border-radius: 6px; font-size: 13.5px; color: var(--ink-2); }
+  .m23-note:empty { display: none; }
+  .m23-tree { font: 500 13px/1.55 var(--font-mono); white-space: pre; overflow-x: auto; background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 1em 0 1.4em; }
+  .m23-q5 { counter-reset: q; list-style: none; padding-left: 0; }
+  .m23-q5 li { counter-increment: q; position: relative; padding-left: 34px; margin: 0 0 8px; }
+  .m23-q5 li::before { content: counter(q); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font: 700 13px/24px var(--font-ui); text-align: center; }
+  .m23-modes-wrap { grid-column: 1 / -1; }
+  .m23-modes { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+  .m23-modes .toggle { min-height: 30px; }
+  .v3-host { height: 440px; }
+  @media (max-width: 760px) { .v3-host { height: 380px; } }
+</style>
+</head>
+<body class="course" data-module="m23" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M23</span><span data-mod-part></span></div>
+      <h1>Fine-tuning Efisien: LoRA, QLoRA &amp; Model Merging</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> bagaimana mengubah perilaku model miliaran parameter dengan melatih kurang dari satu persennya? Jawaban yang menang di industri adalah <span data-g="LoRA">LoRA</span>: bobot asli dibekukan, lalu setiap matriks mendapat tambahan berbentuk hasil kali dua matriks sempit \(B A\). Untuk Llama-3.1-8B dengan rank 16 di semua lapis linear, hanya 41.943.040 parameter yang dilatih (0,522%), dan memori training turun dari 119,66 GiB ke 15,58 GiB, atau 5,94 GiB bila base disimpan 4-bit (QLoRA). Modul ini menurunkan rumusnya, mengujinya pada selisih bobot model nyata, lalu membahas cara menggabungkan adapter, apa yang hilang saat model belajar hal baru, dan siapa yang masih boleh melakukan fine-tuning pada akhir 2026.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-kenapa-peft">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-lora-rank">Langsung ke lab spektrum nyata</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m23" aria-label="Matriks bobot 4.096 × 4.096 yang dibekukan dan dua faktor LoRA B dan A yang lebarnya mengikuti rank r, dengan jumlah parameter terlatih yang dihitung langsung"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan mengapa fine-tuning penuh mahal: memori gradien dan optimizer, serta satu salinan model per tugas.</li>
+            <li>Menurunkan LoRA \(W' = W + \tfrac{\alpha}{r} BA\) dengan \(B\) nol di awal; menghitung parameter terlatih dan membuktikan mengapa keluaran awal tidak berubah.</li>
+            <li>Memilih rank, alpha, dropout, dan modul target, serta menjelaskan akibat tiap pilihan.</li>
+            <li>Menjelaskan QLoRA: base terkuantisasi 4-bit yang dibekukan ditambah adapter presisi tinggi.</li>
+            <li>Menjelaskan DoRA dan rsLoRA pada tingkat gagasan, dan membaca daftar panjang metode PEFT tanpa tersesat.</li>
+            <li>Melebur adapter ke bobot, menggabungkan beberapa adapter, dan menjelaskan konflik tanda saat merging.</li>
+            <li>Menjelaskan lupa katastrofik dan cara mengukurnya.</li>
+            <li>Menyatakan kenyataan 2026 dengan tepat: fine-tuning mandiri ditutup di OpenAI dan tidak tersedia untuk model tertutup terbaru, sehingga keterampilan ini terutama berlaku untuk model terbuka.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-mixer seg-ffn ring-training"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- ===================================================================== 1 KENAPA PEFT -->
+<section class="sec" id="s-kenapa-peft" data-title="Kenapa PEFT">
+  <h2>Mengapa fine-tuning penuh mahal</h2>
+  <p><span data-g="Fine-tuning">Fine-tuning</span> melanjutkan training model pretrained pada data tugas (dibahas sejak <a href="../m14-pretraining-keluarga/index.html#s-transfer">M14</a>). Versi paling lurus, <i>full fine-tuning</i>, memperlakukan model miliaran parameter persis seperti saat pretraining: setiap bobot punya gradien, setiap bobot punya state optimizer, setiap bobot berubah. Padahal data fine-tuning biasanya hanya ribuan sampai ratusan ribu contoh. Blog Thinking Machines merumuskan ketimpangan itu dalam satu kalimat: <i>"It seems wasteful to use a terabit of weights to represent updates from a gigabit or megabit of training data."</i></p>
+  <p>Ketimpangan ini punya dua harga yang bisa dihitung: memori saat training, dan penyimpanan setelah training.</p>
+
+  <h3>Harga pertama: 16 byte per parameter</h3>
+  <p>Resep training standar (bf16 campuran + <span data-g="AdamW">AdamW</span>, diturunkan di <a href="../m16-training-skala/index.html#s-memori">M16</a>) menyimpan lima hal untuk setiap parameter:</p>
+  $$\underbrace{2}_{\text{bobot bf16}} + \underbrace{2}_{\text{gradien bf16}} + \underbrace{4}_{\text{master fp32}} + \underbrace{4}_{\text{momen } m} + \underbrace{4}_{\text{momen } v} = 16 \text{ byte/parameter}$$
+  <p>Itu belum termasuk aktivasi. Untuk Llama-3.1-8B dengan 8.030.261.248 parameter:</p>
+  $$16 \times 8.030.261.248 = 128.484.179.968 \text{ byte} = \frac{128.484.179.968}{2^{30}} \approx 119{,}66 \text{ GiB}$$
+  <p>Bobot bf16-nya sendiri hanya 14,96 GiB. Jadi model yang muat di satu GPU 24 GB untuk inferensi butuh delapan kali lebih banyak memori untuk dilatih penuh, dan tidak muat di satu GPU 80 GB tanpa memecah state ke banyak GPU (<span data-g="FSDP">FSDP</span>, <a href="../m16-training-skala/index.html#s-distribusi">M16</a>).</p>
+
+  <h3>Harga kedua: satu salinan model per tugas</h3>
+  <p>Setelah training, setiap tugas menghasilkan salinan model lengkap. Paper LoRA (Hu dkk. 2021, §4.2) menghitungnya untuk GPT-3 175B <span class="claim" data-claim="resmi"></span>: menyimpan 100 model hasil adaptasi butuh 100 × 350 GB ≈ 35 TB. Dengan LoRA rank 4 di \(W_q\) dan \(W_v\), checkpoint per tugas turun dari 350 GB ke 35 MB (±10.000 kali lebih kecil), sehingga 100 tugas cukup 350 GB + 100 × 35 MB ≈ 354 GB. Di paper yang sama, VRAM training turun dari 1,2 TB ke 350 GB, dan training 25% lebih cepat dibanding full fine-tuning.</p>
+  <p>Hitungan yang sama untuk Llama-3.1-8B: 100 tugas berarti 100 × 16,06 GB ≈ 1,6 TB model bf16. Dengan LoRA r = 16 di semua lapis linear, base disimpan sekali (16,06 GB) dan tiap tugas hanya menambah adapter 41.943.040 × 4 byte ≈ 168 MB (fp32), jadi 100 tugas ≈ 16,06 + 16,8 ≈ 32,8 GB, hampir 50 kali lebih kecil.</p>
+
+  <div class="callout intuition">
+    <p>Fine-tuning jarang mengajarkan dunia baru. Biasanya ia menggeser cara model memakai apa yang sudah diketahuinya: format jawaban, nada, satu domain sempit. Pergeseran sekecil itu mestinya bisa ditulis dengan jauh lebih sedikit angka daripada seluruh model. Seluruh modul ini menguji seberapa benar dugaan tersebut.</p>
+  </div>
+
+  <h3>Keluarga PEFT: peta, bukan katalog</h3>
+  <p><span data-g="PEFT">PEFT</span> (<i>parameter-efficient fine-tuning</i>) adalah nama keluarga metode yang melatih sebagian kecil parameter dan membekukan sisanya. Yang dilatih bisa berupa parameter baru atau subset parameter lama. Empat cabang besarnya:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Cabang</th><th>Yang dilatih</th><th>Kelebihan</th><th>Kelemahan</th></tr></thead>
+      <tbody>
+        <tr><td><b><span data-g="Adapter">Adapter</span></b> (Houlsby dkk. 2019)</td><td>modul bottleneck kecil yang disisipkan di dalam blok</td><td>di GLUE hanya 0,4% di bawah full fine-tuning dengan 3,6% parameter per tugas</td><td>menambah lapis berurutan, jadi inferensi lebih lambat (paper LoRA §3, "Adapter Layers Introduce Inference Latency")</td></tr>
+        <tr><td><b>Prefix / prompt tuning</b> (Li &amp; Liang 2021; Lester dkk. 2021)</td><td>vektor masukan "virtual" di depan prompt</td><td>sangat sedikit parameter</td><td>memakan panjang konteks dan sulit dioptimasi (paper LoRA §3)</td></tr>
+        <tr><td><b>Selektif</b></td><td>subset parameter yang sudah ada, mis. hanya bias atau LayerNorm (<code>LN_TUNING</code> di peft)</td><td>tanpa modul baru</td><td>kapasitas terbatas</td></tr>
+        <tr><td><b>Reparametrisasi</b>: LoRA dan turunannya</td><td>faktor kecil \(B\), \(A\) yang menyatakan perubahan bobot</td><td>bisa <b>dilebur kembali</b> ke bobot, jadi model akhir berarsitektur sama persis dengan base</td><td>kapasitas dibatasi rank (bagian berikut)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>LoRA menang karena sifat terakhir itu. Setelah training, \(BA\) dijumlahkan ke \(W\), dan model yang dikirim ke produksi tidak punya lapis tambahan sama sekali. Sifat yang sama membuat LoRA mudah digabung dengan kuantisasi (QLoRA) dan memungkinkan satu base melayani banyak adapter.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 400" role="img" aria-label="Perbandingan fine-tuning penuh dan LoRA pada satu blok gaya Llama: matriks mana yang dilatih dan mana yang dibekukan, beserta memori dan ukuran salinan per tugas">
+      <defs>
+        <pattern id="hatch-g1" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-ln" x1="0" y1="0" x2="0" y2="7"/></pattern>
+      </defs>
+      <text class="t big" x="230" y="26" text-anchor="middle">Fine-tuning penuh</text>
+      <text class="t big" x="720" y="26" text-anchor="middle">LoRA r = 16 di semua lapis linear</text>
+      <line class="ln dash" x1="480" y1="10" x2="480" y2="330"/>
+      <!-- kiri: semua dilatih -->
+      <g data-tip="<b>Attention</b><br>q, k, v, o dilatih penuh: tiap bobot punya gradien dan dua momen Adam."><text class="s" x="40" y="58">attention</text>
+        <rect class="box violet" x="40" y="66" width="86" height="56" rx="6"/><text class="t" x="83" y="99" text-anchor="middle">q_proj</text>
+        <rect class="box violet" x="136" y="66" width="56" height="56" rx="6"/><text class="t" x="164" y="99" text-anchor="middle">k</text>
+        <rect class="box violet" x="202" y="66" width="56" height="56" rx="6"/><text class="t" x="230" y="99" text-anchor="middle">v</text>
+        <rect class="box violet" x="268" y="66" width="86" height="56" rx="6"/><text class="t" x="311" y="99" text-anchor="middle">o_proj</text></g>
+      <g data-tip="<b>FFN SwiGLU</b><br>gate, up, down dilatih penuh: tiga matriks terbesar di blok."><text class="s" x="40" y="148">FFN</text>
+        <rect class="box green" x="40" y="156" width="120" height="64" rx="6"/><text class="t" x="100" y="193" text-anchor="middle">gate_proj</text>
+        <rect class="box green" x="170" y="156" width="120" height="64" rx="6"/><text class="t" x="230" y="193" text-anchor="middle">up_proj</text>
+        <rect class="box green" x="300" y="156" width="120" height="64" rx="6"/><text class="t" x="360" y="193" text-anchor="middle">down_proj</text></g>
+      <g data-tip="<b>State per parameter</b><br>bobot bf16 2 + gradien bf16 2 + master fp32 4 + m 4 + v 4 = 16 byte."><rect class="box red" x="372" y="66" width="62" height="56" rx="6"/><text class="t sm" x="403" y="90" text-anchor="middle">∇, m, v</text><text class="s" x="403" y="108" text-anchor="middle">tiap bobot</text></g>
+      <text class="s" x="40" y="250">× 32 lapis, plus embedding dan lm_head</text>
+      <text class="t" x="40" y="280">8.030.261.248 parameter terlatih</text>
+      <text class="t" x="40" y="302">16 byte/parameter → <tspan class="num">119,66 GiB</tspan> (tanpa aktivasi)</text>
+      <!-- kanan: base beku, adapter dilatih -->
+      <g data-tip="<b>Base beku</b><br>Bobot asli hanya dibaca (arsir = dibekukan). Tidak ada gradien atau state optimizer untuk bobot ini."><text class="s" x="520" y="58">attention (beku)</text>
+        <rect class="box frozen" x="520" y="66" width="86" height="56" rx="6" fill="url(#hatch-g1)"/><text class="t" x="563" y="99" text-anchor="middle">q_proj</text>
+        <rect class="box frozen" x="616" y="66" width="56" height="56" rx="6" fill="url(#hatch-g1)"/><text class="t" x="644" y="99" text-anchor="middle">k</text>
+        <rect class="box frozen" x="682" y="66" width="56" height="56" rx="6" fill="url(#hatch-g1)"/><text class="t" x="710" y="99" text-anchor="middle">v</text>
+        <rect class="box frozen" x="748" y="66" width="86" height="56" rx="6" fill="url(#hatch-g1)"/><text class="t" x="791" y="99" text-anchor="middle">o_proj</text></g>
+      <g data-tip="<b>Adapter LoRA</b><br>Tiap matriks mendapat pita kecil B (d_out × r) dan A (r × d_in) yang dilatih penuh (warna padat)."><rect class="box acc" x="596" y="68" width="8" height="52" rx="2"/><rect class="box acc" x="662" y="68" width="8" height="52" rx="2"/><rect class="box acc" x="728" y="68" width="8" height="52" rx="2"/><rect class="box acc" x="824" y="68" width="8" height="52" rx="2"/>
+        <rect class="box acc" x="150" y="0" width="0" height="0"/></g>
+      <g data-tip="<b>FFN beku + adapter</b><br>gate, up, down dibekukan; pita B, A di sampingnya dilatih."><text class="s" x="520" y="148">FFN (beku)</text>
+        <rect class="box frozen" x="520" y="156" width="120" height="64" rx="6" fill="url(#hatch-g1)"/><text class="t" x="580" y="193" text-anchor="middle">gate_proj</text>
+        <rect class="box frozen" x="650" y="156" width="120" height="64" rx="6" fill="url(#hatch-g1)"/><text class="t" x="710" y="193" text-anchor="middle">up_proj</text>
+        <rect class="box frozen" x="780" y="156" width="120" height="64" rx="6" fill="url(#hatch-g1)"/><text class="t" x="840" y="193" text-anchor="middle">down_proj</text>
+        <rect class="box acc" x="630" y="158" width="8" height="60" rx="2"/><rect class="box acc" x="760" y="158" width="8" height="60" rx="2"/><rect class="box acc" x="890" y="158" width="8" height="60" rx="2"/></g>
+      <g data-tip="<b>Legenda</b><br>Arsir = dibekukan, padat = dilatih (bahasa visual kursus)."><rect class="box frozen" x="846" y="72" width="22" height="16" rx="3" fill="url(#hatch-g1)"/><text class="s" x="874" y="84">beku</text><rect class="box acc" x="846" y="96" width="22" height="16" rx="3"/><text class="s" x="874" y="108">dilatih</text></g>
+      <text class="s" x="520" y="250">× 32 lapis; embedding dan lm_head tidak ditarget</text>
+      <text class="t" x="520" y="280">41.943.040 parameter terlatih (0,522%)</text>
+      <text class="t" x="520" y="302">base bf16 + adapter fp32 → <tspan class="num">15,58 GiB</tspan></text>
+      <!-- bawah: salinan per tugas -->
+      <rect class="box yellow" x="40" y="336" width="880" height="48" rx="10"/>
+      <text class="t" x="480" y="358" text-anchor="middle">Salinan per tugas: model bf16 utuh 16,06 GB  vs  adapter fp32 ±168 MB (bf16 ±84 MB)</text>
+      <text class="s" x="480" y="376" text-anchor="middle">satu base disimpan sekali; tiap tugas hanya menambah adapter</text>
+    </svg>
+    <figcaption><b>Gambar 23.1.</b> Fine-tuning penuh dan LoRA pada Llama-3.1-8B. Kiri: semua matriks dilatih dan masing-masing membawa gradien serta dua momen Adam. Kanan: matriks base diarsir (beku) dan hanya pita B, A yang dilatih. Angka memori tanpa aktivasi, dihitung dengan rumus di <a href="#s-qlora">bagian QLoRA</a> (R23 §2.5).</figcaption>
+  </figure>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "PEFT hemat memori karena parameternya sedikit, jadi memori training kira-kira sebanding jumlah parameter terlatih."</b> Hanya sebagian benar. Yang dihemat adalah gradien dan state optimizer untuk bobot yang dibekukan. Bobot base tetap harus dimuat, dan <b>aktivasi tetap ada</b> karena gradien harus mengalir melewati seluruh jaringan ke adapter di lapis awal. Paper QLoRA (§2) menghitung untuk LLaMA 7B (FLAN v2, batch 1, LoRA ±0,2% bobot): gradien masukan untuk LoRA memakan 567 MB, sedangkan parameter LoRA hanya 26 MB. Karena itu <span data-g="Gradient checkpointing">gradient checkpointing</span> tetap penting saat memakai LoRA.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== 2 LORA -->
+<section class="sec" id="s-lora" data-title="LoRA">
+  <h2>LoRA: perubahan bobot sebagai hasil kali dua matriks sempit</h2>
+
+  <h3>Dari dimensi intrinsik ke rank intrinsik</h3>
+  <p>Aghajanyan dkk. (2020) mengajukan pertanyaan aneh: berapa sedikit arah di ruang bobot yang cukup untuk fine-tuning? Mereka melatih hanya \(d\) angka, lalu memproyeksikannya secara acak ke seluruh ruang parameter. Hasilnya, dengan hanya <b>200 parameter</b>, RoBERTa mencapai 90% kinerja full fine-tuning pada tugas MRPC. Jumlah dimensi minimum seperti itu mereka sebut dimensi intrinsik.</p>
+  <p>Hu dkk. (2021) menurunkan hipotesis yang lebih konkret untuk setiap matriks bobot: <i>"the change in weights during model adaptation also has a low 'intrinsic rank'"</i>. Artinya perubahan \(\Delta W\) sebuah matriks \(d_{out} \times d_{in}\) diduga bisa ditulis dengan <span data-g="Rank">rank</span> kecil. Dari <a href="../m02-vektor-ruang/index.html#s-svd">M02</a> kita tahu bahwa setiap matriks berrank ≤ r bisa difaktorkan menjadi hasil kali matriks tinggi \(d_{out} \times r\) dan matriks lebar \(r \times d_{in}\). LoRA mengambil faktorisasi itu sebagai parametrisasi.</p>
+
+  <h3>Definisi</h3>
+  <p>Untuk satu lapis linear \(h = W_0 x\) dengan bobot beku \(W_0\):</p>
+  $$h = W_0 x + \frac{\alpha}{r}\, B A x, \qquad A \in \mathbb{R}^{r \times d_{in}},\quad B \in \mathbb{R}^{d_{out} \times r},\quad r \ll \min(d_{in}, d_{out})$$
+  <dl class="eq-explain">
+    <dt>\(W_0\)</dt><dd>bobot pretrained, bentuk \(d_{out} \times d_{in}\) (layout <code>nn.Linear.weight</code> di PyTorch); dibekukan</dd>
+    <dt>\(A\)</dt><dd>proyeksi turun: memeras masukan \(x \in \mathbb{R}^{d_{in}}\) menjadi \(r\) angka; dilatih</dd>
+    <dt>\(B\)</dt><dd>proyeksi naik: mengembalikan \(r\) angka ke ruang keluaran \(d_{out}\); dilatih, <b>diinisialisasi nol</b></dd>
+    <dt>\(r\)</dt><dd><span data-g="Rank adaptasi">rank adaptasi</span>: lebar "leher" di antara \(A\) dan \(B\)</dd>
+    <dt>\(\alpha\)</dt><dd><span data-g="Alpha LoRA">alpha LoRA</span>; bersama \(r\) membentuk skala \(s = \alpha / r\)</dd>
+  </dl>
+  <p>Paper LoRA (§4.1) menulis resep inisialisasinya: <i>"We use a random Gaussian initialization for A and zero for B, so ΔW = BA is zero at the beginning of training. We then scale ΔWx by α/r … we simply set α to the first r we try and do not tune it."</i> Library <code>peft</code> 0.22.0 dengan <code>init_lora_weights=True</code> memakai <code>kaiming_uniform_(A, a=√5)</code>, yaitu distribusi seragam \(U(\pm 1/\sqrt{d_{in}})\), dan \(B\) nol (introspeksi <code>LoraLayer.reset_lora_parameters</code>). Opsi <code>"gaussian"</code> memakai normal dengan simpangan baku \(1/r\).</p>
+  <div class="callout intuition">
+    <p>Baca \(BA\) sebagai \(r\) pasang arah. Setiap baris \(A\) adalah satu "detektor": ia mengukur seberapa besar masukan menunjuk ke arah tertentu. Setiap kolom \(B\) adalah satu "arah tulis": hasil detektor yang sesuai dikalikan dengan kolom itu lalu ditambahkan ke keluaran. Dengan r = 16, LoRA hanya boleh berkata "bila masukan mirip 16 pola ini, geser keluaran ke 16 arah itu". Seluruh perilaku baru lapis itu harus muat di dalam 16 pasang aturan tersebut.</p>
+  </div>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Rumus W0 ditambah skala alpha per r kali B kali A, dengan shape tiap matriks untuk q_proj Llama-3.1-8B">
+      <defs>
+        <pattern id="hatch-g2" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-ln" x1="0" y1="0" x2="0" y2="7"/></pattern>
+        <marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      </defs>
+      <g data-tip="<b>W₀ beku</b><br>4.096 × 4.096 = 16.777.216 angka (q_proj Llama-3.1-8B). Hanya dibaca saat training."><rect class="box frozen" x="30" y="40" width="190" height="190" rx="8" fill="url(#hatch-g2)"/><text class="t big" x="125" y="130" text-anchor="middle">W₀</text><text class="s m" x="125" y="150" text-anchor="middle">4.096 × 4.096</text><text class="s" x="125" y="252" text-anchor="middle">beku · 16.777.216</text></g>
+      <text class="t big" x="250" y="141" text-anchor="middle">+</text>
+      <g data-tip="<b>Skala s = α/r</b><br>Mengatur besar update. Default peft: α = 8, r = 8 → s = 1."><text class="t big" x="300" y="141" text-anchor="middle">α/r ·</text></g>
+      <g data-tip="<b>B (d_out × r)</b><br>4.096 × 16 = 65.536 angka. Diinisialisasi NOL, sehingga ΔW = BA = 0 di awal."><rect class="box acc" x="345" y="40" width="26" height="190" rx="4"/><text class="t" x="358" y="30" text-anchor="middle">B</text><text class="s m" x="358" y="252" text-anchor="middle">4.096 × r</text><text class="s" x="358" y="268" text-anchor="middle">awal = 0</text></g>
+      <g data-tip="<b>A (r × d_in)</b><br>16 × 4.096 = 65.536 angka. Acak: U(±1/√4.096) di peft."><rect class="box acc" x="386" y="122" width="190" height="26" rx="4"/><text class="t" x="481" y="114" text-anchor="middle">A</text><text class="s m" x="481" y="168" text-anchor="middle">r × 4.096 · acak</text></g>
+      <text class="t big" x="606" y="141" text-anchor="middle">=</text>
+      <g data-tip="<b>ΔW</b><br>Matriks 4.096 × 4.096 berrank ≤ r. Hanya r(d_in + d_out) angka yang dilatih."><rect class="box acc dash" x="636" y="40" width="190" height="190" rx="8"/><text class="t big" x="731" y="125" text-anchor="middle">ΔW</text><text class="s m" x="731" y="145" text-anchor="middle">4.096 × 4.096</text><text class="s" x="731" y="162" text-anchor="middle">rank ≤ r</text></g>
+      <g data-tip="<b>Parameter terlatih</b><br>r(d_in + d_out) = 16 × 8.192 = 131.072, yaitu 0,78% dari 16.777.216."><text class="t" x="846" y="100">r = 16:</text><text class="t" x="846" y="122"><tspan class="num">131.072</tspan></text><text class="s" x="846" y="140">vs 16.777.216</text><text class="s" x="846" y="156">(0,78%)</text></g>
+      <path class="ln" d="M481 182 V 214 H 371" marker-end="url(#ah-g2)"/>
+      <text class="s" x="390" y="232">x → A x (r angka) → B (A x) → kembali ke d_out</text>
+    </svg>
+    <figcaption><b>Gambar 23.2.</b> \(W_0 + \tfrac{\alpha}{r}BA\) dengan shape untuk <code>q_proj</code> Llama-3.1-8B pada r = 16. Diadaptasi dari Gambar 1 Hu dkk. (2021), digambar ulang.</figcaption>
+  </figure>
+
+  <h3>Hitungan 1: berapa parameter yang dilatih</h3>
+  <p>Hanya \(A\) dan \(B\) yang menjadi <span data-g="Parameter terlatih">parameter terlatih</span>. Hitung isi kedua faktor: \(A\) punya \(r \cdot d_{in}\) angka dan \(B\) punya \(d_{out} \cdot r\) angka, sehingga</p>
+  $$|A| + |B| = r\,d_{in} + d_{out}\,r = r\,(d_{in} + d_{out}) \qquad\text{dibanding}\qquad d_{in}\,d_{out} \text{ untuk full}$$
+  <p>Rasionya \(r(d_{in}+d_{out})/(d_{in}d_{out})\). Untuk matriks persegi \(d \times d\) rasio itu menjadi \(2r/d\). <b>Cek angka:</b> <code>q_proj</code> Llama-3.1-8B (\(d = 4.096\)) pada r = 16 punya \(16 \times 8.192 = 131.072\) parameter terlatih; \(2 \cdot 16 / 4.096 = 0{,}0078125\), tepat 0,78%. Llama-3.1-8B memakai grouped-query attention dengan 32 head query dan 8 head KV berdimensi 128, jadi <code>k_proj</code> dan <code>v_proj</code> berbentuk 1.024 × 4.096, bukan persegi. FFN-nya 14.336.</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>r</th><th class="r"><code>q_proj</code> 4.096×4.096</th><th class="r"><code>k_proj</code> 1.024×4.096</th><th class="r">q+k+v+o, 1 lapis</th><th class="r">q+k+v+o, 32 lapis (% dari 8,03B)</th><th class="r">semua linear, 32 lapis (%)</th></tr></thead>
+      <tbody>
+        <tr><td>8</td><td class="r">65.536 (0,391%)</td><td class="r">40.960</td><td class="r">212.992</td><td class="r">6.815.744 (0,085%)</td><td class="r">20.971.520 (0,261%)</td></tr>
+        <tr><td>16</td><td class="r">131.072 (0,781%)</td><td class="r">81.920</td><td class="r">425.984</td><td class="r">13.631.488 (0,170%)</td><td class="r">41.943.040 (0,522%)</td></tr>
+        <tr><td>64</td><td class="r">524.288 (3,125%)</td><td class="r">327.680</td><td class="r">1.703.936</td><td class="r">54.525.952 (0,679%)</td><td class="r">167.772.160 (2,089%)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Total 8.030.261.248 yang dipakai sebagai penyebut cocok persis dengan jumlah tensor di <code>safetensors</code> resmi (rinciannya di <a href="../m20-bedah-model-terbuka/index.html#s-hitung-persis">M20</a>). Rumus yang sama dicek dengan <code>peft</code> pada SmolLM2-135M (d = 576, K/V 192, FFN 1.536, 30 lapis): r = 8 di q, v memberi 460.800 parameter terlatih; r = 8 di tujuh proyeksi 2.442.240; r = 16 4.884.480; r = 64 19.537.920. Semuanya sama dengan \(\sum r(d_{in}+d_{out})\).</p>
+  <p>Perhatikan ujung kecilnya: pada GPT mini kursus (d = 32, 29.312 parameter), rank 8 sudah menambah 8.192 parameter terlatih, setara 28% parameter model (21,84% bila penyebutnya ikut memuat adapter, seperti keluaran kode di bawah). LoRA baru benar-benar hemat bila \(d\) jauh lebih besar dari \(r\).</p>
+
+  <h3>Hitungan 2: mengapa keluaran awal tidak berubah sama sekali</h3>
+  <p>Dengan \(B = 0\), untuk setiap masukan \(x\):</p>
+  $$B A x = 0 \cdot (A x) = 0 \quad\Longrightarrow\quad h = W_0 x + \tfrac{\alpha}{r}\cdot 0 = W_0 x$$
+  <p>Ini kesamaan eksak, bukan aproksimasi: suku tambahannya nol persis, jadi tidak ada pembulatan floating point yang bisa membedakan hasilnya. Karena setiap lapis memberi keluaran identik, seluruh jaringan memberi logit identik. Diukur: max |Δlogit| = 0,0 untuk SmolLM2-135M dengan <code>peft</code> (kalimat 12 token) dan 0,0 untuk <code>LoRALinear</code> buatan sendiri pada GPT mini gaya GPT-2 maupun Llama (keluaran kode di bawah). Training jadi mulai tepat dari model pretrained, tanpa "kejutan" acak di langkah pertama.</p>
+
+  <h3>Akibat yang jarang diajarkan: langkah pertama hanya menggerakkan B</h3>
+  <p>Misalkan \(g = \partial L / \partial h\) (gradien loss terhadap keluaran lapis) dan \(s = \alpha / r\). Dari \(h = W_0x + s\,B(Ax)\), dengan aturan rantai:</p>
+  $$\frac{\partial L}{\partial B} = s\, g\, (A x)^\top, \qquad \frac{\partial L}{\partial A} = s\, B^\top g\, x^\top$$
+  <dl class="eq-explain">
+    <dt>\(g\)</dt><dd>vektor \(d_{out}\); hasil backward dari lapis-lapis di atas</dd>
+    <dt>\((Ax)^\top\)</dt><dd>vektor baris \(r\): masukan yang sudah diperas \(A\); \(\partial L/\partial B\) berbentuk \(d_{out} \times r\)</dd>
+    <dt>\(B^\top g\)</dt><dd>vektor \(r\): gradien yang dikirim balik lewat \(B\); \(\partial L/\partial A\) berbentuk \(r \times d_{in}\)</dd>
+  </dl>
+  <p>Saat \(B = 0\), \(\partial L/\partial A = s \cdot 0^\top g\, x^\top = 0\), sedangkan \(\partial L/\partial B \ne 0\) karena \(A\) acak sehingga \(Ax \ne 0\). Jadi langkah pertama hanya mengubah \(B\); mulai langkah kedua \(A\) ikut bergerak. Bila \(A\) dan \(B\) <b>sama-sama</b> nol, kedua gradien nol selamanya (titik pelana: titik datar yang bukan minimum; karena gradiennya nol, training tidak bergerak dari sana). Itulah sebabnya tepat satu faktor dibuat acak.</p>
+  <p><b>Cek numerik</b> (vektor uji R23 <code>tv_lora_layer</code>, bisa dihitung dengan kertas): \(W_0 = \begin{bmatrix}1 & 2\\ 0 & -1\\ 0{,}5 & 0{,}5\end{bmatrix}\), \(A = [0{,}1\;\; -0{,}2]\), \(B = 0\), \(x = (1, 3)\), \(\alpha = 2\), \(r = 1\) (jadi \(s = 2\)), target \(t = (1, 0, 0)\), loss \(\tfrac12\lVert y - t\rVert^2\).</p>
+  <ol class="steps">
+    <li>\(Ax = 0{,}1 \cdot 1 - 0{,}2 \cdot 3 = -0{,}5\); \(y_0 = W_0 x = (7, -3, 2)\) karena \(B = 0\). Loss \(= \tfrac12(6^2 + 3^2 + 2^2) = 24{,}5\).</li>
+    <li>\(g = y_0 - t = (6, -3, 2)\). \(\partial L/\partial B = s\,g\,(Ax) = 2 \cdot (6, -3, 2) \cdot (-0{,}5) = (-6, 3, -2)^\top\); \(\partial L/\partial A = (0, 0)\).</li>
+    <li>Satu langkah SGD dengan lr 0,1: \(B = (0{,}6;\, -0{,}3;\, 0{,}2)^\top\). Keluaran baru \(y_1 = y_0 + s\,B(Ax) = (6{,}4;\, -2{,}7;\, 1{,}8)\), loss 19,845.</li>
+    <li>Sekarang \(B \ne 0\): \(B^\top g_1 = 0{,}6 \cdot 5{,}4 + (-0{,}3)(-2{,}7) + 0{,}2 \cdot 1{,}8 = 4{,}41\), jadi \(\partial L/\partial A = 2 \cdot 4{,}41 \cdot (1, 3) = (8{,}82;\, 26{,}46)\). A mulai belajar.</li>
+  </ol>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-lora.png" src="../../videos/v-lora.mp4" aria-label="Video: update low-rank, LoRA"></video>
+    <figcaption><b>Video 80 detik, bernarasi.</b> Satu matriks q_proj Llama 3.1 8B berukuran 4.096 × 4.096 = 16.777.216 angka. LoRA r = 16 membekukan W dan hanya melatih B (4.096 × 16) dan A (16 × 4.096): 131.072 angka (0,78%), atau 41.943.040 (0,522%) untuk semua lapis linear. B dimulai dari nol, jadi keluaran awal identik dengan base. Perubahan hanya terjadi di ruang kolom B: pada r = 1 semua panah sejajar arah b, dan masukan di null(A) tidak bergeser (contoh Lab 23.1: x = (1, 2, 3) → Δ = (0; 1; 0)). Setelah training, W' = W + (α/r)·B·A dilebur tanpa latensi tambahan. Terakhir, spektrum ΔW SmolLM2 di L0.q_proj: rank 16 menangkap 79,1% energinya, dan secara fungsional rank 64 memulihkan ±85% efeknya (KL 0,97 → 0,15). Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <h3>Hanya bisa berubah di dalam subruang kecil</h3>
+  <p>Rumus \(\Delta h = s\,B(Ax)\) punya tafsir geometris yang penting. \(A\) hanya "mendengar" komponen masukan di ruang barisnya: masukan yang tegak lurus semua baris \(A\) (ruang nol \(A\)) tidak mengubah apa pun. \(B\) hanya bisa "menulis" ke ruang kolomnya: berapa pun masukannya, perubahan keluaran selalu kombinasi \(r\) kolom \(B\). Untuk r = 1 seluruh perubahan sejajar satu garis. Lab berikut menggambarnya di tiga dimensi.</p>
+
+  <div class="lab" id="lab-delta-w-3d" data-tags="3D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">ΔW = B·A di Ruang 3D</h3></div>
+    <p class="lab-goal">Yang harus disadari: LoRA hanya bisa mengubah keluaran di dalam subruang kecil yang dipilihnya. Untuk r = 1 semua panah perubahan sejajar satu garis (arah b), dan masukan di bidang null(A) tidak berubah sama sekali; untuk r = 2 perubahan terkurung di satu bidang. α hanya memanjangkan panah, tidak memutar arahnya.</p>
+    <div class="lab-body">
+      <div class="lab-stage"><div class="v3-host"></div>
+        <p class="stage-cap">200 titik masukan di bola satuan: abu = \(y_0 = Wx\), hijau = \(y = Wx + \tfrac{\alpha}{r}BAx\); panah merah muda untuk 30 titik. r = 1: tabung merah muda = ruang kolom B, bidang biru = null(A). r = 2: bidang biru = ruang kolom B, garis kuning putus = null(A).</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Rank r</span><div class="seg" data-c="r" role="group" aria-label="Rank r"><button type="button" data-value="1" class="on">r = 1</button><button type="button" data-value="2">r = 2</button></div></div>
+        <label class="ctrl"><span>α (skala α/r)</span><output></output><input type="range" data-c="alpha" min="0" max="4" step="0.1" value="1"></label>
+        <label class="ctrl"><span>Arah b₁ (azimut °)</span><output></output><input type="range" data-c="bAz" min="0" max="360" step="5" value="90"></label>
+        <label class="ctrl"><span>W</span><select data-c="W"><option value="I">identitas I</option><option value="rot">rotasi 30° pada sumbu z</option><option value="diag">diag(1,5; 1; 0,5)</option></select></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="acak">Acak A, B</button><button class="btn sm" type="button" data-c="awal">Kembali ke awal</button></div>
+        <label class="toggle"><input type="checkbox" data-c="nul" checked> Tampilkan bidang</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="m23-note" data-role="note"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Awal (r = 1, a₁ = sumbu x, b₁ = sumbu y, α = 1, W = I): readout menunjukkan sudut terbesar antara panah perubahan dan garis b = <b>0°</b>, dan masukan di null(A) (di sini arah sumbu y) berubah <b>0</b>. Masukan \(x = (1, 2, 3)\) menjadi \((1, 3, 3)\): hanya koordinat y yang bertambah 1.</li>
+        <li>Geser α ke 2: \(x = (1, 2, 3)\) menjadi \((1, 4, 3)\), Δ = (0, 2, 0). Arah semua panah tetap; hanya panjangnya dua kali.</li>
+        <li>Pilih r = 2: dua kolom B membentuk bidang biru, dan readout "jarak terjauh dari bidang" tetap 0 (dalam pembulatan). Klik "Acak A, B" beberapa kali: bidangnya berpindah, tetapi panah tidak pernah keluar dari bidang.</li>
+        <li>Ganti W ke rotasi: titik abu ikut berputar, tetapi panah perubahan tetap sejajar ruang kolom B. LoRA tidak peduli seperti apa W; ia hanya menambahkan.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Melebur adapter: tanpa latensi saat inferensi</h3>
+  <p>Setelah training, update bisa dijumlahkan ke bobot:</p>
+  $$W_{merged} = W_0 + \tfrac{\alpha}{r} B A, \qquad W_0 = W_{merged} - \tfrac{\alpha}{r} B A \;\;\text{(unmerge)}$$
+  <p>Model hasil lebur berarsitektur sama dengan base, sehingga biaya inferensinya sama. Kebalikannya, <i>unmerge</i>, mengembalikan \(W_0\) untuk menukar tugas (paper LoRA §4.2). Selisih numeriknya murni pembulatan float32: diukur pada GPT mini kursus, logit model ter-merge berbeda paling banyak 5,1·10⁻⁷ dari model adapter, dan unmerge mengembalikan \(W_0\) dengan galat paling banyak 1,4·10⁻⁸. Pada SmolLM2-135M dengan <code>peft</code>, logit berskala puluhan berbeda 2,0·10⁻⁴.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "LoRA menambah lapis baru sehingga inferensi selalu lebih lambat."</b> Salah bila adapter dilebur: model akhir tidak punya lapis tambahan. Benar hanya bila adapter sengaja dibiarkan terpisah, misalnya agar satu server bisa menukar adapter per permintaan. Cabang tambahan itu memang menambah dua perkalian matriks kecil per lapis.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>LoRA untuk melayani banyak tugas.</b> Argumen ekonomi terkuat LoRA ada di serving: satu base di memori GPU, adapter kecil ditukar per permintaan. Paper LoRA menghitungnya untuk GPT-3: base 350 GB sekali, ditambah 35 MB per tugas. Video Edward Hu (penemu LoRA, 9 Jan 2024) menautkan implementasi komunitas yang melatih atau menyajikan banyak modul LoRA dalam satu batch (S-LoRA, BLoRA, multi-lora-fine-tune). Mesin inferensi umum dibahas di <a href="../m39-inference-serving/index.html#s-mesin-inferensi">M39</a>. Di sana yang dibahas hanya satu sisi multi-adapter: ID adapter LoRA ikut di-hash prefix cache vLLM, sehingga satu base model bisa melayani banyak adapter tanpa cache yang tercampur (<a href="../m39-inference-serving/index.html#s-prefix-caching">M39</a>). Teknik batching banyak adapter seperti S-LoRA tidak dirinci kursus ini.</p>
+  </div>
+
+  <h3>Kode: LoRALinear dari nol</h3>
+  <p>Proyek benang merah kursus kini punya <code>project/llm_mini/lora.py</code>. Intinya satu kelas yang membungkus <code>nn.Linear</code> yang sudah ada. Dua fungsi pendampingnya, <code>apply_lora</code> (bekukan semua parameter lalu ganti lapis bernama <code>c_attn</code>, <code>c_proj</code>, <code>c_fc</code>, <code>w1</code>, <code>w2</code>, <code>w3</code>) dan <code>merge_lora</code> (setara <code>merge_and_unload</code>), ada di berkas yang sama.</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/lora.py" data-verif="smoke" data-verif-note="diuji project/tests/test_smoke_lora.py (8 tes, ±15 detik) dan code/lora_dari_nol.py">
+<script type="text/plain">
+class LoRALinear(nn.Module):
+    """y = x W0ᵀ + b + s · dropout(x) Aᵀ Bᵀ. Hanya A dan B yang dilatih."""
+    def __init__(self, base: nn.Linear, r=8, alpha=16.0, dropout=0.0, rslora=False):
+        super().__init__()
+        self.base, self.r = base, r
+        self.scaling = alpha / math.sqrt(r) if rslora else alpha / r
+        self.A = nn.Parameter(torch.empty(r, base.in_features))
+        self.B = nn.Parameter(torch.zeros(base.out_features, r))   # B = 0 → ΔW = 0
+        nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))           # U(±1/√in), seperti peft
+        self.drop = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
+        self.merged = False
+        for p in self.base.parameters():                           # W0 dan b beku
+            p.requires_grad_(False)
+
+    def delta_weight(self):                                        # (out, in)
+        return (self.B @ self.A) * self.scaling
+
+    def forward(self, x):
+        y = self.base(x)
+        if self.merged:                                            # sudah dilebur: jangan dihitung dua kali
+            return y
+        return y + (self.drop(x) @ self.A.t() @ self.B.t()) * self.scaling
+
+    @torch.no_grad()
+    def merge(self):                                               # W ← W0 + s·BA
+        if not self.merged:
+            self.base.weight += self.delta_weight(); self.merged = True
+
+    @torch.no_grad()
+    def unmerge(self):                                             # W ← W − s·BA
+        if self.merged:
+            self.base.weight -= self.delta_weight(); self.merged = False
+</script>
+    <ol class="ann">
+      <li data-lines="6">Skala \(s\): \(\alpha/r\) standar, atau \(\alpha/\sqrt{r}\) untuk rsLoRA (bagian varian).</li>
+      <li data-lines="7-9">\(A\) berbentuk \((r, d_{in})\) dan diacak; \(B\) berbentuk \((d_{out}, r)\) dan nol. Urutan shape mengikuti layout <code>nn.Linear.weight</code> \((d_{out}, d_{in})\), jadi \(BA\) langsung sebangun dengan \(W_0\).</li>
+      <li data-lines="12-13">Membekukan bobot base. <code>apply_lora</code> juga membekukan semua parameter lain (embedding, norm) sebelum menyisipkan lapis ini.</li>
+      <li data-lines="22">Cabang LoRA dihitung sebagai \((xA^\top)B^\top\): perkalian dengan matriks sempit lebih dulu, jadi biayanya \(r(d_{in}+d_{out})\) per token, bukan \(d_{in}d_{out}\).</li>
+      <li data-lines="24-32">Merge/unmerge in-place di bawah <code>torch.no_grad()</code>; bendera <code>merged</code> mencegah update dihitung dua kali.</li>
+    </ol>
+  </div>
+  <p>Keluaran nyata <code>code/lora_dari_nol.py</code> (20 langkah AdamW lr 10⁻² pada <b>satu</b> batch acak 4 × 32 token; uji kode, bukan training; ±10 detik):</p>
+  <pre class="code-out">gpt2 r=1: terlatih=1024 total=30336 (3.38%) · lapis LoRA=8 · init max|Δlogit|=0.0e+00 · langkah 1: max|∂L/∂A|=0.0e+00, min max|∂L/∂B|=5.1e-03, beku bergradien=0 · loss 4.4986→4.3584 · merge vs adapter=3.5e-07 · merge_lora=3.5e-07 · galat W unmerge=7.5e-09
+gpt2 r=4: terlatih=4096 total=33408 (12.26%) · lapis LoRA=8 · init max|Δlogit|=0.0e+00 · … · loss 4.4986→4.1983 · merge vs adapter=3.3e-07 · …
+gpt2 r=8: terlatih=8192 total=37504 (21.84%) · lapis LoRA=8 · init max|Δlogit|=0.0e+00 · … · loss 4.4986→4.1244 · merge vs adapter=5.1e-07 · galat W unmerge=1.4e-08
+llama r=4: terlatih=4416 total=32480 (13.60%) · lapis LoRA=10 · init max|Δlogit|=0.0e+00 · langkah 1: max|∂L/∂A|=0.0e+00, min max|∂L/∂B|=9.2e-04, beku bergradien=0 · loss 4.4922→4.1749 · merge vs adapter=4.8e-07 · …</pre>
+  <p>Semua prediksi turunan di atas terlihat: logit awal identik (0,0), pada langkah pertama gradien \(A\) nol di setiap lapis sementara gradien \(B\) tidak, bobot beku tidak menerima gradien, loss turun, dan merge mengubah logit hanya di digit ketujuh. Pada gaya GPT-2 nama <code>c_proj</code> dipakai di attention <b>dan</b> MLP, sehingga ada 8 lapis LoRA untuk 2 blok; gaya Llama punya 10 (c_attn, c_proj, w1, w2, w3).</p>
+  <div class="fn-ref" data-fns="torch.nn.Module,torch.nn.Linear,torch.nn.Parameter,torch.nn.init.kaiming_uniform_,torch.zeros,torch.nn.Dropout,torch.no_grad"></div>
+</section>
+
+<!-- ===================================================================== 3 BUKTI LOW-RANK -->
+<section class="sec" id="s-bukti-lowrank" data-title="Menguji hipotesis low-rank">
+  <h2>Seberapa low-rank update fine-tuning yang nyata?</h2>
+  <p>Hipotesis rank intrinsik terdengar masuk akal. Mari mengujinya dari dua arah: bukti yang dikutip paper LoRA, lalu selisih bobot sepasang model publik yang bisa kita unduh sendiri.</p>
+
+  <h3>Bukti dari paper LoRA</h3>
+  <p>Tabel 6 paper LoRA (GPT-3 175B, akurasi validasi, LoRA di \(W_q\) dan \(W_v\)) <span class="claim" data-claim="resmi"></span> mengejutkan penulisnya sendiri: rank 1 sudah cukup.</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>Tugas, modul</th><th class="r">r = 1</th><th class="r">r = 2</th><th class="r">r = 4</th><th class="r">r = 8</th><th class="r">r = 64</th></tr></thead>
+      <tbody>
+        <tr><td>MultiNLI, \(W_q, W_v\)</td><td class="r">91,3</td><td class="r">91,4</td><td class="r">91,3</td><td class="r">91,6</td><td class="r">91,4</td></tr>
+        <tr><td>WikiSQL, \(W_q, W_v\)</td><td class="r">73,4</td><td class="r">73,3</td><td class="r">73,7</td><td class="r">73,8</td><td class="r">73,5</td></tr>
+        <tr><td>WikiSQL, \(W_q\) saja</td><td class="r">68,8</td><td class="r">69,6</td><td class="r">70,5</td><td class="r">70,4</td><td class="r">70,0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Hu dkk. 2021, arXiv:2106.09685 Tabel 6 (teks ar5iv; ketiga baris dicocokkan reviewer dengan ar5iv, termasuk baris W_q yang tidak ada di riset R23)" data-tanggal="25 Des 2026"></p>
+  <p>Rank 64 tidak lebih baik dari rank 8. Paper itu sendiri memberi peringatan di catatan kaki 6: rank kecil tidak diharapkan bekerja untuk setiap tugas, misalnya bila tugas hilir berbahasa lain dari bahasa pretraining. Dan perhatikan kondisinya: GPT-3, hanya matriks attention, dua tugas klasifikasi dan text-to-SQL.</p>
+
+  <h3>Alat ukurnya: energi spektrum</h3>
+  <p>Untuk menilai seberapa low-rank sebuah \(\Delta W\), pakai nilai singularnya \(\sigma_1 \ge \sigma_2 \ge \dots\) (<span data-g="SVD">SVD</span>, M02). Teorema Eckart–Young mengatakan <span data-g="Low-rank approximation">aproksimasi rank-r</span> terbaik \(\Delta W_r\) menyimpan \(r\) suku teratas, dan galat Frobenius-nya adalah akar jumlah kuadrat sisa nilai singular. Dibagi norma \(\Delta W\) sendiri, \(\lVert\Delta W\rVert_F^2 = \sum_i \sigma_i^2\):</p>
+  $$E(r) = \frac{\sum_{i \le r} \sigma_i^2}{\sum_i \sigma_i^2}, \qquad \frac{\lVert \Delta W - \Delta W_r \rVert_F}{\lVert \Delta W \rVert_F} = \sqrt{\frac{\sum_{i>r}\sigma_i^2}{\sum_i \sigma_i^2}} = \sqrt{1 - E(r)}$$
+  <dl class="eq-explain">
+    <dt>\(E(r)\)</dt><dd>energi kumulatif: bagian "massa" kuadrat \(\Delta W\) yang tertangkap \(r\) arah teratas</dd>
+    <dt>\(r_{90}\)</dt><dd>rank terkecil dengan \(E(r) \ge 0{,}9\); makin kecil, makin low-rank</dd>
+  </dl>
+  <p><b>Cek numerik:</b> bila galat rank-16 = 0,936, maka \(E(16) = 1 - 0{,}936^2 = 1 - 0{,}876 = 0{,}124\). Rank 16 hanya menangkap 12,4% energi.</p>
+
+  <h3>Eksperimen: SmolLM2-135M → SmolLM2-135M-Instruct</h3>
+  <p>HuggingFaceTB merilis <span data-g="Base model">base model</span> SmolLM2-135M dan versi instruct-nya, hasil fine-tuning penuh (SFT lalu DPO; <a href="../m22-instruction-tuning/index.html#s-sft">M22</a>, <a href="../m24-preferensi-rl/index.html#s-dpo">M24</a>). Keduanya Apache-2.0. Selisih bobotnya adalah update fine-tuning nyata, dan kita bisa menghitungnya tanpa training apa pun: kurangkan dua checkpoint, lalu ambil SVD. Skrip <code>code/delta_bobot.py</code> melakukannya untuk 35 matriks (lapis 0, 7, 15, 22, 29 × tujuh proyeksi), dengan dua pembanding: spektrum \(W\) base sendiri, dan matriks Gaussian acak berbentuk sama dengan norma Frobenius sama.</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>Matriks</th><th>shape (out×in)</th><th class="r">‖ΔW‖/‖W‖</th><th class="r">r₉₀ ΔW</th><th class="r">galat rank-16 ΔW</th><th class="r">galat rank-16 acak</th><th class="r">r₉₀ W sendiri</th></tr></thead>
+      <tbody>
+        <tr><td>L0.q_proj</td><td>576×576</td><td class="r">0,059</td><td class="r">37</td><td class="r">0,458</td><td class="r">0,949</td><td class="r">65</td></tr>
+        <tr><td>L0.v_proj</td><td>192×576</td><td class="r">0,328</td><td class="r">22</td><td class="r">0,360</td><td class="r">0,906</td><td class="r">130</td></tr>
+        <tr><td>L7.o_proj</td><td>576×576</td><td class="r">0,079</td><td class="r">142</td><td class="r">0,658</td><td class="r">0,949</td><td class="r">225</td></tr>
+        <tr><td>L15.q_proj</td><td>576×576</td><td class="r">0,094</td><td class="r">194</td><td class="r">0,862</td><td class="r">0,948</td><td class="r">173</td></tr>
+        <tr><td>L15.v_proj</td><td>192×576</td><td class="r">0,066</td><td class="r">117</td><td class="r">0,822</td><td class="r">0,905</td><td class="r">135</td></tr>
+        <tr><td>L15.down_proj</td><td>576×1.536</td><td class="r">0,075</td><td class="r">349</td><td class="r">0,936</td><td class="r">0,966</td><td class="r">364</td></tr>
+        <tr><td>L22.gate_proj</td><td>1.536×576</td><td class="r">0,107</td><td class="r">345</td><td class="r">0,938</td><td class="r">0,966</td><td class="r">360</td></tr>
+        <tr><td>L29.o_proj</td><td>576×576</td><td class="r">0,054</td><td class="r">189</td><td class="r">0,872</td><td class="r">0,948</td><td class="r">220</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="code/delta_bobot.py atas HuggingFaceTB/SmolLM2-135M rev 93efa2f dan SmolLM2-135M-Instruct rev 12fd25f (Apache-2.0); aset delta-finetune" data-tanggal="dijalankan 25 Des 2026"></p>
+  <p>Membaca tabel ini dengan jujur: hanya lapis 0 yang benar-benar low-rank (<code>q_proj</code> dan <code>v_proj</code> lapis 0 menangkap 90% energi dengan rank 37 dan 22). Di lapis 15–29, aproksimasi rank-16 masih menyisakan galat 0,80–0,95, hanya sedikit lebih baik dari matriks acak (0,90–0,97). Di <code>L15.q_proj</code>, \(\Delta W\) bahkan "lebih tinggi" dari \(W\) sendiri (r₉₀ 194 vs 173). Hanya 0,44–4,95% elemen bf16 yang tidak berubah sama sekali. Lab berikut memperlihatkan seluruh 35 matriks.</p>
+
+  <div class="lab" id="lab-lora-rank" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Seberapa Low-rank Update Fine-tuning?</h3></div>
+    <p class="lab-goal">Yang harus disadari: hipotesis low-rank pada update nyata SmolLM2 hanya benar sebagian. Spektrum ΔW di lapis tengah landai seperti bobot itu sendiri, tetapi secara fungsional sebagian besar efek fine-tuning kembali di rank 16–64. Mode kedua menghitung SVD bobot model 260K langsung di browser.</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <canvas data-role="kurva" aria-label="Kurva energi kumulatif atau galat rank-r untuk delta W, W, dan matriks acak, dengan garis vertikal di rank terpilih"></canvas>
+        <canvas data-role="heat" aria-label="Heatmap 5 lapis kali 7 proyeksi: galat rank-r atau r90 untuk setiap matriks; klik sel untuk memilih matriks"></canvas>
+        <canvas data-role="fungsi" aria-label="Batang KL divergence ke model instruct dan persen top-1 sama untuk rank 0 sampai penuh, serta base murni"></canvas>
+        <p class="stage-cap">Atas: spektrum matriks terpilih (sumbu x log). Tengah: ringkasan 35 matriks; klik sel untuk memilih. Bawah: uji fungsional, mengganti semua ΔW dengan aproksimasi rank-r (6 prompt chat).</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Matriks</span><select data-c="mat"></select></label>
+        <label class="ctrl"><span>Rank r</span><output></output><input type="range" data-c="rlog" min="0" max="9.5" step="0.5" value="4" aria-label="Rank r, skala log 2"></label>
+        <div class="ctrl"><span>Metrik kurva</span><div class="seg" data-c="metrik" role="group" aria-label="Metrik"><button type="button" data-value="E" class="on">energi kumulatif</button><button type="button" data-value="err">galat rank-r</button></div></div>
+        <div class="ctrl"><span>Warna heatmap</span><div class="seg" data-c="heatm" role="group" aria-label="Warna heatmap"><button type="button" data-value="err" class="on">galat rank-r</button><button type="button" data-value="r90">r₉₀</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="showW" checked> Kurva W sendiri</label>
+        <label class="toggle"><input type="checkbox" data-c="showG" checked> Kurva matriks acak</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="aset delta-finetune: SmolLM2-135M (93efa2f) vs SmolLM2-135M-Instruct (12fd25f), Apache-2.0, code/delta_bobot.py + delta_fungsional.py; mode 260K: SVD Jacobi di browser atas stories260K (karpathy/tinyllamas, MIT)" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Awal: <code>L0.q_proj</code>, r = 16. Readout: rank-16 menangkap <b>79,1%</b> energi, galat <b>0,458</b>, r₉₀ = 37, sedangkan matriks acak hanya bergalat 0,949. Ini kasus terbaik hipotesis low-rank.</li>
+        <li>Pilih <code>L15.down_proj</code>: galat rank-16 naik ke <b>0,936</b> (energi 12,4%), r₉₀ = 349, hampir sama dengan acak (0,966). Kurva ΔW dan kurva W hampir berimpit: update di lapis tengah tidak lebih low-rank dari bobotnya.</li>
+        <li>Klik "r₉₀" pada heatmap: hanya empat sel lapis 0 (k, q, v, o; r₉₀ 22–52) yang jelas berbeda dari sisanya. Klik satu sel untuk memilih matriks itu.</li>
+        <li>Lihat panel bawah: rank 16 menurunkan KL dari 0,966 ke <b>0,371</b> (menutup 61,6% celah), rank 64 ke 0,150 (84,5%). Spektrumnya tinggi, tetapi efeknya terkonsentrasi.</li>
+        <li>Pilih matriks "260K · wq L0" (bobot, bukan selisih): SVD dihitung di browser, σ₁ = 10,800, r₉₀ = 14, galat rank-16 = 0,277 (geser r ke 8: 0,414), sedangkan matriks acak bergalat 0,614. Bobot terlatih pun hanya sebagian low-rank.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Uji fungsional: rank kecil memulihkan sebagian besar efek</h3>
+  <p>Spektrum mengukur bentuk matriks, bukan perilaku model. Skrip <code>code/delta_fungsional.py</code> menguji perilaku: semua 210 matriks proyeksi model instruct diganti \(W_{base} + \Delta W_r\) (embedding dan norm tetap instruct), lalu diukur <span data-g="KL divergence">KL divergence</span> distribusi token terhadap model instruct asli pada jawaban greedy-nya untuk 6 prompt chat.</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>rank</th><th class="r">0</th><th class="r">1</th><th class="r">4</th><th class="r">16</th><th class="r">64</th><th class="r">128</th><th class="r">256</th><th class="r">penuh</th><th class="r">base murni</th></tr></thead>
+      <tbody>
+        <tr><td>KL (nat/token)</td><td class="r">0,966</td><td class="r">0,826</td><td class="r">0,717</td><td class="r">0,371</td><td class="r">0,150</td><td class="r">0,072</td><td class="r">0,021</td><td class="r">0</td><td class="r">1,126</td></tr>
+        <tr><td>top-1 sama</td><td class="r">62,4%</td><td class="r">63,9%</td><td class="r">66,8%</td><td class="r">74,8%</td><td class="r">83,7%</td><td class="r">88,1%</td><td class="r">93,6%</td><td class="r">100%</td><td class="r">59,4%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="code/delta_fungsional.py (inferensi CPU, 6 prompt, ≤ 40 token jawaban; angka ilustratif, bukan benchmark)" data-tanggal="dijalankan 25 Des 2026"></p>
+  <p>Rank 16 menutup \((0{,}966 - 0{,}371)/0{,}966 = 61{,}6\%\) celah KL, dan rank 64 menutup 84,5%. Empat hal harus dibaca bersama:</p>
+  <ol>
+    <li><b>Update full fine-tuning nyata di model ini berdimensi tinggi.</b> Ini sejalan dengan Biderman dkk. (2024): full fine-tuning mempelajari perturbasi dengan rank 10–100 kali konfigurasi LoRA tipikal.</li>
+    <li><b>Efek fungsionalnya terkonsentrasi.</b> Beberapa arah teratas membawa sebagian besar perubahan perilaku.</li>
+    <li><b>Ini aproksimasi pasca-hoc.</b> Kita memotong update yang <i>ditemukan</i> full fine-tuning. LoRA yang dilatih dari awal mencari solusi lain di dalam ruang rank-r, dan solusi itu bisa sama baiknya untuk tugasnya.</li>
+    <li><b>Sampelnya kecil.</b> 6 prompt dan ≤ 40 token jawaban; angkanya ilustratif. Selain itu, dari luar tidak bisa dipastikan SFT dimulai dari checkpoint yang identik bit per bit dengan rilis base; bila tidak, sebagian ΔW mencerminkan perbedaan pretraining (belum terverifikasi).</li>
+  </ol>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "LoRA selalu setara fine-tuning penuh."</b> Tidak selalu. Biderman dkk. (2024): pada kode dan matematika, baik instruction fine-tuning (±100 ribu pasangan) maupun continued pretraining (20 miliar token), LoRA standar <i>"substantially underperforms full finetuning"</i>. Thinking Machines (29 Sep 2025): LoRA setara full fine-tuning hanya dalam "low-regret regime", yaitu dataset post-training kecil–menengah dan RL, LoRA di semua lapis, dan LR disetel; untuk dataset yang melebihi kapasitas adapter, LoRA kalah. Shuttleworth dkk. (2024) menambahkan bahwa walaupun skornya mirip, bobot hasil LoRA berbeda secara spektral dari hasil full fine-tuning (bagian <a href="#s-lupa">lupa katastrofik</a>).</p>
+  </div>
+
+  <h3>Kode: selisih checkpoint tanpa memuat model</h3>
+  <p><code>delta_bobot.py</code> membaca berkas safetensors secara langsung. Formatnya sederhana: 8 byte panjang header, header JSON berisi nama, dtype, shape, dan offset tiap tensor, lalu data mentah. Bf16 adalah 16 bit atas float32, jadi konversinya cukup geser bit; skrip ini tidak butuh torch.</p>
+  <div class="code" data-lang="python" data-file="code/delta_bobot.py" data-verif="dijalankan" data-verif-note="numpy, ±17 detik, keluaran nyata di bawah">
+<script type="text/plain">
+class SafeTensors:
+    def __init__(self, path):
+        with open(path, "rb") as f:
+            n = int.from_bytes(f.read(8), "little")         # panjang header (uint64)
+            self.header = json.loads(f.read(n))
+        self.offset = 8 + n
+        self.mm = np.memmap(path, dtype=np.uint8, mode="r")
+
+    def get(self, name):
+        info = self.header[name]; a, b = info["data_offsets"]
+        raw = self.mm[self.offset + a: self.offset + b]
+        x = (raw.view(np.uint16).astype(np.uint32) << 16).view(np.float32)   # bf16 → float32
+        return x.reshape(info["shape"])
+
+def spectrum_stats(W_base, W_ft, rs=(1, 2, 4, 8, 16, 32, 64, 128, 256)):
+    d = W_ft.astype(np.float64) - W_base.astype(np.float64)
+    s = np.linalg.svd(d, compute_uv=False)                   # σ menurun
+    c = np.cumsum(s ** 2) / np.sum(s ** 2)                   # energi kumulatif E(r)
+    k = lambda q: int(np.searchsorted(c, q) + 1)             # rank terkecil dengan E ≥ q
+    err = {r: float(np.sqrt(max(0.0, 1.0 - c[min(r, len(c)) - 1]))) for r in rs}
+    return {"sigma": s, "r50": k(0.5), "r90": k(0.9), "r99": k(0.99), "err": err}
+
+pb = hf_hub_download("HuggingFaceTB/SmolLM2-135M", "model.safetensors",
+                     revision="93efa2f097d58c2a74874c7e644dbc9b0cee75a2", local_files_only=True)
+</script>
+    <ol class="ann">
+      <li data-lines="4-5">Header dibaca sebagai JSON; tidak ada kode yang dieksekusi dari berkas, salah satu alasan safetensors dipilih ketimbang pickle.</li>
+      <li data-lines="12">Satu nilai bf16 = 16 bit atas float32. Menggeser ke kiri 16 bit lalu membaca sebagai float32 memberi nilai yang persis sama.</li>
+      <li data-lines="16">Selisih dihitung di float64. Kedua bobot bf16 sehingga selisihnya eksak; nilai singular kecil tidak tenggelam oleh pembulatan.</li>
+      <li data-lines="20">Rumus galat \(\sqrt{1 - E(r)}\) dari Eckart–Young. Fungsi yang sama ada di <code>project/llm_mini/lora.py</code> (<code>spectrum_stats</code>).</li>
+      <li data-lines="23-24">Revisi dipin supaya angka bisa diulang; <code>local_files_only=True</code> memakai cache tanpa jaringan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">matriks         shape        |ΔW|/|W|  tak-berubah%  r50  r90  r99 | galat r8  r16   r64 | W r90 | acak r90 galat16
+L0.q_proj       [576, 576]     0.0590     2.67        5   37  187 | 0.599 0.458 0.234 |    65 |   294 0.949
+L0.v_proj       [192, 576]     0.3278     0.44        2   22  106 | 0.464 0.360 0.167 |   130 |   140 0.906
+L15.down_proj   [576, 1536]    0.0754     2.70      107  349  526 | 0.963 0.936 0.803 |   364 |   410 0.966
+L22.gate_proj   [1536, 576]    0.1070     1.84      106  345  519 | 0.966 0.938 0.803 |   360 |   411 0.966
+…
+rentang galat rank-16 lapis 15–29: 0.798–0.948 (acak 0.905–0.966)
+elemen tak berubah: 0.44–4.95%
+tulis out/delta.json (395,700 byte) · 35 matriks · 16.2 detik</pre>
+  <div class="fn-ref" data-fns="numpy.linalg.svd,numpy.memmap,huggingface_hub.hf_hub_download,torch.linalg.svd"></div>
+</section>
+
+<!-- ===================================================================== 4 HIPERPARAMETER -->
+<section class="sec" id="s-hiperparameter" data-title="Rank, alpha, modul target">
+  <h2>Memilih rank, alpha, modul target, dan learning rate</h2>
+  <p>LoRA punya empat tombol utama: rank \(r\), alpha \(\alpha\), lapis yang dipasangi adapter, dan learning rate. Dropout dan ukuran batch ikut berpengaruh. Bagian ini memisahkan yang bersumber dari yang hanya aturan praktis, karena banyak "resep" di internet mencampur keduanya.</p>
+
+  <h3>Skala efektif \(\alpha/r\)</h3>
+  <p>Update efektif sebuah lapis adalah \(\Delta W = s\,BA\) dengan \(s = \alpha/r\) (default peft) atau \(s = \alpha/\sqrt{r}\) bila <code>use_rslora=True</code> (introspeksi <code>LoraLayer.update_layer</code>, peft 0.22.0). Untuk \(\alpha = 16\):</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>r</th><th class="r">1</th><th class="r">4</th><th class="r">8</th><th class="r">16</th><th class="r">64</th><th class="r">256</th></tr></thead>
+      <tbody>
+        <tr><td>\(\alpha/r\)</td><td class="r">16</td><td class="r">4</td><td class="r">2</td><td class="r">1</td><td class="r">0,25</td><td class="r">0,0625</td></tr>
+        <tr><td>\(\alpha/\sqrt{r}\) (rsLoRA)</td><td class="r">16</td><td class="r">8</td><td class="r">5,657</td><td class="r">4</td><td class="r">2</td><td class="r">1</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Hitungan 3: akibat mengubah r tanpa mengubah α</h3>
+  <p>Menggandakan \(r\) dengan \(\alpha\) tetap memotong \(s\) menjadi setengah. Apakah itu berarti update menjadi setengah? Jawabannya bergantung optimizer.</p>
+  <p><b>Dengan SGD.</b> Dari turunan sebelumnya, \(\partial L/\partial B = s\,g\,(Ax)^\top\), jadi langkah \(\Delta B = -\eta\,\partial L/\partial B\) sebanding dengan \(\eta s\). Perubahan bobot efektif \(\Delta W = s\,\Delta B\,A\) lalu sebanding dengan \(\eta s^2\). Setiap kali \(r\) digandakan, learning rate efektif turun empat kali.</p>
+  <p><b>Dengan Adam (praktik nyata).</b> <span data-g="Adam">Adam</span> menormalkan gradien per koordinat, sehingga langkah pertamanya kira-kira \(\eta \cdot \mathrm{sign}(g)\), tidak peduli besar gradiennya (<a href="../m05-backprop-optimisasi/index.html#s-optimizer">M05</a>). Perubahan keluaran untuk contoh yang sama:</p>
+  $$\Delta h = s\,\Delta B\,(Ax), \qquad \Delta B_{ik} \approx -\eta\,\mathrm{sign}\big(g_i (Ax)_k\big)$$
+  <p>Setiap suku \(\Delta B_{ik}(Ax)_k \approx -\eta\,\mathrm{sign}(g_i)\,\lvert (Ax)_k \rvert\) bertanda sama, yaitu \(-\mathrm{sign}(g_i)\), untuk semua \(k\), sehingga dalam \(\sum_k \Delta B_{ik}(Ax)_k\) tidak ada suku yang saling menghapus: jumlahnya tumbuh linear terhadap \(r\). Jadi \(\lVert \Delta h \rVert \propto s \cdot r\). Dengan \(s = \alpha/r\), hasilnya <b>hampir tidak bergantung r</b>; dengan \(s = \alpha/\sqrt{r}\), hasilnya tumbuh ±\(\sqrt{r}\).</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>r</th><th class="r">1</th><th class="r">4</th><th class="r">16</th><th class="r">64</th><th class="r">256</th></tr></thead>
+      <tbody>
+        <tr><td>‖Δh‖, skala \(\alpha/r\)</td><td class="r">0,0905</td><td class="r">0,1057</td><td class="r">0,1090</td><td class="r">0,1148</td><td class="r">0,1172</td></tr>
+        <tr><td>‖Δh‖, skala \(\alpha/\sqrt{r}\)</td><td class="r">0,0905</td><td class="r">0,2114</td><td class="r">0,4360</td><td class="r">0,9188</td><td class="r">1,8745</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="code/skala_alpha.py: langkah Adam pertama ≈ −η·sign(gradien), d = 256, η = 10⁻³, α = 16, rata-rata 50 seed (numpy)" data-tanggal="dijalankan 25 Des 2026"></p>
+  <p>Ini selaras dengan Thinking Machines (2025): prefaktor \(1/r\) membuat LR optimal <i>"approximately independent of rank"</i>; pada eksperimen mereka LR optimal berubah kurang dari dua kali antara rank 4 dan 512. Di sisi lain, makalah rsLoRA (Kalajdzievski 2023), dengan analisis berbeda tentang stabilitas belajar saat rank membesar, menyatakan pembagi yang benar adalah \(\sqrt{r}\) dan bahwa \(\alpha/r\) <i>"results in slowed learning and stunted performance for LoRA with higher-rank adapters"</i>. Dua klaim bersumber ini tidak perlu dipaksakan menjadi satu kebenaran mutlak.</p>
+  <div class="callout tip">
+    <p><b>Aturan praktis (bukan fakta bersumber):</b> bila \(r\) diubah, sapu ulang learning rate; konvensi umum \(\alpha = r\) atau \(\alpha = 2r\); coba <code>use_rslora=True</code> bila memakai rank tinggi. Jangan membandingkan dua rank pada LR yang sama lalu menyimpulkan "rank X lebih baik".</p>
+  </div>
+
+  <h3>Modul target: lebih menentukan daripada rank</h3>
+  <p><span data-g="Modul target">Modul target</span> adalah lapis yang dipasangi adapter. Empat sumber dengan kondisi berbeda; angkanya jangan digabung menjadi satu:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sumber</th><th>Setting</th><th>Temuan</th></tr></thead>
+      <tbody>
+        <tr><td>LoRA paper, Tabel 5</td><td>GPT-3 175B, anggaran tetap 18 juta parameter, hanya attention</td><td>\(W_q, W_v\) r = 4 terbaik bersama \(W_q, W_k, W_v, W_o\) r = 2 (WikiSQL 73,7; MultiNLI 91,3 dan 91,7); seluruh anggaran di \(W_q\) atau \(W_k\) saja jauh lebih buruk (WikiSQL 70,4 dan 70,0)</td></tr>
+        <tr><td>QLoRA paper, §4</td><td>LLaMA 7B, Alpaca</td><td><i>"LoRA on all linear transformer block layers are required to match full finetuning performance"</i>; r tidak berpengaruh bila semua lapis dipasang (Lampiran A)</td></tr>
+        <tr><td>Thinking Machines, 29 Sep 2025</td><td>Llama 3 dan Qwen3, termasuk MoE</td><td>LoRA lebih baik bila dipasang di semua matriks, terutama MLP dan MoE; attention-only kalah walau jumlah parameternya disamakan dengan rank lebih tinggi</td></tr>
+        <tr><td>Biderman dkk. 2024</td><td>kode dan matematika: IFT ±100 ribu pasangan, CPT 20 miliar token</td><td>konfigurasi rank rendah standar kalah jelas dari full fine-tuning di domain target</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Tempat adapter LoRA di satu blok pre-norm gaya Llama: q, k, v, o di attention dan gate, up, down di FFN; tiga resep pemasangan">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <pattern id="hatch-g3" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-ln" x1="0" y1="0" x2="0" y2="6"/></pattern></defs>
+      <text class="t" x="20" y="24">Satu blok pre-norm gaya Llama (SmolLM2, Llama, Qwen) · titik merah muda = tempat adapter LoRA</text>
+      <path class="ln cyan thick" d="M20 262 H 945" marker-end="url(#ah-g3)"/>
+      <text class="s" x="22" y="282">residual stream (masuk dari lapis sebelumnya)</text>
+      <!-- attention -->
+      <path class="ln cyan" d="M88 262 V 196"/>
+      <g data-tip="<b>RMSNorm</b><br>Tidak ditarget LoRA (hanya 576 angka per norm di SmolLM2)."><rect class="box gray" x="54" y="152" width="68" height="44" rx="7"/><text class="t sm" x="88" y="179" text-anchor="middle">RMSNorm</text></g>
+      <path class="ln" d="M122 174 H 150"/>
+      <g data-tip="<b>q_proj</b><br>SmolLM2: 576×576. LoRA r16: 18.432 parameter."><rect class="box violet" x="152" y="92" width="74" height="34" rx="6"/><text class="t sm" x="189" y="114" text-anchor="middle">q_proj</text><circle class="f-acc" cx="226" cy="109" r="6"/></g>
+      <g data-tip="<b>k_proj</b><br>SmolLM2: 192×576 (3 head KV × 64). LoRA r16: 12.288."><rect class="box violet" x="152" y="157" width="74" height="34" rx="6"/><text class="t sm" x="189" y="179" text-anchor="middle">k_proj</text><circle class="f-acc" cx="226" cy="174" r="6"/></g>
+      <g data-tip="<b>v_proj</b><br>SmolLM2: 192×576. LoRA r16: 12.288."><rect class="box violet" x="152" y="222" width="74" height="34" rx="6"/><text class="t sm" x="189" y="244" text-anchor="middle">v_proj</text><circle class="f-acc" cx="226" cy="239" r="6"/></g>
+      <path class="ln" d="M232 109 H 262 M232 174 H 262 M232 239 H 262"/>
+      <g data-tip="<b>Attention</b><br>softmax(QKᵀ/√d)V: tanpa bobot terlatih sendiri."><rect class="box violet" x="262" y="137" width="96" height="74" rx="8"/><text class="t sm" x="310" y="168" text-anchor="middle">attention</text><text class="s m" x="310" y="188" text-anchor="middle">softmax·V</text></g>
+      <path class="ln" d="M358 174 H 384"/>
+      <g data-tip="<b>o_proj</b><br>576×576. LoRA r16: 18.432."><rect class="box violet" x="386" y="157" width="74" height="34" rx="6"/><text class="t sm" x="423" y="179" text-anchor="middle">o_proj</text><circle class="f-acc" cx="460" cy="174" r="6"/></g>
+      <path class="ln" d="M466 174 H 480 V 252" marker-end="url(#ah-g3)"/>
+      <circle class="box cyan" cx="480" cy="262" r="10"/><text class="t" x="480" y="267" text-anchor="middle">+</text>
+      <!-- FFN -->
+      <path class="ln cyan" d="M548 262 V 196"/>
+      <g data-tip="<b>RMSNorm</b><br>Tidak ditarget."><rect class="box gray" x="514" y="152" width="68" height="44" rx="7"/><text class="t sm" x="548" y="179" text-anchor="middle">RMSNorm</text></g>
+      <path class="ln" d="M582 174 H 600 V 126 H 612 M600 174 V 222 H 612"/>
+      <g data-tip="<b>gate_proj</b><br>SmolLM2: 1.536×576. LoRA r16: 33.792."><rect class="box green" x="612" y="108" width="88" height="34" rx="6"/><text class="t sm" x="656" y="130" text-anchor="middle">gate_proj</text><circle class="f-acc" cx="700" cy="125" r="6"/></g>
+      <g data-tip="<b>up_proj</b><br>1.536×576. LoRA r16: 33.792."><rect class="box green" x="612" y="205" width="88" height="34" rx="6"/><text class="t sm" x="656" y="227" text-anchor="middle">up_proj</text><circle class="f-acc" cx="700" cy="222" r="6"/></g>
+      <path class="ln" d="M706 125 H 724 V 160 M706 222 H 724 V 188"/>
+      <g data-tip="<b>SiLU(gate) ⊙ up</b><br>Tanpa bobot."><rect class="box green" x="700" y="158" width="68" height="32" rx="6"/><text class="t sm" x="734" y="179" text-anchor="middle">SiLU ⊙</text></g>
+      <path class="ln" d="M768 174 H 790"/>
+      <g data-tip="<b>down_proj</b><br>576×1.536. LoRA r16: 33.792."><rect class="box green" x="792" y="157" width="88" height="34" rx="6"/><text class="t sm" x="836" y="179" text-anchor="middle">down_proj</text><circle class="f-acc" cx="880" cy="174" r="6"/></g>
+      <path class="ln" d="M886 174 H 912 V 252" marker-end="url(#ah-g3)"/>
+      <circle class="box cyan" cx="912" cy="262" r="10"/><text class="t" x="912" y="267" text-anchor="middle">+</text>
+      <!-- resep -->
+      <g data-tip="<b>Hu dkk. 2021</b><br>Eksperimen utama GPT-3: W_q dan W_v."><rect class="box acc" x="20" y="300" width="268" height="44" rx="8"/><text class="t sm" x="154" y="318" text-anchor="middle">LoRA paper (2021)</text><text class="s" x="154" y="335" text-anchor="middle">hanya W_q, W_v</text></g>
+      <g data-tip="<b>Dettmers dkk. 2023</b><br>Semua lapis linear di blok diperlukan untuk menyamai full fine-tuning."><rect class="box acc" x="304" y="300" width="268" height="44" rx="8"/><text class="t sm" x="438" y="318" text-anchor="middle">QLoRA (2023)</text><text class="s" x="438" y="335" text-anchor="middle">semua lapis linear di blok</text></g>
+      <g data-tip="<b>Thinking Machines 2025</b><br>Semua matriks, terutama MLP dan MoE."><rect class="box acc" x="588" y="300" width="352" height="44" rx="8"/><text class="t sm" x="764" y="318" text-anchor="middle">Thinking Machines (Sep 2025)</text><text class="s" x="764" y="335" text-anchor="middle">semua lapis, terutama MLP/MoE · embedding &amp; lm_head tidak ditarget "all-linear"</text></g>
+    </svg>
+    <figcaption><b>Gambar 23.3.</b> Tujuh tempat adapter di satu blok: empat proyeksi attention (ungu) dan tiga proyeksi FFN (hijau). RMSNorm, embedding, dan <code>lm_head</code> tidak ditarget oleh <code>target_modules="all-linear"</code>. Arahkan kursor ke kotak untuk shape SmolLM2-135M.</figcaption>
+  </figure>
+
+  <p>Di peft 0.22.0, <code>target_modules="all-linear"</code> memilih semua <code>nn.Linear</code>/Conv1D kecuali lapis keluaran; pada SmolLM2-135M hasilnya sama persis dengan daftar eksplisit tujuh proyeksi (2.442.240 parameter pada r = 8). Rinciannya per lapis untuk r = 16:</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>Modul (HF)</th><th>W (out×in)</th><th class="r">Parameter W</th><th class="r">LoRA r16</th></tr></thead>
+      <tbody>
+        <tr><td><code>q_proj</code>, <code>o_proj</code></td><td>576×576</td><td class="r">331.776 masing-masing</td><td class="r">18.432 masing-masing</td></tr>
+        <tr><td><code>k_proj</code>, <code>v_proj</code></td><td>192×576</td><td class="r">110.592 masing-masing</td><td class="r">12.288 masing-masing</td></tr>
+        <tr><td><code>gate_proj</code>, <code>up_proj</code>, <code>down_proj</code></td><td>1.536×576 / 576×1.536</td><td class="r">884.736 masing-masing</td><td class="r">33.792 masing-masing</td></tr>
+        <tr><td><b>per lapis</b></td><td></td><td class="r">3.538.944 (linear)</td><td class="r"><b>162.816</b></td></tr>
+        <tr><td><b>30 lapis</b></td><td></td><td class="r">106.168.320</td><td class="r"><b>4.884.480</b> (3,63% dari 134,5M)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Embedding SmolLM2 diikat ke <code>lm_head</code> (<span data-g="Weight tying">weight tying</span>, 28.311.552 parameter) dan tidak disentuh. Bila tugas butuh token khusus baru, pakai <code>trainable_token_indices</code> (melatih baris token tertentu) atau <code>modules_to_save</code> (menyalin seluruh modul), dan perhatikan <code>ensure_weight_tying</code>. Nama modul juga berbeda antar-arsitektur: Llama/Qwen memakai <code>q_proj</code>…<code>down_proj</code>, GPT-2 Hugging Face <code>c_attn</code>, <code>c_proj</code>, <code>c_fc</code>, dan GPT kursus (M13) <code>c_attn</code>, <code>c_proj</code>, <code>c_fc</code> atau <code>w1</code>, <code>w2</code>, <code>w3</code>. Untuk <span data-g="Mixture of Experts">MoE</span> yang expert-nya disimpan sebagai satu <code>nn.Parameter</code> 3D, peft menyediakan <code>target_parameters</code>.</p>
+
+  <h3>Dropout, learning rate, dan ukuran batch</h3>
+  <p><b>Dropout.</b> Resep QLoRA (Lampiran B) memakai <span data-g="Dropout">dropout</span> LoRA 0,1 untuk model ≤ 13B dan 0,05 untuk 33B/65B, tetapi Lampiran A menulis <i>"LoRA dropout 0.05 is useful for small models (7B, 13B), but not for larger models (33B, 65B)"</i>. Dua kalimat itu tidak konsisten. Default peft 0,0.</p>
+  <p><b>Learning rate.</b> QLoRA memakai 2·10⁻⁴ untuk 7B dan 13B (Adam \(\beta_2\) 0,999, max grad norm 0,3). Thinking Machines melaporkan LR optimal LoRA ±10 kali LR optimal full fine-tuning (<i>"Optimal LR is 10 times higher for LoRA"</i>, eksperimen Tulu3); Biderman dkk. menemukan rasio serupa. Konsekuensi praktis: LR gaya full fine-tuning (mis. 10⁻⁵) membuat LoRA nyaris tidak belajar. Aturan praktis: mulai dari 1·10⁻⁴ sampai 2·10⁻⁴ dengan \(\alpha/r\) ≈ 1–2, lalu sapu.</p>
+  <p><b>Ukuran batch.</b> Thinking Machines juga melaporkan bahwa LoRA membayar penalti loss lebih besar daripada full fine-tuning saat batch diperbesar, dan penalti itu tidak hilang dengan menaikkan rank.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sumber</th><th>Model / data</th><th>r</th><th>α</th><th>Modul</th><th>Dropout</th><th>LR</th></tr></thead>
+      <tbody>
+        <tr><td>Hu dkk. 2021 (LoRA)</td><td>GPT-3 175B</td><td>1–8 (Tabel 6), 4 untuk anggaran 18M</td><td>"set α to the first r we try"</td><td>\(W_q, W_v\)</td><td>—</td><td>—</td></tr>
+        <tr><td>Dettmers dkk. 2023 (QLoRA)</td><td>LLaMA 7B–65B (Guanaco)</td><td>64</td><td>16</td><td>semua linear</td><td>0,1 (≤ 13B) / 0,05 (33B, 65B)</td><td>2·10⁻⁴ (7B, 13B)</td></tr>
+        <tr><td>Thinking Machines 2025</td><td>Llama 3, Qwen3 (termasuk MoE), Tulu3, RL MATH/GSM8K</td><td>1–512</td><td>prefaktor 1/r</td><td>semua lapis, terutama MLP/MoE</td><td>—</td><td>±10× LR full FT, disapu per kondisi</td></tr>
+        <tr><td>peft 0.22.0 (default)</td><td>—</td><td>8</td><td>8</td><td>otomatis per arsitektur</td><td>0,0</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Hu dkk. 2021; Dettmers dkk. 2023 (Lampiran A–B); thinkingmachines.ai/blog/lora; introspeksi LoraConfig peft 0.22.0 (R23 §5.1)" data-tanggal="24–25 Des 2026"></p>
+
+  <h3>Tanda overfit</h3>
+  <p>Aturan praktis yang paling berguna: (1) loss latih terus turun sementara loss validasi naik; (2) jawaban mulai menyalin frasa data latih kata per kata; (3) skor evaluasi umum yang tidak dilatih turun (lihat <a href="#s-lupa">lupa katastrofik</a>). Untuk rank besar dan data kecil, ketiganya muncul lebih cepat.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Rank lebih besar selalu lebih baik."</b> Bukti tandingan ada di empat tempat. Tabel 6 paper LoRA: r = 64 tidak lebih baik dari r = 8. QLoRA Lampiran A: r tidak berpengaruh bila semua lapis dipasang. Lab mainan di modul ini: rank besar melupakan tugas lama lebih cepat di awal training. Dan memori serta risiko overfit naik linear dengan r. Rank besar berguna bila data dan pergeseran domainnya memang besar, misalnya continued pretraining kode (Biderman dkk. 2024).</p>
+  </div>
+</section>
+
+<!-- ===================================================================== 5 KODE PEFT -->
+<section class="sec" id="s-peft-kode" data-title="LoRA dengan peft">
+  <h2>Kode: LoRA dengan peft, dari konfigurasi sampai merge</h2>
+  <p>Library <code>peft</code> (Hugging Face, 0.22.0, Apache-2.0) membungkus semua langkah di atas. Skrip <code>code/lora_peft.py</code> memasang LoRA pada SmolLM2-135M, membuktikan keluaran awal identik, menjalankan tiga langkah pada satu kalimat (uji kode, bukan training), menyimpan adapter, meleburnya, lalu memuatnya ulang.</p>
+  <div class="code" data-lang="python" data-file="code/lora_peft.py (disingkat)" data-verif="smoke" data-verif-note="3 langkah AdamW pada satu kalimat; skrip lengkap juga mencetak signature (introspeksi) dan 5 konfigurasi">
+<script type="text/plain">
+import copy, torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import LoraConfig, get_peft_model, PeftModel, TaskType
+torch.set_num_threads(4); torch.manual_seed(0)       # seed sebelum memasang adapter
+mid, rev = "HuggingFaceTB/SmolLM2-135M", "93efa2f097d58c2a74874c7e644dbc9b0cee75a2"
+tok = AutoTokenizer.from_pretrained(mid, revision=rev)
+base = AutoModelForCausalLM.from_pretrained(mid, revision=rev, dtype=torch.float32).eval()  # v5: dtype=
+enc = tok("Budi pergi ke pasar membeli sayur dan buah untuk ibunya.", return_tensors="pt")
+with torch.no_grad(): ref = base(**enc).logits
+
+cfg = LoraConfig(r=8, lora_alpha=16, lora_dropout=0.0, task_type=TaskType.CAUSAL_LM,
+                 target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"])
+pm = get_peft_model(base, cfg)                         # memodifikasi base IN-PLACE
+pm.print_trainable_parameters()
+with torch.no_grad(): print("init max|Δlogit|:", (pm(**enc).logits - ref).abs().max().item())
+
+opt = torch.optim.AdamW([p for p in pm.parameters() if p.requires_grad], lr=1e-3)
+pm.train()
+for step in range(3):                                  # smoke: 3 langkah pada SATU kalimat
+    out = pm(**enc, labels=enc["input_ids"])
+    opt.zero_grad(); out.loss.backward(); opt.step()
+
+pm.eval(); pm.save_pretrained("out/adapter")           # hanya adapter
+with torch.no_grad(): la = pm(**enc).logits
+merged = pm.merge_and_unload()                         # TIDAK in-place: tampung hasilnya
+with torch.no_grad(): print("merge max|Δ|:", (merged(**enc).logits - la).abs().max().item())
+base2 = AutoModelForCausalLM.from_pretrained(mid, revision=rev, dtype=torch.float32)
+re = PeftModel.from_pretrained(base2, "out/adapter")   # default is_trainable=False → beku
+</script>
+    <ol class="ann">
+      <li data-lines="7">transformers v5 memakai <code>dtype=</code>; <code>torch_dtype=</code> di tutorial lama sudah diganti.</li>
+      <li data-lines="11-12">Konfigurasi eksplisit: r 8, α 16 (skala 2), tujuh proyeksi. <code>target_modules="all-linear"</code> memberi hasil yang sama di model ini.</li>
+      <li data-lines="13">In-place: setelah baris ini <code>base</code> sudah berisi lapis LoRA. Salin dengan <code>copy.deepcopy</code> bila base asli masih dibutuhkan.</li>
+      <li data-lines="17">Optimizer hanya menerima parameter yang <code>requires_grad</code>, yaitu 420 tensor <code>lora_A</code>/<code>lora_B</code>.</li>
+      <li data-lines="23">Berkas adapter berisi fp32 karena <code>autocast_adapter_dtype=True</code> (default <code>get_peft_model</code>).</li>
+      <li data-lines="25">Jebakan paling sering: <code>pm.merge_and_unload()</code> tanpa menampung hasilnya.</li>
+      <li data-lines="28">Untuk melanjutkan training dari adapter tersimpan, tulis <code>is_trainable=True</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">  q,v r8           terlatih=   460,800  total= 134,975,808  0.3414% (penyebut peft)  0.3426% dari base
+  7 proyeksi r8    terlatih= 2,442,240  total= 136,957,248  1.7832% (penyebut peft)  1.8156% dari base
+  7 proyeksi r16   terlatih= 4,884,480  total= 139,399,488  3.5039% (penyebut peft)  3.6312% dari base
+  7 proyeksi r64   terlatih=19,537,920  total= 154,052,928  12.6826% (penyebut peft)  14.5247% dari base
+  "all-linear" r8  terlatih= 2,442,240  total= 136,957,248  1.7832% (penyebut peft)  1.8156% dari base
+trainable params: 2,442,240 || all params: 136,957,248 || trainable%: 1.7832
+  Linear: lora_A (8, 576) lora_B (576, 8) scaling {'default': 2.0}  |B|max awal 0.0
+  init max|Δlogit| vs base: 0.0
+  parameter bergradien: 420 · non-LoRA bergradien: 0
+  3 langkah loss: [4.7043, 3.5733, 2.7847] · bobot base tidak berubah: True
+  berkas adapter: {'README.md': 5206, 'adapter_config.json': 1257, 'adapter_model.safetensors': 9823216}
+  merge_and_unload → LlamaForCausalLM, masih ada lora_: False
+  max|Δlogit| merge vs adapter: 0.000202178955078125
+  muat ulang: ada parameter requires_grad? False
+  max|Δlogit| muat ulang vs adapter: 0.0</pre>
+  <p class="src-date" data-sumber="code/lora_peft.py, SmolLM2-135M rev 93efa2f, peft 0.22.0, transformers 5.27.1, torch 2.16.0+cpu (±10–95 detik, satu mesin, beban paralel)" data-tanggal="dijalankan 25 Des 2026"></p>
+
+  <p>Tiga hal dari keluaran ini yang sering menjebak. Pertama, penyebut "trainable%": peft membagi dengan total <b>base + adapter</b> (136.957.248), jadi 1,7832%, bukan 2.442.240 / 134.515.008 = 1,8156%. Kedua, pada model kecil rank besar tidak lagi "efisien": r = 64 di tujuh proyeksi sudah 14,5% dari parameter base SmolLM2. Ketiga, adapter 9.823.216 byte (420 tensor fp32) dibanding base 269.060.552 byte: 27 kali lebih kecil walau dalam fp32.</p>
+  <p>Struktur objek setelah <code>get_peft_model</code> (introspeksi peft 0.22.0) menjelaskan mengapa <code>merge_and_unload</code> "tidak ada" di kelas <code>PeftModel</code>: metode itu tinggal di <code>LoraModel</code>, dan <code>PeftModel.__getattr__</code> meneruskan panggilannya.</p>
+  <pre class="m23-tree">PeftModelForCausalLM
+└─ base_model: LoraModel                       # merge_and_unload, unload, add_weighted_adapter di sini
+   └─ model: LlamaForCausalLM                  # model asli, dimodifikasi in-place
+      └─ model.layers[i].self_attn.q_proj: lora.Linear
+           ├─ base_layer: nn.Linear(576 → 576)        # beku
+           ├─ lora_A['default']: nn.Linear(576 → 8)    # weight (8, 576)
+           ├─ lora_B['default']: nn.Linear(8 → 576)    # weight (576, 8), nol di awal
+           ├─ lora_dropout['default']
+           └─ scaling = {'default': 2.0}               # lora_alpha / r = 16 / 8</pre>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tutorial 2023–2024</th><th>Desember 2026 (versi terpasang)</th><th>Sumber</th></tr></thead>
+      <tbody>
+        <tr><td><code>from_pretrained(..., load_in_4bit=True)</code></td><td><code>quantization_config=BitsAndBytesConfig(...)</code></td><td>transformers v5</td></tr>
+        <tr><td><code>torch_dtype=torch.bfloat16</code></td><td><code>dtype=torch.bfloat16</code></td><td>transformers v5</td></tr>
+        <tr><td><code>prepare_model_for_kbit_training(m, gradient_checkpointing_kwargs=…)</code></td><td><code>activation_checkpointing_kwargs=…</code> (nama lama dihapus di PEFT v1.2)</td><td>introspeksi peft 0.22.0</td></tr>
+        <tr><td><code>target_modules=["q_proj", "v_proj"]</code> sebagai resep default</td><td><code>"all-linear"</code>, semua lapis</td><td>QLoRA, Thinking Machines</td></tr>
+        <tr><td><code>TrainingArguments(evaluation_strategy=…, warmup_ratio=…)</code></td><td><code>eval_strategy</code>, <code>warmup_steps</code></td><td>transformers v5 (M16, M22)</td></tr>
+        <tr><td>adapter tersimpan bf16</td><td>adapter fp32 (<code>autocast_adapter_dtype=True</code>)</td><td>introspeksi peft 0.22.0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout tip">
+    <p><b>Lima cek debugging cepat (aturan praktis).</b> (1) Segera setelah memasang adapter, bandingkan logit dengan base: harus 0,0. (2) Setelah <code>backward()</code>, pastikan hanya parameter <code>lora_</code> yang punya <code>.grad</code>. (3) Overfit satu batch kecil: loss harus turun cepat (di atas: 4,70 → 2,78 dalam tiga langkah). (4) Bandingkan logit sebelum dan sesudah merge: selisih relatif ≤ 10⁻³ di float32. (5) Simpan, muat ulang, bandingkan logit: harus 0,0 di float32.</p>
+  </div>
+  <div class="fn-ref" data-fns="peft.LoraConfig,peft.get_peft_model,peft.PeftModel.print_trainable_parameters,peft.PeftModel.save_pretrained,peft.PeftModel.merge_and_unload,peft.PeftModel.from_pretrained,transformers.AutoModelForCausalLM,transformers.AutoTokenizer.from_pretrained,torch.optim.AdamW,torch.manual_seed,torch.set_num_threads"></div>
+</section>
+
+<!-- ===================================================================== 6 QLORA -->
+<section class="sec" id="s-qlora" data-title="QLoRA">
+  <h2>QLoRA: base 4-bit yang beku, adapter presisi tinggi</h2>
+  <p>Di LoRA, bobot base hanya <b>dibaca</b>. Bobot yang hanya dibaca bisa disimpan dalam format yang jauh lebih kecil, asalkan sesaat sebelum dipakai dikembalikan ke bf16. Gradien tetap mengalir <i>melalui</i> base 4-bit menuju adapter di lapis-lapis bawah, tetapi tidak pernah dihitung <i>untuk</i> base. Itulah gagasan <span data-g="QLoRA">QLoRA</span> (Dettmers dkk. 2023). Rincian format kuantisasi lain (GPTQ, AWQ, GGUF, FP4) milik <a href="../m38-kuantisasi-distilasi/index.html#s-float-4bit">M38</a>; di sini cukup yang dipakai QLoRA.</p>
+
+  <h3>Rumus satu lapis</h3>
+  <p>QLoRA paper (§3) menulis keluaran satu lapis linear sebagai:</p>
+  $$Y^{\mathrm{BF16}} = X^{\mathrm{BF16}}\,\mathrm{doubleDequant}\big(c_1^{\mathrm{FP32}},\, c_2^{k\text{-bit}},\, W^{\mathrm{NF4}}\big) + X^{\mathrm{BF16}}\,L_1^{\mathrm{BF16}}\,L_2^{\mathrm{BF16}}$$
+  $$\mathrm{doubleDequant}(c_1, c_2, W) = \mathrm{dequant}\big(\mathrm{dequant}(c_1, c_2),\, W\big)$$
+  <dl class="eq-explain">
+    <dt>\(W^{\mathrm{NF4}}\)</dt><dd>bobot base dalam 4-bit NormalFloat, blok 64 bobot per konstanta; beku</dd>
+    <dt>\(c_2\)</dt><dd>konstanta absmax tiap blok, dikuantisasi lagi ke FP8 dalam blok 256</dd>
+    <dt>\(c_1\)</dt><dd>konstanta FP32 untuk tiap kelompok 256 nilai \(c_2\)</dd>
+    <dt>\(L_1, L_2\)</dt><dd>faktor LoRA (\(A\), \(B\) di notasi kita); satu-satunya yang menerima gradien</dd>
+  </dl>
+  <p>Paper merangkumnya: <i>"QLoRA has one storage data type (usually 4-bit NormalFloat) and a computation data type (16-bit BrainFloat)."</i> Penyimpanan 4-bit, komputasi <span data-g="bf16">bf16</span>.</p>
+
+  <h3>NF4: 16 nilai dari kuantil distribusi normal</h3>
+  <p>Bobot jaringan terlatih kira-kira berdistribusi normal di sekitar nol. NF4 memilih 16 titik dari kuantil distribusi normal standar, dinormalisasi ke [−1, 1], sehingga tiap titik kira-kira "mewakili" jumlah bobot yang sama. Dokumentasi kode bitsandbytes menegaskan: <i>"NF4 is NOT a floating-point encoding … the 4-bit index is simply a lookup into this table"</i>. Tabelnya (bitsandbytes <code>get_4bit_type('nf4')</code>):</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>indeks</th><th class="r">0</th><th class="r">1</th><th class="r">2</th><th class="r">3</th><th class="r">4</th><th class="r">5</th><th class="r">6</th><th class="r">7</th></tr></thead>
+      <tbody><tr><td>nilai</td><td class="r">−1,0</td><td class="r">−0,6962</td><td class="r">−0,5251</td><td class="r">−0,3949</td><td class="r">−0,2844</td><td class="r">−0,1848</td><td class="r">−0,0911</td><td class="r">0,0</td></tr></tbody>
+      <thead><tr><th>indeks</th><th class="r">8</th><th class="r">9</th><th class="r">10</th><th class="r">11</th><th class="r">12</th><th class="r">13</th><th class="r">14</th><th class="r">15</th></tr></thead>
+      <tbody><tr><td>nilai</td><td class="r">0,0796</td><td class="r">0,1609</td><td class="r">0,2461</td><td class="r">0,3379</td><td class="r">0,4407</td><td class="r">0,5626</td><td class="r">0,7230</td><td class="r">1,0</td></tr></tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="bitsandbytes functional.py get_4bit_type('nf4'), cabang main (R23)" data-tanggal="dibaca 24 Des 2026"></p>
+  <p>Tabel ini tidak simetris: 8 nilai positif, 7 negatif, dan nol eksak. Asimetri itu sengaja, supaya nol terwakili persis.</p>
+  <p>Mengapa kuantil? Paper QLoRA membangun NF4 dari <i>quantile quantization</i>, yang disebutnya <i>"information-theoretically optimal"</i> karena memastikan setiap bin kuantisasi menerima jumlah nilai yang sama. Menghitung kuantil setiap tensor sungguhan mahal dan rapuh terhadap outlier, jadi paper memakai kuantil distribusi teoretis dalam tiga langkah: (1) estimasi \(2^k + 1\) kuantil \(N(0, 1)\) untuk tipe \(k\)-bit; (2) normalisasi nilainya ke [−1, 1]; (3) kuantisasi tensor bobot dengan menskalakan absmax-nya ke [−1, 1]. Karena bobot terlatih kira-kira berdistribusi normal di sekitar nol, ke-16 kode 4-bit terpakai hampir sama sering, sehingga tidak ada kode yang terbuang untuk daerah yang jarang berisi bobot.</p>
+
+  <h3>Kuantisasi blok absmax: satu contoh dengan tangan</h3>
+  <p>QLoRA memakai blok 64 bobot. Supaya bisa dihitung tangan, ambil blok 8 bobot <i>w</i> = (0,02; −0,11; 0,37; −0,05; 0; 0,21; −0,42; 0,08).</p>
+  <ol class="steps">
+    <li><b>Konstanta blok.</b> absmax = \(\max|w_i|\) = 0,42. Inilah satu-satunya angka presisi tinggi yang disimpan per blok.</li>
+    <li><b>Normalisasi.</b> <i>w</i>/0,42 = (0,048; −0,262; 0,881; −0,119; 0; 0,5; −1; 0,190), semuanya di [−1, 1].</li>
+    <li><b>Indeks terdekat.</b> Untuk tiap nilai pilih entri NF4 terdekat: indeks (8, 4, 15, 6, 7, 12, 0, 9). Contoh: 0,881 lebih dekat ke 1,0 (selisih 0,119) daripada ke 0,7230 (selisih 0,158), jadi indeks 15.</li>
+    <li><b>Dekuantisasi.</b> \(\hat w_i = \mathrm{NF4}[\text{indeks}_i] \times 0{,}42\) (nilai tabel di indeks itu, bukan nomor indeksnya) = (0,0334; −0,1195; 0,42; −0,0382; 0; 0,1851; −0,42; 0,0676).</li>
+    <li><b>Galat.</b> Terbesar 0,05 (0,37 → 0,42), terbesar kedua 0,025 (0,21 → 0,1851). Nol dan nilai absmax sendiri tersimpan eksak.</li>
+  </ol>
+  <p>Yang disimpan: 8 indeks 4-bit (4 byte) ditambah satu absmax. Dengan blok 64, satu konstanta fp32 dibagi 64 bobot.</p>
+
+  <h3>Double quantization dan paged optimizer</h3>
+  <p>Konstanta fp32 per blok 64 menambah \(32/64 = 0{,}5\) bit per parameter, sudah 12,5% dari 4 bit itu sendiri. <b>Double quantization</b> mengkuantisasi konstanta-konstanta itu lagi ke FP8 dalam blok 256:</p>
+  $$\frac{8}{64} + \frac{32}{64 \cdot 256} = 0{,}125 + 0{,}00195 \approx 0{,}127 \text{ bit/parameter}$$
+  <p>Hemat \(0{,}5 - 0{,}127 = 0{,}373\) bit per parameter (QLoRA §3); paper menyebut penghematan ini sekitar 3 GB untuk model 65B.</p>
+  <p><b>Paged optimizer</b> memakai unified memory NVIDIA untuk memindahkan state optimizer ke RAM CPU secara otomatis saat memori GPU melonjak, misalnya ketika mini-batch berisi sekuens panjang di bawah gradient checkpointing. Paper tidak memberi pengukuran keras untuk fitur ini karena paging jarang terjadi.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="QLoRA: bobot dipecah blok 64 menjadi indeks 4-bit dan absmax, absmax dikuantisasi ulang ke FP8; garis bilangan 16 nilai NF4 dengan contoh blok; alur forward dekuantisasi ke bf16 ditambah cabang LoRA yang menerima gradien">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="ah-g4r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker>
+        <pattern id="hatch-g4" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-ln" x1="0" y1="0" x2="0" y2="6"/></pattern></defs>
+      <!-- kiri: penyimpanan -->
+      <text class="t" x="20" y="24">1 · Penyimpanan base (beku)</text>
+      <g data-tip="<b>Blok 64 bobot</b><br>Setiap blok disimpan sebagai 64 indeks 4-bit + 1 konstanta absmax."><rect class="box frozen" x="20" y="40" width="250" height="60" rx="8" fill="url(#hatch-g4)"/><text class="t sm" x="145" y="66" text-anchor="middle">W dipecah blok 64 bobot</text><text class="s" x="145" y="84" text-anchor="middle">blok → 64 indeks 4-bit + absmax</text></g>
+      <path class="ln" d="M145 100 V 124" marker-end="url(#ah-g4)"/>
+      <g data-tip="<b>Konstanta absmax</b><br>Tanpa DQ: fp32 per 64 bobot = 0,5 bit/parameter."><rect class="box yellow" x="20" y="126" width="250" height="44" rx="8"/><text class="t sm" x="145" y="146" text-anchor="middle">absmax per blok (c₂)</text><text class="s" x="145" y="162" text-anchor="middle">fp32: 32/64 = 0,5 bit/param</text></g>
+      <path class="ln" d="M145 170 V 194" marker-end="url(#ah-g4)"/>
+      <g data-tip="<b>Double quantization</b><br>absmax dikuantisasi FP8 dalam blok 256 + satu konstanta FP32 (c₁): 8/64 + 32/(64·256) ≈ 0,127 bit/param."><rect class="box yellow" x="20" y="196" width="250" height="56" rx="8"/><text class="t sm" x="145" y="218" text-anchor="middle">double quantization</text><text class="s" x="145" y="236" text-anchor="middle">c₂ → FP8 (blok 256) + c₁ FP32</text><text class="num" x="145" y="250" text-anchor="middle">0,5 → 0,127 bit/param</text></g>
+      <!-- tengah: garis NF4 -->
+      <text class="t" x="300" y="24">2 · Tabel NF4 (16 nilai, nol eksak)</text>
+      <line class="ln ink" x1="310" y1="120" x2="610" y2="120"/>
+      <g data-tip="<b>16 nilai NF4</b><br>Kuantil N(0,1) dinormalisasi ke [−1, 1]; 8 positif, 7 negatif, nol eksak.">
+        <circle class="f-violet" cx="310" cy="120" r="4"/><circle class="f-violet" cx="355.6" cy="120" r="4"/><circle class="f-violet" cx="381.2" cy="120" r="4"/><circle class="f-violet" cx="400.8" cy="120" r="4"/><circle class="f-violet" cx="417.3" cy="120" r="4"/><circle class="f-violet" cx="432.3" cy="120" r="4"/><circle class="f-violet" cx="446.3" cy="120" r="4"/><circle class="f-violet" cx="460" cy="120" r="4"/><circle class="f-violet" cx="471.9" cy="120" r="4"/><circle class="f-violet" cx="484.1" cy="120" r="4"/><circle class="f-violet" cx="496.9" cy="120" r="4"/><circle class="f-violet" cx="510.7" cy="120" r="4"/><circle class="f-violet" cx="526.1" cy="120" r="4"/><circle class="f-violet" cx="544.4" cy="120" r="4"/><circle class="f-violet" cx="568.4" cy="120" r="4"/><circle class="f-violet" cx="610" cy="120" r="4"/></g>
+      <text class="s m" x="310" y="142" text-anchor="middle">−1</text><text class="s m" x="460" y="142" text-anchor="middle">0</text><text class="s m" x="610" y="142" text-anchor="middle">1</text>
+      <g data-tip="<b>Contoh blok 8 bobot</b><br>w/0,42 dipetakan ke indeks NF4 terdekat: (8, 4, 15, 6, 7, 12, 0, 9)."><circle class="f-acc" cx="467.1" cy="96" r="3.5"/><circle class="f-acc" cx="420.7" cy="96" r="3.5"/><circle class="f-acc" cx="592.1" cy="96" r="3.5"/><circle class="f-acc" cx="442.1" cy="96" r="3.5"/><circle class="f-acc" cx="460" cy="96" r="3.5"/><circle class="f-acc" cx="535" cy="96" r="3.5"/><circle class="f-acc" cx="310" cy="96" r="3.5"/><circle class="f-acc" cx="488.6" cy="96" r="3.5"/>
+        <path class="ln acc" d="M467.1 100 L471.9 116 M420.7 100 L417.3 116 M592.1 100 L610 116 M442.1 100 L446.3 116 M535 100 L526.1 116 M488.6 100 L484.1 116"/></g>
+      <text class="s" x="460" y="82" text-anchor="middle">titik merah muda: contoh blok w/0,42 (teks) → indeks terdekat</text>
+      <text class="s" x="460" y="170" text-anchor="middle">galat maks contoh: 0,05 (0,37 → 0,42)</text>
+      <text class="s" x="460" y="186" text-anchor="middle">bukan format floating point: indeks = alamat tabel</text>
+      <!-- kanan: forward -->
+      <text class="t" x="650" y="24">3 · Forward dan gradien</text>
+      <g data-tip="<b>Dekuantisasi on-the-fly</b><br>NF4 + konstanta → bobot bf16 sesaat sebelum matmul."><rect class="box frozen" x="650" y="44" width="150" height="48" rx="8" fill="url(#hatch-g4)"/><text class="t sm" x="725" y="66" text-anchor="middle">dequant → W bf16</text><text class="s" x="725" y="82" text-anchor="middle">beku, tanpa gradien</text></g>
+      <g data-tip="<b>Cabang LoRA</b><br>A dan B presisi tinggi (bf16/fp32), satu-satunya yang menerima gradien."><rect class="box acc" x="650" y="130" width="150" height="48" rx="8"/><text class="t sm" x="725" y="152" text-anchor="middle">x → A → B → ×α/r</text><text class="s" x="725" y="168" text-anchor="middle">dilatih</text></g>
+      <path class="ln" d="M800 68 H 850 V 104" marker-end="url(#ah-g4)"/><path class="ln" d="M800 154 H 850 V 126"/>
+      <circle class="box cyan" cx="850" cy="115" r="11"/><text class="t" x="850" y="120" text-anchor="middle">+</text>
+      <path class="ln" d="M861 115 H 930" marker-end="url(#ah-g4)"/><text class="s" x="896" y="106" text-anchor="middle">y bf16</text>
+      <path class="ln red dash" d="M930 190 H 760 V 182" marker-end="url(#ah-g4r)"/><text class="s" x="845" y="206" text-anchor="middle">gradien hanya untuk A, B</text>
+      <g data-tip="<b>Paged optimizer</b><br>State Adam di unified memory; dipindah otomatis ke RAM CPU saat memori GPU melonjak."><rect class="box cyan" x="650" y="226" width="290" height="44" rx="8"/><text class="t sm" x="795" y="246" text-anchor="middle">paged optimizer: state Adam ⇄ RAM CPU</text><text class="s" x="795" y="262" text-anchor="middle">saat lonjakan memori (unified memory NVIDIA)</text></g>
+      <rect class="box green" x="20" y="290" width="920" height="54" rx="10"/>
+      <text class="t" x="480" y="312" text-anchor="middle">Llama-3.1-8B, r = 16 semua linear, tanpa aktivasi: full 119,66 GiB → LoRA 15,58 GiB → QLoRA 5,94 GiB</text>
+      <text class="s" x="480" y="332" text-anchor="middle">bobot linear blok 4 bit + 0,127 bit konstanta; embedding, lm_head, norm tetap bf16; adapter fp32 (bobot, gradien, m, v)</text>
+    </svg>
+    <figcaption><b>Gambar 23.4.</b> QLoRA: base disimpan 4-bit NF4 dengan double quantization, didekuantisasi ke bf16 hanya untuk komputasi, dan gradien hanya mengalir ke adapter. Diadaptasi dari Gambar 1 dan §3 Dettmers dkk. (2023), digambar ulang dengan contoh blok R23.</figcaption>
+  </figure>
+
+  <h3>Hitungan 4: memori tiga metode</h3>
+  <p>Asumsi (tanpa aktivasi): full = 16 byte/parameter; LoRA = base bf16 2 byte/parameter ditambah adapter 16 byte per parameter terlatih (bobot fp32 4 + gradien 4 + m 4 + v 4, karena peft meng-upcast adapter ke fp32); QLoRA = semua bobot linear di blok 4 bit + 0,127 bit konstanta, sedangkan embedding, <code>lm_head</code>, dan norm tetap bf16, ditambah adapter yang sama. Untuk Llama-3.1-8B, bobot linear blok 6.979.321.856 dan sisanya 1.050.939.392:</p>
+  $$W_{\mathrm{QLoRA}} = 6.979.321.856 \cdot \tfrac{4{,}127}{8} + 2 \cdot 1.050.939.392 + 4 \cdot 41.943.040 \approx 5{,}870 \cdot 10^9 \text{ byte} = 5{,}47 \text{ GiB}$$
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>Model</th><th>Metode</th><th class="r">Param terlatih</th><th class="r">Bobot</th><th class="r">Gradien</th><th class="r">Optimizer</th><th class="r">Total (GiB)</th></tr></thead>
+      <tbody>
+        <tr><td>Llama-3.1-8B</td><td>full</td><td class="r">8.030.261.248</td><td class="r">14,96</td><td class="r">14,96</td><td class="r">89,75</td><td class="r"><b>119,66</b></td></tr>
+        <tr><td>Llama-3.1-8B</td><td>LoRA r16 semua linear</td><td class="r">41.943.040</td><td class="r">15,11</td><td class="r">0,16</td><td class="r">0,31</td><td class="r"><b>15,58</b></td></tr>
+        <tr><td>Llama-3.1-8B</td><td>QLoRA r16 semua linear</td><td class="r">41.943.040</td><td class="r">5,47</td><td class="r">0,16</td><td class="r">0,31</td><td class="r"><b>5,94</b></td></tr>
+        <tr><td>LLaMA-65B</td><td>full</td><td class="r">65.285.660.672</td><td class="r">121,60</td><td class="r">121,60</td><td class="r">729,62</td><td class="r"><b>972,83</b></td></tr>
+        <tr><td>LLaMA-65B</td><td>LoRA r64 semua linear</td><td class="r">799.539.200</td><td class="r">124,58</td><td class="r">2,98</td><td class="r">5,96</td><td class="r"><b>133,52</b></td></tr>
+        <tr><td>LLaMA-65B</td><td>QLoRA r64 semua linear</td><td class="r">799.539.200</td><td class="r">35,07</td><td class="r">2,98</td><td class="r">5,96</td><td class="r"><b>44,01</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="hitungan R23 dari config.json resmi (Llama-3.1-8B cocok safetensors.total; LLaMA-65B dari paper LLaMA, FFN 22.016 diturunkan); diulang code/qlora_config.py dan lab-memori-peft" data-tanggal="24–25 Des 2026"></p>
+  <p><b>Cek dengan sumber.</b> Paper QLoRA menulis <i>"regular 16-bit finetuning of a LLaMA 65B parameter model requires more than 780 GB of GPU memory"</i>. Hitungan 12 byte/parameter (bobot 2 + gradien 2 + Adam 8, tanpa master fp32) memberi 65.285.660.672 × 12 = 783,4 GB; dengan master fp32 (16 byte) 1.044,6 GB. Jadi angka paper cocok dengan batas bawah tanpa master copy; tafsir ini hitungan kita, paper tidak merincinya. Untuk QLoRA paper menulis "&lt; 48GB"; hitungan kita 44,01 GiB (47,3 GB) tanpa aktivasi dengan adapter fp32. Adapter bf16 dan paged optimizer menurunkannya lagi, sehingga angka paper masuk akal. Aktivasi menambah beberapa GB dan bergantung panjang sekuens.</p>
+
+  <div class="lab" id="lab-memori-peft" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Full vs LoRA vs QLoRA</h3></div>
+    <p class="lab-goal">Yang harus disadari: pada full fine-tuning state optimizer (12 byte/parameter) mendominasi; LoRA menghapus hampir semuanya tetapi bobot base bf16 tetap; QLoRA memotong bobot base ±4 kali; setelah itu aktivasi menjadi komponen terbesar.</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <canvas data-role="bar" aria-label="Tiga batang bertumpuk memori untuk full fine-tuning, LoRA, dan QLoRA: bobot, gradien, state optimizer, aktivasi; garis VRAM 24, 48, dan 80 GB"></canvas>
+        <p class="stage-cap">GiB = byte / 2³⁰; garis putus VRAM dalam GB desimal (24 GB = 22,4 GiB). Aktivasi kasar: 32·s·b·d byte per lapis (bf16, FlashAttention, tanpa dropout; R16), dengan checkpointing 2·s·b·d·L + 32·s·b·d, plus logit fp32 4·s·b·V. Untuk SwiGLU dan GQA angka sebenarnya berbeda: anggap perkiraan.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model</span><select data-c="preset">
+          <option value="smol">SmolLM2-135M (d 576, L 30)</option>
+          <option value="q06">Qwen3-0.6B (d 1.024, L 28)</option>
+          <option value="llama8" selected>Llama-3.1-8B (d 4.096, L 32)</option>
+          <option value="q8">Qwen3-8B (d 4.096, L 36)</option>
+          <option value="l65">LLaMA-65B (d 8.192, L 80)</option>
+        </select></label>
+        <label class="ctrl"><span>Rank r</span><output></output><input type="range" data-c="rlog" min="0" max="8" step="1" value="4" data-fmt="pow2"></label>
+        <label class="ctrl"><span>Modul target</span><select data-c="target"><option value="qv">q, v</option><option value="attn">attention (q, k, v, o)</option><option value="all" selected>semua linear (7)</option></select></label>
+        <div class="ctrl"><span>Presisi adapter</span><div class="seg" data-c="ad" role="group" aria-label="Presisi adapter"><button type="button" data-value="4" class="on">fp32</button><button type="button" data-value="2">bf16</button></div></div>
+        <label class="ctrl"><span>Optimizer</span><select data-c="opt"><option value="adamw" selected>AdamW (m, v)</option><option value="sgdm">SGD-momentum</option></select></label>
+        <label class="toggle"><input type="checkbox" data-c="dq" checked> Double quantization (QLoRA)</label>
+        <label class="toggle"><input type="checkbox" data-c="act"> Hitung aktivasi (perkiraan)</label>
+        <label class="ctrl" data-show="act"><span>Panjang sekuens s</span><output></output><input type="range" data-c="slog" min="7" max="15" step="1" value="11" data-fmt="pow2"></label>
+        <label class="ctrl" data-show="act"><span>Batch b</span><output></output><input type="range" data-c="blog" min="0" max="6" step="1" value="0" data-fmt="pow2"></label>
+        <label class="toggle" data-show="act"><input type="checkbox" data-c="ckpt"> Gradient checkpointing</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="m23-warn" data-role="warn"></p>
+    <p class="src-date" data-sumber="config.json resmi kelima model (R23 §7.3); rumus memori R23 §2.5 dan R16" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Awal (Llama-3.1-8B, r 16, semua linear, adapter fp32, AdamW, DQ, tanpa aktivasi): full <b>119,66</b> GiB, LoRA <b>15,58</b> GiB, QLoRA <b>5,94</b> GiB; parameter terlatih 41.943.040 (0,522%). Full jauh di atas garis 80 GB; LoRA dan QLoRA sama-sama di bawah garis 24 GB selama aktivasi belum dihitung.</li>
+        <li>Pilih LLaMA-65B dan r = 64: QLoRA <b>44,01</b> GiB, di bawah garis 48 GB, seperti klaim paper; full <b>972,83</b> GiB.</li>
+        <li>Kembali ke Llama-3.1-8B, nyalakan aktivasi (s = 2.048, b = 1): tiap batang bertambah 8,98 GiB (8 GiB aktivasi + 0,98 GiB logit fp32). LoRA kini <b>24,56</b> GiB dan melewati garis 24 GB, QLoRA <b>14,91</b> GiB. Nyalakan checkpointing: aktivasi turun ke 1,73 GiB (LoRA 17,31, QLoRA 7,66). Naikkan s ke 32.768: aktivasi kini jauh lebih besar dari bobot QLoRA.</li>
+        <li>Pilih SmolLM2-135M, modul q, v, r = 8: parameter terlatih <b>460.800</b>, sama dengan hitungan peft. Geser r ke 256: muncul peringatan karena r melebihi dimensi terkecil (192).</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "QLoRA melatih model 4-bit."</b> Tidak: base 4-bit <b>beku</b>. Yang dilatih adalah adapter presisi tinggi, dan komputasi berjalan di bf16 setelah dekuantisasi. <b>"QLoRA selalu lebih cepat."</b> Juga tidak: dekuantisasi di setiap forward dan backward menambah kerja. Keuntungannya memori, bukan kecepatan.</p>
+  </div>
+
+  <p>Resep modernnya menulis semua default yang menjebak secara eksplisit. Kode di bawah tidak dijalankan di mesin pembuat kursus (tanpa GPU, bitsandbytes tidak terpasang); signature-nya diintrospeksi, dan bila CUDA tidak ada skrip hanya mencetak konfigurasi dan estimasi memori.</p>
+  <div class="code" data-lang="python" data-file="code/qlora_config.py" data-verif="tidak-dijalankan" data-verif-note="butuh GPU CUDA dan bitsandbytes; bitsandbytes tidak terpasang di venv kursus">
+<script type="text/plain">
+# [tidak dijalankan: butuh GPU CUDA dan bitsandbytes; signature dicek dengan introspeksi]
+import torch
+from transformers import AutoModelForCausalLM, BitsAndBytesConfig
+from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+
+bnb = BitsAndBytesConfig(
+    load_in_4bit=True,
+    bnb_4bit_quant_type="nf4",              # default 'fp4' → wajib ditulis
+    bnb_4bit_use_double_quant=True,         # default False
+    bnb_4bit_compute_dtype=torch.bfloat16,  # default None (= float32, lambat)
+)
+model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3-8B", quantization_config=bnb, device_map="auto")
+model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True,
+                                        activation_checkpointing_kwargs={"use_reentrant": False})
+cfg = LoraConfig(r=64, lora_alpha=16, lora_dropout=0.05, target_modules="all-linear", task_type="CAUSAL_LM")
+model = get_peft_model(model, cfg)          # SESUDAH prepare_model_for_kbit_training
+model.print_trainable_parameters()          # hitungan kita: 174.587.904 parameter terlatih
+</script>
+    <ol class="ann">
+      <li data-lines="8-10">Tiga default yang harus ditimpa. Tanpa baris 8 kamu mendapat FP4 (QLoRA paper: tertinggal ±1 poin MMLU dari BF16/NF4); tanpa baris 10 komputasi berjalan di float32.</li>
+      <li data-lines="12">transformers v5: kuantisasi lewat <code>quantization_config</code>; argumen <code>load_in_4bit=True</code> langsung di <code>from_pretrained</code> sudah tidak ada.</li>
+      <li data-lines="13-14">Nama argumen baru <code>activation_checkpointing_kwargs</code>; <code>{"use_reentrant": False}</code> adalah aturan praktis umum, bukan default yang diverifikasi.</li>
+      <li data-lines="15">Resep paper QLoRA: r 64, α 16, semua linear, dropout 0,05 (paper: 0,1 untuk ≤ 13B; lihat inkonsistensinya di atas).</li>
+    </ol>
+  </div>
+  <pre class="code-out">BitsAndBytesConfig: {'bnb_4bit_quant_type': 'nf4', 'bnb_4bit_use_double_quant': 'True', 'bnb_4bit_compute_dtype': 'bfloat16', 'load_in_4bit': 'True'}
+Estimasi Qwen/Qwen3-8B (tanpa aktivasi), LoRA r=64 semua linear: terlatih 174,587,904 parameter
+  full    122.05 GiB
+  lora     17.86 GiB
+  qlora     8.26 GiB
+lewati training: CUDA=False, bitsandbytes=False (QLoRA butuh GPU CUDA + bitsandbytes)</pre>
+  <details class="deep">
+    <summary>Pendalaman: hasil chatbot di paper QLoRA <span class="badge">konteks 2023</span></summary>
+    <p>Paper QLoRA melatih keluarga Guanaco: model terbaik kedua mencapai 97,8% skor ChatGPT pada benchmark Vicuna dalam kurang dari 12 jam di satu GPU konsumen, dan model terbesar 99,3% dalam 24 jam di satu GPU profesional <span class="claim" data-claim="terukur"></span>. Penilaiannya memakai GPT-4 sebagai juri dengan protokol Vicuna 2023. Angka ini jangan dibandingkan dengan benchmark 2026; nilainya adalah bukti bahwa fine-tuning 65B di satu GPU memang mungkin.</p>
+  </details>
+  <div class="fn-ref" data-fns="transformers.BitsAndBytesConfig,peft.prepare_model_for_kbit_training"></div>
+</section>
+
+<!-- ===================================================================== 7 VARIAN -->
+<section class="sec" id="s-varian" data-title="Varian PEFT">
+  <h2>DoRA, rsLoRA, dan cara membaca daftar panjang metode PEFT</h2>
+
+  <h3>DoRA: pisahkan magnitudo dari arah</h3>
+  <p><span data-g="DoRA">DoRA</span> (Liu dkk. 2024) memecah bobot menjadi dua bagian: panjang tiap vektor bobot (magnitudo) dan arahnya. LoRA hanya mengurus arah, sedangkan magnitudo dilatih sebagai vektor terpisah:</p>
+  $$W' = m \odot \frac{W_0 + \tfrac{\alpha}{r}BA}{\big\lVert W_0 + \tfrac{\alpha}{r}BA \big\rVert_c}$$
+  <dl class="eq-explain">
+    <dt>\(m\)</dt><dd>vektor magnitudo yang dilatih, diinisialisasi dengan norma \(W_0\); di peft panjangnya \(d_{out}\)</dd>
+    <dt>\(\lVert\cdot\rVert_c\)</dt><dd>norma per vektor bobot; di peft 0.22.0 dihitung <code>torch.linalg.norm(weight, dim=1)</code> pada layout PyTorch \((d_{out}, d_{in})\)</dd>
+  </dl>
+  <p><b>Contoh 2 × 2.</b> Ambil \(W_0 = \begin{bmatrix}3 & 0\\ 0 & 4\end{bmatrix}\) (baris = keluaran, seperti layout PyTorch), sehingga \(m = (3, 4)\), dan misalkan update LoRA \(\tfrac{\alpha}{r}BA = \begin{bmatrix}0 & 1\\ 0 & 0\end{bmatrix}\) mengubah baris pertama saja. Dengan LoRA biasa baris pertama menjadi (3, 1): arahnya berputar \(\arctan(1/3) \approx 18{,}4°\) <b>dan</b> panjangnya ikut naik ke \(\sqrt{10} \approx 3{,}162\), 5,4% lebih besar. Dengan DoRA baris pertama menjadi \(3 \cdot (3, 1)/\sqrt{10} = (2{,}846;\, 0{,}949)\): arahnya sama dengan LoRA, tetapi panjangnya tetap 3 sampai vektor \(m\) sendiri dilatih. Jadi LoRA biasa mencampur perubahan arah dan besar dalam satu update, sedangkan DoRA memisahkannya menjadi dua kelompok parameter.</p>
+  <p>Saat inisialisasi \(B = 0\) dan \(m = \lVert W_0\rVert_c\), jadi \(W' = W_0\): keluaran awal tetap identik seperti LoRA. Implementasi peft memperlakukan norma sebagai konstanta saat backward (mengikuti §4.3 paper DoRA, <i>"as a constant, thereby detaching it from the gradient"</i>) untuk menghemat memori. Abstrak paper menyatakan DoRA <i>"consistently outperforms LoRA on fine-tuning LLaMA, LLaVA, and VL-BART"</i> tanpa biaya inferensi tambahan, karena hasilnya tetap bisa dilebur; docstring peft lebih hati-hati: <i>"can improve the performance of LoRA, especially at low ranks"</i>. Di peft: <code>use_dora=True</code>, hanya untuk lapis linear dan Conv. Biaya parameternya kecil: \(d_{out}\) per matriks, misalnya 4.096 untuk <code>q_proj</code> Llama-3.1-8B, ±3% di atas LoRA r = 16 (131.072).</p>
+
+  <h3>rsLoRA dan inisialisasi alternatif</h3>
+  <p><b>rsLoRA</b> cukup satu baris: skala \(\alpha/\sqrt{r}\) alih-alih \(\alpha/r\) (<code>use_rslora=True</code>); argumen dan pembandingnya ada di <a href="#s-hiperparameter">bagian hiperparameter</a>.</p>
+  <p><b>Inisialisasi.</b> peft 0.22.0 menerima <code>init_lora_weights</code> = <code>True</code> (B nol), <code>"gaussian"</code>, <code>"eva"</code>, <code>"olora"</code>, <code>"pissa"</code>, <code>"pissa_niter_[n]"</code>, <code>"corda"</code>, <code>"astra"</code>, <code>"loftq"</code>, <code>"orthogonal"</code>, <code>"mica"</code>, <code>"nora"</code>, atau <code>False</code> (A dan B acak, hanya untuk uji, karena adapter tidak lagi netral). PiSSA dan kerabatnya menginisialisasi adapter dari SVD bobot base, sehingga bobot base yang tersimpan ikut <b>diubah</b>; LoftQ menginisialisasi adapter supaya galat kuantisasi base terkompensasi.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Metode</th><th>Yang dilatih</th><th>Bisa dilebur?</th><th>Parameter tambahan dibanding LoRA</th><th>Di peft</th></tr></thead>
+      <tbody>
+        <tr><td>LoRA</td><td>\(A\), \(B\)</td><td>ya</td><td>—</td><td>default</td></tr>
+        <tr><td>rsLoRA</td><td>\(A\), \(B\) (skala \(\alpha/\sqrt{r}\))</td><td>ya</td><td>0</td><td><code>use_rslora=True</code></td></tr>
+        <tr><td>DoRA</td><td>\(A\), \(B\), magnitudo \(m\)</td><td>ya</td><td>\(d_{out}\) per matriks</td><td><code>use_dora=True</code></td></tr>
+        <tr><td>QLoRA</td><td>\(A\), \(B\) di atas base 4-bit</td><td>ya, lewat dekuantisasi</td><td>0 (base lebih kecil)</td><td><code>BitsAndBytesConfig</code> + LoRA</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>46 jenis PEFT: lima pertanyaan supaya tidak tersesat</h3>
+  <p>Enum <code>PeftType</code> di peft 0.22.0 punya <b>46</b> anggota (introspeksi): <code>LORA</code>, <code>ADALORA</code>, <code>LOHA</code>, <code>LOKR</code>, <code>VERA</code>, <code>IA3</code>, <code>BOFT</code>, <code>OFT</code>, <code>PREFIX_TUNING</code>, <code>PROMPT_TUNING</code>, … sampai <code>PACA</code>. Setiap bulan ada nama baru. Daripada menghafal, ajukan lima pertanyaan yang sama untuk setiap metode (aturan praktis):</p>
+  <ol class="m23-q5">
+    <li><b>Parameter apa yang dilatih dan bentuknya apa?</b> Faktor low-rank, vektor skala, rotasi ortogonal, atau token virtual.</li>
+    <li><b>Bisa dilebur ke W atau tidak?</b> Bila tidak, ada biaya latensi saat inferensi.</li>
+    <li><b>Berapa parameter dan memori tambahan</b> dibanding LoRA dengan rank setara?</li>
+    <li><b>Dibandingkan dengan baseline apa, dan apakah LR disapu?</b> Thinking Machines menekankan sapuan LR per kondisi; banyak klaim "mengalahkan LoRA" membandingkan LoRA pada LR yang tidak optimal.</li>
+    <li><b>Ada di peft/Unsloth (siap pakai) atau hanya kode paper?</b></li>
+  </ol>
+</section>
+
+<!-- ===================================================================== 8 MERGING -->
+<section class="sec" id="s-merging" data-title="Model merging">
+  <h2>Menggabungkan adapter dan model</h2>
+  <p>Ada dua pertanyaan berbeda yang sama-sama disebut "merging". Pertama, bagaimana melebur <b>satu</b> adapter ke base supaya inferensi secepat base. Kedua, bagaimana menggabungkan <b>beberapa</b> adapter atau model hasil fine-tuning menjadi satu model yang menguasai beberapa tugas tanpa training tambahan.</p>
+
+  <h3>Melebur satu adapter</h3>
+  <p><code>merged = peft_model.merge_and_unload()</code> menghitung \(W_0 + sBA\) di setiap lapis target dan mengembalikan model base biasa. Hasilnya wajib ditampung, karena docstring-nya sendiri menulis <i>"this is not an in-place operation!"</i>. Untuk base 4-bit, melebur berarti dekuantisasi, menambah, lalu (bila disimpan 4-bit lagi) kuantisasi ulang. Galat kuantisasi ulang itulah alasan banyak orang melebur adapter ke base bf16 asli, bukan ke base 4-bit (aturan praktis).</p>
+
+  <h3>Task vector: fine-tuning sebagai arah</h3>
+  <p>Ilharco dkk. (2022) memperlakukan hasil fine-tuning sebagai vektor: <span data-g="Task vector">task vector</span> \(\tau = \theta_{ft} - \theta_{pre}\), <i>"a direction in the weight space of a pre-trained model"</i>. Vektor bisa dioperasikan. Menegasikan \(\tau\) menurunkan kinerja tugas itu dengan sedikit perubahan di tugas lain; menjumlahkan beberapa \(\tau\) bisa meningkatkan beberapa tugas sekaligus. Adapter LoRA adalah task vector berrank rendah: \(\tau = sBA\) per matriks. <span data-g="Model merging">Model merging</span> adalah keluarga cara menggabungkan beberapa \(\tau\):</p>
+  <ul>
+    <li><b>Rata-rata dan model soup</b> (Wortsman dkk. 2022): merata-rata bobot beberapa model hasil fine-tuning dari base yang sama (hiperparameter berbeda) sering menaikkan akurasi dan robustness tanpa biaya inferensi, karena model-model itu <i>"often appear to lie in a single low error basin"</i>.</li>
+    <li><b>Task arithmetic</b>: \(\theta = \theta_0 + \lambda \sum_t \tau_t\).</li>
+    <li><b>TIES-Merging</b> (Yadav dkk. 2023) menamai dua sumber interferensi, yaitu nilai redundan dan <b>ketidaksepakatan tanda</b>, lalu memakai tiga langkah: (1) <i>trim</i>, nolkan nilai yang hanya berubah sedikit (simpan top-k% per vektor, parameter <code>density</code>); (2) <i>elect sign</i>, tentukan tanda per koordinat dari jumlah nilai (<code>majority_sign_method='total'</code>) atau jumlah suara (<code>'frequency'</code>); (3) <i>disjoint merge</i>, rata-rata hanya nilai yang searah dengan tanda terpilih.</li>
+    <li><b>DARE</b> (Yu dkk. 2023): buang acak setiap nilai delta dengan peluang \(p\), lalu skala sisanya \(1/(1-p)\), sehingga nilai harapannya tetap: \(\mathbb{E}[\tau'_i] = (1-p)\cdot \tau_i/(1-p) = \tau_i\). Paper itu menulis bahwa delta SFT <i>"are typically small (within 0.002) with extreme redundancy, and DARE can effortlessly eliminate 90% or even 99% of them"</i>. Biasanya dipasangkan dengan TIES (<code>dare_ties</code>) atau rata-rata (<code>dare_linear</code>).</li>
+  </ul>
+
+  <h3>Acuan teoretis: Fisher merging</h3>
+  <p>Matena &amp; Raffel (2021) memberi patokan: bila tiap loss didekati kuadrat di sekitar optimumnya, gabungan terbaik adalah rata-rata berbobot informasi Fisher, \(\theta^* = (\sum_t F_t)^{-1}\sum_t F_t\theta_t\). Turunannya pendek untuk loss mainan yang dipakai lab di bawah, \(L_t(\theta) = \tfrac12 \sum_i h_{t,i}(\theta_i - \tau_{t,i})^2\) dengan base \(\theta_0 = 0\):</p>
+  $$\frac{\partial}{\partial\theta_i}\sum_t L_t = \sum_t h_{t,i}(\theta_i - \tau_{t,i}) = 0 \;\;\Longrightarrow\;\; \theta_i^* = \frac{\sum_t h_{t,i}\,\tau_{t,i}}{\sum_t h_{t,i}}$$
+  <dl class="eq-explain">
+    <dt>\(h_{t,i}\)</dt><dd>seberapa penting koordinat \(i\) bagi tugas \(t\) (kelengkungan loss, peran Fisher)</dd>
+    <dt>\(\tau_{t,i}\)</dt><dd>optimum tugas \(t\) di koordinat \(i\); model spesialis tugas \(t\) adalah \(\theta = \tau_t\)</dd>
+  </dl>
+  <p>Rata-rata biasa adalah kasus khusus \(h_{1,i} = h_{2,i}\) (posterior isotropik). TIES dapat dibaca sebagai heuristik yang menebak pentingnya koordinat dari \(|\tau|\), tanpa tahu \(h\).</p>
+
+  <h3>Contoh angka</h3>
+  <p>Dua task vector 12 koordinat (vektor uji R23). <b>Preset 4</b> memenuhi premis TIES: nilai besar tiap tugas hampir tidak berimpit, konflik hanya pada nilai kecil. <b>Preset 1</b> berisi konflik nyata: 7 dari 12 koordinat berbeda tanda, tiga di antaranya sama-sama besar.</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>Metode</th><th class="r">Preset 4: L₁</th><th class="r">L₂</th><th class="r">Preset 1: L₁</th><th class="r">L₂</th></tr></thead>
+      <tbody>
+        <tr><td>base \(\theta_0 = 0\)</td><td class="r">—</td><td class="r">—</td><td class="r">1,2923</td><td class="r">1,1634</td></tr>
+        <tr><td>rata-rata \((\tau_1+\tau_2)/2\)</td><td class="r">1,1845</td><td class="r">1,0313</td><td class="r">0,6288</td><td class="r">0,5635</td></tr>
+        <tr><td>task arithmetic λ = 1</td><td class="r">0,0549</td><td class="r">0,0565</td><td class="r">0,5673</td><td class="r">0,6611</td></tr>
+        <tr><td>TIES (preset 4: density 0,3; preset 1: 0,5)</td><td class="r">0,0487</td><td class="r">0,0558</td><td class="r">0,1024</td><td class="r">1,5164</td></tr>
+        <tr><td>TIES density 1,0 (tanpa trim)</td><td class="r">0,4214</td><td class="r">0,0362</td><td class="r">0,1243</td><td class="r">1,5076</td></tr>
+        <tr><td>Fisher (oracle)</td><td class="r">0,0482</td><td class="r">0,0548</td><td class="r">0,4214</td><td class="r">0,5041</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="code/merging_mainan.py (numpy), vektor uji R23 tv_merging; L₂ preset 4 berbeda ≤ 10⁻⁵ dari sidecar karena h disimpan 5 desimal" data-tanggal="dijalankan 25 Des 2026"></p>
+  <p>Tiga pelajaran. Rata-rata memotong setiap update setengah, sehingga di preset 4 kedua tugas buruk (L ≈ 1,1). Trim mencegah nilai kecil mengencerkan nilai besar: TIES density 0,3 nyaris menyamai Fisher, sedangkan TIES tanpa trim (density 1,0) merusak tugas 1 (0,4214). Di preset 1, pemilihan tanda <b>memilih pemenang</b>: tugas 1 nyaris sempurna (0,1024), tugas 2 lebih buruk daripada tidak digabung sama sekali (1,5164 > 1,1634). Bahkan Fisher yang tahu \(h\) hanya bisa berkompromi (0,4214 / 0,5041).</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Tiga baris batang 12 koordinat untuk task vector 1, task vector 2, dan hasil TIES pada preset konflik nyata; koordinat yang berbeda tanda ditandai; tiga langkah TIES di kanan">
+      <text class="t" x="20" y="22">Preset 1: τ₁, τ₂, dan hasil TIES (density 0,5) · cyan = positif, oranye = negatif, × merah = konflik tanda</text>
+      <g class="rows">
+        <text class="t sm" x="20" y="88">τ₁</text><text class="t sm" x="20" y="178">τ₂</text><text class="t sm" x="20" y="268">TIES</text>
+        <line class="ln" x1="70" y1="84" x2="590" y2="84"/><line class="ln" x1="70" y1="174" x2="590" y2="174"/><line class="ln" x1="70" y1="264" x2="590" y2="264"/>
+      </g>
+      <g data-tip="<b>τ₁</b><br>(0,9; −0,4; 0,05; 0,7; −0,6; 0,02; 0,3; −0,8; 0,1; 0,5; −0,05; 0,4)">
+        <rect class="f-cyan" x="82" y="48" width="26" height="36"/><rect class="f-orange" x="125" y="84" width="26" height="16"/><rect class="f-cyan" x="168" y="82" width="26" height="2"/><rect class="f-cyan" x="211" y="56" width="26" height="28"/><rect class="f-orange" x="254" y="84" width="26" height="24"/><rect class="f-cyan" x="297" y="83" width="26" height="1"/><rect class="f-cyan" x="340" y="72" width="26" height="12"/><rect class="f-orange" x="383" y="84" width="26" height="32"/><rect class="f-cyan" x="426" y="80" width="26" height="4"/><rect class="f-cyan" x="469" y="64" width="26" height="20"/><rect class="f-orange" x="512" y="84" width="26" height="2"/><rect class="f-cyan" x="555" y="68" width="26" height="16"/></g>
+      <g data-tip="<b>τ₂</b><br>(−0,7; −0,5; 0,6; 0,03; 0,4; −0,9; 0,35; 0,1; −0,02; 0,45; 0,6; −0,3)">
+        <rect class="f-orange" x="82" y="174" width="26" height="28"/><rect class="f-orange" x="125" y="174" width="26" height="20"/><rect class="f-cyan" x="168" y="150" width="26" height="24"/><rect class="f-cyan" x="211" y="173" width="26" height="1"/><rect class="f-cyan" x="254" y="158" width="26" height="16"/><rect class="f-orange" x="297" y="174" width="26" height="36"/><rect class="f-cyan" x="340" y="160" width="26" height="14"/><rect class="f-cyan" x="383" y="170" width="26" height="4"/><rect class="f-orange" x="426" y="174" width="26" height="1"/><rect class="f-cyan" x="469" y="156" width="26" height="18"/><rect class="f-cyan" x="512" y="150" width="26" height="24"/><rect class="f-orange" x="555" y="174" width="26" height="12"/></g>
+      <g data-tip="<b>Hasil TIES d = 0,5</b><br>(0,9; −0,45; 0,6; 0,7; −0,6; −0,9; 0; −0,8; 0; 0,475; 0,6; 0,4). Di koordinat konflik selalu satu tugas yang menang.">
+        <rect class="f-cyan" x="82" y="228" width="26" height="36"/><rect class="f-orange" x="125" y="264" width="26" height="18"/><rect class="f-cyan" x="168" y="240" width="26" height="24"/><rect class="f-cyan" x="211" y="236" width="26" height="28"/><rect class="f-orange" x="254" y="264" width="26" height="24"/><rect class="f-orange" x="297" y="264" width="26" height="36"/><rect class="f-orange" x="383" y="264" width="26" height="32"/><rect class="f-cyan" x="469" y="245" width="26" height="19"/><rect class="f-cyan" x="512" y="240" width="26" height="24"/><rect class="f-cyan" x="555" y="248" width="26" height="16"/></g>
+      <g data-tip="<b>Konflik tanda</b><br>7 dari 12 koordinat: 1, 5, 6, 8, 9, 11, 12 (1-based).">
+        <text class="t f-red" x="95" y="40" text-anchor="middle">×</text><text class="t f-red" x="267" y="40" text-anchor="middle">×</text><text class="t f-red" x="310" y="40" text-anchor="middle">×</text><text class="t f-red" x="396" y="40" text-anchor="middle">×</text><text class="t f-red" x="439" y="40" text-anchor="middle">×</text><text class="t f-red" x="525" y="40" text-anchor="middle">×</text><text class="t f-red" x="568" y="40" text-anchor="middle">×</text></g>
+      <text class="s" x="80" y="322">koordinat 1 … 12 · tinggi batang ∝ nilai (0,9 = 36 px)</text>
+      <!-- tiga langkah -->
+      <g data-tip="<b>1. Trim</b><br>Simpan top-k |τ| per vektor (density 0,5 → 6 nilai; seri di batas ikut disimpan)."><rect class="box yellow" x="620" y="40" width="320" height="56" rx="8"/><text class="t sm" x="636" y="62">1 · trim</text><text class="s" x="636" y="82">nolkan |τ| kecil per vektor (density)</text></g>
+      <g data-tip="<b>2. Pilih tanda</b><br>Tanda jumlah nilai yang tersisa per koordinat ('total'), atau suara terbanyak ('frequency')."><rect class="box yellow" x="620" y="106" width="320" height="56" rx="8"/><text class="t sm" x="636" y="128">2 · pilih tanda</text><text class="s" x="636" y="148">sign(Σ τ) per koordinat; 0 → +</text></g>
+      <g data-tip="<b>3. Rata-rata disjoint</b><br>Hanya nilai yang searah dengan tanda terpilih; nilai berlawanan dibuang."><rect class="box yellow" x="620" y="172" width="320" height="56" rx="8"/><text class="t sm" x="636" y="194">3 · rata-rata disjoint</text><text class="s" x="636" y="214">rata-rata hanya nilai yang searah</text></g>
+      <g data-tip="<b>Loss preset 1</b><br>Spesialis: L₂(τ₁) = 2,2541, L₁(τ₂) = 2,5151."><rect class="box red" x="620" y="244" width="320" height="96" rx="8"/><text class="t sm" x="636" y="266">L₁ / L₂ pada θ gabungan</text><text class="s m" x="636" y="286">rata-rata  0,629 / 0,564</text><text class="s m" x="636" y="304">TIES d0,5  0,102 / 1,516  ← tugas 2 kalah</text><text class="s m" x="636" y="322">Fisher     0,421 / 0,504  ← kompromi terbaik</text></g>
+    </svg>
+    <figcaption><b>Gambar 23.5.</b> Konflik tanda saat merging. Di 7 koordinat yang tandanya berlawanan, TIES harus memilih salah satu tugas; tidak ada aturan yang bisa memuaskan keduanya. Diadaptasi dari ilustrasi tiga langkah TIES di Yadav dkk. (2023), digambar ulang dengan angka R23.</figcaption>
+  </figure>
+
+  <h3>Jebakan khusus: menggabungkan adapter LoRA</h3>
+  <p><code>LoraModel.add_weighted_adapter</code> di peft 0.22.0 punya 11 <code>combination_type</code>: <code>svd</code> (default), <code>linear</code>, <code>cat</code>, <code>ties</code>, <code>ties_svd</code>, <code>dare_ties</code>, <code>dare_linear</code>, <code>dare_ties_svd</code>, <code>dare_linear_svd</code>, <code>magnitude_prune</code>, <code>magnitude_prune_svd</code>. Dari kode sumbernya: varian non-<code>svd</code> menggabungkan matriks \(A\) dan \(B\) <b>secara terpisah</b> (dengan bobot \(\sqrt{|w\cdot s|}\)); <code>cat</code> menyambung rank (rank hasil = jumlah rank) dan eksak; varian <code>_svd</code> menghitung \(\Delta W\) penuh lalu memotongnya dengan SVD.</p>
+  <p>Mengapa menjumlah \(A\) dan \(B\) terpisah keliru? Dengan bobot \(w\) untuk tiap adapter:</p>
+  $$\big(\sqrt{w}\,b_1 + \sqrt{w}\,b_2\big)\big(\sqrt{w}\,a_1 + \sqrt{w}\,a_2\big) = w\,b_1a_1 + w\,b_2a_2 + \underbrace{w\,b_1a_2 + w\,b_2a_1}_{\text{suku silang palsu}}$$
+  <p><b>Cek numerik:</b> \(b_1 = (1, 0)^\top, a_1 = (1, 0)\), \(b_2 = (0, 1)^\top, a_2 = (0, 1)\), \(w = 0{,}5\). Gabungan eksak \(\tfrac12 b_1a_1 + \tfrac12 b_2a_2 = \begin{bmatrix}0{,}5 & 0\\0 & 0{,}5\end{bmatrix}\), sedangkan gaya <code>linear</code> memberi \(\begin{bmatrix}0{,}5 & 0{,}5\\0{,}5 & 0{,}5\end{bmatrix}\). Docstring peft sendiri menyebut <code>linear</code> sebagai <i>"very rough approximation"</i>; <code>cat</code> dan <code>svd</code> presisi.</p>
+  <p><b>mergekit</b> (Arcee; 0.1.5, 20 Okt 2026, lisensi LGPL-3.0-only) adalah toolkit merging model terbuka yang paling banyak dipakai. README-nya mencantumkan <code>linear</code>, <code>slerp</code>, <code>nuslerp</code>, <code>multislerp</code>, <code>karcher</code>, <code>task_arithmetic</code>, <code>ties</code>, <code>dare_linear</code>/<code>dare_ties</code>, <code>della</code>, <code>breadcrumbs</code>, <code>sce</code>, <code>model_stock</code>, <code>nearswap</code>, <code>arcee_fusion</code>, <code>passthrough</code>, ditambah ekstraksi LoRA dan penggabungan menjadi MoE.</p>
+
+  <div class="lab" id="lab-merging" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Menggabungkan Dua Adapter</h3></div>
+    <p class="lab-goal">Yang harus disadari: rata-rata memotong setiap update setengah; trim mencegah nilai kecil mengencerkan nilai besar; pemilihan tanda memilih pemenang di koordinat yang konflik; oracle Fisher menunjukkan batas terbaik bila pentingnya koordinat diketahui.</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Tiga baris batang: task vector 1, task vector 2, dan hasil gabungan; koordinat konflik ditandai; seret batang di mode bebas"></canvas>
+        <div class="stage-grid"><canvas data-role="kontur" aria-label="Kontur elips loss kedua tugas pada dua koordinat terpilih, dengan titik tau 1, tau 2, dan hasil gabungan"></canvas><div class="info-panel" data-role="lora"></div></div>
+        <p class="stage-cap">Loss tugas t: \(L_t = \tfrac12\sum_i h_{t,i}(\theta_i - \tau_{t,i})^2\), base \(\theta_0 = 0\). Trim TIES menyimpan \(|\tau| \ge\) nilai terbesar ke-k (seri ikut disimpan); tanda 0 → +.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset</span><select data-c="preset"><option value="p1">1 · konflik nyata</option><option value="p3">3 · h ∝ τ² (τ sama dengan 1)</option><option value="p4">4 · premis TIES</option><option value="free">bebas: seret batang</option></select></label>
+        <label class="ctrl"><span>Metode</span><select data-c="metode"><option value="avg">rata-rata</option><option value="ta">task arithmetic</option><option value="ties" selected>TIES</option><option value="dare">DARE + rata-rata</option><option value="dareties">DARE + TIES</option><option value="fisher">Fisher (oracle)</option></select></label>
+        <label class="ctrl" data-show="lam"><span>λ (task arithmetic)</span><output></output><input type="range" data-c="lam" min="0" max="1.5" step="0.05" value="1"></label>
+        <label class="ctrl" data-show="dens"><span>density (TIES)</span><output></output><input type="range" data-c="dens" min="0.1" max="1" step="0.05" value="0.5"></label>
+        <div class="ctrl" data-show="sign"><span>Pemilihan tanda</span><div class="seg" data-c="sign" role="group" aria-label="Metode tanda"><button type="button" data-value="total" class="on">total</button><button type="button" data-value="frequency">frequency</button></div></div>
+        <label class="ctrl" data-show="p"><span>p DARE</span><output></output><input type="range" data-c="p" min="0" max="0.9" step="0.1" value="0.5"></label>
+        <div class="btn-row" data-show="p"><button class="btn sm" type="button" data-c="seed">Mask DARE baru</button></div>
+        <label class="ctrl"><span>Kontur: koordinat</span><select data-c="ij"><option value="0,7">1 dan 8</option><option value="0,5">1 dan 6</option><option value="2,10">3 dan 11</option><option value="1,9">2 dan 10 (searah)</option></select></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Awal (preset 1, TIES density 0,5): L₁ = <b>0,1024</b>, L₂ = <b>1,5164</b>. Tugas 2 lebih buruk daripada base (1,1634): tanda terpilih "+−++−−+−++++" memenangkan tugas 1 di hampir semua koordinat konflik.</li>
+        <li>Pilih "rata-rata": 0,6288 / 0,5635. Kedua tugas setengah jadi; tidak ada yang kalah telak, tidak ada yang bagus.</li>
+        <li>Pilih preset 4 lalu TIES dengan density 0,3: 0,0487 / 0,0558, hampir sama dengan Fisher (0,0482 / 0,0548). Geser density ke 1,0: L₁ naik ke 0,4214 karena nilai kecil tugas 2 kini ikut dirata-rata di koordinat besar tugas 1.</li>
+        <li>Pilih Fisher pada preset 1: 0,4214 / 0,5041. Bahkan dengan pentingnya koordinat diketahui, konflik nyata hanya bisa dikompromikan. Panel LoRA di samping kontur menunjukkan suku silang palsu gaya <code>linear</code>.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="code" data-lang="python" data-file="code/merging_mainan.py" data-verif="dijalankan" data-verif-note="numpy, < 1 detik; keluaran sama dengan readout lab">
+<script type="text/plain">
+def trim(t, d):
+    k = int(round(d * t.size))
+    thr = np.sort(np.abs(t))[::-1][k - 1]                 # nilai |τ| terbesar ke-k
+    return np.where(np.abs(t) >= thr, t, 0.0)            # seri di batas ikut disimpan
+
+def ties(ts, d, metode="total"):
+    T = np.stack([trim(t, d) for t in ts])
+    s = np.sign(T.sum(0)) if metode == "total" else np.sign(np.sign(T).sum(0))
+    s[s == 0] = 1                                        # tanda 0 → +
+    setuju = (np.sign(T) == s) & (T != 0)
+    n = setuju.sum(0)
+    return np.where(n > 0, (T * setuju).sum(0) / np.maximum(n, 1), 0.0)
+
+def dare(t, mask, p):
+    return t * (~mask) / (1 - p)                          # buang, lalu skala 1/(1−p)
+</script>
+    <ol class="ann">
+      <li data-lines="3-4">Aturan seri penting: di preset 1, |τ₁| = 0,4 muncul dua kali tepat di batas density 0,5, sehingga trim menyimpan 7 nilai. Top-k ketat yang memecah seri ke indeks lebih kecil memberi 0,1424 / 1,4364.</li>
+      <li data-lines="8">'total' memakai jumlah nilai; 'frequency' memakai jumlah suara tanda.</li>
+      <li data-lines="10-12">Rata-rata disjoint: pembaginya hanya jumlah nilai yang setuju, jadi update satu tugas tidak dipotong setengah oleh nol dari tugas lain.</li>
+    </ol>
+  </div>
+  <pre class="code-out">Preset 1 (konflik nyata) — loss tugas 1 / tugas 2 / jumlah
+  base θ₀ = 0              1.2923  1.1634  2.4557
+  rata-rata (τ1+τ2)/2      0.6288  0.5635  1.1923
+  task arithmetic λ=0,6    0.5683  0.5272  1.0956
+  TIES density 0,5         0.1024  1.5164  1.6188
+  DARE p=0,5 + rata-rata   0.8247  1.1394  1.9641
+  Fisher (oracle)          0.4214  0.5041  0.9255
+  koordinat berkonflik tanda: 7 dari 12 · trim1 berisi 7 nilai (seri |0,4|)
+  tanda terpilih TIES d=0,5: +−++−−+−++++
+LoRA 2×2: ΔW eksak (cat) = [[0.5, 0.0], [0.0, 0.5]] | 'linear' (A, B dijumlah terpisah) = [[0.5, 0.5], [0.5, 0.5]]</pre>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Adapter bisa digabung berapa pun tanpa akibat."</b> Setiap penggabungan menambah interferensi: nilai redundan saling mengencerkan, dan konflik tanda tidak bisa dihapus, hanya dipilih pemenangnya. Kombinasi <code>linear</code> pada adapter LoRA bahkan menambah suku silang palsu. Makin banyak adapter, makin banyak koordinat yang berkonflik.</p>
+  </div>
+  <div class="callout industry">
+    <p>Merging populer di komunitas model terbuka karena murah: hanya aritmetika bobot, tanpa GPU untuk model kecil. Klaim efektivitas tiap metode berasal dari paper masing-masing dan bergantung tugas. Aturan praktis: selalu evaluasi hasil merge pada <b>setiap</b> tugas sumber, bukan hanya rata-ratanya.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== 9 LUPA -->
+<section class="sec" id="s-lupa" data-title="Lupa katastrofik">
+  <h2>Lupa katastrofik: yang hilang saat model belajar hal baru</h2>
+  <p><span data-g="Catastrophic forgetting">Lupa katastrofik</span> adalah penurunan kemampuan lama setelah model dilatih pada data baru. Kirkpatrick dkk. (2017) mencatat bahwa pandangan lama menganggapnya <i>"an inevitable feature of connectionist models"</i>, lalu mengusulkan EWC (<i>elastic weight consolidation</i>): memperlambat belajar pada bobot yang penting bagi tugas lama.</p>
+
+  <h3>Cara mengukur</h3>
+  <p>Aturan praktis yang bisa dipakai di proyek apa pun:</p>
+  <ol class="steps">
+    <li>Pilih evaluasi umum yang <b>tidak</b> ada di data fine-tuning: pengetahuan, penalaran, bahasa Indonesia (cara memilih dan menjalankannya di <a href="../m40-evaluasi/index.html#s-eval-sendiri">M40</a>).</li>
+    <li>Ukur base dan model hasil fine-tuning dengan harness yang sama persis.</li>
+    <li>Laporkan \(\text{lupa} = \text{skor}_{sebelum} - \text{skor}_{sesudah}\) per kategori, berdampingan dengan kenaikan di tugas target.</li>
+    <li>Alternatif murah saat iterasi: KL(base ‖ model) pada sekumpulan prompt umum.</li>
+  </ol>
+
+  <h3>Bukti dari literatur</h3>
+  <ul>
+    <li>Luo dkk. (2023, v5 2025): lupa katastrofik <i>"generally observed in LLMs ranging from 1b to 7b parameters"</i> selama continual instruction tuning, dan pada rentang itu makin parah saat skala naik.</li>
+    <li>Biderman dkk. (2024): LoRA <i>"better maintains the base model's performance on tasks outside the target domain"</i> dan mengurangi lupa lebih baik daripada weight decay atau dropout. Judul paper mereka merangkumnya: LoRA belajar lebih sedikit dan lupa lebih sedikit, bila dibandingkan pada target yang sama.</li>
+    <li>Shuttleworth dkk. (2024, v3 Okt 2025): bobot hasil LoRA memiliki singular vector baru berperingkat tinggi (<i>intruder dimensions</i>) yang tidak muncul pada full fine-tuning; lupa LoRA terlokalisasi di dimensi itu, dan menskalakannya turun mengurangi lupa.</li>
+  </ul>
+  <p><b>Penangkal</b> yang umum: campuran data lama (<i>replay</i>), learning rate lebih kecil atau langkah lebih sedikit, rank kecil (pada LoRA), regularisasi gaya EWC, dan merging, misalnya rata-rata dengan base.</p>
+  <p><b>EWC dan Fisher.</b> Kirkpatrick dkk. (2017, persamaan 3) menulis EWC sebagai satu suku tambahan pada loss tugas baru:</p>
+  $$L(\theta) = L_B(\theta) + \sum_i \frac{\lambda}{2}\, F_i\, \big(\theta_i - \theta^{*}_{A,i}\big)^2$$
+  <dl class="eq-explain">
+    <dt>\(\theta^{*}_A\)</dt><dd>bobot sesudah belajar tugas lama A</dd>
+    <dt>\(F_i\)</dt><dd>informasi Fisher koordinat \(i\) untuk tugas A: seberapa tajam loss A melengkung di sana</dd>
+    <dt>\(\lambda\)</dt><dd>seberapa keras bobot ditahan</dd>
+  </dl>
+  <p>Ini kuadrat yang sama dengan loss mainan di <a href="#s-merging">bagian merging</a>: koordinat yang penting bagi A (F besar) ditahan dekat \(\theta^*_A\), koordinat yang tidak penting dibiarkan bebas melayani B. Fisher merging menyelesaikan kompromi itu sekali di akhir; EWC menegakkannya di setiap langkah training.</p>
+  <div class="callout intuition">
+    <p>Mengapa replay sangat efektif? Gradien hanya "melihat" contoh yang ada di batch. Tanpa contoh A, tidak ada yang memberi tahu optimizer bahwa batas keputusan di daerah A harus dipertahankan, sehingga perubahan untuk B bebas merusaknya. Dengan seperlima batch berisi contoh A, setiap langkah yang merusak A langsung menaikkan loss dan dikoreksi pada langkah yang sama.</p>
+  </div>
+
+  <h3>Lab mainan: siapa yang lupa, dan apa yang mencegahnya</h3>
+  <p>Dinamika ini bisa dilihat pada model yang sangat kecil. MLP 2–32–32–2 (1.218 parameter) dilatih pada tugas A: titik di kiri, label "di atas kurva \(\sin(2x_1)\)". Model lalu dibekukan dan diadaptasi ke tugas B: titik di kanan, label "di atas garis \(1 - 0{,}6\,x_1\)". LoRA dipasang di ketiga lapis linear dengan \(\alpha = 2r\), sehingga parameter terlatih \(r(2+32) + r(32+32) + r(32+2) = 132r\). Rekaman smoke test Python (5 seed, <code>code/lora_lupa_mainan.py</code>):</p>
+  <div class="table-wrap m23-num">
+    <table>
+      <thead><tr><th>Mode</th><th class="r">Param terlatih</th><th class="r">acc B @25</th><th class="r">acc A @25</th><th class="r">acc B @300</th><th class="r">acc A @300 (sd)</th></tr></thead>
+      <tbody>
+        <tr><td>LoRA r1</td><td class="r">132</td><td class="r">0,898</td><td class="r">0,918</td><td class="r">0,994</td><td class="r">0,756 (0,093)</td></tr>
+        <tr><td>LoRA r4</td><td class="r">528</td><td class="r">0,934</td><td class="r">0,839</td><td class="r">0,990</td><td class="r">0,688 (0,120)</td></tr>
+        <tr><td>LoRA r16</td><td class="r">2.112</td><td class="r">0,959</td><td class="r">0,736</td><td class="r">0,988</td><td class="r">0,696 (0,129)</td></tr>
+        <tr><td>full fine-tuning</td><td class="r">1.218</td><td class="r">0,931</td><td class="r">0,920</td><td class="r">0,994</td><td class="r">0,728 (0,061)</td></tr>
+        <tr><td>LoRA r4 + 20% data A</td><td class="r">528</td><td class="r">0,925</td><td class="r">0,966</td><td class="r">0,985</td><td class="r">0,984 (0,004)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="code/lora_lupa_mainan.py (smoke, model mainan; base acc A 0,988, acc B 0,846; sama persis dengan rekaman R23)" data-tanggal="dijalankan 25 Des 2026"></p>
+  <p>Tafsir yang jujur: rank 1 sudah cukup untuk pergeseran sederhana (acc B 0,994). Di awal (langkah 25), rank besar belajar B lebih cepat <b>dan</b> melupakan A lebih cepat. Setelah 300 langkah semua rank dan full fine-tuning lupa serupa (acc A 0,69–0,76, simpangan baku antar seed sampai 0,14), jadi "rank kecil mencegah lupa" tidak didukung oleh mainan ini. Yang jelas berpengaruh adalah <b>campuran data lama</b>: 20% data A di setiap batch menahan acc A di 0,984. Rank 16 di model sekecil ini juga punya parameter lebih banyak daripada full fine-tuning (2.112 vs 1.218), pengingat bahwa LoRA hanya hemat bila \(d \gg r\).</p>
+
+  <div class="lab" id="lab-lora-live" data-tags="2D, training live">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">LoRA Belajar, Base Tetap</h3></div>
+    <p class="lab-goal">Yang harus disadari: rank kecil cukup untuk pergeseran sederhana; di langkah awal rank besar belajar dan lupa lebih cepat, tetapi setelah ratusan langkah semua rank dan full fine-tuning lupa serupa; yang paling jelas mencegah lupa adalah mencampur data lama. Garis putus-putus = rekaman Python (rata-rata 5 seed); garis penuh = training langsung di browser kamu (satu seed).</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="accB" aria-label="Akurasi tugas B (baru) terhadap langkah untuk tiap mode"></canvas><canvas data-role="accA" aria-label="Akurasi tugas A (lama) terhadap langkah untuk tiap mode"></canvas></div>
+        <canvas data-role="peta" aria-label="Peta keputusan 2D model terpilih: daerah tugas A di kiri dan tugas B di kanan dengan titik uji dan batas sebenarnya"></canvas>
+        <p class="stage-cap">Base: MLP 2–32–32–2 tanh dilatih 1.500 langkah Adam (lr 0,01, batch 128) pada tugas A di browser, lalu dibekukan. Adaptasi: Adam pada tugas B, LoRA di 3 lapis linear (α = 2r, B = 0, A ~ U(±1/√in)), atau semua bobot (full).</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl m23-modes-wrap"><span>Mode yang dilatih (parameter terlatih)</span><div class="m23-modes">
+          <label class="toggle"><input type="checkbox" data-c="m_r1" checked> LoRA r1 (132)</label>
+          <label class="toggle"><input type="checkbox" data-c="m_r2"> LoRA r2 (264)</label>
+          <label class="toggle"><input type="checkbox" data-c="m_r4" checked> LoRA r4 (528)</label>
+          <label class="toggle"><input type="checkbox" data-c="m_r8"> LoRA r8 (1.056)</label>
+          <label class="toggle"><input type="checkbox" data-c="m_r16" checked> LoRA r16 (2.112)</label>
+          <label class="toggle"><input type="checkbox" data-c="m_full" checked> full (1.218)</label>
+        </div></div>
+        <div class="ctrl"><span>Campuran data A per batch</span><div class="seg" data-c="mix" role="group" aria-label="Campuran data tugas lama"><button type="button" data-value="0" class="on">0%</button><button type="button" data-value="10">10%</button><button type="button" data-value="20">20%</button><button type="button" data-value="50">50%</button></div></div>
+        <label class="ctrl"><span>Learning rate</span><select data-c="lr"><option value="0.001">0,001</option><option value="0.003">0,003</option><option value="0.01" selected>0,01</option><option value="0.02">0,02</option><option value="0.05">0,05</option></select></label>
+        <label class="ctrl"><span>Langkah adaptasi</span><output></output><input type="range" data-c="steps" min="100" max="1000" step="100" value="300"></label>
+        <label class="ctrl"><span>Peta keputusan</span><select data-c="peta"><option value="base">base (sebelum adaptasi)</option></select></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Latih</button><button class="btn sm" type="button" data-c="reseed">Ulang dengan seed baru</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="m23-warn" data-role="warn"></p>
+    <p class="src-date" data-sumber="garis putus: rekaman code/lora_lupa_mainan.py (PyTorch, rata-rata 5 seed; sidecar R23 rekaman_lora_live); garis penuh: dihitung di browser, satu seed" data-tanggal="24–25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Sebelum klik apa pun, garis putus-putus sudah memperlihatkan rekaman Python (rata-rata 5 seed): di panel kanan semua mode turun ke ±0,69–0,76 pada langkah 300, kecuali garis hijau "r4 + 20% A" yang bertahan di ±0,97–0,98.</li>
+        <li>Klik <b>Latih</b> (beberapa detik): base dilatih dulu pada A (seed 1: acc A 0,992, acc B 0,875), lalu empat mode. Di 25 langkah pertama r16 dan r4 jatuh paling dalam di panel kanan (bagian "@25" di readout, acc A: r16 0,796, r4 0,860; r1 0,958, full 0,947). Di langkah 300: r1 0,917, r4 0,772, r16 0,808, full 0,834, dan di panel kiri semua mencapai acc B ≥ 0,98.</li>
+        <li>Pilih campuran <b>20%</b> lalu Latih lagi: acc A di langkah 300 kini 0,980–0,990 untuk semua mode, dengan acc B tetap ≥ 0,98. Coba 50%: acc A tetap tinggi, tetapi acc B di 25 langkah pertama naik lebih lambat (0,91–0,95 vs 0,92–0,97 tanpa campuran).</li>
+        <li>Klik "Ulang dengan seed baru" beberapa kali: angka dan urutan di langkah 300 berganti-ganti (seed 1 kebetulan membuat r1 paling sedikit lupa; seed 3 justru membuat r1 paling banyak lupa, 0,562). Satu seed bisa menyesatkan; itu sebabnya rekaman memakai rata-rata 5 seed. Pilih peta keputusan sebuah mode: tanpa campuran, batas di daerah A (kiri) bergeser dari kurva sinus aslinya.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="code" data-lang="python" data-file="code/lora_lupa_mainan.py" data-verif="smoke" data-verif-note="model mainan 1.218 parameter, 5 seed, ±40–85 detik CPU (satu mesin, beban paralel)">
+<script type="text/plain">
+for k in (0, 2, 4):                                      # LoRA di ketiga lapis linear
+    m[k] = LoRALin(m[k], r, alpha=2 * r)
+params = [p for p in m.parameters() if p.requires_grad]  # hanya A dan B
+opt = torch.optim.Adam(params, lr=0.01)
+for step in range(300):
+    if mode.endswith("mix20"):                           # replay: 102 contoh B + 26 contoh A
+        ib, ia = torch.randint(0, 2000, (102,)), torch.randint(0, 2000, (26,))
+        X, Y = torch.cat([XB[ib], XA[ia]]), torch.cat([YB[ib], YA[ia]])
+    else:
+        ib = torch.randint(0, 2000, (128,)); X, Y = XB[ib], YB[ib]
+    loss = nn.functional.cross_entropy(m(X), Y)
+    opt.zero_grad(); loss.backward(); opt.step()
+</script>
+    <ol class="ann">
+      <li data-lines="1-3">Base dibekukan di dalam <code>LoRALin</code>; optimizer hanya melihat \(A\) dan \(B\).</li>
+      <li data-lines="6-8">Replay: seperlima batch diambil dari data tugas lama. Hanya baris ini yang membedakan mode "r4 + 20% A" dari r4 biasa.</li>
+    </ol>
+  </div>
+  <pre class="code-out">base (rata-rata 5 seed): acc A 0.988 · acc B 0.846
+mode       terlatih  accB@25  accA@25  accB@300  accA@300  (sd accA@300)
+r1              132    0.898    0.918     0.994     0.756  (0.093)
+r2              264    0.923    0.870     0.994     0.732  (0.129)
+r4              528    0.934    0.839     0.990     0.688  (0.120)
+r8             1056    0.960    0.743     0.987     0.721  (0.137)
+r16            2112    0.959    0.736     0.988     0.696  (0.129)
+full           1218    0.931    0.920     0.994     0.728  (0.061)
+r4+mix20        528    0.925    0.966     0.985     0.984  (0.004)</pre>
+  <div class="fn-ref" data-fns="torch.optim.Adam,torch.randint,torch.nn.functional.cross_entropy"></div>
+  <div class="callout key">
+    <p>Pada LLM nyata, Biderman dkk. menemukan LoRA lupa lebih sedikit daripada full fine-tuning bila dibandingkan pada kinerja target yang sama. Mainan ini tidak cukup kaya untuk memperlihatkan efek itu, dan teks ini tidak mengklaimnya dari mainan. Yang diperlihatkan mainan hanya dua hal: adaptasi apa pun menggeser perilaku di luar tugas target, dan replay adalah penangkal yang paling langsung.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== 10 PRAKTIK 2026 -->
+<section class="sec" id="s-praktik-2026" data-title="Praktik 2026">
+  <h2>Fine-tuning di 2026: model terbuka, API vendor, dan kapan tidak perlu</h2>
+  <p>Teknik di modul ini universal, tetapi akses untuk memakainya tidak. Pada akhir 2026, fine-tuning mandiri model frontier tertutup praktis tidak tersedia, sedangkan untuk model terbuka keterampilan ini justru inti.</p>
+
+  <h3>Status fine-tuning di API vendor</h3>
+  <p>Semua butir berikut <span class="claim" data-claim="resmi"></span> di halaman vendor masing-masing, dicek 24 Des 2026. Alasan bisnis di balik perubahan ini <b>tidak</b> dinyatakan vendor, jadi tidak ditebak di sini.</p>
+  <ul>
+    <li><b>OpenAI.</b> Halaman Deprecations: <i>"The self-serve fine-tuning API and the Fine-tuning tab in the dashboard shut down on December 15, 2026, ahead of the original January 6, 2027 cutoff for new jobs."</i> Linimasanya bertahap: sejak 7 Mei 2026 organisasi yang belum pernah fine-tuning tidak bisa membuat job; sejak 2 Juli 2026 organisasi tanpa inferensi model fine-tune dalam 60 hari terakhir juga tidak bisa; 15 Des 2026 API dan tab ditutup. Model fine-tune lama tetap bisa dipakai untuk inferensi sampai base model-nya dimatikan; riwayat job tidak tersedia lagi.</li>
+    <li><b>Google.</b> Dokumentasi supervised tuning untuk Gemini (diperbarui 23 Des 2026) mencantumkan Gemini 3.8 Flash, 3.5 Flash-Lite, 3.5 Flash, 3.1 Flash-Lite, 2.5 Pro, 2.5 Flash-Lite, dan 2.5 Flash. Model terbaru keluarga Gemini 4 tidak ada di daftar itu. Jadi layanan ini tidak ditutup, tetapi tidak menjangkau model terbaru.</li>
+    <li><b>Anthropic.</b> Tabel model yang bisa di-fine-tune di Amazon Bedrock hanya memuat Claude 3 Haiku (<code>anthropic.claude-3-haiku-20240307-v1:0:200k</code>, region us-west-2). Tidak ada model Claude generasi lebih baru di tabel itu.</li>
+    <li><b>Mistral.</b> Halaman "Deprecated features" mencantumkan "Fine-tuning API (legacy)" beserta panduan fine-tuning teks dan vision.</li>
+  </ul>
+  <p class="src-date" data-sumber="developers.openai.com/api/docs/deprecations; docs.cloud.google.com …/tuning/supervised-tuning; docs.aws.amazon.com/bedrock …/custom-model-fine-tuning; docs.mistral.ai/resources/deprecated (R23 §2.9)" data-tanggal="dicek 24 Des 2026"></p>
+  <p>Di sisi lain muncul <b>API LoRA terkelola untuk model terbuka</b>. Thinking Machines meluncurkan Tinker pada 1 Okt 2025, <i>"a flexible API for fine-tuning language models"</i> untuk model open-weight, termasuk MoE besar seperti Qwen-235B-A22B. Alasannya memakai LoRA tertulis di pengumumannya: <i>"We use LoRA so that we can share the same pool of compute between multiple training runs, lowering costs."</i> Ini argumen serving banyak adapter dari bagian LoRA, diterapkan pada training.</p>
+
+  <h3>Toolkit model terbuka</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Toolkit</th><th>Versi (tanggal rilis)</th><th>Lisensi</th><th>Peran</th></tr></thead>
+      <tbody>
+        <tr><td><code>peft</code></td><td>0.22.0 (19 Nov 2026)</td><td>Apache-2.0</td><td>LoRA, QLoRA, DoRA, merging adapter; dipakai di modul ini</td></tr>
+        <tr><td><code>trl</code></td><td>1.20.0 (9 Des 2026)</td><td>Apache-2.0</td><td>trainer SFT, DPO, GRPO di atas peft (M22, M24)</td></tr>
+        <tr><td><code>bitsandbytes</code></td><td>0.51.0 (11 Des 2026)</td><td>MIT</td><td>kuantisasi 4/8-bit untuk QLoRA</td></tr>
+        <tr><td>Unsloth</td><td>2026.12.15 (23 Des 2026)</td><td>Apache-2.0</td><td>fine-tuning LoRA/QLoRA hemat memori; ±85 ribu bintang GitHub</td></tr>
+        <tr><td>Axolotl</td><td>0.22.0 (14 Des 2026)</td><td>Apache-2.0</td><td>konfigurasi YAML; butuh Python ≥ 3.12</td></tr>
+        <tr><td>LLaMA-Factory (<code>llamafactory</code>)</td><td>0.9.5 (30 Mei 2026)</td><td>Apache-2.0</td><td>antarmuka web dan CLI; repo masih aktif</td></tr>
+        <tr><td>mergekit</td><td>0.1.5 (20 Okt 2026)</td><td>LGPL-3.0-only</td><td>merging model</td></tr>
+        <tr><td>torchtune</td><td>0.6.1 (7 Apr 2025)</td><td>BSD-3</td><td>rilis PyPI terakhir; repo kini <code>meta-pytorch/torchtune</code></td></tr>
+        <tr><td>Tinker Cookbook</td><td>—</td><td>Apache-2.0</td><td>contoh resep untuk API Tinker</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="PyPI JSON dan GitHub API (R23 §2.9, §13)" data-tanggal="dicek 24 Des 2026"></p>
+
+  <h3>Kapan fine-tuning bukan jawaban</h3>
+  <p>Gekhman dkk. (2024) menguji apa yang terjadi bila data fine-tuning memuat pengetahuan yang belum dimiliki model. Contoh berisi pengetahuan baru dipelajari jauh lebih lambat, dan setelah terpelajari justru menaikkan kecenderungan halusinasi secara linear. Kesimpulan mereka: <i>"large language models mostly acquire factual knowledge through pre-training, whereas fine-tuning teaches them to use it more efficiently"</i>. Dari situ tiga aturan:</p>
+  <ol>
+    <li><b>Fakta baru atau sering berubah</b> → retrieval (RAG, <a href="../m29-rag/index.html#s-kenapa-rag">M29</a>).</li>
+    <li><b>Format, nada, atau aturan yang bisa ditulis</b> → prompting dan context engineering (<a href="../m27-prompting-konteks/index.html#s-prompt-dasar">M27</a>).</li>
+    <li><b>Perilaku khusus yang berulang</b>, dengan data contoh yang cukup, ketika biaya atau latensi prompt panjang terlalu mahal, atau ketika model harus berjalan lokal → fine-tuning model terbuka dengan LoRA/QLoRA.</li>
+  </ol>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 430" role="img" aria-label="Pohon keputusan: masalah fakta ke RAG, masalah format ke prompting, perilaku khusus ke fine-tuning model terbuka dengan LoRA atau QLoRA, model tertutup terbaru tidak tersedia untuk fine-tuning mandiri per 24 Desember 2026">
+      <defs><marker id="ah-g6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Mulai dari masalah</b><br>Bukan dari teknik yang sedang populer."><rect class="box acc" x="360" y="14" width="240" height="44" rx="10"/><text class="t big" x="480" y="42" text-anchor="middle">Apa masalahnya?</text></g>
+      <path class="ln" d="M420 58 L160 96" marker-end="url(#ah-g6)"/><path class="ln" d="M480 58 V 96" marker-end="url(#ah-g6)"/><path class="ln" d="M540 58 L770 96" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>Pengetahuan</b><br>Fine-tuning lambat mempelajari fakta baru dan menaikkan halusinasi (Gekhman dkk. 2024)."><rect class="box" x="20" y="98" width="280" height="56" rx="8"/><text class="t sm" x="160" y="122" text-anchor="middle">model tidak tahu fakta,</text><text class="t sm" x="160" y="140" text-anchor="middle">atau faktanya sering berubah</text></g>
+      <g data-tip="<b>Instruksi</b><br>Bila aturannya bisa ditulis, tulis di prompt dulu."><rect class="box" x="330" y="98" width="300" height="56" rx="8"/><text class="t sm" x="480" y="122" text-anchor="middle">format, gaya, atau aturan</text><text class="t sm" x="480" y="140" text-anchor="middle">yang bisa ditulis</text></g>
+      <g data-tip="<b>Perilaku</b><br>Pola berulang yang sulit dijelaskan dengan kata-kata, tetapi ada ratusan contohnya."><rect class="box" x="660" y="98" width="280" height="56" rx="8"/><text class="t sm" x="800" y="122" text-anchor="middle">perilaku khusus berulang, ≥ ratusan</text><text class="t sm" x="800" y="140" text-anchor="middle">contoh, butuh model lokal/murah</text></g>
+      <path class="ln" d="M160 154 V 188" marker-end="url(#ah-g6)"/><path class="ln" d="M480 154 V 188" marker-end="url(#ah-g6)"/><path class="ln" d="M800 154 V 180" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>RAG</b><br>M29: retrieval + jawaban bersitasi."><rect class="box cyan" x="40" y="190" width="240" height="46" rx="8"/><text class="t" x="160" y="219" text-anchor="middle">RAG → M29</text></g>
+      <g data-tip="<b>Prompting &amp; context engineering</b><br>M27."><rect class="box yellow" x="350" y="190" width="260" height="46" rx="8"/><text class="t" x="480" y="211" text-anchor="middle">prompting &amp; context</text><text class="t" x="480" y="228" text-anchor="middle">engineering → M27</text></g>
+      <g data-tip="<b>Model terbuka?</b><br>Bobotnya bisa diunduh dan lisensinya mengizinkan."><rect class="box violet" x="710" y="182" width="180" height="40" rx="8"/><text class="t" x="800" y="207" text-anchor="middle">model terbuka?</text></g>
+      <path class="ln" d="M760 222 L700 256" marker-end="url(#ah-g6)"/><text class="s" x="714" y="242">ya</text>
+      <path class="ln" d="M840 222 L880 256" marker-end="url(#ah-g6)"/><text class="s" x="870" y="242">tidak</text>
+      <g data-tip="<b>Memori</b><br>Hitung dengan lab-memori-peft: base bf16 + adapter, tambah aktivasi."><rect class="box green" x="600" y="258" width="190" height="44" rx="8"/><text class="t sm" x="695" y="277" text-anchor="middle">LoRA muat di GPU</text><text class="t sm" x="695" y="294" text-anchor="middle">dengan base bf16?</text></g>
+      <path class="ln" d="M650 302 L630 330" marker-end="url(#ah-g6)"/><text class="s" x="618" y="320">ya</text>
+      <path class="ln" d="M740 302 L760 330" marker-end="url(#ah-g6)"/><text class="s" x="758" y="320">tidak</text>
+      <g data-tip="<b>LoRA</b><br>Semua lapis linear, r 8–64, LR ±10× full FT, lalu sapu."><rect class="box acc" x="580" y="332" width="100" height="40" rx="8"/><text class="t" x="630" y="357" text-anchor="middle">LoRA</text></g>
+      <g data-tip="<b>QLoRA</b><br>Base NF4 + double quant + adapter; lebih lambat, jauh lebih hemat."><rect class="box acc" x="710" y="332" width="100" height="40" rx="8"/><text class="t" x="760" y="357" text-anchor="middle">QLoRA</text></g>
+      <g data-tip="<b>Model tertutup terbaru</b><br>OpenAI menutup self-serve fine-tuning (15 Des 2026); Gemini 4 tidak ada di daftar tuning; Bedrock hanya Claude 3 Haiku."><rect class="box red" x="820" y="258" width="128" height="114" rx="8"/><text class="t sm" x="884" y="280" text-anchor="middle">model tertutup</text><text class="t sm" x="884" y="297" text-anchor="middle">terbaru:</text><text class="s" x="884" y="316" text-anchor="middle">fine-tuning mandiri</text><text class="s" x="884" y="331" text-anchor="middle">tidak tersedia</text><text class="s" x="884" y="346" text-anchor="middle">(24 Des 2026) →</text><text class="s" x="884" y="361" text-anchor="middle">kembali ke kiri</text></g>
+      <rect class="box green" x="20" y="388" width="920" height="34" rx="8"/>
+      <text class="t sm" x="480" y="410" text-anchor="middle">Selalu: ukur sebelum–sesudah pada evaluasi yang tidak ikut dilatih (M40); untuk fakta, RAG dan fine-tuning bisa digabung</text>
+    </svg>
+    <figcaption><b>Gambar 23.6.</b> Pohon keputusan prompting, RAG, atau fine-tuning. Status vendor bertanggal 24 Des 2026 (R23 §2.9). Keputusan adaptasi di tingkat sistem dibahas lagi di <a href="../m46-llmops-capstone/index.html#s-keputusan-adaptasi">M46</a>.</figcaption>
+  </figure>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Semua model bisa di-fine-tune lewat API."</b> Per 24 Des 2026 tidak: OpenAI menutup layanan self-serve (15 Des 2026), Google hanya menyediakan supervised tuning untuk model Gemini 2.5 dan 3.x tertentu, Anthropic hanya Claude 3 Haiku lewat Bedrock, dan API fine-tuning Mistral berstatus legacy. Model terbaru tiap vendor tidak ada di daftar mana pun.</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "LoRA cocok untuk menanamkan pengetahuan fakta baru dalam jumlah besar."</b> Dua bukti menentang. Gekhman dkk. (2024): pengetahuan baru dipelajari lambat dan menaikkan halusinasi. Biderman dkk. (2024): pada continued pretraining 20 miliar token, LoRA kalah jelas dari full fine-tuning. Untuk fakta, pakai RAG (M29).</p>
+  </div>
+  <h3>Daftar periksa sebelum menjalankan fine-tuning</h3>
+  <p>Semua butir berikut aturan praktis, disusun dari bagian-bagian modul ini:</p>
+  <ol>
+    <li><b>Lisensi base</b> mengizinkan fine-tuning dan distribusi hasilnya (cek kartu model, bukan mirror).</li>
+    <li><b>Evaluasi dulu, training kemudian.</b> Siapkan set evaluasi tugas target dan set evaluasi umum yang tidak ikut dilatih; ukur base sebelum menyentuh apa pun.</li>
+    <li><b>Data:</b> ratusan sampai ribuan contoh perilaku yang konsisten, dalam format chat yang sama dengan model (<a href="../m22-instruction-tuning/index.html#s-template-chat">M22</a>), dengan loss hanya pada giliran asisten.</li>
+    <li><b>Konfigurasi awal:</b> LoRA di semua lapis linear, r 16, α 16–32, LR 1·10⁻⁴–2·10⁻⁴ lalu sapu; QLoRA hanya bila memori memaksa. Hitung memorinya dulu dengan <a href="#lab-memori-peft">lab memori</a>.</li>
+    <li><b>Uji kode sebelum menghabiskan GPU:</b> logit awal = base (0,0), hanya <code>lora_</code> yang bergradien, overfit satu batch kecil.</li>
+    <li><b>Sesudah training:</b> bandingkan sebelum–sesudah di kedua set evaluasi, simpan adapter beserta revisi base, lalu lebur ke base bf16 bila tidak perlu menukar adapter.</li>
+  </ol>
+  <div class="callout industry">
+    <p>Urutan kerja yang lazim di tim produk: mulai dari prompt yang baik dan evaluasi otomatis; tambahkan retrieval bila masalahnya pengetahuan; baru pertimbangkan fine-tuning bila ada ratusan sampai ribuan contoh perilaku yang konsisten dan model terbuka memang pilihan. Bila fine-tuning dipilih, LoRA di semua lapis linear adalah titik awal yang aman, QLoRA hanya bila memori memaksa, dan evaluasi sebelum–sesudah adalah syarat rilis (aturan praktis).</p>
+  </div>
+</section>
+
+<!-- ===================================================================== LATIHAN -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 23.1 — Hitung parameter LoRA Qwen3-8B</h3>
+    <div class="meta">±15 menit · kertas atau Python</div>
+    <p>Qwen3-8B: d = 4.096, FFN 12.288, 36 lapis, 32 head query × 128, 8 head KV × 128, total 8.190.735.360 parameter. Hitung parameter LoRA r = 16 untuk (a) <code>q_proj</code> dan <code>v_proj</code> saja, dan (b) semua tujuh proyeksi, lalu persentasenya terhadap total. Cocokkan (b) dengan <code>lab-memori-peft</code> (preset Qwen3-8B).</p>
+    <div class="accept"><b>Kriteria selesai:</b> (a) 7.667.712 (0,094%); (b) 43.646.976 (0,533%). Tunjukkan shape tiap matriks: <code>q_proj</code> 4.096×4.096, <code>v_proj</code> 1.024×4.096.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 23.2 — Buktikan tiga sifat LoRA dengan kode</h3>
+    <div class="meta">±30 menit · Python CPU, <code>project/llm_mini/lora.py</code></div>
+    <p>Pasang LoRA pada GPT mini kursus (<code>CONFIGS["mini"]</code>) dengan r ∈ {1, 4, 8}. Ukur (i) max |Δlogit| saat inisialisasi, (ii) daftar parameter yang punya gradien setelah satu <code>backward()</code>, dan nilai max |∂L/∂A| di langkah pertama, (iii) selisih logit model adapter vs model hasil <code>merge_lora</code>. Lalu ubah inisialisasi supaya \(B\) acak juga, dan ulangi (i).</p>
+    <div class="accept"><b>Kriteria selesai:</b> (i) 0,0; (ii) hanya <code>.A</code> dan <code>.B</code>, dengan ∂L/∂A = 0 di langkah pertama; (iii) ≤ 10⁻⁶. Dengan B acak, (i) tidak lagi nol: jelaskan dalam satu kalimat mengapa itu buruk untuk fine-tuning.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 23.3 — Uji hipotesis low-rank pada pasangan lain</h3>
+    <div class="meta">±45 menit · Python CPU, unduhan ±1 GB</div>
+    <p>Jalankan <code>code/delta_bobot.py</code> pada pasangan base–instruct kecil lain yang lisensinya jelas, misalnya <code>--base Qwen/Qwen2.5-0.5B --ft Qwen/Qwen2.5-0.5B-Instruct --base-rev main --ft-rev main --online</code> (cek lisensi di kartu modelnya dulu). Bandingkan r₉₀ dan galat rank-16 dengan SmolLM2.</p>
+    <div class="accept"><b>Kriteria selesai:</b> satu paragraf yang menjawab "seberapa benar hipotesis low-rank untuk pasangan itu?", menyebut lapis mana yang paling low-rank, dan satu alasan mengapa jawaban spektral belum tentu sama dengan jawaban fungsional.</div>
+  </div>
+</section>
+
+<!-- ===================================================================== RINGKASAN -->
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Fine-tuning penuh mahal di dua tempat: 16 byte/parameter saat training (119,66 GiB untuk Llama-3.1-8B tanpa aktivasi) dan satu salinan model per tugas.</li>
+      <li>LoRA: \(h = W_0x + \tfrac{\alpha}{r}BAx\), \(B\) nol di awal. Parameter terlatih \(r(d_{in}+d_{out})\) per matriks: 41.943.040 (0,522%) untuk Llama-3.1-8B r = 16 di semua linear. Keluaran awal identik bit per bit, dan langkah pertama hanya menggerakkan \(B\).</li>
+      <li>LoRA hanya bisa mengubah keluaran di ruang kolom \(B\) dan hanya mendengar ruang baris \(A\). Setelah training \(BA\) dilebur ke \(W\): tanpa latensi tambahan.</li>
+      <li>Update full fine-tuning nyata (SmolLM2 → Instruct) tidak low-rank menurut spektrum di lapis tengah (galat rank-16 0,80–0,95), tetapi rank 16 dan 64 sudah memulihkan ±62% dan ±85% efek fungsionalnya. Hipotesis low-rank benar sebagian.</li>
+      <li>Pasang adapter di semua lapis linear; dengan Adam, skala \(\alpha/r\) membuat besar langkah hampir tidak bergantung r; LR LoRA ±10× LR full fine-tuning; sapu LR bila r diubah.</li>
+      <li>QLoRA = base NF4 4-bit beku + double quantization (0,5 → 0,127 bit/parameter) + adapter presisi tinggi + komputasi bf16: Llama-3.1-8B turun ke 5,94 GiB sebelum aktivasi.</li>
+      <li>Merging: rata-rata memotong update setengah, TIES menolong bila konflik ada di nilai kecil, dan pada konflik tanda nyata selalu ada tugas yang kalah. Menjumlah \(A\) dan \(B\) terpisah menambah suku silang palsu.</li>
+      <li>Lupa katastrofik diukur sebelum–sesudah pada evaluasi yang tidak dilatih; replay data lama adalah penangkal paling langsung.</li>
+      <li>Per 24 Des 2026, fine-tuning mandiri ditutup di OpenAI dan tidak tersedia untuk model tertutup terbaru; keterampilan ini terutama untuk model terbuka. Fakta baru → RAG, format → prompting, perilaku berulang → LoRA/QLoRA.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Judul, kanal, dan durasi dicek dengan <code>tools/yt-verify.mjs</code> (24 Des 2026). Kode di video 2023–2024 bisa memakai API lama, misalnya <code>load_in_4bit=True</code> langsung di <code>from_pretrained</code> atau <code>torch_dtype=</code>; pakai kartu fungsi modul ini sebagai acuan versi terpasang.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/nn.js"></script>
+<script src="../../assets/js/lib/img.js"></script>
+<script src="../../assets/js/lib/lm.js"></script>
+<script src="../../assets/models/stories260k.js"></script>
+<script src="../../assets/models/delta-finetune.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

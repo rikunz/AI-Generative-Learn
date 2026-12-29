@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<!-- v-backprop (M05): satu langkah maju dan mundur pada graf komputasi L = (a·b + c)·f, 90 detik, tanpa suara.
+     Storyboard: research/R05-backprop-optimisasi.md §8 (data sidecar graf_skalar). Semua angka dihitung di halaman ini
+     dengan forward/backward manual yang sama dengan lab-backprop-stepper M05; tidak ada hasil yang diketik tangan. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Backprop: satu langkah maju dan mundur</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; } .eq.sm { font-size: 38px; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-backprop" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M05</b><span>Backpropagation, Autograd &amp; Optimisasi</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp } = Kit, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, T, seq, box, arrow, dot, line, fade, alpha, nf, nfp, fx, seg } = K;
+
+/* ---------- graf dan hitungan (sama dengan graf_skalar R05) ---------- */
+const V0 = { a: 2, b: -3, c: 10, f: -2 }, LR = 0.01, LEAF = ['a', 'b', 'c', 'f'];
+const fwd = (v) => { const e = v.a * v.b, d = e + v.c, L = d * v.f; return { ...v, e, d, L }; };
+// backward manual: × memberi gradien atas dikali nilai input lainnya; + menyalin gradien atas
+const bwd = (v) => { const L = 1, d = L * v.f, f = L * v.d, e = d, c = d, a = e * v.b, b = e * v.a; return { L, d, f, e, c, a, b }; };
+const F0 = fwd(V0), G0 = bwd(F0), V1 = Object.fromEntries(LEAF.map((k) => [k, V0[k] - LR * G0[k]])), F1 = fwd(V1);
+
+/* ---------- tata letak ---------- */
+const N = { a: [300, 315], b: [300, 465], c: [300, 615], f: [300, 765], e: [760, 390], d: [1200, 500], L: [1660, 630] };
+const OPS = { m1: { p: [560, 390], s: '×', ins: ['a', 'b'], out: 'e' }, p: { p: [1000, 500], s: '+', ins: ['e', 'c'], out: 'd' }, m2: { p: [1430, 630], s: '×', ins: ['d', 'f'], out: 'L' } };
+const BW = 230, BH = 112, OR = 34;
+const edgeIn = (k, op) => { const [x0, y0] = [N[k][0] + BW / 2, N[k][1]], [cx, cy] = OPS[op].p, a = Math.atan2(cy - y0, cx - x0); return [x0, y0, cx - OR * Math.cos(a), cy - OR * Math.sin(a)]; };
+const edgeOut = (op) => { const [cx, cy] = OPS[op].p, k = OPS[op].out; return [cx + OR, cy, N[k][0] - BW / 2, N[k][1]]; };
+
+/* ---------- waktu ---------- */
+const PF = { m1: [10.9, 12.3], p: [14.5, 15.9], m2: [18.1, 19.5] };      // denyut forward
+const PB = { m2: [36.6, 38.5], p: [44.2, 46.1], m1: [58.8, 60.9] };      // denyut backward
+const PF2 = { m1: [76.4, 77.4], p: [77.6, 78.6], m2: [78.8, 79.8] };    // forward ulang sesudah langkah
+const TV = { e: 12.3, d: 15.9, L: 19.5 }, TV2 = { e: 77.4, d: 78.6, L: 79.8 };
+const TG = { L: 26.2, d: 38.5, f: 38.5, e: 46.1, c: 46.1, a: 60.9, b: 60.9 };
+
+/* ---------- teks di layar ---------- */
+const tex = (s) => s.replace('−', '-').replace(/,/g, '{,}'); // angka Indonesia di dalam KaTeX
+Kit.title('Sebuah loss kecil: L = (a·b + c)·f', 0.2, 9.6);
+Kit.sub('Empat angka masuk, satu angka keluar. Pertanyaannya: kalau satu angka masuk digeser sedikit, seberapa besar L ikut berubah?', 0.9, 9.6);
+Kit.title('Forward: hitung dan simpan setiap nilai', 10.1, 24.6);
+Kit.sub(`Setiap simpul menghitung dari inputnya, lalu <b>menyimpan</b> hasilnya: e = a·b = ${nf(F0.e)}, d = e + c = ${nf(F0.d)}, L = d·f = ${nf(F0.L)}.`, 10.6, 24.6);
+Kit.title('Mulai dari ujung: dL/dL = 1', 25.1, 34.6);
+Kit.sub('Gradien menjawab: kalau angka ini naik sedikit sebesar h, L berubah kira-kira grad × h. Untuk L terhadap dirinya sendiri, grad = 1.', 25.6, 34.6);
+Kit.title('Kali menukar nilai, tambah membagikan gradien', 35.1, 54.6);
+Kit.eq('z = x\\,y:\\quad \\partial z/\\partial x = y,\\;\\; \\partial z/\\partial y = x', 36.2, 54.6, { left: '960px', top: '222px', fontSize: '38px' });
+Kit.eq('z = x + y:\\quad \\partial z/\\partial x = \\partial z/\\partial y = 1', 43.6, 54.6, { left: '960px', top: '292px', fontSize: '38px' });
+Kit.sub('Simpul × memberi tiap input gradien dari atas dikali nilai input <b>lainnya</b>. Simpul + menyalin gradien dari atas apa adanya ke semua inputnya.', 35.6, 54.6);
+Kit.title('Backward memakai nilai simpanan forward', 55.1, 69.6);
+Kit.eq(`\\partial L/\\partial a = (\\partial L/\\partial e)\\cdot b = ${tex(nfp(G0.e))}\\cdot${tex(nfp(F0.b))} = ${tex(nf(G0.a))}`, 57.2, 69.6, { left: '960px', top: '222px', fontSize: '38px' });
+Kit.eq(`\\partial L/\\partial b = (\\partial L/\\partial e)\\cdot a = ${tex(nfp(G0.e))}\\cdot ${tex(nfp(F0.a))} = ${tex(nf(G0.b))}`, 58.4, 69.6, { left: '960px', top: '292px', fontSize: '38px' });
+Kit.sub('Gradien a butuh nilai b, dan gradien b butuh nilai a. Karena itu forward menyimpan semua nilai antara; di LLM, simpanan inilah yang memakan memori activation saat training.', 55.6, 69.6);
+Kit.title('Optimizer memakai gradien: satu langkah turun', 70.1, 84.6);
+Kit.eq(`\\theta \\leftarrow \\theta - ${tex(nf(LR))}\\cdot \\partial L/\\partial\\theta`, 70.8, 84.6, { left: '960px', top: '222px', fontSize: '40px' });
+Kit.sub(`Setiap angka masuk digeser sedikit melawan gradiennya (lr = ${nf(LR)}). Forward ulang: L turun dari ${nf(F0.L)} menjadi ${nf(F1.L, 4)}.`, 70.6, 84.6);
+Kit.title('Backprop menghitung. Optimizer melangkah.', 85.1, 90);
+Kit.sub('Di PyTorch keduanya dua baris terpisah, jadi backward yang sama bisa dipasangkan dengan optimizer apa pun: SGD, Adam, Muon.', 85.5, 90);
+
+/* ---------- gambar ---------- */
+const nodeBox = (k, o) => {
+  const [cx, cy] = N[k], x = cx - BW / 2, y = cy - BH / 2, leaf = LEAF.includes(k), col = leaf ? C.cyan : k === 'L' ? C.acc : C.ink2;
+  alpha(o.a ?? 1, () => {
+    box(x, y, BW, BH, 16, 'rgba(20,24,33,.95)', o.glow ? C.ora : col, o.glow ? 3.5 : 2.5);
+    T(k, x + 24, y + 33, { size: 34, w: 800, color: leaf ? C.cyan : k === 'L' ? C.acc : C.ink });
+    if (o.hlVal) box(x + 64, y + 10, BW - 76, 46, 10, `rgba(246,196,69,${0.28 * o.hlVal})`);
+    if (o.val != null) T(o.val, x + BW - 20, y + 34, { mono: true, size: 34, w: 700, color: o.valCol || C.ink, align: 'right', a: o.valA ?? 1 });
+    line(x + 14, y + 64, x + BW - 14, y + 64, C.line, 1.5);
+    T('grad', x + 24, y + 88, { size: 24, w: 650, color: C.mut });
+    if (o.grad != null) T(o.grad, x + BW - 20, y + 88, { mono: true, size: 30, w: 750, color: C.ora, align: 'right', a: o.gradA ?? 1 });
+  });
+};
+const pulse = (pts, u, col, r = 10) => { if (u <= 0 || u >= 1) return; const [x0, y0, x1, y1] = pts; dot(lerp(x0, x1, u), lerp(y0, y1, u), r, col); };
+const fPulse = (op, [s, e], col) => { const m = (s + e) / 2; OPS[op].ins.forEach((k) => pulse(edgeIn(k, op), (T0 - s) / (m - s), col)); pulse(edgeOut(op), (T0 - m) / (e - m), col); };
+const bPulse = (op, [s, e]) => { const m = (s + e) / 2, [x0, y0, x1, y1] = edgeOut(op); pulse([x1, y1, x0, y0], (T0 - s) / (m - s), C.ora, 11); OPS[op].ins.forEach((k) => { const [a0, b0, a1, b1] = edgeIn(k, op); pulse([a1, b1, a0, b0], (T0 - m) / (e - m), C.ora, 11); }); };
+let T0 = 0;
+
+function graph(t) {
+  T0 = t;
+  const gA = Math.min(1, seg(t, 0.6, 1.4)) * (1 - 0.72 * seg(t, 85.0, 86.0));
+  alpha(gA, () => {
+    // sisi graf
+    const eA = seg(t, 2.6, 4.2);
+    Object.keys(OPS).forEach((op) => {
+      const lit = (w) => w && t >= w[0] && t < w[1] + 0.6;
+      const colF = lit(PF[op]) || lit(PF2[op]) ? C.cyan : lit(PB[op]) ? C.ora : C.line2;
+      alpha(eA, () => { OPS[op].ins.forEach((k) => { const [x0, y0, x1, y1] = edgeIn(k, op); line(x0, y0, x1, y1, colF, colF === C.line2 ? 2.5 : 4); }); const [x0, y0, x1, y1] = edgeOut(op); arrow(x0, y0, x1, y1, colF, colF === C.line2 ? 2.5 : 4, 16); });
+      alpha(seg(t, 2.2, 3.4), () => { dot(OPS[op].p[0], OPS[op].p[1], OR, C.panel2, C.vio, 3); T(OPS[op].s, OPS[op].p[0], OPS[op].p[1] + 2, { size: 40, w: 700, color: C.vio, align: 'center' }); });
+    });
+    // denyut
+    Object.entries(PF).forEach(([op, w]) => fPulse(op, w, C.cyan));
+    Object.entries(PF2).forEach(([op, w]) => fPulse(op, w, C.cyan));
+    Object.entries(PB).forEach(([op, w]) => bPulse(op, w));
+    // nilai daun: bergeser saat langkah optimizer
+    const st = seg(t, 72.4, 75.6), stale = 1 - 0.65 * seg(t, 76.0, 77.0);
+    LEAF.forEach((k, i) => {
+      const v = lerp(V0[k], V1[k], st), shown = st > 0 ? fx(v, 2) : nf(v);
+      const hl = (k === 'f' && t > 37.0 && t < 40.6) || (k === 'b' && t > 59.6 && t < 63.6) || (k === 'a' && t > 59.9 && t < 63.6) || (k === 'd' && t > 37.0 && t < 40.6);
+      nodeBox(k, { a: seg(t, 0.8 + 0.25 * i, 1.6 + 0.25 * i), val: shown, grad: t >= TG[k] ? nf(G0[k]) : null, gradA: seg(t, TG[k], TG[k] + 0.5) * stale, glow: t >= TG[k] && t < TG[k] + 1.6, hlVal: hl ? 1 : 0 });
+      // delta langkah
+      const dA = seg(t, 72.0, 72.6) * (1 - seg(t, 83.8, 84.6)), dv = V1[k] - V0[k];
+      alpha(dA, () => T(`${dv > 0 ? '+' : '−'}${nf(Math.abs(dv))}`, N[k][0] - BW / 2 - 18, N[k][1], { mono: true, size: 28, w: 750, color: C.ora, align: 'right' }));
+    });
+    // simpul antara
+    ['e', 'd', 'L'].forEach((k, i) => {
+      const after = t >= TV2[k], v = after ? F1[k] : F0[k], known = t >= TV[k];
+      const val = known ? (after ? nf(v, 4) : nf(v)) : '?', hl = k === 'd' && t > 37.0 && t < 40.6;
+      nodeBox(k, { a: seg(t, 2.4 + 0.3 * i, 3.2 + 0.3 * i), val, valCol: known ? (k === 'L' && after ? C.acc : C.ink) : C.mut, valA: known ? seg(t, TV[k], TV[k] + 0.4) : 1, grad: t >= TG[k] ? nf(G0[k]) : null, gradA: seg(t, TG[k], TG[k] + 0.5) * stale, glow: t >= TG[k] && t < TG[k] + 1.6, hlVal: hl ? 1 : 0 });
+      // label "disimpan" sesudah forward pertama
+      const sA = seg(t, TV[k] + 0.4, TV[k] + 0.9) * (1 - seg(t, 24.4, 25.0));
+      alpha(sA, () => T('disimpan', N[k][0], N[k][1] + BH / 2 + 22, { size: 22, w: 650, color: C.mut, align: 'center' }));
+    });
+    // anotasi backward
+    const a4 = fade(t, 37.6, 42.6, 0.4, 0.4);
+    alpha(a4, () => { T(`∂L/∂d = f = ${nf(F0.f)}`, N.d[0], N.d[1] - BH / 2 - 26, { size: 28, w: 750, color: C.ora, align: 'center' }); T(`∂L/∂f = d = ${nf(F0.d)}`, N.f[0] + BW / 2 + 24, N.f[1] + 50, { size: 28, w: 750, color: C.ora }); });
+    const a5 = fade(t, 45.0, 50.6, 0.4, 0.4);
+    alpha(a5, () => T(`+ menyalin ${nf(G0.d)} ke e dan c`, OPS.p.p[0], OPS.p.p[1] + 78, { size: 28, w: 750, color: C.ora, align: 'center' }));
+    const a6 = fade(t, 26.0, 30.6, 0.4, 0.4);
+    alpha(a6, () => T('∂L/∂L = 1', N.L[0], N.L[1] - BH / 2 - 26, { size: 30, w: 750, color: C.ora, align: 'center' }));
+    // hasil langkah
+    const r = seg(t, 80.0, 80.8);
+    alpha(r * (1 - seg(t, 84.4, 85.0)), () => { seq([[nf(F0.L), C.mut], ['  →  ', C.mut], [nf(F1.L, 4), C.acc]], N.L[0], N.L[1] + BH / 2 + 34, { size: 30, align: 'center' }); T(`turun ${nf(F0.L - F1.L, 4)}`, N.L[0], N.L[1] + BH / 2 + 74, { size: 26, w: 750, color: C.gre, align: 'center' }); });
+  });
+}
+
+function closing(t) {
+  const a = seg(t, 85.6, 86.4); if (a <= 0) return;
+  alpha(a, () => {
+    box(560, 420, 800, 230, 22, 'rgba(20,24,33,.96)', C.line2, 2);
+    seq([['loss', C.ink], ['.backward()', C.ora]], 610, 490, { size: 44 });
+    T('backprop: isi .grad', 1320, 490, { size: 28, w: 650, color: C.mut, align: 'right' });
+    seq([['opt', C.ink], ['.step()', C.cyan]], 610, 580, { size: 44 });
+    T('optimizer: geser parameter', 1320, 580, { size: 28, w: 650, color: C.mut, align: 'right' });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); graph(t); closing(t); });
+Kit.done();
+</script>
+</body>
+</html>

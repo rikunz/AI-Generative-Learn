@@ -1,0 +1,1302 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M40 · Evaluasi LLM: Benchmark, Statistik, Juri &amp; Arena — Generative AI Engineering</title>
+<meta name="description" content="Mengukur kemampuan model dengan benar: jenis evaluasi, siklus hidup benchmark, kontaminasi dan evaluation awareness, skor bersama harness dan biaya, interval kepercayaan dan uji berpasangan, juri model, arena Bradley–Terry, benchmark Bahasa Indonesia, dan membangun evaluasi sendiri.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .box.ghost { fill: transparent; stroke: var(--line-2); stroke-dasharray: 4 4; }
+  .dg .ln.red { stroke: var(--red); } .dg .ln.orange { stroke: var(--orange); } .dg .ln.yellow { stroke: var(--yellow); }
+  .dg .ah.red { fill: var(--red); } .dg .ah.green { fill: var(--green); } .dg .ah.cyan { fill: var(--cyan); } .dg .ah.violet { fill: var(--violet); } .dg .ah.orange { fill: var(--orange); } .dg .ah.yellow { fill: var(--yellow); }
+  .dg .f-orange { fill: var(--orange); } .dg .t.red { fill: var(--red); } .dg .t.green { fill: var(--green); } .dg .t.acc { fill: var(--accent); }
+  .dg .halo { paint-order: stroke; stroke: var(--panel); stroke-width: 5px; stroke-linejoin: round; }
+  .dg .m40-shield { fill: var(--green-soft); stroke: var(--green); stroke-width: 1.1; }
+  /* lab umur benchmark: pilihan seri */
+  .m40-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .m40-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); cursor: pointer; color: var(--ink-2); }
+  .m40-chip input { margin: 0; }
+  .m40-chip small { color: var(--muted); font-family: var(--font-mono); }
+  .m40-sw { width: 14px; height: 4px; border-radius: 2px; background: var(--sw); display: inline-block; }
+  .m40-sw[style*="--dash:1"] { background: repeating-linear-gradient(90deg, var(--sw) 0 4px, transparent 4px 7px); }
+  .lab-stage { position: relative; }
+  .m40-tip { position: absolute; z-index: 5; max-width: 260px; pointer-events: none; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 9px; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); box-shadow: var(--shadow); }
+  .m40-tip b { color: var(--ink); } .m40-dim { color: var(--muted); }
+  /* lab interval: putusan */
+  .m40-verdict { margin: 10px 0 0; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); border-left: 4px solid var(--orange); background: var(--panel-2); font-size: 14px; color: var(--ink-2); line-height: 1.5; }
+  .m40-verdict.nyata { border-left-color: var(--green); }
+  .m40-verdict b { color: var(--ink); }
+  .m40-warn { margin: 6px 0 0; font-size: 13px; color: var(--orange); }
+  .m40-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+  /* tabel rapat */
+  .m40-num td.n, .m40-num th.n { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+  .m40-card { border: 1px dashed var(--line-2); border-radius: 10px; padding: 10px 14px; background: var(--panel-2); font-size: 14px; color: var(--ink-2); }
+  .m40-card code { word-break: break-word; }
+</style>
+</head>
+<body class="course" data-module="m40" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M40</span><span data-mod-part></span></div>
+      <h1>Evaluasi LLM: Benchmark, Statistik, Juri &amp; Arena</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> model A mendapat 71,2 dan model B 70,4. Apakah A lebih baik, dan apakah angka itu mengukur hal yang kita pedulikan? Modul ini menjawab tiga hal secara berurutan. Pertama, apakah selisih 0,8 poin itu nyata: pada 500 soal, interval kepercayaan selisihnya [−4,84; +6,44] poin, jadi belum. Kedua, apakah angkanya mengukur kemampuan yang kita butuhkan: <span data-g="Benchmark">benchmark</span> punya umur, bisa bocor ke data training, dan skornya bergantung pada harness. Ketiga, berapa ongkosnya: skor tanpa <span data-g="Biaya per tugas">biaya per tugas</span> belum cukup untuk memilih model.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-kenapa-sulit">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-interval">Langsung ke kalkulator selisih</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m40" aria-label="Visual pembuka: interval kepercayaan menyempit saat jumlah soal bertambah"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>10 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan mengapa model generatif sulit dievaluasi: keluaran terbuka, banyak jawaban benar, kepekaan terhadap prompt dan harness.</li>
+            <li>Memetakan jenis evaluasi (metrik otomatis, pilihan ganda, tugas terbuka, tugas agentic, manusia, juri model, arena) dan kapan memakainya.</li>
+            <li>Menjelaskan siklus hidup benchmark dan menghitung umurnya dari data.</li>
+            <li>Menjelaskan kontaminasi, kejenuhan, dan evaluation awareness serta cara pengelola benchmark melawannya.</li>
+            <li>Membaca skor bersama biaya, token, harness, dan effort, lalu menemukan garis depan Pareto.</li>
+            <li>Menghitung interval kepercayaan, melakukan uji berpasangan dan McNemar, dan menentukan jumlah soal yang cukup.</li>
+            <li>Menjelaskan juri model, biasnya, dan cara menguranginya.</li>
+            <li>Menurunkan model Bradley–Terry, hubungannya dengan Elo, dan interval peringkat arena.</li>
+            <li>Menyebut benchmark Bahasa Indonesia dan Asia Tenggara beserta lisensinya.</li>
+            <li>Merancang evaluasi sendiri untuk sebuah aplikasi, sampai kartu laporannya.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-logit seg-sampling seg-token ring-training ring-pemakaian"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1 · s-kenapa-sulit
+     ===================================================================== -->
+<section class="sec" id="s-kenapa-sulit" data-title="Mengapa evaluasi sulit">
+  <h2>Mengapa mengevaluasi model generatif itu sulit</h2>
+  <p>Peta anatomi di atas menyorot logit, sampling, dan token keluaran, serta lingkar training dan pemakaian. Evaluasi membaca model dari ujung itu: peluang yang ia berikan pada jawaban, atau teks yang ia hasilkan, pada checkpoint training maupun pada aplikasi nyata. Arsitektur di dalamnya tidak berubah; yang berubah adalah cara kita bertanya dan menilai.</p>
+  <p>Kembali ke pertanyaan pemandu. Dua angka, 71,2 dan 70,4, memicu tiga pertanyaan yang berbeda jenisnya. Apakah selisihnya nyata, atau hanya keberuntungan soal yang terpilih? Apakah benchmark itu mengukur kemampuan yang kita butuhkan? Dan berapa ongkos yang dibayar untuk setiap poin? Pertanyaan pertama dijawab statistik (<a href="#s-statistik-eval">bagian statistik</a>). Yang kedua dijawab dengan memahami cara benchmark dibuat, dinilai, dan menua. Yang ketiga dijawab dengan membaca skor bersama biaya dan harness.</p>
+
+  <div class="callout intuition">
+    <p>Mengukur classifier seperti memeriksa ujian pilihan ganda: ada satu kunci, hitung yang cocok. Mengukur LLM lebih mirip menilai esai. Jawabannya panjang, banyak versi yang benar, dan nilainya bisa bergeser hanya karena format soal diubah atau penilainya berganti.</p>
+  </div>
+
+  <h3>Tiga sumber kesulitan</h3>
+  <ol class="steps">
+    <li><b>Keluaran terbuka</b> Model menghasilkan teks bebas, bukan label. Sebelum skor dihitung harus ada langkah ekstraksi: regex yang mencari huruf jawaban, parser kode, atau juri yang membaca jawaban. Langkah itu bisa salah. Jawaban benar yang tidak tertangkap regex tercatat salah.</li>
+    <li><b>Banyak jawaban benar</b> "Jakarta", "DKI Jakarta", dan "ibu kotanya adalah Jakarta" semuanya benar. Metrik string seperti exact match atau <span data-g="BLEU">BLEU</span> (M09) menghukum variasi yang sah ini.</li>
+    <li><b>Kepekaan terhadap prompt dan harness</b> Sclar dkk. (ICLR 2024) menemukan selisih hingga 76 poin akurasi hanya karena perubahan format prompt few-shot pada LLaMA-2-13B. MMLU-Pro dirancang lebih stabil: pada 24 gaya prompt, kepekaan skornya turun dari 4–5% (MMLU) menjadi 2% (Wang dkk. 2024).</li>
+  </ol>
+  <p>Angka 76 poin itu bukan salah ketik. Perubahan format yang tidak mengubah makna (pemisah, spasi, huruf besar-kecil) bisa menggeser akurasi model yang sama puluhan poin, dan kepekaan itu tetap ada saat ukuran model, jumlah contoh few-shot, atau instruction tuning ditambah. Karena itu Sclar dkk. menyarankan melaporkan <i>rentang</i> skor atas beberapa format prompt yang wajar, bukan satu angka dari satu format.</p>
+
+  <h3>Validitas konstruk: apakah angkanya mengukur yang diklaim?</h3>
+  <p><span data-g="Validitas konstruk">Validitas konstruk</span> adalah seberapa jauh skor benar-benar mengukur kemampuan yang diklaim. Raji dkk. (NeurIPS 2021) mengkritik benchmark yang dibingkai sebagai ukuran "kemampuan umum", padahal isinya hanya satu kumpulan soal dengan format tertentu. Tiga contoh konkret:</p>
+  <ul>
+    <li><b>Label salah.</b> Gema dkk. (2024) memperkirakan 6,49% soal MMLU mengandung galat, dan 57% soal subset Virology yang mereka analisis bermasalah. Bila sekitar 6% kunci jawaban salah, model yang menjawab benar pada soal itu justru dihukum, dan selisih skor di atas ±94% tidak lagi mengukur kemampuan.</li>
+    <li><b>Bias budaya.</b> Global-MMLU (Singh dkk. 2024) menemukan 28% soal MMLU butuh pengetahuan yang sensitif budaya, dan 84,9% soal geografinya berfokus pada Amerika Utara atau Eropa. Skor tinggi sebagian berarti "tahu konsep Barat".</li>
+    <li><b>Tugas berbeda dari pemakaian.</b> Skor pilihan ganda tidak mengukur kemampuan menulis surat dinas berbahasa Indonesia, menjawab pertanyaan pelanggan dari dokumen internal, atau memanggil tool dengan argumen yang benar.</li>
+  </ul>
+  <p>Pelajaran lama dari efek ELIZA (<a href="../m01-sejarah-evolusi/index.html#s-era-simbolik-statistik">M01</a>) masih berlaku: kelancaran bahasa bukan bukti pemahaman. Evaluasi yang berguna memakai tugas yang bisa diperiksa, dengan kunci yang benar, dalam format yang mirip pemakaian sesungguhnya.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "skor benchmark lebih tinggi berarti lebih baik untuk aplikasiku."</b> Benchmark adalah sampel soal pembuatnya, dalam bahasa dan format pembuatnya, dinilai dengan harness pembuatnya. Ia memberi petunjuk, bukan keputusan. Untuk memilih model bagi aplikasimu, ukur pada kasus aplikasimu sendiri, dengan cara di <a href="#s-eval-sendiri">bagian terakhir modul ini</a>.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     2 · s-jenis-evaluasi
+     ===================================================================== -->
+<section class="sec" id="s-jenis-evaluasi" data-title="Jenis evaluasi">
+  <h2>Peta jenis evaluasi dan kapan memakainya</h2>
+  <p>Tidak ada satu evaluasi yang cocok untuk semua pertanyaan. Dua sumbu membantu memetakan pilihannya: <b>siapa yang menilai</b> (program, model juri, atau manusia) dan <b>bentuk keluaran</b> (tertutup seperti pilihan ganda, terbuka seperti teks bebas, atau tugas agentic di sebuah lingkungan). Makin ke kanan dan ke bawah, evaluasinya makin dekat dengan pemakaian nyata, tetapi makin mahal dan makin sulit diulang persis.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 470" role="img" aria-label="Matriks tiga kali tiga: penilai program, juri model, manusia terhadap keluaran tertutup, terbuka, agentic">
+      <defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Metrik intrinsik</b><br>Perplexity (M03): rata-rata −log p token teks uji. Tanpa penilai dan tanpa label, tetapi hanya sebanding antarmodel dengan tokenizer yang sama."><rect class="box ghost" x="10" y="12" width="170" height="74" rx="10"/><text class="t" x="95" y="38" text-anchor="middle">Metrik intrinsik</text><text class="s" x="95" y="56" text-anchor="middle">perplexity (M03)</text><text class="s" x="95" y="72" text-anchor="middle">tanpa penilai</text></g>
+      <text class="t" x="320" y="40" text-anchor="middle">Tertutup / pilihan ganda</text>
+      <text class="t" x="560" y="40" text-anchor="middle">Terbuka / teks bebas</text>
+      <text class="t" x="800" y="40" text-anchor="middle">Tugas agentic</text>
+      <text class="s" x="320" y="58" text-anchor="middle">satu kunci benar</text><text class="s" x="560" y="58" text-anchor="middle">banyak jawaban benar</text><text class="s" x="800" y="58" text-anchor="middle">lingkungan + tes</text>
+      <text class="t" x="95" y="132" text-anchor="middle">Program</text><text class="s" x="95" y="150" text-anchor="middle">murah, objektif</text>
+      <text class="t" x="95" y="242" text-anchor="middle">Juri model</text><text class="s" x="95" y="260" text-anchor="middle">murah, berbias</text>
+      <text class="t" x="95" y="352" text-anchor="middle">Manusia</text><text class="s" x="95" y="370" text-anchor="middle">mahal, lambat</text>
+      <g data-tip="<b>Program × tertutup</b><br>Log-likelihood tiap opsi, ambil argmax (lm-eval <code>acc</code>); exact match untuk jawaban pendek."><rect class="box cyan" x="205" y="88" width="230" height="96" rx="10"/><text class="t" x="320" y="124" text-anchor="middle">pilihan ganda via logprob</text><text class="s" x="320" y="144" text-anchor="middle">acc, acc_norm, exact match</text><text class="s" x="320" y="162" text-anchor="middle">contoh: MMLU di lm-eval</text></g>
+      <g data-tip="<b>Program × terbuka</b><br>BLEU/ROUGE membandingkan dengan rujukan; pass@k menjalankan tes pada kode; jawaban matematika dicocokkan dengan kunci."><rect class="box cyan" x="445" y="88" width="230" height="96" rx="10"/><text class="t" x="560" y="124" text-anchor="middle">BLEU (M09), ROUGE</text><text class="s" x="560" y="144" text-anchor="middle">pass@k kode,</text><text class="s" x="560" y="162" text-anchor="middle">jawaban matematika terverifikasi</text></g>
+      <g data-tip="<b>Program × agentic</b><br>Agent bekerja di repositori atau terminal; tes unit menentukan lulus/gagal (rincian di M32)."><rect class="box cyan" x="685" y="88" width="230" height="96" rx="10"/><text class="t" x="800" y="124" text-anchor="middle">tes unit di lingkungan</text><text class="s" x="800" y="144" text-anchor="middle">SWE-bench, Terminal-Bench</text><text class="s" x="800" y="162" text-anchor="middle">(M32)</text></g>
+      <g data-tip="<b>Juri × tertutup</b><br>Jarang perlu: program sudah bisa memeriksa jawaban tertutup."><rect class="box" x="205" y="198" width="230" height="96" rx="10"/><text class="s" x="320" y="250" text-anchor="middle">jarang dibutuhkan</text></g>
+      <g data-tip="<b>Juri × terbuka</b><br>Model juri memberi skor rubrik atau memilih jawaban yang lebih baik (MT-Bench, AlpacaEval length-controlled)."><rect class="box violet" x="445" y="198" width="230" height="96" rx="10"/><text class="t" x="560" y="234" text-anchor="middle">rubrik, perbandingan</text><text class="s" x="560" y="254" text-anchor="middle">MT-Bench,</text><text class="s" x="560" y="272" text-anchor="middle">AlpacaEval LC</text></g>
+      <g data-tip="<b>Juri × agentic</b><br>Juri membaca trajektori atau berkas hasil agent dengan rubrik per kriteria (contoh GDP.pdf di Indeks Artificial Analysis)."><rect class="box violet" x="685" y="198" width="230" height="96" rx="10"/><text class="t" x="800" y="234" text-anchor="middle">rubrik trajektori</text><text class="s" x="800" y="254" text-anchor="middle">hasil kerja agent,</text><text class="s" x="800" y="272" text-anchor="middle">contoh GDP.pdf</text></g>
+      <g data-tip="<b>Manusia × tertutup</b><br>Anotator memberi label; dipakai untuk membuat kunci dan memeriksa label salah."><rect class="box yellow" x="205" y="308" width="230" height="96" rx="10"/><text class="t" x="320" y="350" text-anchor="middle">anotasi label</text><text class="s" x="320" y="370" text-anchor="middle">membuat dan memeriksa kunci</text></g>
+      <g data-tip="<b>Manusia × terbuka</b><br>Rating ahli dengan rubrik; preferensi berpasangan publik di Arena."><rect class="box yellow" x="445" y="308" width="230" height="96" rx="10"/><text class="t" x="560" y="344" text-anchor="middle">rating ahli, Arena</text><text class="s" x="560" y="364" text-anchor="middle">standar emas hal subjektif,</text><text class="s" x="560" y="382" text-anchor="middle">diukur dengan kappa</text></g>
+      <g data-tip="<b>Manusia × agentic</b><br>Berapa lama manusia ahli menyelesaikan tugas yang sama: dasar ukuran time horizon METR (M32)."><rect class="box yellow" x="685" y="308" width="230" height="96" rx="10"/><text class="t" x="800" y="344" text-anchor="middle">baseline waktu manusia</text><text class="s" x="800" y="364" text-anchor="middle">time horizon METR</text><text class="s" x="800" y="382" text-anchor="middle">(M32)</text></g>
+      <path class="ln" d="M205 430H915" marker-end="url(#ah-g1)"/><text class="s" x="560" y="452" text-anchor="middle">lebih dekat ke pemakaian nyata · lebih mahal per soal</text>
+      <path class="ln" d="M935 88V404" marker-end="url(#ah-g1)"/><text class="s" x="950" y="250" text-anchor="middle" transform="rotate(90 950 250)">reprodusibilitas turun</text>
+    </svg>
+    <figcaption><b>Gambar 40.1.</b> Taksonomi evaluasi: siapa yang menilai × bentuk keluaran. Arena berada di sel manusia × terbuka; juri model mengisi celah antara program yang murah dan manusia yang mahal.</figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Jenis</th><th>Yang dihitung</th><th>Kekuatan</th><th>Kelemahan</th><th>Kapan dipakai</th></tr></thead>
+      <tbody>
+        <tr><td>Metrik intrinsik (perplexity, M03)</td><td>rata-rata −log p token</td><td>murah, kontinu, tanpa label</td><td>tidak setara dengan berguna; bergantung tokenizer</td><td>pretraining, membandingkan checkpoint satu tokenizer</td></tr>
+        <tr><td>Metrik string (exact match, BLEU, ROUGE, F1 token)</td><td>kecocokan dengan rujukan</td><td>murah, deterministik</td><td>menghukum parafrasa</td><td>terjemahan, ringkasan lama, QA pendek</td></tr>
+        <tr><td>Pilihan ganda via logprob</td><td>argmax log p(opsi | soal)</td><td>tanpa generasi dan ekstraksi</td><td>butuh akses logprob</td><td>model terbuka, checkpoint</td></tr>
+        <tr><td>Pilihan ganda via generasi</td><td>huruf diekstrak dari jawaban</td><td>cocok untuk reasoning model</td><td>gagal ekstraksi = salah</td><td>API frontier</td></tr>
+        <tr><td>Jawaban terverifikasi program</td><td>jawaban atau kode diperiksa</td><td>objektif</td><td>hanya tugas yang bisa diperiksa</td><td>matematika, kode</td></tr>
+        <tr><td>Tugas agentic (M32)</td><td>tes lulus/gagal di lingkungan</td><td>dekat dengan kerja nyata</td><td>mahal, sangat bergantung harness</td><td>agent</td></tr>
+        <tr><td>Penilaian manusia</td><td>skor rubrik, kesepakatan</td><td>standar emas hal subjektif</td><td>mahal, lambat, tidak konsisten</td><td>kalibrasi juri, rilis besar</td></tr>
+        <tr><td>Juri model</td><td>skor atau preferensi dari LLM</td><td>murah, skala besar</td><td>berbias (<a href="#s-juri-model">bagian juri</a>)</td><td>tugas terbuka, regresi harian</td></tr>
+        <tr><td>Arena berpasangan</td><td>suara A vs B → Bradley–Terry</td><td>live, sulit dikontaminasi</td><td>populasi pemilih dan gaya ikut menentukan</td><td>preferensi umum</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Metrik intrinsik: perplexity tidak sama dengan kemampuan tugas</h3>
+  <p><span data-g="Perplexity">Perplexity</span> (didefinisikan di <a href="../m03-probabilitas-ngram/index.html#s-perplexity">M03</a>) mengukur seberapa baik model menebak token teks uji. Ia murah dan kontinu, sehingga cocok untuk membandingkan checkpoint satu model selama training. Masalahnya, ia tidak menjawab "apakah jawaban model benar".</p>
+  <p>Bahasa Mini membuat masalah ini bisa dihitung, karena distribusi aslinya diketahui. Pada 14.229 token uji, oracle (distribusi eksak) mencapai perplexity 2,9276, sedikit di atas lantai eksak 2,921149 karena 2.000 kalimat uji hanyalah sampel. Model 3-gram mencapai 3,5888 dan 4-gram 3,6296. Lalu kita beri ketiganya 78 soal pilihan ganda tentang fakta dunia, menyalin dari konteks, dan penjumlahan. Akurasinya 2-gram 30,8%, 3-gram 39,7%, 4-gram 37,2%, oracle 100%. Per kategori, 4-gram menang di soal tempat tinggal (6/6 vs 5/6) tetapi kalah di soal penjumlahan (6/30 vs 9/30). Rata-rata menyembunyikan arah yang berlawanan. Rinciannya, termasuk apakah selisih 3-gram dan 4-gram nyata, ada di <a href="#s-eval-sendiri">bagian membangun evaluasi sendiri</a>.</p>
+
+  <h3>Pilihan ganda: lewat logprob atau lewat generasi</h3>
+  <p>Ada dua cara memberi model soal pilihan ganda. Cara pertama tidak membiarkan model menulis apa pun. Harness menghitung log-peluang setiap opsi sebagai lanjutan soal, lalu memilih yang terbesar. Di lm-eval, tugas bertipe <code>output_type: multiple_choice</code> menghasilkan metrik <code>acc</code> (argmax log-likelihood), <code>acc_norm</code> (log-likelihood dibagi panjang opsi dalam karakter, agar opsi panjang tidak dirugikan), dan <code>acc_bytes</code> (dibagi panjang byte UTF-8). Miller (2024) menunjukkan bahwa memakai peluang token jawaban, bukan satu sampel jawaban, menghapus varians karena sampling.</p>
+  <p>Cara kedua membiarkan model menjawab dengan teks, lalu harness mengekstrak huruf jawabannya. Reasoning model frontier dinilai dengan cara ini, karena API-nya tidak memberikan <span data-g="Logprobs">logprobs</span> (<a href="../m26-decoding-sampling/index.html#s-api-2026">M26</a>) dan karena jawabannya baru muncul sesudah rantai pemikiran. Akibatnya ekstraksi menjadi bagian dari skor. Jawaban yang benar tetapi terpotong batas token, atau ditulis "pilihan saya (b)" saat regex mencari "B", tercatat salah.</p>
+
+  <h3>Pass@k dan pass^k</h3>
+  <p>Untuk kode dan matematika, model sering diberi beberapa percobaan. <span data-g="Pass@k">Pass@k</span> adalah peluang setidaknya satu dari k sampel benar. Cara naif (ambil k sampel, cek apakah ada yang benar) memberi taksiran yang berisik. Chen dkk. (2021) memakai penaksir tak bias: bangkitkan n ≥ k sampel, hitung c yang benar, lalu tanyakan berapa peluang k sampel yang dipilih acak dari n itu <i>semuanya salah</i>.</p>
+  $$\text{pass@}k \;=\; 1 - \frac{\binom{n-c}{k}}{\binom{n}{k}}$$
+  <dl class="eq-explain">
+    <dt>\(n, c\)</dt><dd>jumlah sampel yang dibangkitkan dan jumlah yang benar</dd>
+    <dt>\(\binom{n-c}{k}/\binom{n}{k}\)</dt><dd>peluang k sampel yang dipilih tanpa pengembalian dari n semuanya berasal dari n − c sampel salah</dd>
+  </dl>
+  <p>Cek numerik dengan n = 10 dan c = 3. Untuk k = 1: \(1 - \binom{7}{1}/\binom{10}{1} = 1 - 7/10 = 0{,}30\), sama dengan proporsi benar. Untuk k = 5: \(\binom{7}{5} = 21\) dan \(\binom{10}{5} = 252\), jadi \(1 - 21/252 = 0{,}9167\). Lima percobaan hampir pasti memuat satu yang benar, walau tiap percobaan hanya benar 30%.</p>
+  <p>Kebalikannya adalah <span data-g="Pass^k">pass^k</span>: peluang k percobaan pada tugas yang sama <i>semuanya</i> benar. Pass@k mengukur kemampuan menemukan jawaban (berguna bila ada verifier yang memilih); pass^k mengukur keandalan (penting untuk agent yang dijalankan berulang). Model yang benar 70% per percobaan secara independen punya pass^3 = 0,7³ = 0,343. Artificial Analysis melaporkan pass@1 yang dirata-rata atas beberapa repeat per evaluasi.</p>
+  <div class="code" data-lang="python" data-file="statistik_eval.py (bagian H)" data-verif="dijalankan">
+<script type="text/plain">
+import math
+
+print("== H. pass@k (penaksir tak bias Chen dkk. 2021)")
+for (nn, c, kk) in [(10, 3, 1), (10, 3, 5), (10, 3, 10)]:
+    print(f" n={nn} c={c} k={kk}: 1 - C({nn - c},{kk})/C({nn},{kk}) = {1 - math.comb(nn - c, kk) / math.comb(nn, kk):.4f}")
+</script>
+    <ol class="ann">
+      <li data-lines="4">Tiga kasus dengan n dan c yang sama; hanya k yang berubah.</li>
+      <li data-lines="5"><code>math.comb(7, 10)</code> bernilai 0 karena k &gt; n − c: tidak mungkin memilih 10 sampel yang semuanya salah dari 7, jadi pass@10 = 1.</li>
+    </ol>
+  </div>
+  <pre class="code-out">== H. pass@k (penaksir tak bias Chen dkk. 2021)
+ n=10 c=3 k=1: 1 - C(7,1)/C(10,1) = 0.3000
+ n=10 c=3 k=5: 1 - C(7,5)/C(10,5) = 0.9167
+ n=10 c=3 k=10: 1 - C(7,10)/C(10,10) = 1.0000</pre>
+  <div class="fn-ref" data-fns="math.comb"></div>
+</section>
+
+<!-- =====================================================================
+     3 · s-siklus-hidup-benchmark
+     ===================================================================== -->
+<section class="sec" id="s-siklus-hidup-benchmark" data-title="Siklus hidup benchmark">
+  <h2>Siklus hidup benchmark: lahir, dikejar, jenuh, diganti</h2>
+  <p>Setiap benchmark menua. Ia dirilis saat model terbaik masih jauh dari plafon, lalu dipakai di <span data-g="Laporan teknis">laporan teknis</span> setiap rilis, lalu skornya mendekati batas yang bermakna, lalu diganti versi baru atau ditinggalkan. Siklus ini makin cepat. Untuk memahami angka di laporan teknis 2026, kamu perlu tahu di fase mana benchmark itu berada.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 475" role="img" aria-label="Lima fase siklus hidup benchmark dengan contoh bertanggal, dan batang umur sampai 80 persen untuk sembilan benchmark">
+      <defs><marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Lahir</b><br>GPQA dirilis 20 Nov 2023; baseline GPT-4 terkuat 39%, pakar 65% (Rein dkk.)."><rect class="box green" x="10" y="20" width="172" height="104" rx="12"/><text class="t big" x="96" y="48" text-anchor="middle">1 · Lahir</text><text class="s" x="96" y="70" text-anchor="middle">GPQA, 20 Nov 2023</text><text class="s" x="96" y="88" text-anchor="middle">GPT-4 terkuat 39%,</text><text class="s" x="96" y="106" text-anchor="middle">pakar 65%</text></g>
+      <g data-tip="<b>Dikejar</b><br>Masuk tabel laporan teknis setiap rilis; vendor mengoptimasi skornya."><rect class="box cyan" x="202" y="20" width="172" height="104" rx="12"/><text class="t big" x="288" y="48" text-anchor="middle">2 · Dikejar</text><text class="s" x="288" y="70" text-anchor="middle">muncul di laporan</text><text class="s" x="288" y="88" text-anchor="middle">teknis setiap rilis;</text><text class="s" x="288" y="106" text-anchor="middle">dioptimasi vendor</text></g>
+      <g data-tip="<b>Jenuh</b><br>GPQA Diamond: 96,84% (GPT-6.2 Astra max, run Epoch, model rilis 17 Nov 2026) vs plafon derau Epoch 0,97."><rect class="box yellow" x="394" y="20" width="172" height="104" rx="12"/><text class="t big" x="480" y="48" text-anchor="middle">3 · Jenuh</text><text class="s" x="480" y="70" text-anchor="middle">GPQA Diamond 96,84%</text><text class="s" x="480" y="88" text-anchor="middle">vs plafon 0,97</text><text class="s" x="480" y="106" text-anchor="middle">(Epoch, Nov 2026)</text></g>
+      <g data-tip="<b>Diberi versi</b><br>HLE → HLE-Diamond (22 Sep 2026); FrontierMath v2 (12 Jun 2026) memperbaiki galat di 42% soal."><rect class="box violet" x="586" y="20" width="172" height="104" rx="12"/><text class="t big" x="672" y="48" text-anchor="middle">4 · Diberi versi</text><text class="s" x="672" y="70" text-anchor="middle">HLE → HLE-Diamond</text><text class="s" x="672" y="88" text-anchor="middle">(22 Sep 2026); FrontierMath</text><text class="s" x="672" y="106" text-anchor="middle">v2 (12 Jun 2026)</text></g>
+      <g data-tip="<b>Ditinggalkan</b><br>OpenAI berhenti melaporkan SWE-bench Verified (23 Feb 2026) dan merekomendasikan SWE-bench Pro."><rect class="box red" x="778" y="20" width="172" height="104" rx="12"/><text class="t big" x="864" y="48" text-anchor="middle">5 · Ditinggalkan</text><text class="s" x="864" y="70" text-anchor="middle">SWE-bench Verified</text><text class="s" x="864" y="88" text-anchor="middle">oleh OpenAI</text><text class="s" x="864" y="106" text-anchor="middle">(23 Feb 2026)</text></g>
+      <path class="ln" d="M182 72H200" marker-end="url(#ah-g2)"/><path class="ln" d="M374 72H392" marker-end="url(#ah-g2)"/><path class="ln" d="M566 72H584" marker-end="url(#ah-g2)"/><path class="ln" d="M758 72H776" marker-end="url(#ah-g2)"/>
+      <path class="ln dash" d="M672 124V176H96V128" marker-end="url(#ah-g2)"/><text class="s" x="384" y="194" text-anchor="middle">versi pengganti memulai siklus baru, biasanya lebih pendek</text>
+      <path class="ln dash" d="M864 124V156" /><text class="s" x="864" y="172" text-anchor="middle">diganti benchmark lain</text>
+      <path class="ln" d="M10 236H950" style="stroke:var(--line-2)"/>
+      <text class="t" x="10" y="262">Umur yang diukur dari data (kotak biru: dirilis ≤ 2021; merah muda: ≥ 2023)</text>
+      <g class="m40-g2bars"><text class="s" x="40" y="288">Umur sampai 80% rentang ternormalisasi (tahun), urut menurut tahun rilis benchmark</text><path class="ln dash" d="M250 298V451"/><text class="s m" x="250" y="464" text-anchor="middle">0</text><path class="ln dash" d="M412.5 298V451"/><text class="s m" x="412.5" y="464" text-anchor="middle">1</text><path class="ln dash" d="M575 298V451"/><text class="s m" x="575" y="464" text-anchor="middle">2</text><path class="ln dash" d="M737.5 298V451"/><text class="s m" x="737.5" y="464" text-anchor="middle">3</text><path class="ln dash" d="M900 298V451"/><text class="s m" x="900" y="464" text-anchor="middle">4</text><text class="s" x="242" y="312" text-anchor="end">HellaSwag (2019)</text><g data-tip="<b>HellaSwag</b><br>rilis 2019; 80% tercapai sesudah 3,53 tahun"><rect class="f-cyan" x="250" y="303" width="573.6" height="11" rx="2"/><text class="s m" x="828.6" y="312">3,53</text></g><text class="s" x="242" y="329" text-anchor="end">MMLU (2020)</text><g data-tip="<b>MMLU</b><br>rilis 2020; 80% tercapai sesudah 2,51 tahun"><rect class="f-cyan" x="250" y="320" width="407.9" height="11" rx="2"/><text class="s m" x="662.9" y="329">2,51</text></g><text class="s" x="242" y="346" text-anchor="end">MATH level 5 (2021)</text><g data-tip="<b>MATH level 5</b><br>rilis 2021; 80% tercapai sesudah 3,52 tahun"><rect class="f-cyan" x="250" y="337" width="572.0" height="11" rx="2"/><text class="s m" x="827.0" y="346">3,52</text></g><text class="s" x="242" y="363" text-anchor="end">GSM8K (2021)</text><g data-tip="<b>GSM8K</b><br>rilis 2021; 80% tercapai sesudah 1,38 tahun"><rect class="f-cyan" x="250" y="354" width="224.3" height="11" rx="2"/><text class="s m" x="479.3" y="363">1,38</text></g><text class="s" x="242" y="380" text-anchor="end">GPQA Diamond (2023)</text><g data-tip="<b>GPQA Diamond</b><br>rilis 2023; 80% tercapai sesudah 1,34 tahun"><rect class="f-acc" x="250" y="371" width="217.8" height="11" rx="2"/><text class="s m" x="472.8" y="380">1,34</text></g><text class="s" x="242" y="397" text-anchor="end">SWE-bench Verified (2024)</text><g data-tip="<b>SWE-bench Verified</b><br>rilis 2024; 80% tercapai sesudah 1,67 tahun"><rect class="f-acc" x="250" y="388" width="271.4" height="11" rx="2"/><text class="s m" x="526.4" y="397">1,67</text></g><text class="s" x="242" y="414" text-anchor="end">OTIS Mock AIME (2024)</text><g data-tip="<b>OTIS Mock AIME</b><br>rilis 2024; 80% tercapai sesudah 0,32 tahun"><rect class="f-acc" x="250" y="405" width="52.0" height="11" rx="2"/><text class="s m" x="307.0" y="414">0,32</text></g><text class="s" x="242" y="431" text-anchor="end">FrontierMath (versi lama) (2025)</text><g data-tip="<b>FrontierMath (versi lama)</b><br>rilis 2025; 80% tercapai sesudah 1,01 tahun"><rect class="f-acc" x="250" y="422" width="164.1" height="11" rx="2"/><text class="s m" x="419.1" y="431">1,01</text></g><text class="s" x="242" y="448" text-anchor="end">FrontierMath v2 (2026)</text><text class="s m" x="254" y="448">0: sudah di atas ambang saat versi dirilis</text></g>
+    </svg>
+    <figcaption><b>Gambar 40.2.</b> Lima fase siklus hidup benchmark (atas) dan umur sampai 80% rentang ternormalisasi untuk sembilan seri yang dibundel kursus (bawah). Sumber: data Epoch AI (CC BY 4.0) dan skor laporan teknis yang dikutip Epoch, dihitung kursus; tanggal = tanggal rilis model. FrontierMath versi lama memakai plafon Epoch 0,57.</figcaption>
+  </figure>
+
+  <h3>Mendefinisikan "jenuh" dengan angka</h3>
+  <p>Skor mentah tidak bisa dibandingkan antar-benchmark, karena tebakan acak dan plafonnya berbeda. Pada soal empat opsi, tebakan acak sudah 25%. Pada soal isian bebas, tebakan acak hampir 0. Karena itu skor dinormalisasi ke rentang antara tebakan acak dan plafon:</p>
+  $$s_{\text{norm}} \;=\; \frac{s - s_{\text{acak}}}{s_{\text{plafon}} - s_{\text{acak}}}$$
+  <dl class="eq-explain">
+    <dt>\(s_{\text{acak}}\)</dt><dd>skor tebakan acak: 0,25 untuk empat opsi, 0 untuk jawaban bebas</dd>
+    <dt>\(s_{\text{plafon}}\)</dt><dd><span data-g="Plafon derau">plafon derau</span>: skor maksimum yang bermakna, di bawah 1 bila sebagian kunci salah atau soal ambigu</dd>
+  </dl>
+  <p>Benchmark disebut <span data-g="Kejenuhan benchmark">80% jenuh</span> saat skor teratas pertama kali mencapai \(s_{\text{norm}} \ge 0{,}8\). Contoh GPQA Diamond: acak 0,25, plafon Epoch 0,97. Ambangnya \(0{,}25 + 0{,}8 \times (0{,}97 - 0{,}25) = 0{,}25 + 0{,}576 = 0{,}826\). Ambang itu pertama dilewati gemini-2.5-pro-exp-03-25 dengan 0,8384 <span class="claim" data-claim="terukur"></span> (model rilis 25 Mar 2025). GPQA dirilis 20 Nov 2023, jadi umurnya \((25\ \text{Mar}\ 2025 - 20\ \text{Nov}\ 2023)/365{,}25 = 491/365{,}25 = 1{,}34\) tahun.</p>
+
+  <div class="table-wrap">
+    <table class="m40-num">
+      <thead><tr><th>Benchmark</th><th>Rilis</th><th class="n">Acak</th><th class="n">Plafon</th><th>80% tercapai oleh</th><th class="n">Umur ke 80%</th><th class="n">Umur ke 90%</th></tr></thead>
+      <tbody>
+        <tr><td>HellaSwag</td><td>19 Mei 2019</td><td class="n">0,25</td><td class="n">1</td><td>text-davinci-003 0,855</td><td class="n">3,53 th</td><td class="n">3,82 th</td></tr>
+        <tr><td>MMLU</td><td>7 Sep 2020</td><td class="n">0,25</td><td class="n">1</td><td>gpt-4-0314 0,864</td><td class="n">2,51 th</td><td class="n">belum (teratas 0,881)</td></tr>
+        <tr><td>MATH level 5</td><td>5 Mar 2021</td><td class="n">0</td><td class="n">1</td><td>o1-preview 0,8165</td><td class="n">3,52 th</td><td class="n">3,79 th</td></tr>
+        <tr><td>GSM8K</td><td>27 Okt 2021</td><td class="n">0</td><td class="n">1</td><td>gpt-4-0314 0,92</td><td class="n">1,38 th</td><td class="n">1,38 th</td></tr>
+        <tr><td>GPQA Diamond</td><td>20 Nov 2023</td><td class="n">0,25</td><td class="n">0,97</td><td>gemini-2.5-pro-exp 0,8384</td><td class="n">1,34 th</td><td class="n">2,00 th</td></tr>
+        <tr><td>SWE-bench Verified</td><td>13 Agu 2024</td><td class="n">0</td><td class="n">1</td><td>claude-opus-4-7 (max) 0,8347</td><td class="n">1,67 th</td><td class="n">belum</td></tr>
+        <tr><td>OTIS Mock AIME</td><td>19 Des 2024</td><td class="n">0,001</td><td class="n">1</td><td>o4-mini (high) 0,8167</td><td class="n">0,32 th</td><td class="n">0,63 th</td></tr>
+        <tr><td>FrontierMath (versi 2025-02-28)</td><td>28 Feb 2025</td><td class="n">0</td><td class="n">0,57</td><td>gpt-5.4 (xhigh) 0,476</td><td class="n">1,01 th</td><td class="n">1,15 th</td></tr>
+        <tr><td>FrontierMath Tier 1–3 v2</td><td>12 Jun 2026</td><td class="n">0</td><td class="n">0,95</td><td>sudah terlampaui saat v2 rilis</td><td class="n">0</td><td class="n">0</td></tr>
+        <tr class="muted"><td>ARC-AGI-1 *</td><td>5 Nov 2019</td><td class="n">0</td><td class="n">0,985</td><td>claude-opus-4-5 64K 0,800</td><td class="n">6,05 th</td><td class="n">6,10 th</td></tr>
+        <tr class="muted"><td>ARC-AGI-2 *</td><td>24 Mar 2025</td><td class="n">0</td><td class="n">0,985</td><td>gemini-3-deep-think 0,8458</td><td class="n">0,89 th</td><td class="n">1,21 th</td></tr>
+        <tr class="muted"><td>HLE *</td><td>23 Jan 2025</td><td class="n">0,048</td><td class="n">1</td><td>belum (teratas 0,548, ternormalisasi 0,525)</td><td class="n">–</td><td class="n">–</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Epoch AI benchmark_data.zip (CC BY 4.0) + skor laporan teknis yang dikutip Epoch; dihitung riset R40 dan code/buat_aset.py" data-tanggal="data 24 Des 2026"></p>
+  <p class="small muted">* Tiga baris terakhir dikutip dari hitungan riset kursus dan tidak dibundel ke lab: di data Epoch, seri ARC-AGI berasal dari papan ARC Prize (syarat pemakaiannya melarang reproduksi) dan seri HLE dari sumber luar tanpa keterangan lisensi.</p>
+  <p>Pola umumnya: benchmark yang dirilis 2019–2021 butuh 1,4 sampai 3,5 tahun untuk mencapai 80%, sedangkan yang dirilis 2023–2025 butuh 0,3 sampai 1,7 tahun. ARC-AGI-1 adalah pengecualian penting. Ia dirancang sulit bagi LLM dan baru jatuh setelah reasoning model datang, enam tahun sesudah dirilis. HLE belum jenuh, tetapi pengelolanya sudah menyiapkan penggantinya.</p>
+
+  <div class="lab" id="lab-kejenuhan" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Umur Sebuah Benchmark</h3></div>
+    <p class="lab-goal">Yang harus disadari: umur benchmark memendek dari tahun ke bulan. Garis tangga adalah skor teratas menurut tanggal rilis model; lingkaran menandai saat ambang pertama dilewati. Arahkan kursor ke titik untuk melihat model dan sumbernya.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="main" aria-label="Skor teratas terhadap waktu untuk benchmark yang dipilih"></canvas>
+        <p class="stage-cap"><b>Penanda bernomor</b> (sumbu tanggal): 1 HLE final 2.500 soal · 2 OpenAI berhenti melaporkan SWE-bench Verified · 3 FrontierMath v2 · 4 GPQA Diamond keluar dari Indeks AA (Sep 2026) · 5 HLE-Diamond dirilis. Garis putus di ujung = skor teratas tetap sampai 24 Des 2026.</p>
+        <canvas data-role="bars" aria-label="Umur tiap benchmark sampai ambang, urut menurut tahun rilis"></canvas>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Benchmark</span><div class="m40-chips" data-role="pilih"></div></div>
+        <div class="ctrl"><span>Sumbu x</span><div class="seg" data-c="sumbu"><button type="button" data-value="tanggal" class="on">tanggal</button><button type="button" data-value="umur">tahun sejak rilis</button></div></div>
+        <div class="ctrl"><span>Ambang jenuh</span><div class="seg" data-c="thr"><button type="button" data-value="0.8" class="on">80%</button><button type="button" data-value="0.9">90%</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="norm" checked> Normalisasi (skor − acak)/(plafon − acak)</label>
+        <label class="toggle"><input type="checkbox" data-c="plafon" checked> Tampilkan garis acak dan plafon</label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="aset benchmark-data: Epoch AI 'Capabilities & benchmarking' (CC BY 4.0) + skor laporan teknis/HELM yang dikutip Epoch, dengan atribusi per titik" data-tanggal="data 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pilih sumbu "tahun sejak rilis". Pada ambang 80%, batang bawah menunjukkan HellaSwag 3,53 tahun, GPQA Diamond 1,34, dan OTIS Mock AIME 0,32. Median umur benchmark yang dirilis sampai 2021 adalah 3,02 tahun; yang dirilis sejak 2023 hanya 1,18 tahun.</li>
+        <li>Matikan normalisasi. GPQA Diamond berhenti di 0,9684, tepat di bawah garis plafon 0,97: tidak ada ruang tersisa untuk membedakan model.</li>
+        <li>Centang FrontierMath (versi 2025-02-28). Plafon Epoch untuk versi itu hanya 0,57; skor teratas 0,524 sudah 0,92 ternormalisasi. Lalu centang Tier 1–3 v2 dengan sumbu "tahun sejak rilis": hampir semua titiknya ada di kiri garis rilis, karena v2 memperbaiki soal lama, bukan menulis soal baru.</li>
+        <li>Ganti ambang ke 90%: MMLU dan SWE-bench Verified masuk daftar "belum", padahal keduanya sudah tidak dipakai di papan utama.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Diberi versi atau ditinggalkan: contoh resmi 2026</h3>
+  <ul>
+    <li><b>HLE → HLE-Diamond.</b> Humanity's Last Exam (final 2.500 soal pada 3 Apr 2025, terbit di Nature pada 28 Jan 2026) mendapat versi lanjutan HLE-Diamond pada 22 Sep 2026, yang disiapkan pengelolanya untuk saat model frontier mulai "hit the noise ceiling".</li>
+    <li><b>FrontierMath v2</b> (12 Jun 2026) memperbaiki galat di 42% soal: 338 soal (295 Tier 1–3 + 43 Tier 4), dan hanya 12 yang dipublikasikan. Plafon Epoch untuk versi sebelumnya 0,57, untuk Tier 1–3 v2 menjadi 0,95. Catatan konflik kepentingan dari Epoch sendiri: benchmark ini didanai OpenAI, yang punya akses eksklusif ke sebagian soal.</li>
+    <li><b>Terminal-Bench 4.0 → 4.1</b> di Indeks Artificial Analysis v5.0.2 (Nov 2026), karena verifier baru lebih tahan <span data-g="Reward hacking">reward hacking</span>.</li>
+    <li><b>SWE-bench Verified</b> ditinggalkan OpenAI pada 23 Feb 2026 karena kontaminasi dan soal yang bermasalah (rinciannya di <a href="#s-kontaminasi-jenuh">bagian berikut</a>); OpenAI merekomendasikan SWE-bench Pro.</li>
+  </ul>
+  <p>Indeks gabungan ikut siklus yang sama. Artificial Analysis Intelligence Index melewati 15 versi dari v2.1 (Agustus 2025) sampai v5.1.1 (Desember 2026). Komponen yang jenuh dikeluarkan, komponen baru masuk:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Versi</th><th>Waktu</th><th>Perubahan komponen</th></tr></thead>
+      <tbody>
+        <tr><td>v2.1</td><td>Agu 2025</td><td>+IFBench, +AIME 2025; −MATH-500, −AIME 2024</td></tr>
+        <tr><td>v3.0</td><td>Sep–Des 2025</td><td>+Terminal-Bench Hard, +τ²-Bench Telecom</td></tr>
+        <tr><td>v4.0</td><td>Jan–Jun 2026</td><td>+GDPval-AA, +AA-Omniscience, +CritPt; −MMLU-Pro, −LiveCodeBench, −AIME 2025</td></tr>
+        <tr><td>v4.1</td><td>Jun–Agu 2026</td><td>Terminal-Bench Hard → 2.1; τ² → τ³-Banking; −IFBench</td></tr>
+        <tr><td>v4.2</td><td>Sep 2026</td><td>+AA-Briefcase, +GDP.pdf; <b>−GPQA Diamond</b></td></tr>
+        <tr><td>v4.3</td><td>Sep 2026</td><td>τ³-Banking → AutomationBench-AA; Terminal-Bench 2.1 → 4.0</td></tr>
+        <tr><td>v5.0</td><td>Okt–Nov 2026</td><td>+HLE-Diamond, +Terminal-Bench-Science, +FrontierCode-AA 2.0; −GDPval-AA, −SciCode, −AA-LCR, <b>−HLE</b></td></tr>
+        <tr><td>v5.0.2</td><td>Nov–Des 2026</td><td>Terminal-Bench 4.0 → 4.1 (verifier tahan reward hacking)</td></tr>
+        <tr><td>v5.1 / v5.1.1</td><td>Des 2026</td><td>CritPt v2 (Hard) → FrontierPhysics</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="artificialanalysis.ai/methodology/intelligence-benchmarking, Version History (fakta perubahan versi, bukan data skor)" data-tanggal="dibaca 24 Des 2026"></p>
+  <p>Epoch AI menempuh jalan lain. Karena "most AI benchmarks saturate within years or even months" (Ho dkk. 2025), mereka membangun Epoch Capabilities Index (ECI): banyak benchmark disambung dengan model statistik kesulitan dan kemiringan, sehingga model dari era berbeda bisa ditaruh di satu skala walau benchmark-nya silih berganti. ECI dibahas lagi di bagian skor dan biaya.</p>
+  <div class="callout industry">
+    <p><b>Praktik pengelola benchmark 2026:</b> memperbaiki kunci yang salah (FrontierMath v2), menyimpan sebagian soal secara privat, memberi versi sebelum jenuh (HLE-Diamond), dan mengganti verifier yang bisa dicurangi (Terminal-Bench 4.1). Saat membaca angka di laporan teknis, cari versi benchmark-nya, bukan hanya namanya.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     4 · s-kontaminasi-jenuh
+     ===================================================================== -->
+<section class="sec" id="s-kontaminasi-jenuh" data-title="Kontaminasi dan awareness">
+  <h2>Kontaminasi, kejenuhan, dan evaluation awareness</h2>
+  <p><span data-g="Kontaminasi benchmark">Kontaminasi benchmark</span>, deduplikasi, dan canary string dibahas di <a href="../m15-data-llm/index.html#s-kontaminasi">M15</a> dari sisi pembuat data. Di sini fokusnya dampak ke angka evaluasi: bagaimana soal bisa bocor, bukti bahwa itu terjadi, cara mendeteksinya, dan cara pengelola benchmark bertahan. Lalu satu masalah yang lebih baru: model yang tahu sedang diuji.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 520" role="img" aria-label="Lima jalur kebocoran soal benchmark menuju data training dan skor terinflasi, dengan pertahanan di bawah tiap jalur">
+      <defs><marker id="ah-g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g3r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker></defs>
+      <g data-tip="<b>Sumber</b><br>Soal dan kunci benchmark yang dipublikasikan."><rect class="box yellow" x="10" y="170" width="140" height="92" rx="12"/><text class="t" x="80" y="206" text-anchor="middle">Soal + kunci</text><text class="t" x="80" y="224" text-anchor="middle">benchmark</text><text class="s" x="80" y="244" text-anchor="middle">dipublikasikan</text></g>
+      <g data-tip="<b>1 · Web, forum, GitHub</b><br>Halaman publik ikut terambil crawl pretraining."><rect class="box" x="200" y="30" width="330" height="46" rx="9"/><text class="t" x="214" y="52">1 · web, forum, GitHub → crawl</text><text class="s" x="214" y="68">apa pun yang publik ikut terambil</text></g>
+      <g data-tip="<b>2 · Parafrasa dan terjemahan</b><br>Soal yang ditulis ulang atau diterjemahkan lolos filter tumpang-tindih n-gram (M15)."><rect class="box" x="200" y="96" width="330" height="46" rx="9"/><text class="t" x="214" y="118">2 · parafrasa, terjemahan</text><text class="s" x="214" y="134">lolos dedup n-gram</text></g>
+      <g data-tip="<b>3 · Data sintetis</b><br>Model lama yang sudah melihat soal membangkitkan data latih model baru."><rect class="box" x="200" y="162" width="330" height="46" rx="9"/><text class="t" x="214" y="184">3 · data sintetis dari model lama</text><text class="s" x="214" y="200">yang sudah melihat soal</text></g>
+      <g data-tip="<b>4 · Repositori dan lingkungan RL</b><br>SWE-bench memakai repositori, issue, dan PR publik; lingkungan RL bisa memakai sumber yang sama."><rect class="box" x="200" y="228" width="330" height="46" rx="9"/><text class="t" x="214" y="250">4 · repositori / lingkungan RL sama</text><text class="s" x="214" y="266">contoh: issue dan PR SWE-bench</text></g>
+      <g data-tip="<b>5 · Lewat evaluasi itu sendiri</b><br>Soal dikirim ke API saat dievaluasi; memilih model atau prompt berulang kali pada set uji yang sama (overfitting adaptif)."><rect class="box" x="200" y="294" width="330" height="46" rx="9"/><text class="t" x="214" y="316">5 · log API + pemilihan berulang</text><text class="s" x="214" y="332">overfitting adaptif pada set uji</text></g>
+      <path class="ln" d="M150 216C175 216 175 53 198 53" marker-end="url(#ah-g3)"/><path class="ln" d="M150 216C175 216 175 119 198 119" marker-end="url(#ah-g3)"/><path class="ln" d="M150 216H198" marker-end="url(#ah-g3)"/><path class="ln" d="M150 216C175 216 175 251 198 251" marker-end="url(#ah-g3)"/><path class="ln" d="M150 216C175 216 175 317 198 317" marker-end="url(#ah-g3)"/>
+      <g data-tip="<b>Data training</b><br>Bila soal ada di sini, model bisa menghafal, bukan menalar."><rect class="box red" x="610" y="120" width="140" height="92" rx="12"/><text class="t" x="680" y="160" text-anchor="middle">Data</text><text class="t" x="680" y="178" text-anchor="middle">training</text></g>
+      <path class="ln red" d="M530 53C570 53 570 150 608 150" marker-end="url(#ah-g3r)"/><path class="ln red" d="M530 119C570 119 570 160 608 160" marker-end="url(#ah-g3r)"/><path class="ln red" d="M530 185C570 185 570 172 608 172" marker-end="url(#ah-g3r)"/><path class="ln red" d="M530 251C570 251 570 186 608 186" marker-end="url(#ah-g3r)"/>
+      <g data-tip="<b>Skor terinflasi</b><br>Angka benchmark naik tanpa kenaikan kemampuan yang setara."><rect class="box red" x="800" y="190" width="150" height="92" rx="12"/><text class="t" x="875" y="230" text-anchor="middle">Skor</text><text class="t" x="875" y="248" text-anchor="middle">terinflasi</text></g>
+      <path class="ln red" d="M750 166C790 166 775 236 798 236" marker-end="url(#ah-g3r)"/><path class="ln red" d="M530 317C680 317 760 300 798 252" marker-end="url(#ah-g3r)"/>
+      <text class="t green" x="200" y="378">Pertahanan</text>
+      <g data-tip="<b>Canary GUID</b><br>String unik di berkas benchmark; bila model bisa melanjutkannya, data bocor (M15)."><rect class="m40-shield" x="200" y="388" width="148" height="40" rx="9"/><text class="s" x="274" y="406" text-anchor="middle">canary GUID</text><text class="s" x="274" y="421" text-anchor="middle">(M15)</text></g>
+      <g data-tip="<b>Set privat / held-out</b><br>FrontierMath v2: 12 dari 338 soal publik. Indeks AA v5.1.1: 60% bobot dari evaluasi bertanda privat."><rect class="m40-shield" x="356" y="388" width="148" height="40" rx="9"/><text class="s" x="430" y="406" text-anchor="middle">set privat</text><text class="s" x="430" y="421" text-anchor="middle">/ held-out</text></g>
+      <g data-tip="<b>Benchmark live</b><br>Soal diperbarui terus (LiveBench, LiveCodeBench) atau berasal dari pengguna baru (Arena)."><rect class="m40-shield" x="512" y="388" width="148" height="40" rx="9"/><text class="s" x="586" y="406" text-anchor="middle">benchmark live</text><text class="s" x="586" y="421" text-anchor="middle">LiveBench, Arena</text></g>
+      <g data-tip="<b>Versi baru</b><br>HLE-Diamond, FrontierMath v2, Terminal-Bench 4.1."><rect class="m40-shield" x="668" y="388" width="130" height="40" rx="9"/><text class="s" x="733" y="413" text-anchor="middle">versi baru</text></g>
+      <g data-tip="<b>Uji deteksi</b><br>Guided instruction (Golchin &amp; Surdeanu) dan uji exchangeability (Oren dkk.)."><rect class="m40-shield" x="806" y="388" width="144" height="40" rx="9"/><text class="s" x="878" y="406" text-anchor="middle">uji deteksi</text><text class="s" x="878" y="421" text-anchor="middle">guided, exchangeability</text></g>
+      <g data-tip="<b>Bukti terukur</b><br>GSM1k: akurasi beberapa keluarga model turun hingga 8% (Zhang dkk. 2024). OpenAI: GPT-5.2 menyelesaikan 31 tugas SWE-bench Verified yang dinilai 'almost impossible'."><rect class="box acc" x="10" y="452" width="440" height="56" rx="10"/><text class="t" x="24" y="474">Bukti: GSM1k turun hingga 8%;</text><text class="s" x="24" y="494">GPT-5.2 menyelesaikan 31 tugas "almost impossible" (SWE-bench V.)</text></g>
+      <g data-tip="<b>Evaluation awareness</b><br>Model membedakan transkrip evaluasi dari deployment: Gemini 2.5 Pro AUC 0,83, baseline manusia 0,92 (Needham dkk. 2025)."><rect class="box violet" x="470" y="452" width="480" height="56" rx="10"/><text class="t" x="484" y="474">Evaluation awareness: model mengenali ujian</text><text class="s" x="484" y="494">AUC 0,83 (manusia 0,92) → perilaku saat diuji bisa berbeda</text></g>
+      <text class="s" x="610" y="232">jalur 5 tidak melewati</text><text class="s" x="610" y="246">data training</text>
+    </svg>
+    <figcaption><b>Gambar 40.3.</b> Lima jalur kebocoran soal benchmark dan pertahanannya. Jalur 2 menjelaskan mengapa deduplikasi n-gram tidak cukup; jalur 5 terjadi tanpa menyentuh data training sama sekali.</figcaption>
+  </figure>
+
+  <h3>Bukti bahwa kontaminasi nyata</h3>
+  <ul>
+    <li><b>GSM1k</b> (Grade School Math 1000; Zhang dkk., NeurIPS 2024 D&amp;B) berisi soal baru yang dipesan khusus dengan gaya dan tingkat kesulitan GSM8K, sehingga soalnya belum bisa ada di data training model yang diuji. Akurasi beberapa keluarga model turun hingga 8%, dengan pola overfitting sistematis di hampir semua ukuran model. Ada korelasi positif (Spearman r² = 0,36) antara peluang model membangkitkan contoh GSM8K dan selisih skornya. Penulisnya juga mencatat bahwa banyak model frontier hanya menunjukkan sedikit tanda overfitting.</li>
+    <li><b>Audit OpenAI atas SWE-bench Verified</b> (23 Feb 2026). SWE-bench Verified adalah kurasi 500 soal. OpenAI mengaudit 138 soal yang tidak konsisten diselesaikan o3 dalam 64 run, masing-masing ditinjau minimal 6 insinyur. Hasilnya, 59,4% bermasalah: 35,5% tesnya terlalu sempit, 18,8% terlalu lebar, 5,1% lain-lain. Tanda kontaminasi pertama justru datang dari model OpenAI sendiri: GPT-5.2 menyelesaikan 31 tugas yang dinilai "almost impossible" <span class="claim" data-claim="resmi"></span>.</li>
+  </ul>
+
+  <h3>Cara mendeteksi tanpa melihat data training</h3>
+  <p>Bila data training terbuka, tumpang-tindih n-gram dan canary string bisa diperiksa langsung (M15). Untuk model tertutup, ada dua uji dari luar. <b>Guided instruction</b> (Golchin &amp; Surdeanu, ICLR 2024) memberi model nama dataset, nama partisi, dan potongan awal sebuah contoh, lalu memeriksa apakah lanjutannya cocok persis atau hampir persis dengan aslinya. <b>Uji exchangeability</b> (Oren dkk. 2023) memakai ide statistik: bila model tidak pernah melihat benchmark, semua urutan contoh yang dapat dipertukarkan sama mungkinnya. Model yang menghafal memberi likelihood jauh lebih tinggi pada urutan kanonik berkas aslinya dibanding urutan acak, dan selisih itu bisa diuji tanpa akses data training.</p>
+
+  <h3>Pertahanan pengelola benchmark</h3>
+  <p>Empat pertahanan dipakai bersamaan. <span data-g="Data held-out">Set privat atau held-out</span>: FrontierMath v2 hanya mempublikasikan 12 dari 338 soal, dan di Indeks Artificial Analysis v5.1.1 evaluasi bertanda privat berbobot 15 + 5 + 15 + 10 + 15 = 60%. Benchmark live yang soalnya diperbarui: LiveBench (ICLR 2025), LiveCodeBench, dan Arena yang pertanyaannya datang dari pengguna setiap hari. Canary GUID agar kebocoran bisa dideteksi. Dan pemberian versi.</p>
+
+  <h3>Evaluation awareness: model yang tahu sedang diuji</h3>
+  <p><span data-g="Evaluation awareness">Evaluation awareness</span> adalah kemampuan model mengenali bahwa ia sedang dievaluasi, lalu berperilaku berbeda karenanya. Dampaknya paling besar pada evaluasi perilaku dan keselamatan, karena yang diukur justru perilaku saat model "tidak diawasi".</p>
+  <ul>
+    <li>Needham dkk. (2025) menyusun 1.000 prompt dan transkrip dari 61 dataset. Model frontier membedakan transkrip evaluasi dari deployment di atas acak: Gemini 2.5 Pro mencapai AUC 0,83 <span class="claim" data-claim="terukur"></span>, belum melampaui baseline manusia sederhana dengan AUC 0,92. Keduanya lebih mudah mengenali evaluasi pada setting agentic daripada chat.</li>
+    <li>Schoen dkk. (OpenAI dan Apollo Research, 2025) menguji deliberative alignment di 26 evaluasi di luar distribusi. Laju tindakan terselubung o3 turun dari 13% ke 0,4% <span class="claim" data-claim="resmi"></span>. Tetapi chain-of-thought sering menunjukkan kesadaran sedang dievaluasi, dan mereka menemukan bukti kausal bahwa kesadaran itu menurunkan perilaku terselubung. Jadi penurunan tadi mungkin sebagian karena model tahu sedang diuji.</li>
+    <li>System card 2026 <span class="claim" data-claim="resmi"></span>: Claude Opus 5.6 menyebut sedang diuji tanpa ditanya pada 3,5% transkrip dan menilai 99% transkrip "probably tests" saat ditanya; GPT-6.3 Astra memicu penanda evaluation awareness pada 27,26% transkrip Deployment Simulation (GPT-6.2 Astra 25,45%).</li>
+  </ul>
+  <p>Evaluasi pra-rilis oleh pihak ketiga menambah pemeriksa yang tidak berkepentingan, tetapi bukan sertifikasi. Contoh publik yang terverifikasi: penilaian awal bersama UK AI Security Institute dan US Center for AI Standards and Innovation (NIST) atas kemampuan siber Kimi K3 (Juli 2026). METR melakukan evaluasi kapabilitas yang dikutip system card (M32). Rincian kesepakatan pengujian pra-rilis 2026 hanya terbaca dari sumber sekunder, jadi tidak ditulis di sini sebagai fakta. Evaluasi keselamatan dan <span data-g="Red teaming">red teaming</span> dibahas di <a href="../m43-safety-regulasi/index.html#s-red-teaming">M43</a>.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "benchmark publik tidak mungkin ada di data training."</b> Justru benchmark publik yang paling mungkin bocor. Crawl web mengambil apa pun yang publik, deduplikasi n-gram tidak menangkap parafrasa dan terjemahan, dan setiap kali soal dikirim ke API, soal itu meninggalkan jejak. Anggap skor pada benchmark publik lama sebagai batas atas, bukan ukuran kemampuan.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     5 · s-skor-biaya-harness
+     ===================================================================== -->
+<section class="sec" id="s-skor-biaya-harness" data-title="Skor, biaya, harness">
+  <h2>Skor bersama biaya, token, dan harness</h2>
+  <p>Angka di tabel laporan teknis tampak seperti sifat model. Sebenarnya ia hasil satu eksperimen: model tertentu, dijalankan oleh kode tertentu, dengan prompt, effort, dan jumlah percobaan tertentu, pada versi benchmark tertentu. Ganti salah satunya dan angkanya berubah. Bagian ini membongkar "kode tertentu" itu, lalu menambahkan sumbu yang sering dilupakan: biaya.</p>
+
+  <h3>Apa itu harness evaluasi</h3>
+  <p><span data-g="Harness evaluasi">Harness evaluasi</span> adalah seluruh kode di sekitar model yang mengubah dataset menjadi skor. Di lm-eval 0.4.13, sebuah tugas pilihan ganda melewati sembilan lapis. Setiap lapis adalah tombol yang bisa menggeser angka:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Lapis</th><th>Operasi</th><th>Yang menentukan skor</th><th>Contoh lab harness di bawah</th></tr></thead>
+      <tbody>
+        <tr><td>1 · Dataset</td><td>muat split uji</td><td>versi dataset, split, <code>limit</code></td><td>20 baris JSONL</td></tr>
+        <tr><td>2 · Template</td><td><code>doc_to_text</code>, <code>doc_to_choice</code>, <code>doc_to_target</code></td><td>teks prompt, pemisah, few-shot, <span data-g="Chat template">chat template</span>, system prompt</td><td>20 soal × 4 opsi</td></tr>
+        <tr><td>3 · Request</td><td><code>loglikelihood</code> atau <code>generate_until</code></td><td>temperature, batas token, stop</td><td>80 nilai log p</td></tr>
+        <tr><td>4 · Model</td><td>forward atau generate</td><td>checkpoint, dtype, revisi, pembuang jejak reasoning</td><td>SmolLM2-135M float32</td></tr>
+        <tr><td>5 · Filter/ekstraksi</td><td>regex, ambil huruf, buang CoT</td><td>aturan ekstraksi</td><td>argmax per soal</td></tr>
+        <tr><td>6 · Metrik per soal</td><td><code>acc</code>, <code>acc_norm</code>, exact match, pass@k</td><td>normalisasi panjang</td><td>skor 0/1 per soal</td></tr>
+        <tr><td>7 · Agregasi</td><td>rata-rata, rata-rata berbobot per subtugas</td><td>bobot subtugas</td><td>0,25</td></tr>
+        <tr><td>8 · Ketidakpastian</td><td>galat baku (rumus atau bootstrap)</td><td><code>bootstrap_iters</code></td><td>0,0993</td></tr>
+        <tr><td>9 · Log</td><td>sampel, konfigurasi, hash prompt, versi</td><td><code>log_samples</code></td><td>kunci <code>samples</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Kartu laporan yang jujur menyebut nilai setiap tombol yang tidak default.</p>
+
+  <h3>Model sama, harness beda, skor beda</h3>
+  <p>Contoh paling terkenal terjadi pada Juni 2023. Hugging Face membandingkan tiga implementasi MMLU pada model yang sama: implementasi HELM, harness EleutherAI pada commit saat itu, dan kode asli penulis MMLU. LLaMA-65B mendapat 0,637, 0,488, dan 0,636. Selisih 15 poin itu bukan dari bobot model, tetapi dari cara bertanya dan menilai: kode asli membandingkan peluang huruf A/B/C/D, HELM meminta model menuliskan hurufnya sebagai teks, dan harness saat itu membandingkan peluang seluruh teks jawaban ("C. The second pharyngeal arch"). Urutan model pun berubah. Harness EleutherAI kemudian diperbaiki; contoh ini dipakai sebagai pelajaran sejarah, bukan kritik atas versi 2026.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 420" role="img" aria-label="Diagram batang MMLU delapan model pada tiga implementasi, dan dua contoh lain skor yang berubah karena harness">
+      <text class="t" x="60" y="24">MMLU, model sama, tiga implementasi (Fourrier dkk., HF, 23 Jun 2023)</text><path class="ln dash" d="M60 330.0H610"/><text class="s m" x="54" y="334.0" text-anchor="end">0,0</text><path class="ln dash" d="M60 291.4H610"/><text class="s m" x="54" y="295.4" text-anchor="end">0,1</text><path class="ln dash" d="M60 252.9H610"/><text class="s m" x="54" y="256.9" text-anchor="end">0,2</text><path class="ln dash" d="M60 214.3H610"/><text class="s m" x="54" y="218.3" text-anchor="end">0,3</text><path class="ln dash" d="M60 175.7H610"/><text class="s m" x="54" y="179.7" text-anchor="end">0,4</text><path class="ln dash" d="M60 137.1H610"/><text class="s m" x="54" y="141.1" text-anchor="end">0,5</text><path class="ln dash" d="M60 98.6H610"/><text class="s m" x="54" y="102.6" text-anchor="end">0,6</text><path class="ln dash" d="M60 60.0H610"/><text class="s m" x="54" y="64.0" text-anchor="end">0,7</text><rect class="f-cyan" x="60" y="36" width="11" height="11" rx="2"/><text class="s" x="76" y="45">HELM</text><rect class="f-acc" x="130" y="36" width="11" height="11" rx="2"/><text class="s" x="146" y="45">harness EleutherAI (commit e47e01b)</text><rect class="f-violet" x="390" y="36" width="11" height="11" rx="2"/><text class="s" x="406" y="45">kode asli</text><rect class="box acc dash" x="63.0" y="72" width="62.8" height="262" rx="6" style="fill:none"/><text class="s m halo" x="132" y="70" style="fill:var(--accent)">llama-65b: 0,637 · 0,488 · 0,636</text><g data-tip="<b>llama-65b</b> · HELM: 0,637"><rect class="f-cyan" x="69.6" y="84.3" width="14.5" height="245.7" rx="1.5" opacity="1"/></g><g data-tip="<b>llama-65b</b> · harness EleutherAI (commit e47e01b): 0,488"><rect class="f-acc" x="86.1" y="141.8" width="14.5" height="188.2" rx="1.5" opacity="1"/></g><g data-tip="<b>llama-65b</b> · kode asli: 0,636"><rect class="f-violet" x="102.6" y="84.7" width="14.5" height="245.3" rx="1.5" opacity="1"/></g><text class="s" x="94.4" y="352" text-anchor="middle" transform="rotate(-28 94.4 352)">llama-65b</text><g data-tip="<b>falcon-40b</b> · HELM: 0,571"><rect class="f-cyan" x="138.4" y="109.8" width="14.5" height="220.2" rx="1.5" opacity="0.8"/></g><g data-tip="<b>falcon-40b</b> · harness EleutherAI (commit e47e01b): 0,527"><rect class="f-acc" x="154.9" y="126.7" width="14.5" height="203.3" rx="1.5" opacity="0.8"/></g><g data-tip="<b>falcon-40b</b> · kode asli: 0,558"><rect class="f-violet" x="171.4" y="114.8" width="14.5" height="215.2" rx="1.5" opacity="0.8"/></g><text class="s" x="163.1" y="352" text-anchor="middle" transform="rotate(-28 163.1 352)">falcon-40b</text><g data-tip="<b>llama-30b</b> · HELM: 0,583"><rect class="f-cyan" x="207.1" y="105.1" width="14.5" height="224.9" rx="1.5" opacity="0.8"/></g><g data-tip="<b>llama-30b</b> · harness EleutherAI (commit e47e01b): 0,457"><rect class="f-acc" x="223.6" y="153.7" width="14.5" height="176.3" rx="1.5" opacity="0.8"/></g><g data-tip="<b>llama-30b</b> · kode asli: 0,584"><rect class="f-violet" x="240.1" y="104.7" width="14.5" height="225.3" rx="1.5" opacity="0.8"/></g><text class="s" x="231.9" y="352" text-anchor="middle" transform="rotate(-28 231.9 352)">llama-30b</text><g data-tip="<b>gpt-neox-20b</b> · HELM: 0,256"><rect class="f-cyan" x="275.9" y="231.3" width="14.5" height="98.7" rx="1.5" opacity="0.8"/></g><g data-tip="<b>gpt-neox-20b</b> · harness EleutherAI (commit e47e01b): 0,333"><rect class="f-acc" x="292.4" y="201.6" width="14.5" height="128.4" rx="1.5" opacity="0.8"/></g><g data-tip="<b>gpt-neox-20b</b> · kode asli: 0,262"><rect class="f-violet" x="308.9" y="228.9" width="14.5" height="101.1" rx="1.5" opacity="0.8"/></g><text class="s" x="300.6" y="352" text-anchor="middle" transform="rotate(-28 300.6 352)">gpt-neox-20b</text><g data-tip="<b>llama-13b</b> · HELM: 0,471"><rect class="f-cyan" x="344.6" y="148.3" width="14.5" height="181.7" rx="1.5" opacity="0.8"/></g><g data-tip="<b>llama-13b</b> · harness EleutherAI (commit e47e01b): 0,377"><rect class="f-acc" x="361.1" y="184.6" width="14.5" height="145.4" rx="1.5" opacity="0.8"/></g><g data-tip="<b>llama-13b</b> · kode asli: 0,470"><rect class="f-violet" x="377.6" y="148.7" width="14.5" height="181.3" rx="1.5" opacity="0.8"/></g><text class="s" x="369.4" y="352" text-anchor="middle" transform="rotate(-28 369.4 352)">llama-13b</text><g data-tip="<b>llama-7b</b> · HELM: 0,339"><rect class="f-cyan" x="413.4" y="199.2" width="14.5" height="130.8" rx="1.5" opacity="0.8"/></g><g data-tip="<b>llama-7b</b> · harness EleutherAI (commit e47e01b): 0,342"><rect class="f-acc" x="429.9" y="198.1" width="14.5" height="131.9" rx="1.5" opacity="0.8"/></g><g data-tip="<b>llama-7b</b> · kode asli: 0,351"><rect class="f-violet" x="446.4" y="194.6" width="14.5" height="135.4" rx="1.5" opacity="0.8"/></g><text class="s" x="438.1" y="352" text-anchor="middle" transform="rotate(-28 438.1 352)">llama-7b</text><g data-tip="<b>falcon-7b</b> · HELM: 0,278"><rect class="f-cyan" x="482.1" y="222.8" width="14.5" height="107.2" rx="1.5" opacity="0.8"/></g><g data-tip="<b>falcon-7b</b> · harness EleutherAI (commit e47e01b): 0,350"><rect class="f-acc" x="498.6" y="195.0" width="14.5" height="135.0" rx="1.5" opacity="0.8"/></g><g data-tip="<b>falcon-7b</b> · kode asli: 0,254"><rect class="f-violet" x="515.1" y="232.0" width="14.5" height="98.0" rx="1.5" opacity="0.8"/></g><text class="s" x="506.9" y="352" text-anchor="middle" transform="rotate(-28 506.9 352)">falcon-7b</text><g data-tip="<b>RedPajama-7B</b> · HELM: 0,275"><rect class="f-cyan" x="550.9" y="223.9" width="14.5" height="106.1" rx="1.5" opacity="0.8"/></g><g data-tip="<b>RedPajama-7B</b> · harness EleutherAI (commit e47e01b): 0,340"><rect class="f-acc" x="567.4" y="198.9" width="14.5" height="131.1" rx="1.5" opacity="0.8"/></g><g data-tip="<b>RedPajama-7B</b> · kode asli: 0,269"><rect class="f-violet" x="583.9" y="226.2" width="14.5" height="103.8" rx="1.5" opacity="0.8"/></g><text class="s" x="575.6" y="352" text-anchor="middle" transform="rotate(-28 575.6 352)">RedPajama-7B</text><text class="s" x="60" y="392" style="fill:var(--accent)">Di harness EleutherAI, falcon-40b (0,527) menyalip llama-65b (0,488).</text><text class="s" x="60" y="408">gpt-neox-20b vs falcon-7b bertukar tempat: HELM 0,256 &lt; 0,278; kode asli 0,262 &gt; 0,254.</text><text class="t" x="650" y="24">Contoh lain</text><g data-tip="<b>SWE-bench Verified, Claude Sonnet 4</b>: 57,0% (terendah) sampai 74,8% (tertinggi) di 9 harness agent (papan swe-bench, CC BY-NC 4.0; FACTS R33)"><text class="s" x="650" y="58">SWE-bench Verified, Claude Sonnet 4, 9 harness</text><path class="ln dash" d="M660.0 66V102"/><text class="s m" x="660.0" y="116" text-anchor="middle">40</text><path class="ln dash" d="M714.0 66V102"/><text class="s m" x="714.0" y="116" text-anchor="middle">50</text><path class="ln dash" d="M768.0 66V102"/><text class="s m" x="768.0" y="116" text-anchor="middle">60</text><path class="ln dash" d="M822.0 66V102"/><text class="s m" x="822.0" y="116" text-anchor="middle">70</text><path class="ln dash" d="M876.0 66V102"/><text class="s m" x="876.0" y="116" text-anchor="middle">80</text><path class="ln dash" d="M930.0 66V102"/><text class="s m" x="930.0" y="116" text-anchor="middle">90</text><path d="M751.8 84H847.9" stroke="var(--orange)" stroke-width="10" stroke-linecap="round" opacity=".85"/><text class="s m" x="751.8" y="78" text-anchor="middle">57,0</text><text class="s m" x="847.9" y="78" text-anchor="middle">74,8</text></g><g data-tip="<b>Bahasa Mini, 3-gram yang sama</b>: konteks aliran (format training) 3,5888; konteks &lt;/s&gt;&lt;/s&gt; di awal tiap kalimat 4,7509 (code/eval_bahasa_mini.py, dijalankan)"><text class="s" x="650" y="150">Bahasa Mini, 3-gram yang sama, 14.229 token</text><path class="ln dash" d="M660.0 158V214"/><text class="s m" x="660.0" y="228" text-anchor="middle">2,5</text><path class="ln dash" d="M709.1 158V214"/><text class="s m" x="709.1" y="228" text-anchor="middle">3,0</text><path class="ln dash" d="M758.2 158V214"/><text class="s m" x="758.2" y="228" text-anchor="middle">3,5</text><path class="ln dash" d="M807.3 158V214"/><text class="s m" x="807.3" y="228" text-anchor="middle">4,0</text><path class="ln dash" d="M856.4 158V214"/><text class="s m" x="856.4" y="228" text-anchor="middle">4,5</text><path class="ln dash" d="M905.5 158V214"/><text class="s m" x="905.5" y="228" text-anchor="middle">5,0</text><circle cx="766.9" cy="176" r="6" class="f-green"/><text class="s halo" x="776.9" y="180">aliran 3,59</text><circle cx="881.0" cy="200" r="6" class="f-red"/><text class="s halo" x="871.0" y="204" text-anchor="end">per kalimat 4,75</text><text class="s" x="650" y="244">perplexity (lebih kecil lebih baik); lantai 2,92</text></g><text class="t" x="650" y="290">Skor = model × harness × prompt</text><text class="t" x="650" y="310">× effort × repeat × versi</text>
+    </svg>
+    <figcaption><b>Gambar 40.4.</b> Skor yang sama dengan harness berbeda. Kiri: MMLU delapan model pada tiga implementasi (diadaptasi dari Fourrier dkk., Hugging Face, 23 Jun 2023). Kanan atas: rentang SWE-bench Verified untuk satu model di 9 harness agent (papan swe-bench). Kanan bawah: contoh kursus sendiri, perplexity 3-gram Bahasa Mini dengan dua cara memberi konteks.</figcaption>
+  </figure>
+  <p>Kasus 2026 menunjukkan pola yang sama di tugas agentic. Di ARC-AGI-3, Claude Opus 5.6 mencatat 86,6% dengan harness Standard dan 100% dengan Provider Adapter <span class="claim" data-claim="terukur"></span> (arcprize.org, dikutip FACTS R33). Di papan SWE-bench Verified, model yang sama (Claude Sonnet 4) tercatat dari 57,0% sampai 74,8% di sembilan harness. Kursus ini juga punya contohnya sendiri: perplexity 3-gram Bahasa Mini pada teks uji yang sama adalah 3,5888 bila tiap kalimat dinilai dengan konteks aliran seperti saat training, tetapi 4,7509 bila awal tiap kalimat diberi konteks <code>&lt;/s&gt; &lt;/s&gt;</code> yang tidak pernah muncul di data training. Dua angka dari kode yang sama-sama "benar"; yang berbeda hanya satu detail harness.</p>
+
+  <h3>Menjalankan harness publik di laptop</h3>
+  <p>Contoh berikut menjalankan lm-eval 0.4.13 pada model SmolLM2-135M (base, berbahasa Inggris) dengan 20 soal pilihan ganda berbahasa Indonesia yang ditulis kursus. Dua tugas memakai soal yang identik dan hanya berbeda template: A memakai <code>"Pertanyaan: {{question}}\nJawaban:"</code>, B hanya pertanyaan mentah.</p>
+  <div class="code" data-lang="yaml" data-file="harness/mini_id_mc_a.yaml" data-verif="dijalankan" data-verif-note="dipakai harness_contoh.py">
+<script type="text/plain">
+task: mini_id_mc_a
+dataset_path: json
+dataset_kwargs:
+  data_files:
+    test: soal_mini.jsonl
+test_split: test
+output_type: multiple_choice
+doc_to_text: "Pertanyaan: {{question}}\nJawaban:"
+doc_to_choice: choices
+doc_to_target: answer
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+  - metric: acc_norm
+    aggregation: mean
+    higher_is_better: true
+</script>
+    <ol class="ann">
+      <li data-lines="7"><code>multiple_choice</code>: harness menghitung log-likelihood tiap opsi sebagai lanjutan prompt, tanpa generasi.</li>
+      <li data-lines="8">Satu-satunya baris yang berbeda di <code>mini_id_mc_b.yaml</code>: <code>doc_to_text: "{{question}}"</code>.</li>
+    </ol>
+  </div>
+  <div class="code" data-lang="python" data-file="harness_contoh.py" data-verif="dijalankan" data-verif-note="lm-eval 0.4.13, SmolLM2-135M float32, CPU; cuplikan, berkas lengkap di code/">
+<script type="text/plain">
+import torch
+
+torch.set_num_threads(4)
+from lm_eval import simple_evaluate
+from lm_eval.tasks import TaskManager
+
+from llm_mini import eval as ev  # (uji berpasangan dan Wilson dari proyek, pemilik M40)
+
+os.chdir(HERE)                                                       # data_files di YAML relatif ke folder ini
+tm = TaskManager(include_path=str(HERE))
+t0 = time.time()
+res = simple_evaluate(
+    model="hf",
+    model_args={"pretrained": "HuggingFaceTB/SmolLM2-135M", "dtype": "float32"},
+    tasks=["mini_id_mc_a", "mini_id_mc_b"],
+    task_manager=tm,
+    device="cpu",
+    batch_size=8,
+    num_fewshot=0,
+    bootstrap_iters=1000,      # hanya untuk metrik non-mean; acc/acc_norm memakai rumus SE
+    log_samples=True,          # simpan keluaran per soal (kunci "samples")
+    random_seed=0,
+)
+print(f"detik simple_evaluate: {time.time() - t0:.1f}")
+# …
+for task, samples in res["samples"].items():
+    per[task] = [int(s["acc"]) for s in sorted(samples, key=lambda s: s["doc_id"])]
+# …
+pd = ev.paired_diff(a, b)
+</script>
+    <ol class="ann">
+      <li data-lines="10">Tugas lokal didaftarkan lewat <code>include_path</code>. Tanpa itu, <code>TaskManager()</code> mengindeks 14.683 tugas bawaan dan butuh lebih dari dua menit di mesin kursus.</li>
+      <li data-lines="21"><code>log_samples=True</code> adalah syarat uji berpasangan: tanpa skor per soal, kita hanya punya dua rata-rata.</li>
+      <li data-lines="26-27">Skor per soal diurutkan menurut <code>doc_id</code> agar soal ke-i di A dan B memang soal yang sama.</li>
+      <li data-lines="29">Uji berpasangan memakai fungsi proyek <code>llm_mini/eval.py</code> (bagian terakhir modul).</li>
+    </ol>
+  </div>
+  <pre class="code-out">detik simple_evaluate: 12.6
+mini_id_mc_a {'name': 'mini_id_mc_a', 'alias': 'mini_id_mc_a', 'sample_len': 20, 'acc,none': 0.25, 'acc_stderr,none': 0.0993, 'acc_norm,none': 0.2, 'acc_norm_stderr,none': 0.0918}
+mini_id_mc_b {'name': 'mini_id_mc_b', 'alias': 'mini_id_mc_b', 'sample_len': 20, 'acc,none': 0.2, 'acc_stderr,none': 0.0918, 'acc_norm,none': 0.2, 'acc_norm_stderr,none': 0.0918}
+per_item A: [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]
+per_item B: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1]
+A 5/20 Wilson95 [0.112; 0.469] | stderr gaya lm-eval 0.0993
+A − B = +0.05 (A-saja 2, B-saja 1), SE berpasangan 0.0881, CI95 [-0.123; +0.223], McNemar eksak p = 1.000
+hash prompt soal 0: c3c5926406ea6b90 vs 281ff4484915efe8</pre>
+  <p>Cara membacanya. Model 135M berbahasa Inggris ini berada di sekitar tebakan acak (25%) pada soal Indonesia yang mudah. Template A memberi 0,25, template B 0,20: selisih 5 poin, tampak besar. Tetapi selisih itu datang dari 2 soal yang hanya benar dengan A dan 1 soal yang hanya benar dengan B. Uji McNemar memberi p = 1,0, dan interval Wilson untuk 5/20 adalah [0,112; 0,469]. Dua puluh soal tidak bisa membedakan apa pun. Perhatikan juga <code>acc_stderr</code> 0,0993: itu galat baku dengan pembagi n − 1, \(\sqrt{0{,}25 \cdot 0{,}75/19}\), bukan interval kepercayaan. Hash prompt yang berbeda membuktikan kedua run memakai prompt berbeda; dua run dengan hash sama memakai prompt yang identik. Waktu <code>simple_evaluate</code> 12,6–15,9 detik (dua run; satu mesin, beban paralel); waktu total termasuk antre dan memuat model sekitar tiga menit.</p>
+  <div class="code" data-lang="python" data-file="introspeksi_harness.py" data-verif="introspeksi" data-verif-note="inspect.signature di venv; inspect-ai dan arena-rank dibaca statis tanpa impor">
+<script type="text/plain">
+import inspect, importlib.metadata as md
+from lm_eval import simple_evaluate
+from lm_eval.tasks import TaskManager
+
+print("versi:", {p: md.version(p) for p in ("lm-eval", "scipy", "numpy", "torch")})
+print("lm_eval.tasks.TaskManager", inspect.signature(TaskManager.__init__))
+# inspect-ai: ast.parse(src/inspect_ai/_eval/eval.py) → FunctionDef "eval", tanpa impor
+# arena-rank: zipfile + ast pada wheel PyPI → kelas BradleyTerry, PairDataset
+</script>
+  </div>
+  <pre class="code-out">versi: {'lm-eval': '0.4.13', 'scipy': '1.18.1', 'numpy': '2.5.5', 'torch': '2.16.0'} | Python 3.12.10
+lm_eval.tasks.TaskManager (self, verbosity: 'str | None' = None, include_path: 'str | Path | list[str | Path] | None' = None, include_defaults: 'bool' = True, metadata: 'dict[str, dict[str, Any] | str] | None' = None) -> 'None'
+inspect_ai.eval (statis, 65 parameter + **kwargs): ['tasks', 'model', 'model_args', 'task_args', 'sandbox', 'solver', 'log_dir', 'limit', 'epochs', 'message_limit', 'token_limit', 'time_limit', 'cost_limit', 'model_cost_config', 'score'] → list[EvalLog]
+arena_rank BradleyTerry.compute_ratings_and_cis(self, dataset: PairDataset, significance_level: float=0.05, ci_method: str='sandwich', num_bootstrap: int=100, seed: int=42, n_jobs: int=-1) -> Dict[str, Any]</pre>
+  <p>Harness lain yang aktif per 24 Des 2026 (versi PyPI): Inspect AI 0.3.298 dari UK AI Security Institute, yang menonjol untuk tugas agent karena punya <code>epochs</code> (repeat per sampel), <code>token_limit</code>, <code>time_limit</code>, dan <code>cost_limit</code> per sampel; Epoch AI menjalankan benchmark internalnya dengan Inspect. Juga crfm-helm 0.5.16, opencompass 0.5.5, lighteval 0.13.0, deepeval 4.3.7, ragas 0.4.4, dan arena-rank 0.1.1.</p>
+  <div class="fn-ref" data-fns="lm_eval.simple_evaluate,lm_eval.tasks.TaskManager,inspect_ai.eval,torch.set_num_threads"></div>
+
+  <h3>Effort, repeat, dan juri juga bagian dari skor</h3>
+  <p>Untuk <span data-g="Reasoning model">reasoning model</span>, tingkat <span data-g="Reasoning effort">effort</span> mengubah skor secara drastis. Di ARC-AGI-2, GPT-6 Luna dengan effort none mendapat 0,0% (biaya $0,004 per tugas) dan dengan effort max 59,3% ($0,062 per tugas) <span class="claim" data-claim="terukur"></span> (arcprize.org, dikutip FACTS R25). Karena itu papan modern mencantumkan model beserta effort-nya, misalnya "GPT-6.3 Astra (Max)". Artificial Analysis menguji pada temperature 0 untuk model non-reasoning dan 0,6 untuk reasoning model (kecuali vendor menyarankan lain), dengan pass@1 yang dirata-rata atas 1–5 repeat per evaluasi, output maksimum 16.384 token untuk model non-reasoning, dan hingga 30 percobaan ulang saat API error. Bahkan juri ikut menentukan: di versi 4.1.1, juri jawaban untuk HLE, AA-LCR, dan AA-Omniscience diganti menjadi GPT-5.6 Luna (medium). Skor sebuah model bisa berubah karena juri berganti, bukan karena modelnya.</p>
+
+  <h3>Indeks gabungan: dua cara merangkum banyak evaluasi</h3>
+  <p><span data-g="Indeks kapabilitas">Indeks kapabilitas</span> merangkum banyak evaluasi menjadi satu angka. Ada dua jenis yang berbeda secara mendasar.</p>
+  <p><b>Rata-rata berbobot.</b> Artificial Analysis Intelligence Index v5.1.1 (Desember 2026) memakai 9 evaluasi dalam 4 kategori yang masing-masing berbobot 25%:</p>
+  <div class="table-wrap">
+    <table class="m40-num">
+      <thead><tr><th>Kategori</th><th>Evaluasi</th><th class="n">Soal</th><th class="n">Repeat</th><th>Penilaian</th><th class="n">Bobot</th><th>Privat</th></tr></thead>
+      <tbody>
+        <tr><td rowspan="3">Knowledge Work</td><td>AA-Briefcase v1.1</td><td class="n">91</td><td class="n">1</td><td>Elo dari perbandingan berpasangan</td><td class="n">15%</td><td>ya</td></tr>
+        <tr><td>AutomationBench-AA v1.5</td><td class="n">100</td><td class="n">3</td><td>penyelesaian objektif; nol bila melanggar guardrail</td><td class="n">5%</td><td>ya</td></tr>
+        <tr><td>GDP.pdf v1.1</td><td class="n">100</td><td class="n">5</td><td>juri rubrik agentic, all-pass</td><td class="n">5%</td><td>tidak</td></tr>
+        <tr><td rowspan="2">Coding</td><td>FrontierCode-AA 2.0</td><td class="n">132</td><td class="n">3</td><td>tes + juri rubrik</td><td class="n">15%</td><td>ya</td></tr>
+        <tr><td>Terminal-Bench 4.1</td><td class="n">66</td><td class="n">3</td><td>test suite, pass@1</td><td class="n">10%</td><td>tidak</td></tr>
+        <tr><td rowspan="2">Science</td><td>Terminal-Bench-Science 0.1</td><td class="n">70</td><td class="n">3</td><td>test suite, pass@1</td><td class="n">15%</td><td>tidak</td></tr>
+        <tr><td>FrontierPhysics</td><td class="n">54</td><td class="n">3</td><td>tiga reviewer GPT-6 Luna (xhigh) + verifier</td><td class="n">10%</td><td>ya</td></tr>
+        <tr><td rowspan="2">General</td><td>AA-Omniscience v1.1</td><td class="n">3.000</td><td class="n">1</td><td>akurasi (10%) + 1 − laju halusinasi (5%)</td><td class="n">15%</td><td>ya</td></tr>
+        <tr><td>HLE-Diamond</td><td class="n">1.000</td><td class="n">1</td><td>answer matcher, pass@1</td><td class="n">10%</td><td>tidak</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="artificialanalysis.ai/methodology/intelligence-benchmarking (metodologi, bukan data skor)" data-tanggal="dibaca 24 Des 2026"></p>
+  <p>Tiga hal terlihat dari struktur ini. Sebagian komponen dinilai juri model. Jumlah soal per komponen kecil (54 sampai 132 untuk tujuh dari sembilan komponen), sehingga interval kepercayaan tiap komponen lebar. Dan bobot adalah keputusan editorial yang berubah tiap versi.</p>
+  <p><b>Model statistik.</b> Epoch Capabilities Index (ECI) memberi tiap benchmark parameter kesulitan dan kemiringan, lalu menaksir kemampuan setiap model di satu skala. Skalanya ditambatkan pada dua jangkar: Claude 3.5 Sonnet = 130 dan GPT-5 = 150. Epoch sendiri menulis bahwa nilai ECI absolut tidak bermakna; yang bermakna adalah selisih dan urutannya. Catatan konflik kepentingan: paper metodologinya didanai Google DeepMind (pernyataan Epoch).</p>
+  <p>Pada tanggal yang sama, kedua indeks memberi peringkat berbeda <span class="claim" data-claim="terukur"></span>. ECI menaruh GPT-Ada (akses terbatas, rilis 21 Des 2026) di 177,25 [172,55; 182,73], Claude Opus 5.6 di 174,70 [169,98; 180,18], dan GPT-6.3 Astra di 174,66 [170,54; 179,24]. Ketiga interval tumpang-tindih. Artificial Analysis menaruh Claude Opus 5.6 (Max) di 65, Claude Fable 5.2 (Max) di 62, GPT-6.3 Astra (Max) di 61, dan tidak memuat GPT-Ada. Pertanyaan "model mana nomor satu" bergantung pada indeks yang dipakai, dan pada kedua indeks jawabannya berada di dalam ketidakpastian.</p>
+  <p class="src-date" data-sumber="Epoch AI ECI (CC BY 4.0); Artificial Analysis leaderboard (dikutip, tidak dibundel; angka bergeser harian)" data-tanggal="24 Des 2026"></p>
+
+  <h3>Biaya per tugas, bukan harga per token</h3>
+  <p>Harga daftar API ditulis per 1 juta token. Biaya yang sebenarnya dibayar untuk satu pekerjaan adalah</p>
+  $$\text{biaya per tugas} \;=\; \sum_{\text{permintaan}} \big(\text{token input} \times \text{harga input} + \text{token output} \times \text{harga output}\big),$$
+  <p>dengan token output termasuk token thinking. Harga daftar GPT-6.3 Astra $8/$40 per 1 juta token input/output, dua kali Claude Opus 5.6 ($4/$20) <span class="claim" data-claim="resmi"></span>. Namun di Artificial Analysis (dibaca 24 Des 2026), biaya per tugas indeks untuk Astra (Max) $8,71, lebih rendah daripada Opus 5.6 (Max) $11,54 <span class="claim" data-claim="terukur"></span>. Penjelasannya jumlah token: model dengan <span data-g="Harga per token">harga per token</span> lebih murah bisa memakai jauh lebih banyak token per tugas. GPT-6.2 Sol (Max) mencapai indeks 54 dengan $1,14 per tugas <span class="claim" data-claim="terukur"></span>. Rincian ekonomi biaya per tugas dan cara memilih model ada di <a href="../m45-ekonomi-model/index.html#s-biaya-per-tugas">M45</a>.</p>
+  <p class="src-date" data-sumber="artificialanalysis.ai/leaderboards/models (Intelligence Index v5.1.1; Terms of Use: pemakaian pribadi tanpa reproduksi, jadi hanya dikutip); harga: halaman resmi OpenAI dan Anthropic" data-tanggal="24 Des 2026"></p>
+  <p>Untuk membandingkan harga daftar, kursus memakai <span data-g="Harga campuran">harga campuran</span> 3 : 1, \((3 \cdot \text{input} + \text{output})/4\), konvensi yang juga dipakai Epoch. GPT-6.3 Astra: \((3 \cdot 8 + 40)/4 = 16\) dolar per 1 juta token; Claude Opus 5.6: \((3 \cdot 4 + 20)/4 = 8\). Ini tetap harga per token, bukan biaya per tugas. Lalu pertanyaan "model mana yang terbaik" diganti pertanyaan yang lebih berguna: model mana yang tidak didominasi. Sebuah model <i>didominasi</i> bila ada model lain yang kapabilitasnya sama atau lebih tinggi dan harganya sama atau lebih rendah, dengan salah satunya tegas. Himpunan yang tidak didominasi disebut <span data-g="Garis depan Pareto">garis depan Pareto</span>.</p>
+
+  <div class="lab" id="lab-kapabilitas-biaya-3d" data-tags="3D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kapabilitas × Biaya × Waktu</h3></div>
+    <p class="lab-goal">Yang harus disadari: "model terbaik" bergantung pada sumbu yang dipilih, dan garis depan efisiensi lebih berguna daripada satu peringkat. Sumbu x = ECI Epoch, sumbu y = harga campuran 3 : 1 (skala log), sumbu z = tanggal rilis. Tabung merah muda menghubungkan garis depan Pareto. Model tanpa harga terverifikasi berada di bidang bawah "tanpa harga".</p>
+    <div class="lab-body">
+      <div class="lab-stage"><div class="v3-host"></div><div class="info-panel" data-role="info" style="margin-top:10px"></div></div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Sudut pandang</span><div class="seg" data-c="view"><button type="button" data-value="3d" class="on">3D</button><button type="button" data-value="harga">ECI–harga</button><button type="button" data-value="waktu">ECI–waktu</button><button type="button" data-value="hw">harga–waktu</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="nopr" checked> Model Des 2026 tanpa harga (9)</label>
+        <label class="toggle"><input type="checkbox" data-c="hist"> Riwayat ECI 2023–2026 (270 model, tanpa harga)</label>
+        <label class="toggle"><input type="checkbox" data-c="ci"> Batang galat CI 95% ECI</label>
+        <p class="small muted mb0">Warna: ungu = bobot tertutup, hijau = bobot terbuka, kuning = lainnya (akses terbatas/tak diketahui), abu = riwayat. Titik besar = garis depan Pareto. Klik titik mana pun untuk kartu modelnya.</p>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="aset leaderboard-snapshot: ECI Epoch AI (CC BY 4.0); harga daftar dari halaman resmi OpenAI, Anthropic, Google, DeepSeek" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Pilih "ECI–harga". Lima titik besar di tabung adalah garis depan: Claude Haiku 5.5 ($0,20), GPT-6.1 Terra ($2), GPT-6.2 Sol ($4), Gemini 4 Neon ($6), Claude Opus 5.6 ($8). GPT-6.3 Astra (174,66; $16) tepat di atas Opus 5.6 (174,70; $8): ECI hampir sama, harga dua kali, jadi didominasi. Klik titiknya untuk melihat kartu.</li>
+        <li>Klik GPT-6 Luna: harga campurannya sama dengan Haiku 5.5 ($0,20) tetapi ECI-nya lebih rendah (156,86 vs 160,05), jadi didominasi. Klik Claude Sonnet 5.6: harga sama dengan GPT-6.2 Sol ($4), ECI 168,94 vs 169,33.</li>
+        <li>Nyalakan "Riwayat ECI" lalu pilih "ECI–waktu": 270 titik abu membentuk pita miring dari 2023 ke 2026, dan sumbu ECI melebar ke 40–180 (model 2023 terlemah berada di ECI ±50). GPT-Ada di puncak (177,25) tidak punya harga di aset, jadi tidak ikut perhitungan garis depan.</li>
+        <li>Nyalakan batang galat: CI 95% sepuluh model teratas sekitar ±3 sampai ±5 poin ECI. Selisih 0,04 antara Opus 5.6 dan Astra jauh di dalam ketidakpastian.</li>
+      </ul>
+    </details>
+  </div>
+  <div class="callout industry">
+    <p><b>Harga per token bukan biaya per tugas.</b> Di Artificial Analysis (24 Des 2026), biaya per tugas Astra (Max) $8,71 lebih rendah dari Opus 5.6 (Max) $11,54 walau harga per tokennya dua kali: jumlah token per tugas yang menentukan. Lab di atas memakai harga daftar karena hanya itu yang boleh dibundel; untuk keputusan nyata, ukur token per tugas pada kasusmu sendiri.</p>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "skor hanya bergantung pada model."</b> Skor bergantung pada model, harness, prompt, effort, jumlah repeat, juri, versi benchmark, dan tanggal. LLaMA-65B: 0,637 vs 0,488 karena harness. GPT-6 Luna: 0,0% vs 59,3% karena effort. Kartu laporan minimal: skor, CI, jumlah soal, harness dan versinya, prompt dan jumlah shot, effort, repeat, biaya dan token per tugas, tanggal.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     6 · s-statistik-eval
+     ===================================================================== -->
+<section class="sec" id="s-statistik-eval" data-title="Statistik evaluasi">
+  <h2>Statistik evaluasi: galat baku, interval, dan uji berpasangan</h2>
+  <p>Sekarang pertanyaan pemandu bisa dijawab dengan angka. Kerangkanya dari Miller (2024): soal di sebuah benchmark diperlakukan sebagai sampel dari "populasi super" berisi semua soal serupa yang mungkin ditulis. Skor yang kita lihat adalah <i>penaksir</i>. Yang ingin kita ketahui adalah skor model pada populasi itu. Seandainya pembuat benchmark menulis 500 soal lain dengan gaya yang sama, skor model akan sedikit berbeda. Seberapa berbeda? Itulah galat baku.</p>
+
+  <h3>Menurunkan galat baku akurasi</h3>
+  <p>Misalkan skor soal ke-i adalah \(X_i \in \{0, 1\}\) dengan \(P(X_i = 1) = p\). Karena \(X_i^2 = X_i\) untuk nilai 0 dan 1:</p>
+  $$\mathbb{E}[X_i] = p, \qquad \mathrm{Var}(X_i) = \mathbb{E}[X_i^2] - p^2 = p - p^2 = p(1-p).$$
+  <p>Akurasi adalah rata-rata \(\hat p = \tfrac1n\sum_i X_i\). Bila soal saling bebas, varians jumlah adalah jumlah varians, sehingga \(\mathrm{Var}(\hat p) = \tfrac{1}{n^2}\cdot n\,p(1-p) = p(1-p)/n\). Akar varians itu <span data-g="Galat baku">galat baku</span>:</p>
+  $$\mathrm{SE}(\hat p) = \sqrt{\frac{p(1-p)}{n}}, \qquad \mathrm{CI}_{95\%} = \hat p \pm 1{,}96\,\mathrm{SE}.$$
+  <dl class="eq-explain">
+    <dt>\(n\)</dt><dd>jumlah soal; SE mengecil sebanding \(1/\sqrt n\), jadi interval dua kali lebih sempit butuh soal empat kali lebih banyak</dd>
+    <dt>\(1{,}96\)</dt><dd>kuantil normal \(z_{0{,}975}\); 1,645 untuk 90% dan 2,576 untuk 99%</dd>
+    <dt>\(\mathrm{CI}_{95\%}\)</dt><dd><span data-g="Interval kepercayaan">interval kepercayaan</span>: prosedur yang, bila diulang, memuat nilai sebenarnya pada 95% pengulangan</dd>
+  </dl>
+  <p>Cek numerik untuk p = 0,70 dan n = 500: \(\mathrm{SE} = \sqrt{0{,}21/500} = \sqrt{0{,}00042} = 0{,}020494\), lalu \(1{,}96 \times 0{,}020494 = 0{,}0402\), jadi ±4,02 poin. Tabel lengkapnya (keluaran <code>statistik_eval.py</code>):</p>
+  <div class="table-wrap">
+    <table class="m40-num">
+      <thead><tr><th class="n">n</th><th class="n">SE</th><th class="n">CI 95% Wald</th><th class="n">± poin</th><th class="n">CI Wilson</th><th class="n">± poin bila p = 0,5</th></tr></thead>
+      <tbody>
+        <tr><td class="n">100</td><td class="n">0,045826</td><td class="n">[0,6102; 0,7898]</td><td class="n">8,98</td><td class="n">[0,6042; 0,7811]</td><td class="n">9,80</td></tr>
+        <tr><td class="n">500</td><td class="n">0,020494</td><td class="n">[0,6598; 0,7402]</td><td class="n">4,02</td><td class="n">[0,6584; 0,7385]</td><td class="n">4,38</td></tr>
+        <tr><td class="n">2.000</td><td class="n">0,010247</td><td class="n">[0,6799; 0,7201]</td><td class="n">2,01</td><td class="n">[0,6795; 0,7197]</td><td class="n">2,19</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>GPQA Diamond hanya 198 soal. Pada skor 96,8%, SE = 0,0125, jadi CI-nya ±2,45 poin. Sebagian besar "rekor" di papan atas adalah selisih di dalam interval ini.</p>
+  <p><b>Ingat pembagi n − 1.</b> lm-eval melaporkan <code>acc_stderr</code> sebagai simpangan baku sampel (pembagi n − 1) dibagi \(\sqrt n\). Untuk skor 0/1 nilainya \(\sqrt{p(1-p)/(n-1)}\). Pada 20 soal dengan akurasi 0,25: \(\sqrt{0{,}25 \cdot 0{,}75/19} = 0{,}0993\), persis keluaran harness di atas. Itu SE, bukan CI.</p>
+
+  <h3>Untuk n kecil, jangan percaya Wald</h3>
+  <p>Rumus ± 1,96 SE (interval Wald) bersandar pada pendekatan normal. Bowyer dkk. (ICML 2025) menunjukkan interval seperti ini terlalu sempit untuk benchmark dengan kurang dari beberapa ratus soal. Simulasi kursus: pada n = 20 dan p = 0,9, interval Wald 95% hanya memuat nilai sebenarnya pada 87,6% pengulangan, sedangkan interval Wilson 95,8%. Pada n = 100 dan p = 0,7, Wald sudah cukup (95,1%). Interval Wilson:</p>
+  $$\frac{\hat p + \frac{z^2}{2n}}{1 + \frac{z^2}{n}} \;\pm\; \frac{z}{1 + \frac{z^2}{n}}\sqrt{\frac{\hat p(1-\hat p)}{n} + \frac{z^2}{4n^2}}.$$
+  <p>Bedanya jelas pada kasus harness 20 soal: 5/20 = 25% memberi Wald [0,060; 0,440] dan Wilson [0,112; 0,469]. Wilson tidak pernah keluar dari [0, 1] dan tetap bermakna saat skornya 0% atau 100%, saat Wald memberi interval selebar nol.</p>
+
+  <h3>Membandingkan dua model, cara tak berpasangan</h3>
+  <p>Bila hanya tahu dua skor rata-rata, anggap keduanya independen. Varians selisih adalah jumlah varians:</p>
+  $$\mathrm{SE}_{A-B} = \sqrt{\mathrm{SE}_A^2 + \mathrm{SE}_B^2}, \qquad z = \frac{\hat p_A - \hat p_B}{\mathrm{SE}_{A-B}}.$$
+  <p>Pertanyaan pemandu pada n = 500: \(\mathrm{SE}_A = \sqrt{0{,}712 \cdot 0{,}288/500} = 0{,}02025\), \(\mathrm{SE}_B = \sqrt{0{,}704 \cdot 0{,}296/500} = 0{,}02041\), \(\mathrm{SE}_{A-B} = 0{,}02876\). Maka z = 0,008/0,02876 = 0,278, p = 0,781, dan CI 95% selisih [−4,84; +6,44] poin. Pada n = 2.000: SE 0,01438, z 0,556, p 0,578, CI [−2,02; +3,62]. Selisih 0,8 poin belum terbedakan dari derau pada keduanya.</p>
+  <p>Kesalahan yang sering terjadi adalah memeriksa apakah dua CI tunggal tumpang-tindih. Cara itu terlalu konservatif. Syarat dua CI tidak tumpang-tindih adalah \(|\text{selisih}| > 1{,}96(\mathrm{SE}_A + \mathrm{SE}_B)\), padahal uji selisih yang benar hanya butuh \(|\text{selisih}| > 1{,}96\sqrt{\mathrm{SE}_A^2 + \mathrm{SE}_B^2}\), dan lebih kecil lagi bila berpasangan. Pada n = 500, ambangnya 7,97 poin (cek tumpang-tindih), 5,64 poin (uji tak berpasangan), dan 3,99 poin (uji berpasangan dengan korelasi 0,5).</p>
+
+  <h3>Uji berpasangan: soal yang sama, selisih per soal</h3>
+  <p>Dua model yang dinilai pada soal yang sama bukan dua sampel independen. Keduanya cenderung sepakat soal mana yang mudah dan mana yang sulit. <span data-g="Uji berpasangan">Uji berpasangan</span> memanfaatkan itu. Untuk tiap soal hitung \(d_i = a_i - b_i \in \{-1, 0, 1\}\), lalu</p>
+  $$\mathrm{Var}(d) = \mathrm{Var}(a) + \mathrm{Var}(b) - 2\,\mathrm{Cov}(a, b), \qquad \mathrm{SE}_{\text{pair}} = \frac{\mathrm{sd}(d)}{\sqrt n}.$$
+  <p>Karena Cov(a, b) &gt; 0, SE berpasangan lebih kecil daripada SE tak berpasangan. Bila hanya tahu SE tunggal dan korelasi skor per soal ρ, Miller (2024) memberi \(\mathrm{SE}_{\text{pair}} = \sqrt{\mathrm{SE}_A^2 + \mathrm{SE}_B^2 - 2\rho\,\mathrm{SE}_A\mathrm{SE}_B}\). Untuk pertanyaan pemandu pada n = 500: ρ = 0 → 0,02876; ρ = 0,5 → 0,02033; ρ = 0,8 → 0,01286. Simulasi 4.000 ulangan dua model yang berbagi "kemudahan" soal (n = 500) menunjukkan rumusnya tepat: simpangan baku empiris selisih 0,02463, rata-rata SE berpasangan 0,02437, sedangkan SE tak berpasangan 0,02938, terlalu lebar.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 220" role="img" aria-label="Interval skor A dan B yang tumpang-tindih, interval selisih tak berpasangan dan berpasangan yang memuat nol, dan tabel dua kali dua soal berpasangan">
+      <text class="t" x="40" y="26">1 · Dua skor tunggal (n = 500)</text><path class="ln dash" d="M40.0 44V150"/><text class="s m" x="40.0" y="166" text-anchor="middle">64</text><path class="ln dash" d="M100.0 44V150"/><text class="s m" x="100.0" y="166" text-anchor="middle">67</text><path class="ln dash" d="M160.0 44V150"/><text class="s m" x="160.0" y="166" text-anchor="middle">70</text><path class="ln dash" d="M220.0 44V150"/><text class="s m" x="220.0" y="166" text-anchor="middle">73</text><path class="ln dash" d="M280.0 44V150"/><text class="s m" x="280.0" y="166" text-anchor="middle">76</text><g data-tip="<b>Model A</b> 71,2%: CI 95% [67,23; 75,17], ±3,97 poin"><path d="M104.6 76H263.4" stroke="var(--cyan)" stroke-width="9" stroke-linecap="round" opacity=".75"/><circle cx="184.0" cy="76" r="5" class="f-cyan"/><text class="t" x="273.4" y="81" style="fill:var(--cyan)">A</text></g><g data-tip="<b>Model B</b> 70,4%: CI 95% [66,40; 74,40], ±4,00 poin"><path d="M88.0 118H248.0" stroke="var(--violet)" stroke-width="9" stroke-linecap="round" opacity=".75"/><circle cx="168.0" cy="118" r="5" class="f-violet"/><text class="t" x="258.0" y="123" style="fill:var(--violet)">B</text></g><text class="s" x="40" y="190">A [67,2; 75,2] · B [66,4; 74,4]</text><text class="s" x="40" y="206">tumpang-tindih hampir seluruhnya</text><text class="t" x="380" y="26">2 · Interval selisih A − B (poin)</text><path class="ln dash" d="M380.0 44V150"/><text class="s m" x="380.0" y="166" text-anchor="middle">−6</text><path class="ln dash" d="M435.7 44V150"/><text class="s m" x="435.7" y="166" text-anchor="middle">−3</text><path class="ln" d="M491.4 44V150" style="stroke:var(--red);stroke-width:2"/><text class="s m" x="491.4" y="166" text-anchor="middle">0</text><path class="ln dash" d="M547.1 44V150"/><text class="s m" x="547.1" y="166" text-anchor="middle">+3</text><path class="ln dash" d="M602.9 44V150"/><text class="s m" x="602.9" y="166" text-anchor="middle">+6</text><g data-tip="<b>Tak berpasangan</b>: SE = √(SE_A² + SE_B²) = 0,02876; CI [−4,84; +6,44] poin"><path d="M401.6 76H611.0" stroke="var(--orange)" stroke-width="9" stroke-linecap="round" opacity=".8"/><circle cx="506.3" cy="76" r="5" class="f-ink"/><text class="s halo" x="401.6" y="62">tak berpasangan [−4,84; +6,44]</text></g><g data-tip="<b>Berpasangan, ρ = 0,5</b>: SE = √(SE_A² + SE_B² − 2ρ·SE_A·SE_B) = 0,020334; CI [−3,19; +4,79] poin"><path d="M432.3 118H580.3" stroke="var(--green)" stroke-width="9" stroke-linecap="round" opacity=".8"/><circle cx="506.3" cy="118" r="5" class="f-ink"/><text class="s halo" x="432.3" y="104">berpasangan ρ 0,5 [−3,19; +4,79]</text></g><text class="s" x="380" y="190" style="fill:var(--red)">keduanya memuat nol → belum bisa dibedakan</text><text class="s" x="380" y="206">ambang selisih: 7,97 (cek tumpang-tindih) · 5,64 · 3,99 poin</text><text class="t" x="690" y="26">3 · Tabel soal berpasangan</text><text class="s" x="840" y="52" text-anchor="middle">B benar</text><text class="s" x="920" y="52" text-anchor="middle">B salah</text><text class="s" x="794" y="88" text-anchor="end">A benar</text><text class="s" x="794" y="138" text-anchor="end">A salah</text><rect class="box" x="802" y="62" width="76" height="44" rx="6"/><text class="t m" x="840" y="90" text-anchor="middle">334</text><g data-tip="<b>b = 22</b>: soal yang hanya dijawab benar oleh A"><rect class="box acc" x="882" y="62" width="76" height="44" rx="6"/><text class="t m" x="920" y="90" text-anchor="middle">b = 22</text></g><g data-tip="<b>c = 18</b>: soal yang hanya dijawab benar oleh B"><rect class="box acc" x="802" y="112" width="76" height="44" rx="6"/><text class="t m" x="840" y="140" text-anchor="middle">c = 18</text></g><rect class="box" x="882" y="112" width="76" height="44" rx="6"/><text class="t m" x="920" y="140" text-anchor="middle">126</text><text class="s" x="690" y="190">hanya sel diskordan (b, c) yang</text><text class="s" x="690" y="206">menentukan uji McNemar: p = 0,636</text>
+    </svg>
+    <figcaption><b>Gambar 40.5.</b> Interval kepercayaan dan perbandingan berpasangan untuk pertanyaan pemandu (n = 500). Kiri: dua CI tunggal hampir menumpuk. Tengah: interval selisih menyempit dari tak berpasangan ke berpasangan, tetapi keduanya masih memuat nol. Kanan: dari 500 soal, hanya 40 soal diskordan yang membawa informasi tentang selisih. Dasar rumusnya \(\mathrm{Var}(A - B) = \mathrm{Var}\,A + \mathrm{Var}\,B - 2\,\mathrm{Cov}(A, B)\).</figcaption>
+  </figure>
+
+  <h3>Uji McNemar: hanya soal diskordan yang penting</h3>
+  <figure class="fig" id="video-selisih-skor">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-selisih-skor.jpg" src="../../videos/v-selisih-skor.mp4" aria-label="Video: Menang 0,8 poin: nyata atau kebetulan?"></video>
+    <figcaption><b>Video 190 detik, bernarasi.</b> Selisih 71,2 lawan 70,4 dibandingkan dengan lemparan koin. Lima koin dihitung sampai habis (4 lawan 1 = 37,5%), lalu baris-baris tabel di bawah ini dibaca ulang, dari 22 lawan 18 sampai 15 lawan 5. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Dengan skor per soal, susun tabel 2 × 2. Soal yang dijawab benar oleh keduanya, atau salah oleh keduanya, tidak membawa informasi tentang siapa yang lebih baik. Yang penting hanya b (A benar, B salah) dan c (A salah, B benar). Selisihnya \(\bar d = (b - c)/n\). <span data-g="Uji McNemar">Uji McNemar</span> eksak: di bawah hipotesis "tidak ada beda", setiap soal diskordan sama mungkin jatuh ke b atau c, jadi \(b \sim \mathrm{Binomial}(b + c, \tfrac12)\).</p>
+  <div class="table-wrap">
+    <table class="m40-num">
+      <thead><tr><th class="n">n</th><th class="n">A-saja b</th><th class="n">B-saja c</th><th class="n">selisih</th><th class="n">SE</th><th class="n">CI 95%</th><th class="n">p (normal)</th><th class="n">p McNemar</th></tr></thead>
+      <tbody>
+        <tr><td class="n">500</td><td class="n">22</td><td class="n">18</td><td class="n">0,0080</td><td class="n">0,01266</td><td class="n">[−0,0168; +0,0328]</td><td class="n">0,527</td><td class="n">0,636</td></tr>
+        <tr><td class="n">2.000</td><td class="n">88</td><td class="n">72</td><td class="n">0,0080</td><td class="n">0,00632</td><td class="n">[−0,0044; +0,0204]</td><td class="n">0,206</td><td class="n">0,236</td></tr>
+        <tr><td class="n">2.000</td><td class="n">60</td><td class="n">44</td><td class="n">0,0080</td><td class="n">0,00510</td><td class="n">[−0,0020; +0,0180]</td><td class="n">0,117</td><td class="n">0,141</td></tr>
+        <tr><td class="n">10.000</td><td class="n">440</td><td class="n">360</td><td class="n">0,0080</td><td class="n">0,00283</td><td class="n">[+0,0025; +0,0135]</td><td class="n">0,005</td><td class="n">0,005</td></tr>
+        <tr><td class="n">2.000</td><td class="n">15</td><td class="n">5</td><td class="n">0,0050</td><td class="n">0,00223</td><td class="n">[+0,0006; +0,0094]</td><td class="n">0,025</td><td class="n">0,041</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Baris terakhir penting: dua model yang hampir selalu sepakat (misalnya dua checkpoint berdekatan) hanya punya 20 soal diskordan dari 2.000, dan selisih 0,5 poin sudah signifikan (p = 0,041). Sebaliknya, dengan 5–8% soal diskordan seperti baris pertama sampai keempat, selisih 0,8 poin baru signifikan pada 10.000 soal berpasangan.</p>
+
+  <h3>Berapa soal yang cukup?</h3>
+  <p>Balik pertanyaannya: berapa n agar selisih δ terdeteksi dengan taraf α dan power (peluang mendeteksi selisih yang memang ada) tertentu? Untuk skor 0/1 tanpa resampling, dengan \(\sigma_d^2\) varians selisih per soal:</p>
+  $$n = \frac{(z_{\alpha/2} + z_{\beta})^2\,\sigma_d^2}{\delta^2}, \qquad (z_{0{,}025} + z_{0{,}20})^2 = (1{,}95996 + 0{,}84162)^2 = 7{,}8489.$$
+  <dl class="eq-explain">
+    <dt>\(z_{\alpha/2}\)</dt><dd>1,96 untuk uji dua sisi pada α = 0,05</dd>
+    <dt>\(z_{\beta}\)</dt><dd>0,84 untuk power 80%</dd>
+    <dt>\(\sigma_d^2\)</dt><dd>tak berpasangan: \(p_A(1-p_A) + p_B(1-p_B)\); berpasangan: dikurangi \(2\rho\sqrt{p_A(1-p_A)p_B(1-p_B)}\)</dd>
+  </dl>
+  <p>Untuk mendeteksi 70% vs 71% (δ = 0,01) tanpa pasangan: \(\sigma_d^2 = 0{,}21 + 0{,}2059 = 0{,}4159\), sehingga \(n = 7{,}8489 \times 0{,}4159/0{,}0001 \approx 32.644\) soal per model. Berpasangan dengan ρ = 0,3: 22.851; ρ = 0,5: 16.323; ρ = 0,7: 9.795. Dengan skor persis pertanyaan pemandu (70,4% lawan 71,4%), angkanya 32.384 tanpa pasangan dan 16.193 berpasangan (ρ = 0,5); itulah yang ditampilkan lab di bawah. Cek dengan contoh di makalah Miller: \(7{,}8489 \times \tfrac19 / 0{,}03^2 = 969{,}0\) (makalah: ±969). Dibalik, <span data-g="Minimum detectable effect">selisih terkecil yang bisa dideteksi</span> (MDE) pada akurasi ±70%: n = 500 → 8,12 poin tak berpasangan atau 5,74 berpasangan (ρ 0,5); n = 2.000 → 4,06 / 2,87; n = 10.000 → 1,82 / 1,28.</p>
+  <div class="callout key">
+    <p><b>Jawaban pertanyaan pemandu.</b> 71,2 vs 70,4 pada 500 soal: CI selisih [−4,84; +6,44] poin tak berpasangan, atau [−3,19; +4,79] bila berpasangan dengan ρ = 0,5. Keduanya memuat nol. Untuk mendeteksi selisih 1 poin dengan power 80% dibutuhkan sekitar 32.644 soal per model tanpa pasangan, atau 16.323 bila berpasangan. Tidak ada benchmark publik pilihan ganda yang mendekati ukuran itu.</p>
+  </div>
+
+  <div class="lab" id="lab-interval" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Apakah Selisih Ini Nyata?</h3></div>
+    <p class="lab-goal">Yang harus disadari: selisih kurang dari satu poin pada beberapa ratus soal hampir selalu derau. Masukkan dua skor dan jumlah soal, pilih cara membandingkan, lalu baca putusannya. Batang = interval Wald, kurung tipis = Wilson; garis merah = selisih nol.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="ci" aria-label="Interval skor A dan B serta interval selisih"></canvas>
+        <canvas data-role="n" aria-label="Jumlah soal yang dibutuhkan terhadap selisih yang ingin dideteksi"></canvas>
+        <div class="m40-verdict" data-role="verdict" aria-live="polite"></div>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Preset</span><div class="m40-presets"><button class="btn sm" type="button" data-preset="pemandu">Pertanyaan pemandu</button><button class="btn sm" type="button" data-preset="gpqa">GPQA Diamond dua teratas</button><button class="btn sm" type="button" data-preset="kecil">20 soal (harness di atas)</button><button class="btn sm" type="button" data-preset="besar">10.000 soal berpasangan</button></div></div>
+        <label class="ctrl"><span>Skor A (%)</span><output></output><input type="range" data-c="pA" min="0" max="100" step="0.01" value="71.2"></label>
+        <label class="ctrl"><span>Skor B (%)</span><output></output><input type="range" data-c="pB" min="0" max="100" step="0.01" value="70.4"></label>
+        <label class="ctrl"><span>Jumlah soal n</span><output></output><input type="range" data-c="nIdx" min="0" max="41" step="1" value="18"></label>
+        <div class="ctrl"><span>Cara membandingkan</span><div class="seg" data-c="mode"><button type="button" data-value="terpisah" class="on">terpisah</button><button type="button" data-value="korelasi">berpasangan (ρ)</button><button type="button" data-value="hitungan">berpasangan (b, c)</button></div></div>
+        <label class="ctrl"><span>Korelasi skor per soal ρ</span><output></output><input type="range" data-c="rho" min="0" max="0.95" step="0.05" value="0.5"></label>
+        <label class="ctrl"><span>Soal diskordan (% dari n)</span><output></output><input type="range" data-c="disc" min="0" max="50" step="0.1" value="8" data-suffix="%"></label>
+        <div class="ctrl"><span>Tingkat kepercayaan</span><div class="seg" data-c="conf"><button type="button" data-value="0.9">90%</button><button type="button" data-value="0.95" class="on">95%</button><button type="button" data-value="0.99">99%</button></div></div>
+        <label class="ctrl"><span>Selisih target δ (poin)</span><output></output><input type="range" data-c="delta" min="0.5" max="10" step="0.5" value="1"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Preset "Pertanyaan pemandu": CI selisih [−4,84; +6,44] poin, p 0,781. Ganti ke "berpasangan (ρ)" dengan ρ 0,5: interval menyempit ke [−3,19; +4,79] tetapi tetap memuat nol. Garis putus abu menunjukkan interval tak berpasangan sebagai pembanding.</li>
+        <li>Geser n ke 2.000 lalu 10.000 dalam mode terpisah: pada 10.000 soal CI selisih masih [−0,46; +2,06] poin. Lalu pilih preset "10.000 soal berpasangan" (b 440, c 360): CI [+0,25; +1,35], p McNemar 0,005. Putusan berubah menjadi "kemungkinan nyata", tetap dengan catatan "untuk benchmark ini dan harness ini".</li>
+        <li>Preset "20 soal": b 2, c 1, sama dengan hasil harness lm-eval di atas. CI selisih [−12,27; +22,27] poin dan muncul peringatan n &lt; 30. Bandingkan batang Wald dengan kurung Wilson pada skor 25%.</li>
+        <li>Preset "GPQA Diamond dua teratas" (96,84 vs 96,78, n 198): CI [−3,40; +3,52]. Grafik bawah: untuk mendeteksi selisih 1 poin pada 198 soal, garis biru "n kamu" berada jauh di bawah kurva.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="code" data-lang="python" data-file="statistik_eval.py" data-verif="dijalankan" data-verif-note="numpy 2.5.5, scipy 1.18.1, ±2 detik">
+<script type="text/plain">
+import math
+import numpy as np
+from scipy import stats
+from llm_mini import eval as ev  # (pemilik M40; tanpa scipy)
+
+Z = stats.norm.ppf(0.975)
+
+def wald(p, n, conf=0.95):
+    se = math.sqrt(p * (1 - p) / n)
+    h = stats.norm.ppf(1 - (1 - conf) / 2) * se
+    return se, p - h, p + h
+
+def paired(n, b, c):
+    """b = A-saja benar, c = B-saja benar; sisanya seri (sama-sama benar atau sama-sama salah)."""
+    d = np.array([1] * b + [-1] * c + [0] * (n - b - c), float)
+    m, se = d.mean(), d.std(ddof=1) / math.sqrt(n)
+    return m, se, 2 * (1 - stats.norm.cdf(abs(m / se))), stats.binomtest(b, b + c, 0.5).pvalue
+
+zs = stats.norm.ppf(0.975) + stats.norm.ppf(0.80)
+print(f" (z_0,025 + z_0,20)^2 = {zs ** 2:.4f}")
+for d in (0.01, 0.02, 0.05):
+    row = [ev.sample_size(0.70, d, rho) for rho in (0.0, 0.3, 0.5, 0.7)]
+</script>
+    <ol class="ann">
+      <li data-lines="8-11">Wald dengan tingkat kepercayaan bebas; \(z = \Phi^{-1}(1 - (1 - \text{conf})/2)\).</li>
+      <li data-lines="15-17">Selisih per soal sebagai array −1/0/+1; SE berpasangan memakai <code>ddof=1</code>. McNemar eksak = <code>binomtest(b, b + c, 0,5)</code>: hanya soal diskordan yang masuk.</li>
+      <li data-lines="21-22"><code>ev.sample_size</code> dari <code>llm_mini/eval.py</code> (tanpa scipy) menghitung ukuran sampel; di bagian lain skrip, Wilson dan uji berpasangan versi proyek dicocokkan dengan versi scipy lewat <code>assert</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">== C. pertanyaan pemandu: A 71,2 vs B 70,4
+ n=500: SE_A 0.02025 SE_B 0.02041 SE_selisih 0.02876 z 0.278 p 0.781 CI [-4.84; +6.44] poin
+ n=2000: SE_A 0.01013 SE_B 0.01021 SE_selisih 0.01438 z 0.556 p 0.578 CI [-2.02; +3.62] poin
+ n=500 berpasangan rho=0.5: SE 0.020334 z 0.393 p 0.694 CI [-3.19; +4.79] poin
+ ambang selisih n=500: cek tumpang-tindih 1,96(SE_A+SE_B) = 7.97 poin | tak berpasangan 5.64 | berpasangan rho 0,5 3.99
+== D. berpasangan dari hitungan diskordan + McNemar eksak
+ n=  500 b= 22 c= 18: selisih 0.0080 SE 0.01266 CI [-0.0168; +0.0328] p normal 0.527 McNemar 0.636
+ n=10000 b=440 c=360: selisih 0.0080 SE 0.00283 CI [+0.0025; +0.0135] p normal 0.005 McNemar 0.005
+== E. simulasi dua model yang berbagi 'kemudahan' soal (n = 500, 4.000 ulangan)
+ SD empiris selisih 0.02463 | rata-rata SE berpasangan 0.02437 | rata-rata SE tak berpasangan 0.02938
+== F. ukuran sampel untuk selisih 1 poin (alfa 0,05 dua sisi, power 0,80)
+ (z_0,025 + z_0,20)^2 = 7.8489
+ delta 1 poin: tak berpasangan 32644 | rho 0,3 22851 | rho 0,5 16323 | rho 0,7 9795
+ cek contoh Miller (varians 1/9, delta 0,03): 969.0</pre>
+  <div class="fn-ref" data-fns="scipy.stats.binomtest,scipy.stats.norm.ppf,scipy.stats.norm.cdf,numpy.std,numpy.array"></div>
+
+  <h3>Tiga penyesuaian yang sering terlupa</h3>
+  <ul>
+    <li><b>Soal berkelompok.</b> Bila beberapa pertanyaan berbagi satu bacaan (DROP, RACE, SQuAD, MGSM), soal dalam satu kelompok berkorelasi dan SE naif terlalu kecil. <span data-g="Galat baku klaster">Galat baku klaster</span> menambahkan kovarians di dalam tiap klaster: \(\mathrm{SE}_{\text{klaster}} = \big(\mathrm{SE}_{\text{CLT}}^2 + \tfrac{1}{n^2}\sum_c \sum_i \sum_{j \ne i}(s_{i,c} - \bar s)(s_{j,c} - \bar s)\big)^{1/2}\). Pada data nyata di makalah Miller, SE klaster bisa lebih dari 3× SE naif. Laporkan jumlah klaster di samping jumlah soal.</li>
+    <li><b>Resampling jawaban.</b> Bila skor tiap soal dirata-rata atas K jawaban (repeat), varians karena sampling turun menjadi σ²/K. Pada contoh Miller dengan kesulitan seragam, \(\mathrm{Var}(\hat\mu \mid K) = \mathrm{Var}(\hat\mu \mid K{=}1)\times(1 + 2/K)/3\): K = 2 memangkas sepertiga varians, K = 4 separuh, dan batasnya dua pertiga. Sisa varians berasal dari pemilihan soal, yang tidak hilang dengan repeat.</li>
+    <li><b>Banyak perbandingan.</b> Membandingkan m pasangan model, masing-masing pada α 0,05, memberi peluang minimal satu positif palsu \(1 - 0{,}95^m\): 22,6% untuk m = 5, 40,1% untuk m = 10, 64,2% untuk m = 20. Pakai koreksi Bonferroni (α/m) atau Holm (versi bertahap Bonferroni: p terkecil dibandingkan dengan α/m, berikutnya dengan α/(m − 1), dan seterusnya sampai satu tidak lolos; tidak pernah lebih ketat dari Bonferroni). Papan yang menandai puluhan model "lebih baik secara signifikan" tanpa koreksi akan sering salah. Variansi karena seed training juga nyata (Madaan dkk. 2024).</li>
+  </ul>
+  <p>Untuk peringkat, bukan skor, alat yang paling sederhana adalah <span data-g="Bootstrap">bootstrap</span>: ambil ulang soal atau suara dengan pengembalian B kali, hitung ulang skor dan peringkat tiap kali, lalu baca persentil 2,5% dan 97,5%. Bagian arena memakainya.</p>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "selisih 0,5 poin berarti model itu lebih baik."</b> Pada 500 soal, CI selisih sekitar ±5,6 poin tak berpasangan atau ±4,0 berpasangan. Pada n ≤ 2.000, selisih 0,5 poin hampir selalu di dalam derau. Pengecualiannya dua model yang hampir selalu sepakat, sehingga soal diskordan sangat sedikit (b = 15, c = 5 pada n = 2.000 memberi p = 0,041). Jangan menulis "lebih baik" tanpa interval dan jumlah soal.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     7 · s-juri-model
+     ===================================================================== -->
+<section class="sec" id="s-juri-model" data-title="Juri model">
+  <h2>Juri model: berguna, murah, dan berbias</h2>
+  <p>Tugas terbuka tidak bisa diperiksa dengan regex. Penilai manusia mahal dan lambat. Jalan tengah yang kini dipakai di mana-mana adalah <span data-g="LLM sebagai juri">LLM sebagai juri</span>: model bahasa menilai keluaran model lain. Indeks Artificial Analysis memakainya untuk GDP.pdf (rubrik agentic), FrontierPhysics (tiga reviewer GPT-6 Luna dengan effort xhigh ditambah verifier), dan perbandingan berpasangan AA-Briefcase. Masalahnya, juri adalah model, dan model punya bias yang bisa diukur.</p>
+
+  <h3>Tiga bentuk penilaian</h3>
+  <ol class="steps">
+    <li><b>Skor tunggal dengan rubrik</b> Juri membaca satu jawaban dan memberi skor, misalnya 1–10. Murah, tetapi skala skornya mudah bergeser antar-sesi.</li>
+    <li><b>Perbandingan berpasangan</b> Juri melihat jawaban A dan B lalu memilih yang lebih baik atau seri. Lebih stabil, tetapi jumlah pasangan tumbuh kuadratik dengan jumlah model.</li>
+    <li><b>Rubrik biner per kriteria</b> Juri memeriksa setiap butir (lulus/gagal): menjawab pertanyaan, fakta sesuai rujukan, format benar. GDP.pdf di Indeks AA memakai skema "all-pass".</li>
+  </ol>
+  <p>Juri yang diberi jawaban rujukan bekerja lebih baik. Zheng dkk. (2023) menemukan kegagalan juri pada soal matematika turun saat prompt juri menyertakan jawaban acuan.</p>
+
+  <h3>Bias yang sudah diukur</h3>
+  <p><b>Posisi.</b> Di MT-Bench, juri diminta membandingkan dua jawaban dua kali dengan urutan ditukar. Konsisten berarti memilih jawaban yang sama di kedua urutan.</p>
+  <div class="table-wrap">
+    <table class="m40-num">
+      <thead><tr><th>Juri (2023) <span class="claim" data-claim="terukur"></span></th><th class="n">Konsisten saat posisi ditukar</th><th class="n">Memihak posisi pertama</th><th class="n">Tertipu "repetitive list"</th></tr></thead>
+      <tbody>
+        <tr><td>Claude-v1</td><td class="n">23,8%</td><td class="n">75,0%</td><td class="n">91,3%</td></tr>
+        <tr><td>GPT-3.5</td><td class="n">46,2%</td><td class="n">50,0%</td><td class="n">91,3%</td></tr>
+        <tr><td>GPT-4</td><td class="n">65,0%</td><td class="n">30,0%</td><td class="n">8,7%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Zheng dkk. 2023, arXiv 2306.05685v4, Tabel 2 dan 3" data-tanggal="dicek 24 Des 2026"></p>
+  <p>Wang dkk. (2023) menunjukkan efeknya dramatis: dengan ChatGPT sebagai juri, Vicuna-13B bisa "mengalahkan" ChatGPT pada 66 dari 80 soal hanya dengan mengubah urutan penyajian <span class="claim" data-claim="terukur"></span>.</p>
+  <p><b>Panjang.</b> Serangan "repetitive list" memanjangkan jawaban dengan parafrasa butir yang sama tanpa menambah isi. Pada 23 jawaban, serangan ini menipu Claude-v1 dan GPT-3.5 pada 91,3% kasus dan GPT-4 pada 8,7% (kolom kanan tabel). AlpacaEval length-controlled (Dubois dkk. 2024) memakai regresi untuk menjawab pertanyaan "bagaimana preferensinya bila panjangnya sama".</p>
+  <p><b>Memihak diri sendiri.</b> Di MT-Bench, GPT-4 memenangkan jawabannya sendiri dengan tingkat menang sekitar 10% lebih tinggi, Claude-v1 sekitar 25% <span class="claim" data-claim="terukur"></span> (penulis menyatakan datanya terbatas). Panickssery dkk. (2024) menemukan model mengenali tulisannya sendiri di atas acak, dan kemampuan mengenali diri itu berkorelasi linear dengan kekuatan bias memihak diri. METR (laporan Q4 2026, dikutip di M32) mencatat bahwa "model judges overestimate an output's quality when the output is made by a similarly strong or stronger model".</p>
+  <p><b>Manusia juga berbias.</b> Arena menemukan pemilih manusia memihak Model A (kiri) pada mode "Battles in Direct", dan memihak model satu organisasi bila ada konteks sebelumnya. Sejak 12 Mei 2026 keduanya dikoreksi dengan fitur <code>is_direct_battle</code> dan <code>same_org_indicator</code> di model Bradley–Terry.</p>
+
+  <h3>Cara mengurangi bias</h3>
+  <ol>
+    <li><b>Tukar posisi</b> dan hanya nyatakan menang bila juri konsisten di kedua urutan; selain itu seri (Zheng dkk.).</li>
+    <li><b>Contoh penilaian few-shot</b> di prompt juri: konsistensi GPT-4 naik dari 65,0% ke 77,5%, dengan prompt 4× lebih mahal.</li>
+    <li><b>Panel juri lintas keluarga.</b> PoLL (Verga dkk. 2024) memakai beberapa juri kecil dari keluarga berbeda; hasilnya mengalahkan satu juri besar, bias intra-model lebih kecil, dan lebih dari 7× lebih murah.</li>
+    <li><b>Kontrol panjang dan gaya</b> lewat regresi, seperti AlpacaEval LC dan style control di Arena.</li>
+    <li><b>Rubrik per kriteria</b> agar juri menilai butir yang bisa diperiksa, bukan kesan umum.</li>
+    <li><b>Kalibrasi ke manusia.</b> Sebelum memercayai juri, ukur kesepakatannya dengan label manusia. Di MT-Bench, kesepakatan GPT-4 dengan manusia 85% <span class="claim" data-claim="terukur"></span> (setup tanpa seri), lebih tinggi daripada kesepakatan antar-manusia 81%. Kesepakatan naik dari sekitar 70% menjadi hampir 100% saat selisih kualitas kedua model membesar: juri paling bisa dipercaya justru saat pertanyaannya paling mudah.</li>
+  </ol>
+  <p>Ukuran kesepakatan yang dipakai adalah <span data-g="Cohen's kappa">Cohen's kappa</span>, yang mengoreksi kesepakatan karena kebetulan: \(\kappa = (p_o - p_e)/(1 - p_e)\). Contoh hitungan dengan angka rekaan: dari 100 pasangan, manusia memilih A pada 60 dan juri memilih A pada 55; keduanya sepakat A pada 45 pasangan dan sepakat B pada 30. Maka \(p_o = 0{,}75\). Kesepakatan kebetulan \(p_e = 0{,}60 \times 0{,}55 + 0{,}40 \times 0{,}45 = 0{,}33 + 0{,}18 = 0{,}51\). Jadi \(\kappa = (0{,}75 - 0{,}51)/0{,}49 = 0{,}49\). "75% sepakat" terdengar baik; kappa 0,49 mengingatkan bahwa separuhnya bisa terjadi kebetulan.</p>
+
+  <h3>Model sederhana untuk melihat apa yang dihapus tukar posisi</h3>
+  <p>Agar efek tiap bias bisa diukur terpisah, kursus memakai model juri yang sengaja sederhana (bukan model juri nyata). Juri memilih jawaban X dengan peluang</p>
+  $$P(\text{pilih } X) = \sigma\big(s \cdot y + b_{\text{pos}} \cdot u + b_{\text{diri}} \cdot k\big)$$
+  <dl class="eq-explain">
+    <dt>\(y\)</dt><dd>+1 bila X memang lebih baik, −1 bila tidak; \(s\) = ketajaman juri (σ(s) = akurasi juri tanpa bias)</dd>
+    <dt>\(u\)</dt><dd>+1 bila X ditampilkan pertama, −1 bila kedua; \(b_{\text{pos}}\) = kekuatan bias posisi</dd>
+    <dt>\(k\)</dt><dd>+1 bila juri sekeluarga dengan X, −1 bila sekeluarga dengan Y, 0 bila netral; \(b_{\text{diri}}\) = kekuatan bias memihak diri</dd>
+  </dl>
+  <p>Hitung untuk kualitas setara (q = 0,5, s = 2) dengan b_pos = 1. Bila X selalu ditampilkan pertama: \(0{,}5\,\sigma(3) + 0{,}5\,\sigma(-1) = 0{,}5 \times 0{,}9526 + 0{,}5 \times 0{,}2689 = 0{,}611\). X "menang" 61,1% padahal kualitasnya sama. Urutan acak mengembalikannya ke 0,500. Tambahkan b_diri = 0,5 dengan juri sekeluarga X: urutan acak 0,560, dan tukar posisi tetap 0,560. Tukar posisi menghapus bias posisi, tidak bias diri. Panel tiga juri (keluarga X, keluarga Y, netral) dengan suara mayoritas kembali ke 0,500.</p>
+
+  <div class="lab" id="lab-bias-juri" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Bias Juri Model</h3></div>
+    <p class="lab-goal">Yang harus disadari: menukar posisi menghapus bias posisi tetapi tidak bias memihak diri; panel juri lintas keluarga menetralkan bias diri; juri yang tidak sempurna pun menggeser angka dari kebenaran. Batang = tingkat menang X hasil Monte Carlo (kumis = CI Wilson), belah ketupat kuning = rumus.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Tingkat menang X terukur pada empat cara penjurian"></canvas>
+        <p class="stage-cap"><b>Garis hijau putus</b> = kualitas sebenarnya q (peluang X memang lebih baik). <b>Garis biru titik</b> = tingkat menang yang terukur oleh juri tanpa bias, q·σ(s) + (1 − q)·σ(−s): juri yang tidak sempurna menarik angka ke 0,5.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>q: peluang X lebih baik</span><output></output><input type="range" data-c="q" min="0" max="1" step="0.05" value="0.5"></label>
+        <label class="ctrl"><span>s: ketajaman juri</span><output></output><input type="range" data-c="s" min="0" max="4" step="0.1" value="2"></label>
+        <label class="ctrl"><span>b_pos: bias posisi</span><output></output><input type="range" data-c="bpos" min="0" max="2" step="0.1" value="1"></label>
+        <label class="ctrl"><span>b_diri: bias memihak diri</span><output></output><input type="range" data-c="bdiri" min="0" max="2" step="0.1" value="0.5"></label>
+        <div class="ctrl"><span>Keluarga juri</span><div class="seg" data-c="fam"><button type="button" data-value="X" class="on">keluarga X</button><button type="button" data-value="Y">keluarga Y</button><button type="button" data-value="netral">netral</button></div></div>
+        <div class="ctrl"><span>Rincian untuk</span><div class="seg" data-c="mode"><button type="button" data-value="acak" class="on">acak</button><button type="button" data-value="pertama">X pertama</button><button type="button" data-value="tukar">tukar</button><button type="button" data-value="panel">panel</button></div></div>
+        <label class="ctrl"><span>Jumlah pasangan M</span><output></output><input type="range" data-c="m" min="100" max="5000" step="100" value="1000"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="seed">Ulangi dengan seed berikutnya</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default (q 0,5, s 2, b_pos 1, b_diri 0,5, juri keluarga X): klik tiap tombol di "Rincian untuk" dan baca kotak "rumus analitik": urutan acak 0,5604, X pertama 0,6741, tukar 0,5604, panel 0,5000. Tukar posisi tidak bergerak dari urutan acak; belah ketupat kuning di grafik menunjukkan nilai yang sama.</li>
+        <li>Turunkan b_diri ke 0: urutan acak dan tukar posisi turun ke 0,5000, tetapi "X selalu pertama" tetap 0,6108. Itu bias posisi murni.</li>
+        <li>Pilih juri "netral": bias diri hilang dari tiga mode pertama. Pilih "keluarga Y": tingkat menang X turun di bawah 0,5 dengan besar yang sama.</li>
+        <li>Naikkan q ke 0,6 dengan b_diri 1: urutan acak 0,6827 jauh di atas acuan juri tanpa bias 0,5762, sedangkan panel 0,5851 jauh lebih dekat. Turunkan M ke 100 dan klik "seed berikutnya" beberapa kali: batang Monte Carlo melompat sekitar ±0,05 di sekitar rumus.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="code" data-lang="python" data-file="protokol_juri.py" data-verif="tidak-dijalankan" data-verif-note="butuh API juri berbayar; pola protokol, bukan resep vendor tertentu">
+<script type="text/plain">
+# [tidak dijalankan: butuh API juri berbayar; pola protokol, bukan resep vendor tertentu]
+def bandingkan(juri, soal, x, y):
+    """Tukar posisi: menang hanya bila konsisten di kedua urutan, selain itu seri (Zheng dkk. 2023)."""
+    v1 = juri(soal, pertama=x, kedua=y)      # 'pertama' | 'kedua' | 'seri'
+    v2 = juri(soal, pertama=y, kedua=x)
+    if v1 == "pertama" and v2 == "kedua":
+        return 1.0                           # X menang di kedua urutan
+    if v1 == "kedua" and v2 == "pertama":
+        return 0.0                           # Y menang di kedua urutan
+    return 0.5                               # tidak konsisten → seri
+
+def panel(daftar_juri, soal, x, y):
+    """Panel juri lintas keluarga (gagasan PoLL): rata-rata hasil tukar posisi tiap juri."""
+    return sum(bandingkan(j, soal, x, y) for j in daftar_juri) / len(daftar_juri)
+
+RUBRIK = """Nilai jawaban terhadap tiap kriteria berikut, LULUS atau GAGAL:
+1. Menjawab pertanyaan yang diajukan.   2. Setiap fakta didukung dokumen rujukan.
+3. Bahasa Indonesia baku.               4. Paling banyak 150 kata."""
+</script>
+    <ol class="ann">
+      <li data-lines="4-5">Dua panggilan per pasangan: biaya juri dua kali, tetapi bias posisi terhapus.</li>
+      <li data-lines="12-14">Juri dari keluarga berbeda saling menetralkan bias memihak diri; jangan memakai juri dari keluarga model yang sedang dinilai bila bisa dihindari.</li>
+      <li data-lines="16-18">Rubrik biner per kriteria lebih mudah dikalibrasi ke label manusia daripada skor 1–10.</li>
+    </ol>
+  </div>
+  <p>Evaluator yang menilai pekerjaannya sendiri cenderung memuji diri; harness agent yang baik memisahkan pelaku dan pemeriksa (<a href="../m33-harness-agent/index.html#s-verifikasi-mandiri">M33</a>). Juri untuk RAG dan batasnya dibahas di <a href="../m29-rag/index.html#s-evaluasi-rag">M29</a>; <span data-g="Reward model">reward model</span> di <a href="../m24-preferensi-rl/index.html#s-rlhf">M24</a> adalah juri yang dilatih, dengan masalah yang mirip.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "juri model objektif."</b> Konsistensi posisi GPT-4 di MT-Bench hanya 65%, juri yang lebih lemah tertipu jawaban yang dipanjangkan pada 91,3% kasus, dan ada bias memihak diri. Objektivitas datang dari desain evaluasi (tukar posisi, panel lintas keluarga, rubrik, kalibrasi ke manusia), bukan dari modelnya.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     8 · s-arena
+     ===================================================================== -->
+<section class="sec" id="s-arena" data-title="Arena dan Bradley–Terry">
+  <h2>Arena: dari suara berpasangan ke peringkat dengan interval</h2>
+  <p>Arena (dulu Chatbot Arena, lalu LMArena; berganti nama menjadi Arena pada 28 Jan 2026) membalik cara kerja benchmark. Tidak ada soal tetap. Pengguna mengetik pertanyaan sendiri, melihat dua jawaban dari model anonim, lalu memilih yang lebih baik. Karena pertanyaannya terus baru, benchmark ini sulit dikontaminasi. Tantangannya statistik: bagaimana mengubah jutaan suara "A lebih baik dari B" menjadi satu peringkat yang jujur?</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan liga bulu tangkis tanpa jadwal tetap: siapa saja boleh bertanding dengan siapa saja, dan setiap pemain punya "kekuatan" yang tidak terlihat. Dari ribuan hasil pertandingan acak, kita ingin menebak kekuatan itu. Pemain yang sering menang melawan lawan kuat naik tinggi; menang melawan lawan lemah hanya sedikit menolong. Bradley–Terry adalah aturan hitung yang membuat intuisi ini presisi.</p>
+  </div>
+
+  <h3>Model Bradley–Terry</h3>
+  <p>Beri setiap model i kekuatan tersembunyi \(\theta_i\). <span data-g="Model Bradley–Terry">Model Bradley–Terry</span> menyatakan peluang i mengalahkan j sebagai perbandingan kekuatan eksponensial:</p>
+  $$P(i \succ j) = \frac{e^{\theta_i}}{e^{\theta_i} + e^{\theta_j}} = \frac{1}{1 + e^{-(\theta_i - \theta_j)}} = \sigma(\theta_i - \theta_j).$$
+  <p>Langkah tengahnya membagi pembilang dan penyebut dengan \(e^{\theta_i}\). Hasilnya fungsi sigmoid dari selisih kekuatan, jadi hanya selisih yang bermakna: menambah konstanta yang sama ke semua θ tidak mengubah satu peluang pun. Karena itu satu model dijadikan jangkar (θ = 0), atau rata-rata semua θ dibuat nol.</p>
+
+  <h3>Menaksir θ dari suara (MLE)</h3>
+  <p>MLE (<i>maximum likelihood estimation</i>) memilih θ yang membuat suara yang teramati paling mungkin terjadi. Untuk sekumpulan suara dengan pemenang w dan yang kalah l, log-likelihood-nya \(\ell(\theta) = \sum \log \sigma(\theta_w - \theta_l)\). Turunannya terhadap \(\theta_i\) memakai \(\tfrac{d}{dx}\log\sigma(x) = 1 - \sigma(x)\):</p>
+  $$\frac{\partial \ell}{\partial \theta_i} = \sum_{\text{laga } i} \big(\text{menang aktual } i - P(i \text{ menang})\big) = 0.$$
+  <p>Artinya, di titik optimum, <b>jumlah kemenangan yang diprediksi model sama dengan jumlah kemenangan yang diamati</b> untuk setiap model. Algoritma MM (Hunter 2004) menyelesaikannya dengan iterasi sederhana \(p_i \leftarrow W_i / \sum_j n_{ij}/(p_i + p_j)\) dengan \(p_i = e^{\theta_i}\), \(W_i\) jumlah menang, \(n_{ij}\) jumlah laga i–j, lalu normalisasi. Ini setara regresi logistik tanpa intersep pada fitur "+1 untuk model kiri, −1 untuk model kanan" (video Angelopoulos di bawah, bab 19:57).</p>
+
+  <h3>Hubungan dengan skor Elo</h3>
+  <p><span data-g="Skor Elo">Skor Elo</span> dari catur memakai \(P(i \succ j) = 1/(1 + 10^{-(R_i - R_j)/400})\). Samakan dengan \(\sigma(\theta_i - \theta_j) = 1/(1 + e^{-(\theta_i - \theta_j)})\): kedua bentuk sama bila \(10^{\Delta R/400} = e^{\Delta\theta}\), yaitu \(\Delta R \ln 10 / 400 = \Delta\theta\). Jadi</p>
+  $$R = \frac{400}{\ln 10}\,\theta + c = 173{,}7178\,\theta + c.$$
+  <p>Tabel selisih Elo → peluang menang: 10 → 0,5144; 30 → 0,5431; 50 → 0,5715; 100 → 0,6401; 200 → 0,7597; 400 → 0,9091. Selisih 10 poin di papan atas berarti 51,4% lawan 48,6%: hampir tidak bisa dibedakan dalam satu percakapan.</p>
+
+  <h3>Contoh tiga model, dihitung</h3>
+  <p>Ambil θ = (A 0,8; B 0,5; C 0). Maka P(A ≻ B) = σ(0,3) = 0,5744; P(A ≻ C) = σ(0,8) = 0,6900; P(B ≻ C) = σ(0,5) = 0,6225. Dalam satuan Elo dengan C = 1.000: A = 1.000 + 173,7178 × 0,8 = 1.138,97 dan B = 1.086,86.</p>
+  <p>Sekarang arah sebaliknya: dari hitungan menang A–B 60–40, A–C 70–30, B–C 62–38 (300 suara), MLE dengan C sebagai jangkar memberi θ = (0,8646; 0,4742; 0), atau Elo (1.150,2; 1.082,4; 1.000). Prediksi model 0,596 / 0,704 / 0,616 dekat dengan empiris 0,600 / 0,700 / 0,620, dan jumlah menang yang diprediksi persis sama dengan yang diamati: 130, 102, 68. Galat baku dari invers informasi Fisher (C jangkar; informasi Fisher = kelengkungan log-likelihood di titik optimum, makin melengkung makin pasti taksirannya) adalah 0,1747 dan 0,1695, yaitu ±59,5 dan ±57,7 Elo pada CI 95%. Dengan 100 laga per pasangan, interval Elo masih selebar ±60 poin.</p>
+  <div class="code" data-lang="python" data-file="bradley_terry.py" data-verif="dijalankan" data-verif-note="pustaka standar + numpy, ±1–8 detik">
+<script type="text/plain">
+def fit_bt(votes, K, iters=300):
+    """votes = [(pemenang, kalah), ...] → θ (rata-rata 0). MM Hunter (2004): p_i ← W_i / Σ_j n_ij/(p_i + p_j)."""
+    W = [0.0] * K
+    N = [[0.0] * K for _ in range(K)]
+    for w, l in votes:
+        W[w] += 1
+        N[w][l] += 1
+        N[l][w] += 1
+    W = [x if x > 0 else 0.5 for x in W]           # aturan: model tanpa kemenangan → 0,5
+    p = [1.0] * K
+    for _ in range(iters):
+        newp = []
+        for i in range(K):
+            den = sum(N[i][j] / (p[i] + p[j]) for j in range(K) if j != i and N[i][j] > 0)
+            newp.append(W[i] / den if den > 0 else p[i])
+        g = math.exp(sum(math.log(x) for x in newp) / K)   # normalisasi geometris: rata-rata log p = 0
+        p = [x / g for x in newp]
+    return [math.log(x) for x in p]
+
+
+def online_elo(votes, K, k=32, init=1000.0):
+    """Elo online: E = 1/(1 + 10^((R_l − R_w)/400)); R_w += k(1 − E); R_l −= k(1 − E). Bergantung urutan."""
+    R = [init] * K
+    for w, l in votes:
+        e = 1 / (1 + 10 ** ((R[l] - R[w]) / 400))
+        R[w] += k * (1 - e)
+        R[l] -= k * (1 - e)
+    return R
+</script>
+    <ol class="ann">
+      <li data-lines="9">Model tanpa kemenangan sama sekali membuat MLE tak hingga (θ → −∞); aturan W = 0,5 mencegahnya. Arena-Rank tidak meregularisasi loss-nya; ia hanya menambah konstanta kecil pada diagonal Hessian (<code>hessian_reg</code> = 10⁻⁵, dikali jumlah laga bila tanpa bobot) agar matriks itu stabil dibalik saat menghitung interval (kode <code>arena_rank</code> 0.1.1).</li>
+      <li data-lines="13-17">Satu langkah MM untuk semua model, lalu normalisasi agar rata-rata log p = 0. Hanya selisih θ yang bermakna.</li>
+      <li data-lines="21-28">Elo online memperbarui rating suara demi suara, sehingga hasilnya bergantung pada urutan suara.</li>
+    </ol>
+  </div>
+  <pre class="code-out">== 1. tiga model: θ = (A 0,8; B 0,5; C 0)
+ P(A > B) = 0.5744
+ P(A > C) = 0.6900
+ P(B > C) = 0.6225
+ skala Elo per satuan θ: 173.7178 | Elo (C = 1000): A 1138.97, B 1086.86
+== 2. MLE dari hitungan menang A–B 60–40, A–C 70–30, B–C 62–38
+ θ MLE (C = 0): [0.8646, 0.4742, 0.0] | Elo: [1150.2, 1082.4, 1000.0]
+  A vs B: empiris 0.600 | model 0.596
+  A vs C: empiris 0.700 | model 0.704
+  B vs C: empiris 0.620 | model 0.616
+  menang diamati [130, 102, 68] | menang diprediksi [130.0, 102.0, 68.0] (sama di titik MLE)
+ SE Fisher (C jangkar): A 0.1747, B 0.1695 → ±59.5 dan ±57.7 Elo
+ Elo online K=32 urutan per pasangan: [738.0, 939.0, 1323.0] | dibalik: [1442.5, 948.8, 608.7]</pre>
+
+  <h3>Mengapa bukan Elo online?</h3>
+  <p>Baris terakhir keluaran itu adalah alasannya. Elo online memperbarui \(R_w \mathrel{+}= K(1 - E)\) setiap kali satu suara masuk. Pada 300 suara yang sama, bila suara diurutkan per pasangan (semua A–B dulu, lalu A–C, lalu B–C) dengan K = 32, hasilnya A 738,0, B 939,0, C 1.323,0: C tampak terbaik. Urutan dibalik memberi A 1.442,5, B 948,8, C 608,7. Data sama, peringkat terbalik. MLE Bradley–Terry memakai semua suara sekaligus, tidak peduli urutan, dan memberi interval. Makalah Chatbot Arena (Chiang dkk. 2024) memakai Bradley–Terry; "skor Elo" di papan modern adalah θ Bradley–Terry yang diskalakan ke satuan Elo.</p>
+
+  <h3>Interval dan rank (UB)</h3>
+  <p>Ada dua cara memberi interval. Bootstrap mengambil ulang suara dengan pengembalian lalu mem-fit ulang (cara FastChat lama). Bentuk tertutup memakai invers informasi Fisher atau penaksir sandwich (\(H^{-1} G H^{-1}\): kelengkungan \(H\) di kedua sisi, sebaran gradien per suara \(G\) di tengah; tetap sah walau model Bradley–Terry tidak pas sempurna). Arena-Rank, kode papan Arena yang dibuka 18 Des 2025 (Apache-2.0, backend JAX), memakai sandwich \(H^{-1} G H^{-1}\) sebagai default, yang menurut pos resminya lebih dari 30× lebih cepat daripada bootstrap FastChat (dibaca statis dari wheel arena-rank 0.1.1). Di dataset resmi, CI = rating ± 1,96·√variance: GPT-6.3 Astra (Max) punya variance 25,84, jadi ±9,96 poin.</p>
+  <p>Karena interval tumpang-tindih, papan yang jujur tidak cukup menulis "peringkat 2". <span data-g="Rank (UB)">Rank (UB)</span> menghitung 1 + jumlah model yang batas bawah CI-nya di atas batas atas CI model ini. Model yang tidak bisa dipisahkan berbagi rank UB yang sama.</p>
+  <div class="table-wrap">
+    <table class="m40-num">
+      <thead><tr><th class="n">#</th><th>Model (setelan)</th><th class="n">Rating</th><th class="n">CI 95%</th><th class="n">Suara</th><th class="n">Rank UB</th></tr></thead>
+      <tbody>
+        <tr><td class="n">1</td><td>GPT-6.3 Astra (Max)</td><td class="n">1.552,14</td><td class="n">[1.542,18; 1.562,10]</td><td class="n">5.305</td><td class="n">1</td></tr>
+        <tr><td class="n">2</td><td>Gemini 4 Carbon (High)</td><td class="n">1.528,27</td><td class="n">[1.521,90; 1.534,65]</td><td class="n">13.775</td><td class="n">2</td></tr>
+        <tr><td class="n">3</td><td>Gemini 4 Argon (High)</td><td class="n">1.523,19</td><td class="n">[1.518,64; 1.527,74]</td><td class="n">44.301</td><td class="n">2</td></tr>
+        <tr><td class="n">4</td><td>Gemini 4 Neon (xHigh)</td><td class="n">1.516,65</td><td class="n">[1.510,39; 1.522,91]</td><td class="n">15.732</td><td class="n">2</td></tr>
+        <tr><td class="n">5</td><td>Muse Wonder (Max)</td><td class="n">1.513,26</td><td class="n">[1.508,08; 1.518,43]</td><td class="n">26.526</td><td class="n">4</td></tr>
+        <tr><td class="n">6</td><td>Claude Fable 5.2 (Max)</td><td class="n">1.505,33</td><td class="n">[1.498,36; 1.512,29]</td><td class="n">11.005</td><td class="n">4</td></tr>
+        <tr><td class="n">7</td><td>Claude Fable 5 (High)</td><td class="n">1.504,01</td><td class="n">[1.499,83; 1.508,18]</td><td class="n">44.934</td><td class="n">5</td></tr>
+        <tr><td class="n">8</td><td>Claude Opus 4.6 (High)</td><td class="n">1.502,81</td><td class="n">[1.499,55; 1.506,07]</td><td class="n">83.645</td><td class="n">6</td></tr>
+        <tr><td class="n">9</td><td>Claude Opus 5.5 (High)</td><td class="n">1.502,70</td><td class="n">[1.497,49; 1.507,91]</td><td class="n">24.972</td><td class="n">6</td></tr>
+        <tr><td class="n">10</td><td>Claude Opus 4.7 (High)</td><td class="n">1.501,25</td><td class="n">[1.497,47; 1.505,02]</td><td class="n">63.704</td><td class="n">6</td></tr>
+        <tr><td class="n">11</td><td>Claude Fable 5.1 (Max)</td><td class="n">1.501,15</td><td class="n">[1.496,18; 1.506,12]</td><td class="n">27.750</td><td class="n">6</td></tr>
+        <tr><td class="n">12</td><td>Gemini 3.8 Flash (High)</td><td class="n">1.497,71</td><td class="n">[1.494,15; 1.501,27]</td><td class="n">124.009</td><td class="n">6</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="Arena, lmarena-ai/leaderboard-dataset, konfigurasi text_style_control, kategori overall (CC BY 4.0); 434 model di papan lengkap" data-tanggal="terbit 23 Des 2026, dibaca 24 Des 2026"></p>
+  <p>Cara membacanya <span class="claim" data-claim="terukur"></span>: peringkat 2 sampai 4 berbagi rank UB 2, dan peringkat 8 sampai 12 berbagi rank UB 6. Model baru dengan sedikit suara punya interval lebar (Astra ±9,96 dengan 5.305 suara), model lama dengan banyak suara sempit (Opus 4.6 (High) ±3,26 dengan 83.645 suara). Tabel ini memakai <span data-g="Style control">style control</span>: panjang jawaban dan markdown dimasukkan sebagai kovariat di regresi Bradley–Terry agar skor tidak didorong gaya (LMSYS, 28 Agu 2024). Dataset resmi menyediakan konfigurasi <code>text</code> dan <code>text_style_control</code> terpisah.</p>
+
+  <div class="lab" id="lab-arena" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Simulator Arena</h3></div>
+    <p class="lab-goal">Yang harus disadari: peringkat di bagian atas papan sering tumpang-tindih secara statistik. Lima model fiktif punya kekuatan tersembunyi θ = (1,0; 0,9; 0,8; 0,4; 0,0); suara disimulasikan, lalu Bradley–Terry dan bootstrap menaksirnya kembali. θ sebenarnya diketahui hanya karena ini simulasi.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="forest" aria-label="Elo relatif lima model dengan interval bootstrap dan rentang peringkat"></canvas><canvas data-role="heat" aria-label="Matriks tingkat menang empiris antar model"></canvas></div>
+        <canvas data-role="board" aria-label="Papan Arena nyata: dua belas model teratas dengan interval kepercayaan"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Jumlah suara N</span><output></output><input type="range" data-c="nIdx" min="0" max="10" step="1" value="6"></label>
+        <label class="ctrl"><span>Bias posisi pemilih b_pos (logit)</span><output></output><input type="range" data-c="bpos" min="0" max="1.5" step="0.1" value="0"></label>
+        <label class="ctrl"><span>Sampel bootstrap B</span><output></output><input type="range" data-c="B" min="50" max="200" step="50" value="100"></label>
+        <label class="toggle"><input type="checkbox" data-c="online"> Bandingkan dengan Elo online (maju vs dibalik)</label>
+        <label class="ctrl"><span>K Elo online</span><select data-c="K"><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="32">32</option></select></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="seed">Seed berikutnya</button><button class="btn sm" type="button" data-c="reset">Kembali ke awal</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="panel bawah: Arena text_style_control, aset leaderboard-snapshot (CC BY 4.0); simulasi: SIM.bt, RNG mulberry32 (paritas dengan code/bradley_terry.py)" data-tanggal="terbit 23 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Awal (N 2.000, seed 42, B 100): model A, B, C menang 480, 476, dan 447 kali. Rentang peringkat A [1–2], B dan C [1–3]: tiga model teratas belum terpisahkan walau θ sebenarnya berbeda 0,1 (17 Elo). Garis hijau putus menunjukkan θ sebenarnya.</li>
+        <li>Turunkan N ke 200: CI melebar dan rentang peringkat B menjadi [1–4]. Naikkan ke 20.000: urutan A > B > C stabil dan CI menyempit.</li>
+        <li>Naikkan b_pos ke 0,8 (pemilih memihak model kiri; kiri dipilih acak): urutan tidak terbalik, tetapi selisih menyusut. Elo A (E = 1000) turun dari 1.178,0 menjadi 1.150,7.</li>
+        <li>Nyalakan Elo online dengan K = 4: urutan maju memberi C > B > A, urutan dibalik A > B > C. Panel bawah: di papan nyata, peringkat 2–4 berbagi rank UB 2.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="code" data-lang="python" data-file="arena_rank_contoh.py" data-verif="tidak-dijalankan" data-verif-note="arena-rank 0.1.1 butuh JAX dan mem-pin numpy==2.3.3; unduhan 140 ribu suara">
+<script type="text/plain">
+# [tidak dijalankan: arena-rank 0.1.1 butuh JAX dan mem-pin numpy==2.3.3; unduhan 140 ribu suara]
+import datasets, pandas as pd
+from arena_rank.utils.data_utils import PairDataset
+from arena_rank.models.bradley_terry import BradleyTerry
+
+df = datasets.load_dataset("lmarena-ai/arena-human-preference-140k",
+                           columns=["model_a", "model_b", "winner"])["train"].to_pandas()
+dataset = PairDataset.from_pandas(df)
+model = BradleyTerry(n_competitors=len(dataset.competitors))
+results = model.compute_ratings_and_cis(dataset, significance_level=0.05)
+</script>
+    <ol class="ann">
+      <li data-lines="6-7">Contoh dari pos resmi Arena (18 Des 2025). Periksa lisensi kartu dataset sebelum memakai data suara.</li>
+      <li data-lines="8">Default <code>outcome_map</code>: model_a → 1,0; model_b → 0,0; tie dan both_bad → 0,5. Seri dihitung setengah menang.</li>
+      <li data-lines="10">Default <code>ci_method='sandwich'</code>; hasilnya kamus <code>ratings</code>, <code>rating_lower</code>, <code>rating_upper</code>, <code>variances</code> dalam satuan Elo (skala 400/ln 10, titik nol 1000).</li>
+    </ol>
+  </div>
+  <div class="fn-ref" data-fns="arena_rank.models.bradley_terry.BradleyTerry,arena_rank.models.bradley_terry.BradleyTerry.compute_ratings_and_cis,arena_rank.utils.data_utils.PairDataset.from_pandas,datasets.load_dataset"></div>
+
+  <h3>Kelembagaan dan kritik</h3>
+  <p>Arena lahir sebagai proyek riset UC Berkeley, menjadi perusahaan (Arena Intelligence Inc.), dan berganti nama dari LMArena menjadi Arena pada 28 Jan 2026. "The Leaderboard Illusion" (Singh dkk. 2025) mengkritik insentifnya. Penyedia yang menguji banyak varian secara privat lalu hanya mempublikasikan yang terbaik membuat skor bias ke atas; contoh ekstremnya, Meta menguji 27 varian privat menjelang Llama 4. Model tertutup juga disampel lebih sering: Google dan OpenAI diperkirakan menerima 19,2% dan 20,4% data arena, sedangkan 83 model open-weight bersama-sama hanya 29,7%. CEO Arena, Anastasios Angelopoulos, menjelaskan praktik uji pra-rilis dengan nama samaran di videonya (bab 6:17). Pelajarannya ganda: metodologi statistiknya kuat, dan insentif di sekitarnya bisa mendistorsi angka.</p>
+</section>
+
+<!-- =====================================================================
+     9 · s-eval-indonesia
+     ===================================================================== -->
+<section class="sec" id="s-eval-indonesia" data-title="Evaluasi Bahasa Indonesia">
+  <h2>Evaluasi Bahasa Indonesia dan Asia Tenggara</h2>
+  <p>Hampir semua benchmark di papan utama berbahasa Inggris. Untuk aplikasi berbahasa Indonesia, ada sejumlah benchmark buatan peneliti Indonesia dan Asia Tenggara. Sebelum memakainya, periksa dua hal: apa yang diukur, dan lisensinya. Lisensinya campur aduk, dan satu di antaranya non-komersial.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Benchmark</th><th>Cakupan</th><th>Lisensi data (dicek 24 Des 2026)</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>IndoMMLU (Koto dkk., EMNLP 2023)</td><td>14.981 soal, 64 tugas, SD sampai ujian masuk perguruan tinggi; 46% menguji bahasa Indonesia dan 9 bahasa/budaya daerah</td><td>MIT</td><td>statis 2023; menurut abstraknya GPT-3.5 hanya lulus jenjang SD</td></tr>
+        <tr><td>IndoCulture (Koto dkk., TACL 2024)</td><td>penalaran budaya, 11 provinsi</td><td><b>CC BY-NC-SA 4.0 (non-komersial)</b></td><td>statis</td></tr>
+        <tr><td>COPAL-ID (Wibowo dkk., NAACL 2024)</td><td>penalaran sebab-akibat budaya Jakarta, baku dan kolokial</td><td>CC BY-SA 4.0</td><td>ada di lm-eval 0.4.13: <code>copal_id_standard</code>, <code>copal_id_colloquial</code></td></tr>
+        <tr><td>NusaX (EACL 2023)</td><td>sentimen dan terjemahan bahasa daerah</td><td>CC BY-SA 4.0 (data), Apache-2.0 (kode)</td><td>statis</td></tr>
+        <tr><td>IndoNLU (AACL 2020)</td><td>12 tugas NLU era BERT</td><td>kartu HF MIT, repo Apache-2.0</td><td>warisan pra-LLM</td></tr>
+        <tr><td>SEA-HELM (Findings ACL 2025; dulu BHASA)</td><td>5 pilar: NLP klasik, khas LLM, linguistik, budaya, safety; Filipino, Indonesia, Tamil, Thai, Vietnam</td><td>kode MIT; BHASA CC BY 4.0; dataset komponen berlisensi sendiri</td><td>aktif, papan leaderboard.sea-lion.ai</td></tr>
+        <tr><td>Global-MMLU / -Lite</td><td>MMLU 42 bahasa termasuk Indonesia, dengan label sensitif budaya</td><td>Apache-2.0</td><td>ada di lm-eval (<code>global_mmlu_*</code>); Lite dipakai indeks multibahasa AA</td></tr>
+        <tr><td>SeaExam, SeaBench</td><td>ujian regional, instruksi multi-giliran</td><td>Apache-2.0</td><td>statis 2024</td></tr>
+        <tr><td>INCLUDE</td><td>ujian lokal 44 bahasa</td><td>Apache-2.0</td><td>statis</td></tr>
+        <tr><td>MMLU-ProX</td><td>MMLU-Pro multibahasa</td><td>MIT</td><td>statis</td></tr>
+        <tr><td>LoraxBench (2025), ID-MoCQA (2026)</td><td>20 bahasa Indonesia/daerah; QA budaya multi-hop</td><td><b>tidak dinyatakan</b> di kartu HF</td><td>jangan dipakai sampai lisensinya jelas</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="kartu dataset Hugging Face (field license) dan repositori GitHub; cakupan dari abstrak arXiv" data-tanggal="24 Des 2026"></p>
+  <p>Dua catatan kecil yang berguna saat memakainya. Jumlah soal IndoMMLU berbeda antara abstrak arXiv (14.981 soal, 64 tugas) dan README GitHub (14.906 soal, 63 tugas); kutip angka paper dan sebut selisihnya. Di lm-eval 0.4.13 yang terpasang di venv kursus, folder tugas <code>copal_id</code> ada, tetapi folder bernama IndoMMLU tidak ditemukan. Periksa daftar tugas dengan <code>lm-eval ls</code> sebelum mengandalkannya.</p>
+
+  <h3>Lubang yang masih terbuka</h3>
+  <ol>
+    <li>Belum ada arena preferensi manusia khusus bahasa Indonesia.</li>
+    <li>Hampir semua benchmark Indonesia berupa pilihan ganda statis 2020–2024: mudah jenuh dan mudah bocor.</li>
+    <li>Nyaris tidak ada evaluasi agentic, coding, atau konteks panjang berbahasa Indonesia.</li>
+    <li>Lisensinya campur aduk (MIT, CC BY-SA, CC BY-NC-SA, tidak dinyatakan), jadi pemakaian komersial harus dicek per dataset.</li>
+    <li>Bahasa daerah tertinggal: abstrak IndoMMLU mencatat pengetahuan GPT-3.5 tentang bahasa dan budaya daerah Indonesia terbatas.</li>
+  </ol>
+  <div class="callout tip">
+    <p>Untuk produk berbahasa Indonesia, benchmark di atas berguna sebagai saringan awal. Keputusan akhir tetap butuh set uji sendiri yang ditulis dari kasus aplikasimu, disimpan privat, dan dinilai dengan protokol di bagian berikut. Bila set itu dibagikan ke vendor atau dipublikasikan, ia mulai menua seperti benchmark publik lainnya.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     10 · s-eval-sendiri
+     ===================================================================== -->
+<section class="sec" id="s-eval-sendiri" data-title="Membangun evaluasi sendiri">
+  <h2>Membangun evaluasi sendiri untuk aplikasimu</h2>
+  <p>Bagian ini menjawab separuh kedua pertanyaan pemandu: apakah angka itu mengukur hal yang kita pedulikan? Cara paling pasti adalah membuat angka yang memang mengukurnya. Kerangka tujuh langkah berikut berlaku untuk chatbot layanan pelanggan, pipeline RAG, agent, maupun fine-tuning.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 362" role="img" aria-label="Tujuh langkah membangun evaluasi sendiri dengan umpan balik dari kegagalan produksi">
+      <defs><marker id="ah-g6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="ah-g6r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah red"/></marker></defs>
+      <g data-tip="<b>1 · Definisikan keberhasilan</b><br>Tugas, keluaran yang diterima, dan mode kegagalan yang paling mahal, dari sudut pengguna."><rect class="box cyan" x="10" y="20" width="210" height="78" rx="12"/><text class="t" x="115" y="50" text-anchor="middle">1 · Definisikan</text><text class="t" x="115" y="68" text-anchor="middle">keberhasilan</text><text class="s" x="115" y="86" text-anchor="middle">dari sudut pengguna</text></g>
+      <g data-tip="<b>2 · Kumpulkan kasus</b><br>Contoh nyata dari log (dengan izin, dianonimkan), kasus tepi, kasus sulit, kasus adversarial. JSONL dengan id stabil."><rect class="box cyan" x="250" y="20" width="210" height="78" rx="12"/><text class="t" x="355" y="50" text-anchor="middle">2 · Kumpulkan kasus</text><text class="s" x="355" y="70" text-anchor="middle">log, tepi, sulit, adversarial</text><text class="s" x="355" y="86" text-anchor="middle">JSONL, id stabil</text></g>
+      <g data-tip="<b>3 · Pisahkan dev dan held-out</b><br>Kasus held-out tidak pernah dipakai menyetel prompt atau model."><rect class="box violet" x="490" y="20" width="210" height="78" rx="12"/><text class="t" x="595" y="50" text-anchor="middle">3 · Pisahkan dev</text><text class="t" x="595" y="68" text-anchor="middle">dan held-out</text><text class="s" x="595" y="86" text-anchor="middle">held-out hanya untuk keputusan</text></g>
+      <g data-tip="<b>4 · Pilih grader</b><br>Program dulu (exact match, parser, tes unit), lalu rubrik biner dengan juri model, lalu manusia untuk kalibrasi."><rect class="box violet" x="730" y="20" width="220" height="78" rx="12"/><text class="t" x="840" y="50" text-anchor="middle">4 · Pilih grader</text><text class="s" x="840" y="70" text-anchor="middle">program → juri → manusia</text><text class="s" x="840" y="86" text-anchor="middle">kalibrasi: kappa, ≥ 100 label</text></g>
+      <g data-tip="<b>5 · Rencanakan n</b><br>Tentukan MDE yang berarti bagi bisnis, lalu hitung jumlah kasus."><rect class="box yellow" x="130" y="150" width="210" height="78" rx="12"/><text class="t" x="235" y="180" text-anchor="middle">5 · Rencanakan n</text><text class="s" x="235" y="200" text-anchor="middle">dari MDE yang berarti</text><text class="s" x="235" y="216" text-anchor="middle">200 kasus → ±9 poin</text></g>
+      <g data-tip="<b>6 · Bandingkan berpasangan</b><br>Versi lama vs baru pada kasus yang sama: selisih, CI, McNemar, per kategori."><rect class="box yellow" x="375" y="150" width="210" height="78" rx="12"/><text class="t" x="480" y="180" text-anchor="middle">6 · Bandingkan</text><text class="t" x="480" y="198" text-anchor="middle">berpasangan</text><text class="s" x="480" y="216" text-anchor="middle">CI, McNemar, per kategori</text></g>
+      <g data-tip="<b>7 · Gerbang regresi dan pemantauan</b><br>Ambang yang memperhitungkan CI; jalankan ulang tiap perubahan prompt, model, atau harness (M46)."><rect class="box green" x="620" y="150" width="210" height="78" rx="12"/><text class="t" x="725" y="180" text-anchor="middle">7 · Gerbang regresi</text><text class="t" x="725" y="198" text-anchor="middle">dan pemantauan</text><text class="s" x="725" y="216" text-anchor="middle">di CI (M46)</text></g>
+      <path class="ln" d="M220 59H248" marker-end="url(#ah-g6)"/><path class="ln" d="M460 59H488" marker-end="url(#ah-g6)"/><path class="ln" d="M700 59H728" marker-end="url(#ah-g6)"/>
+      <path class="ln" d="M840 98V124H235V148" marker-end="url(#ah-g6)"/><path class="ln" d="M340 189H373" marker-end="url(#ah-g6)"/><path class="ln" d="M585 189H618" marker-end="url(#ah-g6)"/>
+      <g data-tip="<b>Kegagalan produksi</b><br>Kasus gagal dari pemakaian nyata ditambahkan ke kumpulan kasus (dev, lalu sebagian ke held-out baru)."><rect class="box red" x="860" y="150" width="90" height="78" rx="12"/><text class="t" x="905" y="184" text-anchor="middle">gagal di</text><text class="t" x="905" y="202" text-anchor="middle">produksi</text></g>
+      <path class="ln" d="M830 189H858" marker-end="url(#ah-g6)"/>
+      <path class="ln red" d="M905 228V262H355V100" marker-end="url(#ah-g6r)"/><text class="s" x="630" y="278" text-anchor="middle">kasus baru dari kegagalan masuk kembali ke langkah 2</text>
+      <rect class="box ghost" x="10" y="292" width="940" height="62" rx="10"/><text class="t" x="24" y="312">Kartu laporan (contoh):</text><text class="s m" x="24" y="330">Model X, harness Y v.Z, prompt P (0-shot), effort E, 3 repeat, n = 400 kasus (12 kategori);</text><text class="s m" x="24" y="346">skor 0,82 [0,78; 0,86]; vs baseline +0,05 [+0,02; +0,08] (McNemar p = 0,004); $0,031/kasus; tanggal</text>
+    </svg>
+    <figcaption><b>Gambar 40.6.</b> Alur membangun evaluasi sendiri. Kartu laporan di bawah adalah templat dengan angka contoh; isi dengan hasilmu sendiri.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li><b>Definisikan keberhasilan</b> dari sudut pengguna: tugas apa, keluaran seperti apa yang diterima, dan kegagalan mana yang paling mahal. Untuk asisten hukum, mengarang pasal lebih mahal daripada jawaban yang terlalu singkat.</li>
+    <li><b>Kumpulkan kasus</b>: contoh nyata dari log (dengan izin dan dianonimkan), kasus tepi, kasus sulit, dan kasus adversarial, seimbang per kategori. Simpan sebagai berkas berversi (JSONL) dengan id stabil.</li>
+    <li><b>Pisahkan dev dan held-out.</b> <span data-g="Data held-out">Data held-out</span> tidak pernah dipakai untuk menyetel prompt, memilih model, atau memilih hiperparameter, dan hanya disentuh untuk keputusan akhir. Tanpa pemisahan ini terjadi overfitting adaptif: skor pemenang yang dipilih dari banyak kandidat di set yang sama selalu bias ke atas (pola yang sama di <a href="../m27-prompting-konteks/index.html#s-optimasi-prompt">M27</a>).</li>
+    <li><b>Pilih grader dari yang paling murah dan objektif</b>: pemeriksa program (exact match, parser JSON, tes unit), lalu rubrik biner per kriteria dengan juri model, lalu manusia untuk kalibrasi. Aturan praktis: ukur kesepakatan juri dengan manusia (persentase setuju dan Cohen's kappa) pada minimal 100 contoh berlabel sebelum memercayai juri.</li>
+    <li><b>Rencanakan ukuran sampel</b> dengan rumus di bagian statistik: tentukan selisih terkecil yang berarti bagi bisnis, lalu hitung n. Untuk 200 kasus berpasangan dengan akurasi ±70% dan ρ = 0,5, MDE-nya \(2{,}8016 \times \sqrt{0{,}42 \times 0{,}5/200} = 0{,}091\), sekitar ±9 poin. Aturan praktis: mulai dari 200–500 kasus berpasangan per kategori penting (MDE ±5–9 poin).</li>
+    <li><b>Bandingkan secara berpasangan</b>: <span data-g="Versi prompt">versi prompt</span> atau model lama vs baru pada kasus yang sama. Laporkan selisih, CI, dan p McNemar, per kategori, bukan hanya rata-rata. Rata-rata bisa menyembunyikan regresi besar di satu kategori.</li>
+    <li><b>Gerbang regresi dan pemantauan.</b> Pasang ambang yang memperhitungkan CI, jalankan ulang setiap kali prompt, model, atau harness berubah, dan tambahkan kasus dari kegagalan produksi. Cara memasangnya di pipeline CI dibahas di <a href="../m46-llmops-capstone/index.html#s-evaluasi-di-ci">M46</a>.</li>
+  </ol>
+  <p>Simpan hasil per soal, bukan hanya rata-rata. Skema rekaman per soal yang disarankan riset: <code>{"id", "kategori", "prompt", "opsi", "target", "pred", "skor", "logprob_opsi", "token_in", "token_out", "biaya_usd", "model", "harness", "versi_harness", "tanggal"}</code>. Dengan rekaman ini, semua statistik di modul ini (CI, uji berpasangan, galat baku klaster per kategori, bootstrap) bisa dihitung ulang tanpa menjalankan model lagi.</p>
+
+  <h3><code>llm_mini/eval.py</code>: harness mini proyek kursus</h3>
+  <p>Proyek benang merah mendapat satu berkas baru, <code>project/llm_mini/eval.py</code>. Isinya: <code>perplexity</code> (format aliran yang sama dengan training), <code>mc_accuracy</code> (pilihan ganda lewat logprob kalimat penuh, kontrak <code>logprob_fn(context, continuation)</code> yang sama dengan permintaan <code>loglikelihood</code> di lm-eval), <code>wald</code>, <code>wilson</code>, <code>stderr_lm_eval</code>, <code>diff_ci</code>, <code>paired_diff</code> dengan McNemar eksak, <code>sample_size</code>, <code>mde</code>, <code>bootstrap_ci</code>, dan <code>evaluate</code> yang mengembalikan kartu hasil per tugas. Adaptornya tiga: n-gram Bahasa Mini, oracle (distribusi eksak), dan <code>gpt_logprob_fn</code> untuk model GPT dari <a href="../m13-gpt-dari-nol/index.html#s-sanity-check">M13</a>. Model mini kursus tidak dilatih oleh agent pembuat kursus, jadi angka nyata di bawah berasal dari oracle dan n-gram; pembaca yang melatih model sendiri cukup mengganti <code>logprob_fn</code>.</p>
+  <div class="code" data-lang="python" data-file="eval_bahasa_mini.py" data-verif="dijalankan" data-verif-note="non-neural, Bahasa Mini v1, ±1–2 detik">
+<script type="text/plain">
+from llm_mini import bahasa_mini as bm
+from llm_mini.eval import (NGram, evaluate, mc_accuracy, oracle_logprob_fn, paired_diff,
+                           perplexity, soal_bahasa_mini, wilson)
+
+train = bm.stream(bm.corpus(20000, 1))
+test = [bm.encode(s) + [bm.EOS] for s in bm.corpus(2000, 2)]
+ngrams = {n: NGram(n).fit(train) for n in (2, 3, 4)}
+models = {f"{n}-gram": m.logprob_fn for n, m in ngrams.items()}
+models["oracle"] = oracle_logprob_fn()
+items = soal_bahasa_mini()
+
+for n, m in ngrams.items():
+    print(f" {n}-gram  aliran {perplexity(m.logprob_fn, test):.4f}   per kalimat {perplexity(m.logprob_fn, test, context_len=0):.4f}")
+per = {}
+for name, fn in models.items():
+    acc, per[name] = mc_accuracy(fn, items)
+for x, y in [("3-gram", "2-gram"), ("4-gram", "3-gram")]:
+    pd = paired_diff(per[x], per[y])
+</script>
+    <ol class="ann">
+      <li data-lines="5-6">Latih pada aliran <code>… &lt;/s&gt; … &lt;/s&gt;</code> tanpa <code>&lt;s&gt;</code> (format training kursus); uji pada 2.000 kalimat lain (14.229 token).</li>
+      <li data-lines="13">Dua cara memberi konteks: aliran (sama dengan training) dan per kalimat dengan riwayat <code>&lt;/s&gt;</code> berulang yang tidak pernah muncul di training.</li>
+      <li data-lines="16">Akurasi pilihan ganda: opsi dengan log-peluang kalimat penuh terbesar. Simpan skor per soal (<code>per</code>) untuk uji berpasangan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">Bahasa Mini v1: 88 token | latih 142615 token | uji 14229 token | lantai eksak exp(H) = 2.921149 | 78 soal
+
+== 1. perplexity: aliran (format training) vs per kalimat dengan riwayat &lt;/s&gt;×(n−1)
+ 2-gram  aliran 4.5762   per kalimat 4.5762
+ 3-gram  aliran 3.5888   per kalimat 4.7509
+ 4-gram  aliran 3.6296   per kalimat 6.9374
+ oracle  2.9276 (kalimat independen: konteks tidak berpengaruh)
+
+== 2. akurasi pilihan ganda lewat logprob (argmax Σ log p kalimat penuh)
+ 2-gram  24/78 = 0.3077  Wilson95 [0.2163; 0.4171]  {'dunia-hewan': '2/6', 'dunia-warna': '3/6', 'dunia-tempat': '5/6', 'salin': '5/30', 'aturan': '9/30'}
+ 3-gram  31/78 = 0.3974  Wilson95 [0.2961; 0.5084]  {'dunia-hewan': '6/6', 'dunia-warna': '6/6', 'dunia-tempat': '5/6', 'salin': '5/30', 'aturan': '9/30'}
+ 4-gram  29/78 = 0.3718  Wilson95 [0.2729; 0.4827]  {'dunia-hewan': '6/6', 'dunia-warna': '6/6', 'dunia-tempat': '6/6', 'salin': '5/30', 'aturan': '6/30'}
+ oracle  78/78 = 1.0000  Wilson95 [0.9531; 1.0000]  {'dunia-hewan': '6/6', 'dunia-warna': '6/6', 'dunia-tempat': '6/6', 'salin': '30/30', 'aturan': '30/30'}
+
+== 3. perbandingan berpasangan pada soal yang sama
+ 3-gram vs 2-gram: 3-gram-saja 7, 2-gram-saja 0, selisih +9.0 poin, CI95 [+2.6; +15.4], McNemar eksak p = 0.0156
+ 4-gram vs 3-gram: 4-gram-saja 6, 3-gram-saja 8, selisih -2.6 poin, CI95 [-12.0; +6.9], McNemar eksak p = 0.7905
+
+== 4. evaluate(): kartu hasil satu model (3-gram)
+ ppl_uji 3.5888 (14229 token)
+ pg_78 acc 0.3974 = 31/78 | Wilson (0.2961, 0.5084) | Wald (0.2888, 0.506) | stderr 0.0558 | bootstrap (0.2949, 0.5128) | ECE 0.2118</pre>
+  <p>Empat pelajaran dari keluaran nyata ini.</p>
+  <ol>
+    <li><b>Detail harness mengubah perplexity.</b> Untuk 2-gram kedua cara sama, karena konteksnya hanya satu token (<code>&lt;/s&gt;</code>) di kedua cara. Untuk 3-gram dan 4-gram, konteks per kalimat (<code>&lt;/s&gt; &lt;/s&gt;</code>) tidak pernah dilihat saat training, sehingga perplexity melonjak ke 4,7509 dan 6,9374. Dengan konteks aliran yang benar, 3-gram 3,5888 dan 4-gram 3,6296.</li>
+    <li><b>Perplexity dan akurasi tugas tidak selalu sejalan.</b> 4-gram sedikit lebih buruk perplexity-nya dan sedikit lebih rendah akurasinya, tetapi per kategori ia menang di soal tempat tinggal (6/6 vs 5/6) dan kalah di soal penjumlahan (6/30 vs 9/30). Soal salin di bawah tebakan acak untuk semua n-gram (5/30 &lt; 25%): n-gram memihak benda yang sering muncul, contoh nyata bias sistematis. Oracle menjawab 78/78.</li>
+    <li><b>78 soal terlalu sedikit untuk membedakan 3-gram dari 4-gram.</b> Selisih −2,6 poin datang dari 6 soal 4-gram-saja dan 8 soal 3-gram-saja; McNemar p = 0,7905.</li>
+    <li><b>Tetapi 78 soal cukup bila semua soal diskordan searah.</b> 3-gram vs 2-gram: 7 soal 3-gram-saja dan 0 soal 2-gram-saja, p = 0,0156. Interval Wilson tunggal kedua model tumpang-tindih ([0,2163; 0,4171] dan [0,2961; 0,5084]); uji berpasangan tetap memisahkannya.</li>
+  </ol>
+  <p><code>eval.py</code> tidak bergantung pada scipy: kuantil normal diambil dari <code>statistics.NormalDist</code> dan binomial eksak dihitung dengan <code>math.comb</code>, supaya inti proyek cukup dengan pustaka standar, numpy, dan torch.</p>
+  <div class="fn-ref" data-fns="statistics.NormalDist"></div>
+  <div class="code" data-lang="bash" data-file="test_eval.py" data-verif="smoke" data-verif-note="pytest &lt; 5 detik; GPT mini berbobot acak, tidak dilatih">
+<script type="text/plain">
+.work/venv/Scripts/python.exe -m pytest -q -p no:cacheprovider -s modules/m40-evaluasi/code/test_eval.py
+</script>
+  </div>
+  <pre class="code-out">......PPL GPT mini acak = 88.65 (V = 88)
+akurasi pilihan ganda GPT acak = 0.1410
+.
+7 passed in 5.60s</pre>
+  <p>Uji smoke memeriksa bahwa adaptor GPT berjalan: model GPT mini berbobot acak (konfigurasi <code>mini</code>, V = 88, tidak dilatih) memberi perplexity 88,65, hampir sama dengan ukuran vocabulary, tepat seperti model yang belum belajar apa pun. Uji lain mencocokkan fungsi statistik dengan vektor riset (Wilson 24/78, SE n = 500, n perlu 32.644, McNemar 0,7905).</p>
+
+  <h3>Tips debugging evaluasi</h3>
+  <ol>
+    <li>Simpan skor per soal (<code>log_samples=True</code>) dan periksa 20 contoh dengan mata sebelum memercayai rata-rata.</li>
+    <li>Periksa ekstraksi jawaban. Banyak "salah" sebenarnya gagal parse: huruf tidak ditemukan, atau jawaban terpotong batas token. Hitung laju gagal parse terpisah.</li>
+    <li>Periksa chat template, few-shot, dan system prompt; <code>fewshot_as_multiturn</code> default True di lm-eval 0.4.13. Bandingkan <code>prompt_hash</code> antar-run.</li>
+    <li>Ukur variansi run: jalankan dua kali dengan seed berbeda. Bila selisih antar-run sebesar selisih antar-model, tambah repeat.</li>
+    <li>Jangan memakai <code>limit</code> untuk angka yang dilaporkan.</li>
+    <li>Bila soal berkelompok (per dokumen, per repositori), hitung galat baku klaster.</li>
+    <li>Laporkan per kategori; rata-rata bisa menyembunyikan regresi besar.</li>
+    <li>Juri: tukar posisi, catat laju inkonsistensi, ukur kesepakatan dengan label manusia, dan hindari juri dari keluarga model yang dinilai.</li>
+    <li>Dokumentasikan versi benchmark, harness (commit), model (ID snapshot), effort, dan tanggal.</li>
+  </ol>
+  <div class="callout industry">
+    <p><b>Pemeriksa independen menangkap apa yang terlewat penulisnya.</b> Kursus ini dibuat oleh agent, dan setiap catatan riset diperiksa agent verifikator terpisah. Verifikator menemukan klaim salah di 46 dari 47 catatan riset berstatus final, biasanya 1 sampai 7 klaim dari 25–51 klaim yang diperiksa per modul (aset <code>log-swarm-kursus</code>, <a href="../m33-harness-agent/index.html#s-studi-kasus-swarm">M33</a>). Prinsip yang sama berlaku untuk evaluasi aplikasimu: pemeriksa yang terpisah dari pembuat, dengan kunci yang bisa diperiksa.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     latihan, ringkasan, penutup
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 40.1 — Uji berpasangan pada harness nyata</h3>
+    <div class="meta">±45 menit · Python, lm-eval, CPU</div>
+    <p>Jalankan <code>code/harness_contoh.py</code>. Dari <code>per_item</code>, hitung sendiri selisih template A vs B, SE berpasangan, CI 95%, dan p McNemar eksak, lalu cocokkan dengan keluaran skrip. Kemudian tulis 180 soal tambahan bergaya sama (total 200) dan jalankan ulang.</p>
+    <p>Pertanyaan refleksi: dengan laju soal diskordan yang kamu amati, berapa soal yang dibutuhkan untuk mendeteksi selisih 5 poin dengan power 80%? Pakai <code>eval.sample_size</code> atau Lab "Apakah Selisih Ini Nyata?" mode berpasangan (b, c).</p>
+    <div class="accept"><b>Kriteria selesai:</b> SE berpasangan 20 soal = 0,0881 dan CI [−0,123; +0,223] cocok; untuk 200 soal kamu melaporkan acc, CI Wilson, selisih berpasangan, dan n yang dibutuhkan.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 40.2 — Kalibrasi juri model</h3>
+    <div class="meta">±90 menit · butuh akses API juri (berbayar; tidak dijalankan di kursus)</div>
+    <p>Siapkan 60 pasangan jawaban (dari model lokal kecil atau tulisan sendiri) dan beri label manusia: A, B, atau seri. Nilai setiap pasangan dengan juri model dua kali, urutan ditukar (pola <code>protokol_juri.py</code> di atas).</p>
+    <p>Hitung: (a) konsistensi posisi, (b) persentase kesepakatan juri–manusia, (c) Cohen's kappa. Ulangi dengan juri dari keluarga lain dan dengan panel dua juri.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel tiga angka untuk tiap konfigurasi juri, dan satu kalimat keputusan: juri mana yang kamu percayai untuk tugas ini, dan mengapa.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 40.3 — Arena mini dari data nyata</h3>
+    <div class="meta">±60 menit · Python, dataset preferensi publik</div>
+    <p>Ambil dataset preferensi berpasangan publik (periksa lisensi kartunya lebih dulu). Fit Bradley–Terry dengan <code>code/bradley_terry.py</code>, bandingkan CI bootstrap (B = 100) dengan CI dari informasi Fisher, lalu hitung rank (UB) setiap model.</p>
+    <div class="accept"><b>Kriteria selesai:</b> tabel θ, CI bootstrap, CI Fisher, dan rank UB; dua model yang berbagi rank UB disebut dengan selisih Elo dan peluang menangnya.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Evaluasi model generatif sulit karena keluaran terbuka, banyak jawaban benar, dan skor peka terhadap prompt dan harness (hingga 76 poin karena format prompt). Validitas konstruk menanyakan apakah skor mengukur yang diklaim.</li>
+      <li>Benchmark punya umur: lahir, dikejar, jenuh, diberi versi atau ditinggalkan. Umur ke 80% memendek dari 2,5–3,5 tahun (benchmark 2019–2020) ke 0,3–1,7 tahun (2023–2025).</li>
+      <li>Kontaminasi nyata dan terukur (GSM1k, audit SWE-bench Verified). Pertahanannya set privat, benchmark live, canary, dan versi baru. Evaluation awareness membuat skor keselamatan bisa terlalu optimistis.</li>
+      <li>Skor milik model + harness + prompt + effort + repeat + juri + versi. Laporkan biaya per tugas, bukan harga per token, dan cari garis depan Pareto, bukan satu peringkat.</li>
+      <li>\(\mathrm{SE} = \sqrt{p(1-p)/n}\). Pada 500 soal, CI 95% sekitar ±4 poin. Selisih 71,2 vs 70,4 belum terbedakan; mendeteksi selisih 1 poin butuh puluhan ribu soal. Uji berpasangan dan McNemar memakai soal diskordan dan jauh lebih sensitif.</li>
+      <li>Juri model punya bias posisi, panjang, dan memihak diri. Tukar posisi menghapus bias posisi, panel lintas keluarga menetralkan bias diri, dan kalibrasi ke manusia (kappa) wajib sebelum memercayai juri.</li>
+      <li>Arena = Bradley–Terry, bukan Elo online; 1 satuan θ = 173,72 Elo. Peringkat atas sering berbagi rank UB yang sama.</li>
+      <li>Benchmark Indonesia ada, tetapi statis dan lisensinya campur aduk. Keputusan untuk aplikasimu butuh set uji sendiri: kasus nyata, held-out, grader terkalibrasi, perbandingan berpasangan, gerbang regresi.</li>
+    </ul>
+  </div>
+  <div class="m40-card">
+    <p class="mb0"><b>Kartu laporan minimal</b> (salin ke setiap laporan evaluasi): model dan ID snapshot · harness dan versinya · prompt dan jumlah shot · effort · jumlah repeat · n soal dan jumlah klaster · skor dengan CI 95% (Wilson bila n kecil) · selisih berpasangan terhadap baseline dengan CI dan p McNemar · biaya dan token per tugas · tanggal.</p>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, durasi, dan izin pemutaran tersemat sudah dicek dengan <code>tools/yt-verify.mjs</code> (24 Des 2026). Video Stanford Online tidak mengizinkan pemutaran tersemat, jadi tampil sebagai tautan.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/sim.js"></script>
+<script src="../../assets/models/benchmark-data.js"></script>
+<script src="../../assets/models/leaderboard-snapshot.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

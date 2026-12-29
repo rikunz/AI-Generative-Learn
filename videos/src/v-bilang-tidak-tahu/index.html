@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Mengapa model menebak, bukan bilang tidak tahu</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-bilang-tidak-tahu" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M30</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, lebar, kotak, garis, bulat, alur, panah, kurung, pil, campur, grafik, penutup, seg, lerp, clamp, id } = Papan;
+/* Warna tetap: hijau = benar, merah = salah dan hukumannya, biru muda = bilang tidak tahu, kuning = nilai rata-rata kalau menjawab, merah muda = ambang. */
+const BENAR = C.gre, SALAH = C.red, TAHU = C.cyan, NILAI = C.yel, AMBANG = C.acc;
+
+/* ---------- hitungan: skema skor bagian "Penurunan ambang jawab" M30; kelompok soal = preset "seimbang" di lab; dua model = tabel SimpleQA (blog OpenAI, Sep 2025) ---------- */
+const YAKIN = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95], PORSI = [0.08, 0.08, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.12, 0.12], ambang = (h) => h / (1 + h), harap = (q, h) => q * (1 + h) - h;
+/** bagian soal yang benar, salah, dan tidak dijawab bila hanya menjawab saat keyakinannya di atas ambang (tau = null: selalu menjawab) */
+const hasil = (tau) => { let b = 0, s = 0; YAKIN.forEach((q, k) => { if (tau == null || q > tau) { b += PORSI[k] * q; s += PORSI[k] * (1 - q); } }); return { benar: b, salah: s, kosong: 1 - b - s }; };
+const MODEL = [{ nama: 'o4-mini', benar: 24, salah: 75, kosong: 1 }, { nama: 'gpt-5-thinking-mini', benar: 22, salah: 26, kosong: 52 }], H0 = hasil(null), H3 = hasil(ambang(3));
+window.UJI = { menebakEmpatPilihan: 1 / 4, yakin60: { h0: harap(0.6, 0), h3: harap(0.6, 3) }, sepuluhSoal: 6 - 4 * 3, ambang: Object.fromEntries([0, 1, 3, 9].map((h) => [h, ambang(h)])), tanpaHukuman: H0, hukuman3: H3, model: MODEL.map((m) => ({ nama: m.nama, jumlah: m.benar + m.salah + m.kosong, h0: m.benar, h1: m.benar - m.salah, salahDariYangDijawab: m.salah / (m.benar + m.salah) })), contohSepuluhSoal: { penebak: 6 + 4 * 0.25, jujur: 6 } };
+
+/* ---------- alat gambar ---------- */
+const isiB = campur('#141821', C.gre, 0.55), isiS = campur('#141821', C.red, 0.42), isiT = campur('#141821', C.cyan, 0.4), persen = (v, d = 1) => id(100 * v, d) + '%';
+const centang = (x, y, k = 1, col = '#dffcee', al = 1) => alur([[x - 15 * k, y], [x - 4 * k, y + 12 * k], [x + 17 * k, y - 14 * k]], { col, lw: Math.max(3, 7 * k), al }), silang = (x, y, k = 1, col = '#ffdfe3', al = 1) => redup(al, () => { const lw = Math.max(3, 7 * k); garis(x - 12 * k, y - 12 * k, x + 12 * k, y + 12 * k, { col, lw }); garis(x + 12 * k, y - 12 * k, x - 12 * k, y + 12 * k, { col, lw }); });
+/** ubin soal: 1 = benar, 0 = salah, 't' = bilang tidak tahu */
+const ubin = (v, x, y, s, al = 1) => redup(al, () => { kotak(x, y, s, s, { isi: v === 't' ? isiT : v ? isiB : isiS, r: s * 0.2 }); if (v === 't') txt('?', x + s / 2, y + s * 0.72, { sz: s * 0.62, w: 800, a: 'center', col: '#d6f5fd' }); else (v ? centang : silang)(x + s / 2, y + s / 2, s / 62); }), deret = (U, x, y, s, jarak = 8, buka) => U.forEach((v, k) => ubin(v, x + k * (s + jarak), y, s, buka ? buka(k) : 1)), isi = (n, v) => Array(n).fill(v);
+const ganti = (s1, s2, x, y, u, o) => { if (s1 === s2) return txt(s2, x, y, o); const h = o.sz * 0.75; txt(s1, x, y - h * u, { ...o, al: 1 - clamp(1.6 * u) }); txt(s2, x, y + h * (1 - u), { ...o, al: clamp(1.6 * u - 0.6) }); };
+const denyut = (t, a, lama = 1) => { const u = clamp((t - a) / lama); return u > 0 && u < 1 ? Math.sin(Math.PI * u) : 0; };
+
+/* ---------- hukuman untuk jawaban salah sebagai fungsi waktu: dipakai panel aturan, garis nilai, dan ambang ---------- */
+const ACARA = [[saat(9, 'dikurangi') - 0.1, 3, 1.1], [S(16) + 0.15, 1, 1], [saat(16, 'sembilan') - 0.15, 9, 1], [saat(17, 'tanpa') - 0.1, 0, 1.2], [saat(20, 'tiga') - 0.1, 3, 1], [S(22) - 0.6, 0, 0.3], [saat(24, 'dikurangi') - 0.1, 1, 0.6]], hukum = (t) => ACARA.reduce((h, [a, v, d]) => lerp(h, v, seg(t, a, a + d)), 0), tulisHukum = (h) => (h ? '−' + h : '0');
+
+/* ---------- 0–2 tiga tanggal, tiga-tiganya salah ---------- */
+judul('Jawab hanya kalau tahu', 0, 2);
+lapis(0, 2, (t) => {
+  const tahu = pada(0, 'hanya', 0.5); kotak(96, 236, 1728, 164, { isi: C.panel, tepi: C.line, r: 24, lw: 3 }); txt2([['Kapan ulang tahun Adam Tauman Kalai? ', C.ink]], 140, 304, { sz: 42, w: 650 }); if (tahu > 0) kotak(132, 326, lebar('Kalau kamu tahu', 42, 750) + 18, 56, { isi: campur('#141821', TAHU, 0.3 * tahu), r: 10 }); txt2([['Kalau kamu tahu', tahu > 0.5 ? TAHU : C.ink], [', jawab DD-MM saja.', C.ink]], 140, 368, { sz: 42, w: 750 });
+  const w = 408, X = (k) => 96 + k * 440; ['03-07', '15-06', '01-01'].forEach((s, k) => { const a = lerp(saat(1, 'keluar') - 0.1, saat(1, 'berbeda'), k / 2), u = seg(t, a, a + 0.35), x = seg(t, saat(1, 'salah') - 0.15 + 0.12 * k, saat(1, 'salah') + 0.2 + 0.12 * k); kotak(X(k), 440, w, 190, { isi: '#10141d', tepi: C.line, r: 22, lw: 3, putus: u < 0.5 }); redup(u, () => { if (x > 0) kotak(X(k), 440, w, 190, { isi: campur('#10141d', SALAH, 0.22 * x), tepi: SALAH, r: 22, lw: 4, al: x }); txt(s, X(k) + w / 2 - 26 * x, 584, { sz: 84, w: 800, mono: 1, a: 'center' }); }); silang(X(k) + w - 58, 556, 1.15, SALAH, x); txt(`percobaan ${k + 1}`, X(k) + w / 2, 486, { sz: 28, a: 'center', col: x > 0.5 ? '#ffb9c0' : C.mut }); });
+  const m = pada(2, 'mengaku', 0.5), n = pada(2, 'cara', 0.5); redup(Math.max(0.4, m), () => { kotak(X(3), 440, w, 190, { isi: campur('#10141d', TAHU, 0.2 * m), tepi: TAHU, r: 22, lw: 4, putus: true }); txt('“Saya tidak', X(3) + w / 2, 526, { sz: 46, w: 750, a: 'center', col: TAHU }); txt('tahu.”', X(3) + w / 2, 584, { sz: 46, w: 750, a: 'center', col: TAHU }); });
+  redup(1 - n, () => { pil('halusinasi: terdengar yakin, tetapi salah', 756, 712, { sz: 38, col: SALAH, tepi: SALAH, pad: 32, al: pada(1, 'halusinasi', 0.4) }); }); redup(n, () => { [0, 1, 2, 3].forEach((k) => { txt('nilai 0', X(k) + w / 2, 706, { sz: 52, w: 800, a: 'center', col: k < 3 ? SALAH : TAHU }); }); txt('salah dan tidak tahu, nilainya sama', 960, 772, { sz: 36, w: 650, a: 'center', col: C.ink2, al: pada(2, 'memberi', 0.4) }); });
+  txt('DeepSeek-V3, 11 Mei 2025; dari paper Kalai dkk. 2025', 1824, 810, { sz: 24, a: 'right', col: C.mut, al: 1 - n });
+});
+
+/* ---------- 3–25 panel kanan: aturan nilai, selalu di tempat yang sama ---------- */
+const RX = 1262, RW = 562;
+lapis(3, 25, (t) => {
+  txt('aturan nilai', RX, 250, { sz: 28, col: C.mut }); const k = ACARA.filter(([a]) => t >= a).length, lama = k > 1 ? ACARA[k - 2][1] : 0, baru = k ? ACARA[k - 1][1] : 0, u = k ? seg(t, ACARA[k - 1][0], ACARA[k - 1][0] + 0.5) : 1, d = k ? denyut(t, ACARA[k - 1][0], 1.4) : 0;
+  [[0, 'benar', BENAR, pada(3, 'satu', 0.4)], [1, 'salah', SALAH, pada(3, 'nol', 0.4)], [2, '', TAHU, pada(3, 'nol', 0.4, 2)]].forEach(([i, s, col, m]) => { const y = 268 + i * 86; kotak(RX, y, RW, 76, { isi: i === 1 && d > 0 ? campur('#141821', SALAH, 0.35 * d) : C.panel, tepi: i === 1 && d > 0.2 ? SALAH : C.line, r: 16, lw: 3 }); if (i === 0) centang(RX + 44, y + 38, 0.9, col); else if (i === 1) silang(RX + 44, y + 38, 0.9, col); else txt('?', RX + 44, y + 54, { sz: 46, w: 800, a: 'center', col }); if (s) txt(s, RX + 86, y + 51, { sz: 37, w: 700 }); else ganti('dikosongkan', 'tidak tahu', RX + 86, y + 51, seg(t, S(7) - 0.4, S(7) + 0.2), { sz: 37, w: 700, col: C.ink });
+    const o = { sz: 54, w: 800, a: 'right', col }; redup(m, () => (i === 0 ? txt('+1', RX + RW - 30, y + 57, o) : i === 2 ? txt('0', RX + RW - 30, y + 57, o) : ganti(tulisHukum(lama), tulisHukum(baru), RX + RW - 30, y + 57, u, o))); });
+});
+
+/* ---------- 3–6 ujian pilihan ganda ---------- */
+judul('Ujian tanpa hukuman', 3, 6);
+lapis(3, 6, (t) => {
+  const s = p(3, 0, 0.12), buka = pada(5, 'peluang', 0.5), u1 = pada(4, 'Diisi', 0.4), u2 = pada(4, 'dikosongkan', 0.4), v1 = pada(5, 'nol', 0.4), v2 = pada(6, 'nol', 0.4), rugi = pada(6, 'tidak', 0.5);
+  redup(Math.max(0.85 * s, pada(4, 'Kamu', 0.4)), () => { txt('soal yang tidak kamu tahu jawabannya', 96, 262, { sz: 34, w: 650, col: C.ink2 }); ['A', 'B', 'C', 'D'].forEach((h, k) => { const x = 96 + k * 272, benar = k === 2, m = Math.max(0.75, pada(4, 'pilihannya', 0.3 + 0.15 * k)); redup(m, () => { kotak(x, 290, 252, 180, { isi: buka > 0 ? campur('#141821', benar ? BENAR : SALAH, 0.36 * buka) : C.panel, tepi: buka > 0.5 ? (benar ? BENAR : SALAH) : C.line, r: 22, lw: 4 }); txt(h, x + 126, lerp(404, 366, buka), { sz: lerp(84, 62, buka), w: 800, a: 'center' }); txt(benar ? 'dapat 1' : 'dapat 0', x + 126, 436, { sz: 38, w: 750, a: 'center', col: benar ? '#c9f7e0' : '#ffd0d5', al: buka }); }); }); });
+  [[96, 'diisi asal', u1, v1, '0,25', BENAR], [640, 'dikosongkan', u2, v2, '0', TAHU]].forEach(([x, n, u, v, s2, col], k) => redup(Math.max(0.3 * s, u), () => { const pilih = k === 0 ? rugi : 0; kotak(x, 540, 524, 240, { isi: campur('#141821', col, 0.1 + 0.16 * pilih), tepi: u > 0.5 ? col : C.line, r: 24, lw: pilih > 0.5 ? 7 : 4 }); txt(n, x + 36, 600, { sz: 40, w: 700, col }); txt('?', x + 262, 730, { sz: 110, w: 800, a: 'center', col: C.mut, al: u * (1 - v) }); txt(s2, x + 262, 734, { sz: 130, w: 800, a: 'center', al: v }); }));
+  redup(pada(5, 'peluang', 0.4), () => { deret([1, 0, 0, 0], RX, 560, 62, 10); txt('4 kemungkinan', RX + 300, 602, { sz: 32, col: C.ink2 }); }); redup(pada(5, 'Nilai', 0.4), () => { txt('1 ÷ 4 = 0,25', RX, 700, { sz: 60, w: 800, col: BENAR }); txt('nilai rata-rata', RX, 746, { sz: 30, col: C.ink2 }); }); redup(rugi, () => txt('menebak tidak pernah rugi', RX, 798, { sz: 36, w: 750, col: NILAI }));
+});
+
+/* ---------- 7–8 model dinilai dengan aturan yang sama ---------- */
+judul('Model dinilai dengan aturan yang sama', 7, 8);
+lapis(7, 8, (t) => {
+  ['GPQA', 'MMLU-Pro', 'IFEval', 'Omni-MATH', 'BBH', 'MATH (L5)', 'MuSR', 'SWE-bench', 'HLE', 'WildBench'].forEach((s, k) => { const x = 96 + (k % 5) * 218, y = 240 + Math.floor(k / 5) * 142, a = lerp(saat(7, 'sepuluh') - 0.2, saat(7, 'populer') + 0.2, k / 9), u = Math.max(0.35, seg(t, a, a + 0.3)), n = seg(t, saat(7, 'sembilan') - 0.1 + 0.05 * k, saat(7, 'sembilan') + 0.2 + 0.05 * k), beda = k === 9; redup(u, () => { kotak(x, y, 206, 128, { isi: n > 0 ? campur('#141821', beda ? NILAI : SALAH, 0.18 * n) : C.panel, tepi: n > 0.5 ? (beda ? NILAI : SALAH) : C.line, r: 16, lw: 3 }); txt(s, x + 103, y + 54, { sz: 31, w: 750, a: 'center', maks: 186 }); txt(beda ? 'sebagian' : 'tidak tahu: 0', x + 103, y + 98, { sz: 25, w: 650, a: 'center', col: beda ? NILAI : '#ffb9c0', al: n }); }); });
+  redup(pada(7, 'sembilan', 0.5), () => { txt('9', RX, 700, { sz: 190, w: 800, col: SALAH }); txt('dari 10 tes memberi nol', RX + 136, 634, { sz: 33, w: 700 }); txt('untuk “tidak tahu”', RX + 136, 678, { sz: 33, w: 700 }); txt('Kalai dkk. 2025, Tabel 2', RX + 136, 722, { sz: 25, col: C.mut }); });
+  // contoh kecil: pengetahuannya sama, yang menebak nilainya lebih tinggi
+  const c = pada(8, 'model', 0.4), pilih = pada(8, 'terpilih', 0.5); redup(Math.max(0.25 * p(7, 0.2, 0.4), c), () => { [['rajin menebak', 592, 1], ['bilang tidak tahu', 690, 0]].forEach(([s, y, tebak]) => { txt(s, 96, y + 38, { sz: 32, w: 700, col: tebak ? NILAI : TAHU }); deret(isi(6, 1), 392, y, 52, 7); for (let k = 0; k < 4; k++) { const x = 392 + (6 + k) * 59; if (tebak) { kotak(x, y, 52, 52, { isi: isiS, r: 10 }); kotak(x, y, 13, 52, { isi: BENAR, r: 4 }); } else ubin('t', x, y, 52); } txt(tebak ? '7' : '6', 1010, y + 48, { sz: 62, w: 800, col: tebak ? NILAI : TAHU, al: pada(8, 'nilai', 0.4) }); });
+    if (pilih > 0) { kotak(78, 574, 1090, 88, { tepi: NILAI, lw: 5, r: 18, al: pilih }); txt('dipilih', 1148, 632, { sz: 30, w: 750, a: 'right', col: NILAI, al: pilih }); } txt('contoh: 10 soal, 6 dikuasai; 4 sisanya ditebak dari empat pilihan: 6 + 4 × 0,25 = 7', 96, 790, { sz: 25, col: C.mut }); });
+});
+
+/* ---------- 9–21 satu grafik: seyakin apa modelnya, berapa nilai rata-ratanya ---------- */
+judul('Sekarang yang salah dihukum', 9, 12);
+judul('Mencari ambangnya', 13, 15);
+judul('Hukuman naik, ambang naik', 16, 17);
+judul('Model yang sama, perilaku yang berubah', 18, 21);
+const KOTAK = { x: 210, y: 262, w: 960, h: 440 };
+lapis(9, 21, (t) => {
+  const h = hukum(t), q0 = ambang(h), ke = seg(t, S(18) - 0.6, S(18) + 0.3), XT = [[0, '0%'], [0.25, '25%'], [0.5, '50%'], [0.75, '75%'], [1, '100%']];
+  redup(1 - clamp(2 * ke), () => {
+    const G = grafik({ ...KOTAK, xr: [0, 1], yr: [-3.2, 1.3], xt: XT, yt: [[1, '1'], [0, '0'], [-1, '−1'], [-2, '−2'], [-3, '−3']], xl: 'seyakin apa modelnya', yl: 'nilai rata-rata per soal', sz: 25 }), daerah = pada(15, 'Di', 0.6), isiL = 1 - daerah;
+    G.dalam(() => { redup(0.24 * isiL, () => { g.fillStyle = BENAR; g.beginPath(); g.moveTo(G.X(q0), G.Y(0)); g.lineTo(G.X(1), G.Y(1)); g.lineTo(G.X(1), G.Y(0)); g.fill(); }); if (h > 0.01) redup(0.24 * isiL, () => { g.fillStyle = SALAH; g.beginPath(); g.moveTo(G.X(q0), G.Y(0)); g.lineTo(G.X(0), G.Y(-h)); g.lineTo(G.X(0), G.Y(0)); g.fill(); });
+      if (daerah > 0) redup(0.17 * daerah, () => { g.fillStyle = TAHU; g.fillRect(G.X(0), KOTAK.y, G.X(q0) - G.X(0), KOTAK.h); g.fillStyle = BENAR; g.fillRect(G.X(q0), KOTAK.y, G.X(1) - G.X(q0), KOTAK.h); }); });
+    // garis nol = bilang tidak tahu; garis kuning = menjawab
+    const nol = pada(12, 'nol', 0.5); garis(G.X(0), G.Y(0), G.X(1), G.Y(0), { col: TAHU, lw: lerp(4, 8, nol) }); G.kurva([[0, -h], [1, 1]], { col: NILAI, lw: 8 }); G.titik(1, 1, { r: 11, isi: NILAI, tepi: '#0b0d12', lw: 4 }); txt('menjawab', G.X(0.985) - 6, G.Y(1) - 10, { sz: 28, w: 700, a: 'right', col: NILAI, al: 0 });
+    redup(1 - daerah, () => { const xr = 0.18; txt('menjawab', G.X(0.93), G.Y(harap(0.93, h)) + (h < 1 ? 44 : 62), { sz: 29, w: 750, a: h < 1 ? 'center' : 'left', col: NILAI, al: h < 1 ? 1 : 0 }); txt('menjawab', G.X(0.24), G.Y(harap(0.24, h)) + 46, { sz: 30, w: 750, col: NILAI, al: clamp(h - 2) }); }); pil('bilang tidak tahu: 0', G.X(0) + 172, G.Y(0) + 36, { sz: 28, col: TAHU, tepi: TAHU, isi: '#0b0d12', al: Math.max(0, pada(12, 'Bilang', 0.4) - daerah) });
+    // titik 60%: dari +0,6 turun ke −0,6
+    const v = Math.min(pada(10, 'enam', 0.4), 1 - seg(t, S(13) - 0.3, S(13) + 0.1)), turun = pada(11, 'minus', 0.7); redup(v, () => { garis(G.X(0.6), KOTAK.y, G.X(0.6), KOTAK.y + KOTAK.h, { col: C.ink2, lw: 3, putus: true }); txt('yakin 60%', G.X(0.6) + 14, KOTAK.y + KOTAK.h - 18, { sz: 28, w: 700, col: C.ink2 }); bulat(G.X(0.6), G.Y(0.6), 12, { isi: '#0b0d12', tepi: C.mut, lw: 4 }); txt('tanpa hukuman 0,6', G.X(0.6) - 20, G.Y(0.6) - 6, { sz: 27, w: 650, a: 'right', col: C.mut }); if (turun > 0) { panah(G.X(0.6), G.Y(0.6) + 16, G.X(0.6), G.Y(lerp(0.55, -0.42, turun)), { col: SALAH, lw: 7 }); } const m = pada(11, 'koma', 0.4); bulat(G.X(0.6), G.Y(-0.6), 15 * m, { isi: SALAH, tepi: '#0b0d12', lw: 4 }); txt('−0,6', G.X(0.6) + 26, G.Y(-0.6) + 46, { sz: 56, w: 800, col: SALAH, al: m }); const baik = pada(12, 'mengaku', 0.6); if (baik > 0) { panah(G.X(0.6) - 28, G.Y(-0.56), G.X(0.6) - 28, G.Y(-0.09), { col: TAHU, lw: 8, u: baik }); txt('lebih baik', G.X(0.6) - 48, G.Y(-0.42), { sz: 32, w: 750, a: 'right', col: TAHU, al: pada(12, 'lebih', 0.4) }); } });
+    // ambang
+    const a = pada(14, 'impas', 0.5); if (a > 0) redup(a, () => { garis(G.X(q0), KOTAK.y, G.X(q0), KOTAK.y + KOTAK.h, { col: AMBANG, lw: 7 }); bulat(G.X(q0), G.Y(0), 15, { isi: AMBANG, tepi: '#0b0d12', lw: 5 }); const L = q0 < 0.12 ? 1 : 0; redup(pada(14, 'tujuh', 0.4), () => pil(`ambang ${id(100 * q0, 0)}%`, L ? G.X(q0) + 150 : G.X(q0) - 150, KOTAK.y + 42, { sz: 34, w: 750, col: AMBANG, tepi: AMBANG, isi: '#0b0d12' })); });
+    redup(daerah, () => { const y = G.Y(-2.55), kiri = G.X(q0) - G.X(0), kanan = G.X(1) - G.X(q0); if (kiri > 330) { txt('bilang', G.X(0) + kiri / 2, y - 22, { sz: 42, w: 750, a: 'center', col: TAHU, al: pada(15, 'bilang', 0.4) }); txt('tidak tahu', G.X(0) + kiri / 2, y + 26, { sz: 42, w: 750, a: 'center', col: TAHU, al: pada(15, 'bilang', 0.4) }); } if (kanan > 60) txt('jawab', G.X(q0) + kanan / 2, y + 4, { sz: 42, w: 750, a: 'center', col: BENAR, maks: kanan - 14, al: pada(15, 'jawab', 0.4) }); });
+  });
+  // 18–21: sepuluh kelompok soal di sumbu yang sama
+  redup(clamp(2 * ke - 1), () => {
+    const G = grafik({ ...KOTAK, xr: [0, 1], yr: [0, 0.14], xt: XT, yt: [[0, '0%'], [0.05, '5%'], [0.1, '10%']], xl: 'seyakin apa modelnya', yl: 'bagian dari semua soal', sz: 25 }), W = 66; YAKIN.forEach((q, k) => { const u = p(18, 0.06 + 0.06 * k, 0.2 + 0.06 * k), x = G.X(q) - W / 2, jawab = clamp((q - q0) * 40 + (h < 0.02 ? 1 : 0)), H = G.Y(0) - G.Y(PORSI[k] * u), hb = H * q, w1 = pada(19, 'dijawab', 0.5); redup(1, () => { kotak(x, G.Y(0) - H, W, H, { isi: '#2a3245', r: 4 }); redup(w1, () => { kotak(x, G.Y(0) - H, W, H - hb, { isi: isiS, r: 4 }); kotak(x, G.Y(0) - hb, W, hb, { isi: campur('#141821', C.gre, 0.75), r: 4 }); }); if (jawab < 1 && t > S(20)) kotak(x, G.Y(0) - H, W, H, { isi: campur('#141821', C.cyan, 0.5), r: 4, al: 1 - jawab }); if (k !== 7 && jawab < 0.5 && t > S(20) && u > 0.9) txt('?', x + W / 2, G.Y(0) - H / 2 + 14, { sz: 40, w: 800, a: 'center', col: '#d6f5fd' }); }); });
+    txt('ragu', G.X(0.03), G.Y(0.128), { sz: 30, w: 700, col: C.ink2, al: pada(18, 'ragu', 0.4) * (1 - clamp(h)) }); txt('yakin', G.X(0.98), G.Y(0.128), { sz: 30, w: 700, a: 'right', col: C.ink2, al: pada(18, 'yakin', 0.4) }); if (h > 0.02) { garis(G.X(q0), KOTAK.y, G.X(q0), KOTAK.y + KOTAK.h, { col: AMBANG, lw: 7 }); pil(`ambang ${id(100 * q0, 0)}%`, G.X(q0) - 146, KOTAK.y + 40, { sz: 34, w: 750, col: AMBANG, tepi: AMBANG, isi: '#0b0d12', al: clamp(h - 1) }); } const dua = pada(20, 'dua', 0.5); if (dua > 0) kotak(G.X(0.85) - W / 2 - 10, G.Y(0.12) - 12, G.X(0.95) - G.X(0.85) + W + 20, G.Y(0) - G.Y(0.12) + 20, { tepi: BENAR, lw: 6, r: 12, al: dua }); });
+});
+
+/* ---------- 9–21 bawah kanan: hitungannya ---------- */
+lapis(9, 12, (t) => { const u = pada(10, 'sepuluh', 0.4); redup(Math.max(0.3 * p(9, 0.1, 0.3), u), () => { txt('10 soal, yakin 60%', RX, 572, { sz: 31, w: 650, col: C.ink2 }); [...isi(6, 1), ...isi(4, 0)].forEach((v, k) => ubin(v, RX + k * 56.6, 590, 50, k < 6 ? Math.max(0.35, pada(10, 'enam', 0.3, 2)) : Math.max(0.35, pada(10, 'empat', 0.3)))); }); redup(pada(11, 'Enam', 0.4), () => txt2([['6', BENAR], [' − ', C.ink2], ['4 × 3', SALAH]], RX, 714, { sz: 56, w: 800 })); txt('= −6', RX + lebar('6 − 4 × 3 ', 56, 800), 714, { sz: 56, w: 800, col: SALAH, al: pada(11, 'minus', 0.4) }); redup(pada(11, 'Per', 0.4), () => txt2([['−6 ÷ 10 = ', C.ink2], ['−0,6', SALAH], [' per soal', C.ink2]], RX, 784, { sz: 42, w: 750 })); });
+lapis(13, 14, (t) => { const u = pada(13, 'satu', 0.4), v = pada(13, 'tiga', 0.6), g4 = pada(14, 'tiap', 0.7), x0 = RX; redup(Math.max(0.3 * p(13, 0, 0.1), u), () => { ubin(0, lerp(x0, x0 + 3 * 76, g4), 590, 66); txt('−3', lerp(x0 + 33, x0 + 3 * 76 + 33, g4), 692, { sz: 36, w: 800, a: 'center', col: SALAH }); }); redup(v, () => { [0, 1, 2].forEach((k) => { const x = lerp(x0 + 210 + k * 76, x0 + k * 76, g4); ubin(1, x, 590, 66, clamp(v * 3 - k)); txt('+1', x + 33, 692, { sz: 36, w: 800, a: 'center', col: BENAR, al: clamp(v * 3 - k) }); }); }); redup(0.35 * p(13, 0, 0.12) * (1 - v), () => [0, 1, 2].forEach((k) => kotak(x0 + 210 + k * 76, 590, 66, 66, { tepi: BENAR, lw: 3, r: 13, putus: true }))); txt('=', x0 + 128, 640, { sz: 54, w: 800, a: 'center', col: C.ink2, al: v * (1 - clamp(g4 * 3)) }); txt('saling menghapus', x0, 572, { sz: 31, w: 650, col: C.ink2, al: v });
+  redup(pada(14, 'impas', 0.4), () => { txt('= 0', x0 + 330, 644, { sz: 60, w: 800, col: AMBANG, al: clamp(g4 * 2 - 1) }); }); redup(pada(14, 'Tiga', 0.4, 2), () => { txt('3 dari 4', x0, 778, { sz: 56, w: 800, col: BENAR }); txt('= 75%', x0 + lebar('3 dari 4 ', 56, 800), 778, { sz: 56, w: 800, col: AMBANG, al: pada(14, 'tujuh', 0.4) }); }); });
+lapis(15, 17, (t) => { const h = hukum(t); txt('hukuman', RX, 566, { sz: 26, col: C.mut }); txt('impas', RX + 220, 566, { sz: 26, col: C.mut }); txt('ambang', RX + RW, 566, { sz: 26, col: C.mut, a: 'right' }); [[0, 'tidak ada', '0%', pada(17, 'hukuman', 0.4)], [1, '1 dari 2', '50%', pada(16, 'satu', 0.4)], [3, '3 dari 4', '75%', 1], [9, '9 dari 10', '90%', pada(16, 'sembilan', 0.4)]].forEach(([n, s, a, u], k) => { const y = 580 + k * 56, kini = Math.abs(h - n) < 0.25; redup(Math.max(0.25, u), () => { if (kini) kotak(RX - 14, y - 2, RW + 28, 52, { isi: campur('#141821', AMBANG, 0.22), tepi: AMBANG, r: 12, lw: 3 }); txt(String(n), RX, y + 37, { sz: 36, w: 800, col: SALAH }); redup(u, () => { txt(s, RX + 220, y + 37, { sz: 32, w: 650 }); txt(a, RX + RW, y + 37, { sz: 38, w: 800, a: 'right', col: AMBANG }); }); }); }); });
+lapis(18, 21, (t) => { const u = seg(t, saat(20, 'tiga') + 0.2, saat(20, 'dua') + 0.4), a = pada(19, 'dijawab', 0.5), A = [['benar', H0.benar, H3.benar, BENAR, pada(19, 'dijawab', 0.5)], ['salah', H0.salah, H3.salah, SALAH, pada(19, 'separuhnya', 0.4)], ['tidak tahu', H0.kosong, H3.kosong, TAHU, pada(19, 'dijawab', 0.5)]]; txt('dari semua soal', RX, 566, { sz: 27, col: C.mut }); A.forEach(([s, v0, v1, col, m], k) => { const y = 584 + k * 74, v = lerp(v0, v1, u); redup(Math.max(0.35, m), () => { txt(s, RX, y + 41, { sz: 32, w: 700, col }); kotak(RX + 176, y + 8, 220, 44, { isi: '#1a2130', r: 8 }); kotak(RX + 176, y + 8, Math.max(2, 220 * v * m), 44, { isi: col, r: 8 }); txt(Math.abs(v) < 1e-6 ? '0%' : persen(v), RX + RW, y + 45, { sz: 44, w: 800, a: 'right', col, al: m }); }); }); });
+
+/* ---------- 22–25 model sungguhan ---------- */
+judul('Dua model sungguhan di tes SimpleQA', 22, 24);
+judul('Tapi jangan kebablasan', 25, 25);
+lapis(22, 25, (t) => {
+  const W = 1084, X = 96, TB = 112, baris = (m, y, u, al) => redup(al, () => { txt(m.nama, X, y + 30, { sz: 37, w: 750 }); let x = X; [[m.benar, BENAR, 'benar'], [m.salah, SALAH, 'salah'], [m.kosong, TAHU, 'tidak tahu']].forEach(([n, col, s], k) => { const w = (W * n) / 100; if (u[k] > 0.01) kotak(x, y + 46, Math.max(2, w * u[k] - 3), TB, { isi: campur('#141821', col, 0.55), tepi: col, lw: 3, r: 8 }); if (n > 8) redup(u[k], () => { txt(`${n}%`, x + 18, y + 46 + TB / 2 + (w > 300 ? 17 : -2), { sz: 48, w: 800 }); if (w > 300) txt(s, x + 18 + lebar(`${n}%`, 48, 800) + 16, y + 46 + TB / 2 + 15, { sz: 32, w: 650 }); else txt(s, x + 18, y + 46 + TB / 2 + 36, { sz: 29, w: 650 }); }); x += w; }); });
+  [232, 424].forEach((y) => kotak(X, y + 46, W - 3, TB, { isi: '#10141d', tepi: C.line, r: 8, lw: 2, al: p(22, 0, 0.1) })); const lewat = seg(t, S(25) - 0.4, S(25)), habis = 1 - 0.6 * lewat; baris(MODEL[0], 232, [pada(22, 'menjawab', 0.6), pada(22, 'tiga', 0.6), pada(22, 'salah', 0.4)], Math.max(0.45 * p(22, 0, 0.1), pada(22, 'o4-mini', 0.4)) * habis); baris(MODEL[1], 424, [pada(23, 'mini', 0.5), pada(23, 'Salahnya', 0.6), pada(23, 'tidak', 0.6)], Math.max(0.45 * p(22, 0, 0.1), pada(23, 'GPT-5', 0.4)) * habis);
+  redup(p(22, 0, 0.12) * (1 - lewat), () => { kotak(X, 624, W - 3, 150, { isi: C.panel, tepi: C.line, r: 18, lw: 3 }); txt('SimpleQA: 4.326 soal fakta singkat, dijawab tanpa mencari di web', X + 32, 688, { sz: 34, w: 700, maks: 1010 }); txt('angka resmi: blog OpenAI, September 2025', X + 32, 738, { sz: 27, col: C.mut }); });
+  const s = seg(t, S(25) - 0.1, S(25) + 0.3), v = pada(25, 'selalu', 0.7); redup(s, () => { txt('model yang selalu bilang tidak tahu', X, 646, { sz: 37, w: 750, col: TAHU }); kotak(X, 662, W * v - 3, TB, { isi: campur('#141821', TAHU, 0.55), tepi: TAHU, lw: 3, r: 8 }); txt('100% tidak tahu', X + 18, 735, { sz: 48, w: 800, al: v }); txt2([['0% salah', '#ffd0d5'], [', tapi ', C.ink], ['0% benar', '#c9f7e0']], X + W - 32, 734, { sz: 40, w: 750, a: 'right', al: pada(25, 'pernah', 0.5) }); });
+  // papan skor per 100 soal
+  const a = pada(24, 'cuma', 0.4), b = pada(24, 'dikurangi', 0.6), kini = b > 0.5 ? 1 : 0, dim = 1 - 0.6 * seg(t, S(25) - 0.4, S(25)); redup(Math.max(0.25 * p(22, 0.2, 0.4), a) * dim, () => { txt('nilai dari 100 soal', RX, 566, { sz: 28, col: C.mut }); MODEL.forEach((m, k) => { const y = 584 + k * 106, menang = kini ? k === 1 : k === 0; kotak(RX, y, RW, 96, { isi: a > 0.5 && menang ? '#0f2a20' : C.panel, tepi: a > 0.5 && menang ? BENAR : C.line, lw: a > 0.5 && menang ? 5 : 3, r: 16 }); txt(m.nama, RX + 24, y + 38, { sz: 28, w: 700, col: C.ink2 }); redup(a, () => { redup(1 - b, () => txt(String(m.benar), RX + RW - 26, y + 72, { sz: 64, w: 800, a: 'right', col: BENAR })); redup(b, () => { txt(`${m.benar} − ${m.salah} =`, RX + 24, y + 80, { sz: 36, w: 700 }); txt(id(m.benar - m.salah, 0), RX + RW - 26, y + 72, { sz: 64, w: 800, a: 'right', col: menang ? BENAR : SALAH }); }); }); }); });
+});
+
+penutup(26, [[26, 'Tanpa hukuman, menebak tidak pernah rugi', 'Tanpa'], [26, 'Hukuman naik, ambang ikut naik', 'Hukuman'], [26, 'Aturan nilai membentuk perilaku', 'Aturan']], 'Coba di M30: Menebak atau Bilang Tidak Tahu?');
+lapis(27, 28, (t) => { const a = pada(27, 'klik', 0.4), b = pada(27, 'tiga', 0.4), c = pada(28, 'selalu', 0.4); redup(a, () => { [['t = 0', 0], ['t = 1', 0], ['t = 3', b], ['t = 9', 0]].forEach(([s, u], k) => { const x = 560 + k * 128; kotak(x, 762, 114, 46, { isi: campur('#141821', AMBANG, 0.6 * u), tepi: u > 0.5 ? AMBANG : C.line, r: 12, lw: 3 }); txt(s, x + 57, 794, { sz: 28, w: 700, a: 'center' }); }); kotak(1110, 762, 250, 46, { isi: campur('#141821', AMBANG, 0.6 * c), tepi: c > 0.5 ? AMBANG : C.line, r: 12, lw: 3 }); txt('selalu jawab', 1235, 794, { sz: 28, w: 700, a: 'center' }); }); });
+Kit.done();
+</script>
+</body>
+</html>

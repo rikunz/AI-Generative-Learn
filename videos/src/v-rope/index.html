@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<!-- v-rope (M11): RoPE memutar vektor untuk menyandikan jarak. 90 detik, tanpa suara.
+     Storyboard: research/R11-posisi.md §8, dengan koreksi: adegan 3 memakai (m, n) = (3, 2) → (13, 12), karena skor 1,346446
+     di R11 §2.5 milik pasangan berselisih 1 (storyboard menulis m = 3, n = 1).
+     Rumus disalin dari modules/m11-posisi/labs.js (thetas, attnToy Lab 11.1, freqEff/yarnGamma/sudutBaru Lab 11.4)
+     supaya angka identik dengan lab. Konvensi RoPE pasangan bertetangga (FOUNDATION-SPEC §3.4). -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>RoPE memutar vektor untuk menyandikan jarak</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; } .eq { font-size: 40px; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-rope" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M11</b><span>Informasi Posisi: Sinusoidal sampai RoPE</span></div>
+  <div class="foot clip" data-start="0" data-duration="90">rumus sama dengan Lab 11.1, 11.3, 11.4</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, TAU = 2 * PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, ribu, seg } = K;
+
+/* ---------- rumus dari modules/m11-posisi/labs.js ---------- */
+const thetas = (d, base) => Array.from({ length: d / 2 }, (_, i) => base ** (-2 * i / d));
+const dotv = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+const ropeVec = (x, m, th) => { const y = x.slice(); for (let i = 0; i < th.length; i++) { const a = m * th[i], c = Math.cos(a), s = Math.sin(a), u = x[2 * i], v = x[2 * i + 1]; y[2 * i] = u * c - v * s; y[2 * i + 1] = u * s + v * c; } return y; };
+const TOK = ['anjing', 'menggigit', 'orang'], EMB = [[1, 0, 1, 0], [0, 1, 0, 1], [1, 1, 0, 0]], TH4 = thetas(4, 1e4);
+const attnToy = (tokens, rope) => { const X = tokens.map((t) => EMB[t].slice()), R = rope ? X.map((x, i) => ropeVec(x, i, TH4)) : X; const A = R.map((ri) => { const s = R.map((r) => dotv(ri, r) / 2), mx = Math.max(...s), e = s.map((v) => Math.exp(v - mx)), z = e.reduce((a, b) => a + b, 0); return e.map((v) => v / z); }); return A.map((row) => [0, 1, 2, 3].map((j) => row.reduce((acc, a, t) => acc + a * X[t][j], 0))); };
+const SA = [0, 1, 2], SB = [2, 1, 0]; // "anjing menggigit orang" vs "orang menggigit anjing"; "menggigit" di posisi 1 pada keduanya
+const YA = attnToy(SA, false)[1], YB = attnToy(SB, false)[1], YAr = attnToy(SA, true)[1], YBr = attnToy(SB, true)[1];
+const DIFF0 = Math.max(...YA.map((v, j) => Math.abs(v - YB[j]))), DIFFR = Math.max(...YAr.map((v, j) => Math.abs(v - YBr[j])));
+// contoh R11 §2.5: d = 4, base 10⁴
+const q4 = [1, 0, 0.5, -0.5], k4 = [0, 1, 1, 0], score = (m, n) => dotv(ropeVec(q4, m, TH4), ropeVec(k4, n, TH4));
+const CEK = Math.abs(score(1, 0) - 1.346446) < 1e-6 && Math.abs(score(13, 12) - 1.346446) < 1e-6 && Math.abs(score(5, 2) - 0.655893) < 1e-6 && Math.abs(score(2, 5) - 0.343657) < 1e-6 && Math.abs(YA[0] - 0.49352) < 1e-5;
+if (!CEK) throw new Error('angka tidak cocok dengan R11/Lab 11.1');
+// mode nyata: head_dim 128, base 10⁴, L = 4096, uji 4L
+const D = 128, BASE = 1e4, L = 4096, KX = 4, TH = thetas(D, BASE), PAIRS = [0, 32, 63];
+const freqEff = (method, s, o = {}) => { const th = TH; if (method === 'none' || s <= 1) return th.slice(); if (method === 'pi') return th.map((t) => t / s); if (method === 'ntk') return thetas(D, BASE * s ** (D / (D - 2))); return th.map((t, i) => { const gm = yarnGamma(o)[i]; return (1 - gm) * (t / s) + gm * t; }); };
+const yarnGamma = (o = {}) => { const a = o.alpha || 1, b = o.beta || 32, cd = (nr) => (D * Math.log(L / (nr * TAU))) / (2 * Math.log(BASE)); let lo = Math.max(Math.floor(cd(b)), 0), hi = Math.min(Math.ceil(cd(a)), D - 1); if (lo === hi) hi += 0.001; return TH.map((_, i) => 1 - Math.min(1, Math.max(0, (i - lo) / (hi - lo)))); };
+const sudutBaru = (the) => TH.reduce((acc, t, i) => acc + (KX * L * the[i] > L * t * (1 + 1e-12) && L * t < TAU ? 1 : 0), 0);
+const MET = { none: freqEff('none', KX), pi: freqEff('pi', KX), ntk: freqEff('ntk', KX), yarn: freqEff('yarn', KX, { alpha: 1, beta: 32 }) };
+const NEW = Object.fromEntries(Object.entries(MET).map(([k, v]) => [k, sudutBaru(v)]));
+const FIRST_NEW = TH.findIndex((t) => L * t < TAU); // pasangan pertama yang belum berputar penuh selama training
+const deg = (r) => (r * 180) / PI;
+
+/* ---------- teks layar ---------- */
+Kit.title('Tanpa posisi, attention tidak tahu urutan', 0.2, 11.6);
+Kit.sub(`"anjing menggigit orang" dan "orang menggigit anjing" memberi keluaran yang sama persis untuk "menggigit". Dengan RoPE, keduanya berbeda.`, 0.9, 11.6);
+Kit.title('RoPE tidak menambah apa-apa, ia memutar', 12.1, 24.6);
+Kit.sub('Di posisi m, setiap pasang dimensi q dan k diputar sebesar m·θ. Panjang vektornya tidak berubah, hanya arahnya.', 12.6, 24.6);
+Kit.title('Geser keduanya: skor tetap', 25.1, 41.6);
+Kit.sub(`Contoh d = 4 dari modul. Dari (m, n) = (3, 2) ke (13, 12), skor tetap ${fx(score(3, 2), 6)}. Yang dihitung hanya selisih posisi, dan arahnya ikut dihitung.`, 25.6, 41.6);
+Kit.title('Tiap pasang dimensi punya kecepatan sendiri', 42.1, 59.6);
+Kit.sub('Model nyata (head_dim 128, base 10⁴): jarum cepat mengukur jarak dekat, jarum lambat mengukur jarak jauh.', 42.6, 59.6);
+Kit.title('Di luar panjang training: sudut baru', 60.1, 74.6);
+Kit.sub(`Dilatih pada L = 4.096 lalu diuji pada 4L: ${NEW.none} dari ${TH.length} pasangan mencapai sudut yang belum pernah dilihat saat training.`, 60.6, 74.6);
+Kit.title('Konteks diperpanjang dengan memperlambat jarum', 75.1, 90);
+Kit.sub('PI memperlambat semua jarum. NTK-aware melindungi jarum cepat, tetapi masih sedikit mengekstrapolasi. YaRN memilah per frekuensi.', 75.6, 90);
+Kit.eq('R(m\\theta) = \\begin{pmatrix} \\cos m\\theta & -\\sin m\\theta \\\\ \\sin m\\theta & \\cos m\\theta \\end{pmatrix}', 14.0, 24.6, { left: '1110px', top: '300px' });
+
+/* ---------- alat gambar ---------- */
+const P2 = (cx, cy, r, a) => [cx + r * Math.cos(a), cy - r * Math.sin(a)];
+function dial(cx, cy, r, title, sub, col = C.line2) {
+  dot(cx, cy, r, 'rgba(20,24,33,.85)', col, 2);
+  for (let q = 0; q < 4; q++) { const [x0, y0] = P2(cx, cy, r - 8, (q * PI) / 2), [x1, y1] = P2(cx, cy, r, (q * PI) / 2); line(x0, y0, x1, y1, C.line2, 2); }
+  if (title) T(title, cx, cy - r - 34, { size: 21, w: 750, color: C.ink2, align: 'center' });
+  if (sub) T(sub, cx, cy + r + 32, { mono: true, size: 17, w: 650, color: C.mut, align: 'center' });
+}
+const hand = (cx, cy, r, a, col, w = 5) => { const [x, y] = P2(cx, cy, r, a); arrow(cx, cy, x, y, col, w, 18); };
+function arcBetween(cx, cy, r, a0, a1, col, w = 4) { g.save(); g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.arc(cx, cy, r, -a0, -a1, a1 > a0); g.stroke(); g.restore(); }
+
+/* ---------- adegan 1: tanpa posisi ---------- */
+function scene1(t) {
+  const A0 = fade(t, 0.6, 11.8, 0.5, 0.5); if (A0 <= 0) return;
+  const rope = seg(t, 7.0, 7.8);
+  alpha(A0, () => {
+    [[SA, 'kalimat A', YA, YAr, C.cyan], [SB, 'kalimat B', YB, YBr, C.ora]].forEach(([S, nm, Y0, Yr, col], r) => {
+      const y = 330 + r * 260; T(nm, 160, y - 50, { size: 20, w: 700, color: col });
+      S.forEach((ti, j) => { const x = 160 + j * 250, hl = ti === 1; box(x, y - 32, 220, 64, 14, hl ? 'rgba(242,95,180,.16)' : C.panel2, hl ? C.acc : C.line2, hl ? 3 : 2); T(TOK[ti], x + 110, y + 1, { mono: true, size: 28, w: 800, color: C.ink, align: 'center' }); });
+      // keluaran "menggigit"
+      const Y = Y0.map((v, j) => lerp(v, Yr[j], rope)), bx = 1000;
+      T('keluaran "menggigit"', bx, y - 50, { size: 18, w: 650, color: C.mut });
+      Y.forEach((v, j) => { box(bx + j * 64, y + 30 - 70 * v, 46, 70 * v, 5, col, null); });
+      line(bx - 6, y + 30, bx + 4 * 64, y + 30, C.line2, 1.5);
+      T(`(${Y.map((v) => fx(v, 3)).join('; ')})`, bx + 290, y + 2, { mono: true, size: 22, w: 750, color: C.ink });
+    });
+    alpha(seg(t, 3.0, 3.6) * (1 - rope), () => T(`selisih maks = ${fx(DIFF0, 3)}: sama persis`, 1290, 860 - 40, { size: 22, w: 750, color: C.yel, align: 'center' }));
+    alpha(rope, () => { T(`dengan RoPE: selisih maks = ${fx(DIFFR, 3)}`, 1290, 820, { size: 22, w: 750, color: C.gre, align: 'center' }); T('RoPE aktif', 160, 820, { size: 20, w: 750, color: C.gre }); });
+  });
+}
+
+/* ---------- adegan 2: satu vektor berputar ---------- */
+const S2M = (t) => clamp((t - 14.0) / 1.5, 0, 6); // m naik 1 tiap 1,5 detik, sampai 6
+function scene2(t) {
+  const A0 = fade(t, 12.4, 24.8, 0.5, 0.5); if (A0 <= 0) return;
+  const m = S2M(t), cx = 560, cy = 560, r = 200;
+  alpha(A0, () => {
+    dial(cx, cy, r, 'satu pasang dimensi, θ = 1 rad per posisi', null);
+    for (let k = 0; k <= Math.floor(m); k++) if (k < m) alpha(0.18, () => hand(cx, cy, r * 0.82, k, C.cyan, 3));
+    hand(cx, cy, r * 0.82, m, C.cyan, 6);
+    arcBetween(cx, cy, 60, 0, m, C.acc, 3);
+    T(`m = ${fx(m, 1)}`, cx, cy + r + 40, { mono: true, size: 26, w: 800, color: C.ink, align: 'center' });
+    T(`sudut = m·θ = ${fx(m, 1)} rad = ${fx(deg(m) % 360, 0)}°`, cx, cy + r + 76, { mono: true, size: 19, w: 650, color: C.mut, align: 'center' });
+    alpha(seg(t, 15.0, 15.6), () => { box(1060, 500, 760, 300, 18, 'rgba(20,24,33,.94)', C.line2, 2); T('rotasi 2D pada pasangan (q₀, q₁)', 1090, 542, { size: 21, w: 700, color: C.ink2 }); T('‖q‖ tidak berubah: rotasi hanya mengganti arah', 1090, 590, { size: 20, w: 600, color: C.ink2 }); T('q di posisi m = R(m·θ) q', 1090, 640, { mono: true, size: 22, w: 750, color: C.cyan }); T('k di posisi n = R(n·θ) k', 1090, 680, { mono: true, size: 22, w: 750, color: C.ora }); T('tidak ada vektor posisi yang ditambahkan', 1090, 742, { size: 19, w: 600, color: C.mut }); });
+  });
+}
+
+/* ---------- adegan 3: geser keduanya ---------- */
+const S3MN = (t) => { const u = seg(t, 31.0, 34.0); return [lerp(3, 13, u), lerp(2, 12, u)]; };
+function scene3(t) {
+  const A0 = fade(t, 25.4, 41.8, 0.5, 0.5); if (A0 <= 0) return;
+  const [m, n] = S3MN(t);
+  alpha(A0, () => {
+    [[0, 'bidang 0 · θ = 1'], [1, 'bidang 1 · θ = 0,01']].forEach(([p, nm], j) => {
+      const cx = 430 + j * 520, cy = 560, r = 190, th = TH4[p];
+      const aq0 = Math.atan2(q4[2 * p + 1], q4[2 * p]), ak0 = Math.atan2(k4[2 * p + 1], k4[2 * p]), aq = aq0 + m * th, ak = ak0 + n * th;
+      dial(cx, cy, r, nm, null);
+      arcBetween(cx, cy, 70, ak, aq, C.acc, 3.5);
+      hand(cx, cy, r * 0.85 * Math.hypot(q4[2 * p], q4[2 * p + 1]), aq, C.cyan, 6);
+      hand(cx, cy, r * 0.85 * Math.hypot(k4[2 * p], k4[2 * p + 1]), ak, C.ora, 6);
+      T(`sudut antara = ${fx(deg(aq - ak), 1)}°`, cx, cy + r + 34, { mono: true, size: 18, w: 700, color: C.acc, align: 'center' });
+    });
+    box(1440, 300, 380, 420, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    seq([['q di m = ', C.ink2], [fx(m, 0), C.cyan]], 1470, 350, { size: 24 });
+    seq([['k di n = ', C.ink2], [fx(n, 0), C.ora]], 1470, 396, { size: 24 });
+    T(`m − n = ${fx(m - n, 0)}`, 1470, 442, { mono: true, size: 24, w: 800, color: C.ink });
+    T('skor q·k', 1470, 506, { size: 20, w: 650, color: C.mut });
+    T(fx(score(m, n), 6), 1470, 552, { mono: true, size: 40, w: 800, color: C.yel });
+    alpha(seg(t, 36.6, 37.2), () => { T(`(5, 2) → ${fx(score(5, 2), 6)}`, 1470, 620, { mono: true, size: 19, w: 700, color: C.ink2 }); T(`(2, 5) → ${fx(score(2, 5), 6)}`, 1470, 652, { mono: true, size: 19, w: 700, color: C.ink2 }); T('arah selisih ikut dihitung', 1470, 690, { size: 17, w: 650, color: C.gre }); });
+  });
+}
+
+/* ---------- adegan 4–6: tiga jarum model nyata ---------- */
+const mAt = (t) => { // posisi m: 0 → 64 (pelan), lalu → 4.096 (cepat), lalu → 4L di adegan 5
+  if (t < 50.6) return 64 * seg(t, 43.0, 50.4);
+  if (t < 60) return 64 * Math.pow(L / 64, seg(t, 51.0, 58.0));
+  return L * Math.pow(KX, seg(t, 63.0, 70.0));
+};
+function clocks(t) {
+  const A0 = Math.min(seg(t, 42.4, 43.2), 1 - seg(t, 74.8, 75.4)); if (A0 <= 0) return;
+  const m = mAt(t), names = ['jarum detik', 'jarum menit', 'jarum jam'], focus = seg(t, 60.4, 61.6);
+  alpha(A0, () => {
+    PAIRS.forEach((p, j) => {
+      const th = TH[p], lam = TAU / th, cx = 330 + j * 430, cy = 560, r = 160, a = m * th, dimA = j < 2 ? 1 - 0.65 * focus : 1;
+      alpha(dimA, () => {
+        dial(cx, cy, r, `${names[j]} · pasangan ${p}`, `λ = ${lam < 100 ? fx(lam, 2) : ribu(Math.round(lam))} token`);
+        // jejak sudut yang pernah dilalui selama training (jarum jam)
+        if (j === 2) {
+          const aTrain = L * th; arcBetween(cx, cy, r * 0.62, 0, Math.min(a, aTrain), C.cyan, 9);
+          if (a > aTrain) arcBetween(cx, cy, r * 0.62, aTrain, a, C.red, 9);
+        }
+        const dmdt = (mAt(t + 1 / 60) - mAt(t - 1 / 60)) * 30, fastBlur = (dmdt * th) / 30 > 0.5;
+        if (fastBlur) { dot(cx, cy, r * 0.82, 'rgba(62,199,233,.14)', null); T('berputar terlalu cepat', cx, cy + 4, { size: 17, w: 700, color: C.cyan, align: 'center' }); }
+        else hand(cx, cy, r * 0.82, a, j === 2 && a > L * th ? C.red : C.cyan, 6);
+        const rot = (m * th) / TAU;
+        T(`${rot < 10 ? fx(rot, rot < 1 ? 3 : 2) : ribu(Math.round(rot))} putaran`, cx, cy + r + 66, { mono: true, size: 19, w: 750, color: C.ink, align: 'center' });
+      });
+    });
+    T(`posisi m = ${ribu(Math.round(m))}`, 960, 820, { mono: true, size: 30, w: 800, color: C.yel, align: 'center' });
+    alpha(focus, () => {
+      const cx = 1190, cy = 560, r = 160, aTrain = L * TH[63];
+      T(`saat training (m ≤ ${ribu(L)}): ${fx(deg(aTrain), 1)}°`, 1720, 470, { size: 19, w: 700, color: C.cyan, align: 'right' });
+      T(`diuji di 4L = ${ribu(KX * L)}: ${fx(deg(KX * aTrain), 1)}°`, 1720, 502, { size: 19, w: 700, color: C.red, align: 'right' });
+    });
+  });
+}
+// batang 64 pasangan: merah = mencapai sudut baru di 4L
+function pairBars(t) {
+  const A0 = fade(t, 64.0, 74.8, 0.6, 0.5); if (A0 <= 0) return;
+  alpha(A0, () => {
+    const x0 = 160, y0 = 236, W = 900, bw = W / TH.length;
+    T(`64 pasangan dimensi (head_dim 128): merah = sudut baru di 4L`, x0, y0 - 6, { size: 18, w: 650, color: C.mut });
+    TH.forEach((th, i) => { const isNew = KX * L * th > L * th && L * th < TAU; box(x0 + i * bw + 1, y0 + 14, bw - 2, 28, 2, isNew ? C.red : 'rgba(62,199,233,.55)', null); });
+    T(`pasangan ${FIRST_NEW}–${TH.length - 1}: ${NEW.none} pasangan`, x0 + FIRST_NEW * bw, y0 + 62, { mono: true, size: 16, w: 700, color: C.red });
+  });
+}
+function scene6(t) {
+  const A0 = seg(t, 75.4, 76.2); if (A0 <= 0) return;
+  alpha(A0, () => {
+    const x0 = 230, x1 = 1130, y0 = 720, y1 = 340, sx = (i) => x0 + (i / (TH.length - 1)) * (x1 - x0), ly = (r) => y0 - ((Math.log2(r) + 2.2) / 2.2) * (y0 - y1);
+    box(150, 270, 1060, 560, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T("θ'/θ per pasangan (s = 4): 1 = tetap, 1/4 = diperlambat 4×", 180, 304, { size: 20, w: 700, color: C.ink2 });
+    [[1, '1'], [0.5, '1/2'], [0.25, '1/4']].forEach(([v, s]) => { line(x0, ly(v), x1, ly(v), 'rgba(139,149,169,.15)', 1); T(s, x0 - 14, ly(v), { mono: true, size: 16, w: 650, color: C.mut, align: 'right' }); });
+    [0, 16, 32, 48, 63].forEach((i) => T(String(i), sx(i), y0 + 26, { mono: true, size: 15, w: 600, color: C.mut, align: 'center' }));
+    T('pasangan i (kiri = jarum cepat, kanan = jarum lambat)', (x0 + x1) / 2, y0 + 56, { size: 16, w: 600, color: C.mut, align: 'center' });
+    const ser = [['pi', 'PI', C.yel, null, 76.4], ['ntk', 'NTK-aware', C.cyan, [8, 6], 77.6], ['yarn', 'YaRN', C.acc, null, 78.8]];
+    ser.forEach(([k, nm, col, dash, ta]) => { const a = seg(t, ta, ta + 0.8); if (a <= 0) return; alpha(a, () => { g.save(); g.strokeStyle = col; g.lineWidth = 3.5; if (dash) g.setLineDash(dash); g.beginPath(); MET[k].forEach((v, i) => { const r = v / TH[i], x = sx(i), y = ly(r); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.restore(); }); });
+    // tabel sudut baru
+    box(1260, 330, 560, 380, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('pasangan yang mencapai sudut baru di 4L', 1290, 370, { size: 19, w: 700, color: C.ink2 });
+    [['none', 'tanpa', C.ink2, 76.0], ...ser.map(([k, nm, col, , ta]) => [k, nm, col, ta])].forEach(([k, nm, col, ta], j) => alpha(seg(t, ta + 0.4, ta + 1.0), () => { const y = 430 + j * 58; T(nm, 1290, y, { size: 24, w: 750, color: col }); T(`${NEW[k]} dari ${TH.length}`, 1790, y, { mono: true, size: 24, w: 800, color: C.ink, align: 'right' }); }));
+    alpha(seg(t, 81.0, 81.6), () => { T('PI: tanpa sudut baru, tetapi jarum cepat ikut melambat', 1290, 668, { size: 16, w: 600, color: C.mut }); });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); scene1(t); scene2(t); scene3(t); clocks(t); pairBars(t); scene6(t); });
+Kit.done();
+</script>
+</body>
+</html>

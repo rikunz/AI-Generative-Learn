@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<!-- v-router-moe (M19): satu kalimat melewati router MoE. 90 detik, tanpa suara. Storyboard: research/R19-mixture-of-experts.md §8.
+     Data routing nyata nanowhale-100m (rev 6a3bed5, Apache-2.0) dari aset assets/models/nanowhale-artefak.js, kalimat uji 2
+     (routing.kalimat_uji[1]); DeepSeek-V4-Pro dari aset assets/models/tabel-moe.js (config.json + README: 1,6T / 49B).
+     Penyesuaian storyboard: adegan 2–4 memakai token " harga" karena "Kucing" dipecah tokenizer menjadi "K" + "ucing";
+     adegan 6 menandai posisi kotak yang menyala sebagai ilustrasi. CEK di bawah melempar error bila data aset berubah. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Satu kalimat melewati router MoE</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; } .eq { font-size: 40px; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-router-moe" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M19</b><span>Mixture of Experts</span></div>
+  <div class="foot clip" data-start="0" data-duration="90">routing nyata nanowhale-100m · data Lab 19.1 dan 19.4</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/models/nanowhale-artefak.js"></script>
+<script src="../../../assets/models/tabel-moe.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, ribu, seg } = K;
+
+/* ---------- data aset ---------- */
+const RT = VAI.assets['nanowhale-artefak'].routing, KU = RT.kalimat_uji[1], TM = VAI.assets['tabel-moe'];
+const TOK = KU.tokens.map((t) => t[1]), NT = TOK.length, NL = KU.idx.length, TI = TOK.indexOf(' harga');
+const SC = KU.scores[0][TI], SEL = KU.idx[0][TI], W = KU.w[0][TI], RSF = RT.routed_scaling_factor;
+const setOf = (l, i) => KU.idx[l][i].slice().sort().join('');
+const L2 = { kata: TOK.map((_, i) => i).filter((i) => setOf(2, i) === '13'), lain: TOK.map((_, i) => i).filter((i) => setOf(2, i) === '01') };
+const SIX = [12, 13, 14, 15, 19, 20];                                                     // spasi, 202, 4, koma, spasi, 15
+const changes = (i) => { let c = 0; for (let l = 1; l < NL; l++) if (setOf(l, i) !== setOf(l - 1, i)) c++; return c; };
+const V4 = TM.baris.find((b) => b.repo === 'deepseek-ai/DeepSeek-V4-Pro');
+const wHit = SEL.map((e) => (SC[e] / (SC[SEL[0]] + SC[SEL[1]])) * RSF);
+const near = (a, b, e) => Math.abs(a - b) < e;
+const CEK = NT === 22 && NL === 8 && TI === 16 && RT.E === 4 && RT.k === 2 && RT.shared === 1 && RSF === 1.5 && RT.scoring === 'sqrtsoftplus'
+  && RT.bias_per_layer[0].every((b) => b === 0) && TOK[0] === 'K' && TOK[1] === 'ucing'
+  && near(SC[0], 0.7952, 1e-9) && near(SC[1], 0.2025, 1e-9) && near(SC[2], 0.4731, 1e-9) && near(SC[3], 1.0553, 1e-9)
+  && SEL[0] === 3 && SEL[1] === 0 && near(W[0], 0.8554, 1e-9) && near(W[1], 0.6446, 1e-9) && near(wHit[0], W[0], 5e-4) && near(wHit[1], W[1], 5e-4)
+  && L2.kata.length === 16 && L2.lain.length === 6 && SIX.every((i) => setOf(2, i) === '01') && changes(TI) === 6
+  && V4.expert_per_layer === 384 && V4.aktif_per_token === 6 && V4.shared === 1 && V4.total_resmi_B === 1600 && V4.aktif_resmi_B === 49;
+if (!CEK) throw new Error('data aset nanowhale-artefak / tabel-moe berubah: periksa angka video');
+const shown = (s) => s.replace(/ /g, '·');
+const ECOL = [C.cyan, C.vio, C.yel, C.gre];
+
+/* ---------- teks layar ---------- */
+Kit.title(`Satu kalimat, ${NT} token`, 0.2, 11.6);
+Kit.sub(`Tokenizer nanowhale-100m memecah kalimat ini menjadi ${NT} token. "Kucing" sendiri menjadi dua: "K" dan "ucing". Setiap token berjalan sendiri melewati semua layer.`, 0.9, 11.6);
+Kit.title('Di layer MoE, FFN diganti beberapa expert', 12.1, 24.6);
+Kit.sub(`nanowhale-100m punya ${NL} layer MoE. Di setiap layer ada ${RT.E} expert routed dan ${RT.shared} shared expert, ditambah router kecil yang memilih expert untuk setiap token.`, 12.6, 24.6);
+Kit.title(`Router memberi skor; hanya ${RT.k} dari ${RT.E} expert jalan`, 25.1, 39.6);
+Kit.sub(`Skor token "harga" di layer 0: ${SC.map((v) => fx(v, 2)).join(' · ')}. Dua tertinggi, e${SEL[0]} dan e${SEL[1]}, dijalankan. e1 dan e2 tidur untuk token ini.`, 25.6, 39.6);
+Kit.title('Keluaran = jumlah berbobot + shared expert', 40.1, 51.6);
+Kit.sub(`Bobot = skor terpilih yang dinormalisasi, dikali ${fx(RSF, 1)} (routed_scaling_factor nanowhale): ${fx(W[0], 3)} dan ${fx(W[1], 3)}. Shared expert selalu ikut, untuk semua token.`, 40.6, 51.6);
+Kit.title('Token berbeda, expert berbeda', 52.1, 67.6);
+Kit.sub(`Di layer 2, semua token kata memilih e1 + e3, sedangkan keenam token angka, spasi, dan koma memilih e0 + e1. "harga" sendiri berganti pasangan ${changes(TI)} kali dari ${NL - 1} perpindahan layer.`, 52.6, 67.6);
+Kit.title(`Model 2026: ${V4.aktif_per_token} dari ${V4.expert_per_layer} expert`, 68.1, 79.6);
+Kit.sub(`DeepSeek-V4-Pro memilih ${V4.aktif_per_token} dari ${V4.expert_per_layer} expert routed per token di setiap layer MoE (${fx(100 * V4.aktif_per_token / V4.expert_per_layer, 1)}%), ditambah ${V4.shared} shared expert. Posisi kotak yang menyala hanya ilustrasi.`, 68.6, 79.6);
+Kit.title('Memori ikut total, komputasi ikut yang aktif', 80.1, 90);
+Kit.sub(`README DeepSeek-V4-Pro: 1,6T parameter harus dimuat ke memori, tetapi setiap token hanya menghitung ${V4.aktif_resmi_B}B (${fx(100 * V4.aktif_resmi_B / V4.total_resmi_B, 1)}%), ±${2 * V4.aktif_resmi_B} GFLOP per token. Coba sendiri di Lab 19.1 dan 19.4.`, 80.6, 90);
+
+/* ---------- adegan 1: kalimat → token ---------- */
+const chips = (() => {
+  g.save(); g.font = `700 30px ${MONO}`; const out = []; let x = 160, y = 560; const pad = 22, gap = 12;
+  TOK.forEach((t, i) => { const w = g.measureText(shown(t)).width + pad * 2; if (x + w > 1760) { x = 160; y += 84; } out.push({ x, y, w, i }); x += w + gap; });
+  g.restore(); return out;
+})();
+function sentence(t) {
+  const A = fade(t, 0.5, 12.0, 0.5, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    alpha(1 - seg(t, 3.4, 4.2) * 0.65, () => T(`"${KU.text}"`, 960, 420, { size: 40, w: 700, color: C.ink, align: 'center' }));
+    chips.forEach((c) => {
+      const a = seg(t, 3.6 + c.i * 0.12, 4.1 + c.i * 0.12), isNum = SIX.includes(c.i) && /\d/.test(TOK[c.i]), kuc = c.i < 2;
+      alpha(a, () => { box(c.x, c.y - 30, c.w, 60, 10, kuc ? 'rgba(242,95,180,.18)' : C.panel2, kuc ? C.acc : isNum ? C.yel : C.line2, 2); T(shown(TOK[c.i]), c.x + c.w / 2, c.y + 1, { mono: true, size: 30, w: 700, color: isNum ? C.yel : C.ink, align: 'center' }); });
+    });
+    alpha(seg(t, 7.2, 7.9), () => { const a = chips[0], b = chips[1]; line(a.x, a.y - 42, b.x + b.w, b.y - 42, C.acc, 3); T('"Kucing" = 2 token', a.x, a.y - 64, { size: 22, w: 750, color: C.acc }); });
+    alpha(seg(t, 8.6, 9.3), () => T('· = spasi di depan token', 1760, chips[chips.length - 1].y + 70, { size: 20, w: 650, color: C.mut, align: 'right' }));
+  });
+}
+
+/* ---------- adegan 2–4: satu blok MoE untuk token " harga" ---------- */
+const BX0 = 470, BY0 = 300, BW = 1290, BH = 540, EX = 1080, EW = 230, EH = 70, EY = [356, 456, 556, 656], SY = 768, SX = 1600;
+function block(t) {
+  const A = fade(t, 12.4, 52.0, 0.5, 0.5); if (A <= 0) return;
+  const open = seg(t, 15.0, 17.5), score = seg(t, 27.0, 31.0), pick = seg(t, 32.5, 33.5), flow = seg(t, 41.5, 44.0);
+  alpha(A, () => {
+    box(BX0, BY0, BW, BH, 22, 'rgba(20,24,33,.6)', C.line2, 2);
+    T('satu layer MoE · nanowhale-100m · layer 0', BX0 + 24, BY0 + 30, { size: 20, w: 700, color: C.mut });
+    // token masuk
+    const tx = lerp(150, 230, seg(t, 12.6, 14.0));
+    box(tx - 90, 532, 180, 64, 12, 'rgba(242,95,180,.18)', C.acc, 2.5); T('·harga', tx, 565, { mono: true, size: 30, w: 800, color: C.ink, align: 'center' });
+    arrow(tx + 96, 564, 640, 564, C.ink2, 3, 14);
+    // router
+    box(650, 462, 250, 222, 16, 'rgba(62,199,233,.10)', C.cyan, 2.5);
+    T('router', 775, 500, { size: 24, w: 800, color: C.cyan, align: 'center' });
+    T('W_r · x → 4 skor', 775, 534, { mono: true, size: 17, w: 700, color: C.ink2, align: 'center' });
+    // skor sebagai batang kecil di dalam router
+    if (score > 0) for (let e = 0; e < 4; e++) {
+      const bh = 70 * (SC[e] / 1.2) * score, bx = 690 + e * 46, by = 648, on = SEL.includes(e);
+      box(bx, by - bh, 32, bh, 4, on && pick > 0 ? ECOL[e] : 'rgba(195,202,215,.45)', null);
+      T(fx(SC[e] * score, 2), bx + 16, by - bh - 12, { mono: true, size: 14, w: 800, color: on && pick > 0 ? ECOL[e] : C.ink2, align: 'center' });
+      T('e' + e, bx + 16, by + 16, { mono: true, size: 14, w: 700, color: C.mut, align: 'center' });
+    }
+    // FFN tunggal → 4 expert + shared
+    const cy = lerp(556, 0, 0);
+    for (let e = 0; e < 4; e++) {
+      const y = lerp(506, EY[e], open), on = SEL.includes(e), lit = pick > 0 && on, dim = pick > 0 && !on;
+      alpha(open > 0 ? 1 : 0, () => {
+        box(EX, y, EW, EH, 12, lit ? 'rgba(63,208,147,.16)' : C.panel2, lit ? ECOL[e] : C.line2, lit ? 3 : 2);
+        T(`expert e${e}`, EX + EW / 2, y + EH / 2 + 1, { size: 22, w: 800, color: dim ? C.mut : C.ink, align: 'center' });
+        if (dim) T('tidur', EX + EW + 14, y + EH / 2, { size: 18, w: 700, color: C.mut });
+      });
+      // garis router → expert terpilih
+      if (lit) alpha(pick, () => arrow(900, 565, EX - 6, y + EH / 2, ECOL[e], 2.5, 12));
+    }
+    if (open < 1) alpha(1 - open, () => { box(EX, 506, EW, EH * 2, 12, C.panel2, C.line2, 2); T('FFN', EX + EW / 2, 506 + EH, { size: 26, w: 800, color: C.ink, align: 'center' }); });
+    alpha(open, () => { box(EX, SY, EW, EH - 6, 12, 'rgba(166,140,255,.14)', C.vio, 2.5); T('shared expert', EX + EW / 2, SY + 22, { size: 21, w: 800, color: C.vio, align: 'center' }); T('selalu jalan', EX + EW / 2, SY + 46, { size: 16, w: 700, color: C.ink2, align: 'center' }); });
+    // jumlahan berbobot
+    if (flow > 0) {
+      dot(SX, 560, 40, 'rgba(20,24,33,.98)', C.ink, 3); T('Σ', SX, 562, { size: 36, w: 800, color: C.ink, align: 'center' });
+      SEL.forEach((e, j) => { const y = EY[e] + EH / 2, lw = 3 + 10 * W[j] * flow; g.save(); g.lineWidth = lw; g.strokeStyle = ECOL[e]; g.beginPath(); g.moveTo(EX + EW, y); g.lineTo(SX - 42, 560 + (y - 560) * 0.2); g.stroke(); g.restore();
+        alpha(flow, () => T(`× ${fx(W[j], 3)}`, EX + EW + 120, y + (j ? 26 : -22), { mono: true, size: 22, w: 800, color: ECOL[e] })); });
+      g.save(); g.lineWidth = 4; g.strokeStyle = C.vio; g.beginPath(); g.moveTo(EX + EW, SY + 30); g.lineTo(SX, SY + 30); g.lineTo(SX, 602); g.stroke(); g.restore();
+      alpha(seg(t, 44.5, 45.3), () => { arrow(SX + 42, 560, 1745, 560, C.ink, 3, 14); T('keluaran', 1745, 520, { size: 20, w: 750, color: C.ink, align: 'right' }); });
+      alpha(seg(t, 46.0, 46.8), () => seq([['y = ', C.ink2], [fx(W[0], 3) + '·E' + SEL[0] + '(x)', ECOL[SEL[0]]], [' + ', C.ink2], [fx(W[1], 3) + '·E' + SEL[1] + '(x)', ECOL[SEL[1]]], [' + ', C.ink2], ['S(x)', C.vio]], BX0 + 24, BY0 + BH - 74, { size: 26 }));
+      alpha(seg(t, 47.2, 48.0), () => T(`jumlah bobot routed: ${fx(W[0], 3)} + ${fx(W[1], 3)} = ${fx(RSF, 1)}`, BX0 + 24, BY0 + BH - 34, { mono: true, size: 20, w: 800, color: C.mut }));
+    }
+  });
+}
+Kit.eq('s_i = \\sqrt{\\mathrm{softplus}(z_i)}', 33.5, 39.6, { left: '1400px', top: '345px', fontSize: '34px' });
+
+/* ---------- adegan 5: semua token × semua layer ---------- */
+const GX = 250, GY = 340, CW = (1760 - GX) / NT, RH = 58;
+function grid(t) {
+  const A = fade(t, 52.4, 68.0, 0.5, 0.5); if (A <= 0) return;
+  const hl = seg(t, 57.5, 58.5);
+  alpha(A, () => {
+    TOK.forEach((tk, i) => { const x = GX + i * CW + CW / 2; g.save(); g.translate(x, GY - 14); g.rotate(-PI / 4); T(shown(tk), 0, 0, { mono: true, size: 18, w: 700, color: SIX.includes(i) && hl > 0 ? C.yel : i === TI ? C.acc : C.ink2, align: 'left' }); g.restore(); });
+    for (let l = 0; l < NL; l++) {
+      const y = GY + l * RH, a = seg(t, 53.0 + l * 0.35, 53.5 + l * 0.35);
+      alpha(a, () => {
+        T(`layer ${l}`, GX - 20, y + RH / 2, { size: 18, w: 700, color: l === 2 && hl > 0 ? C.yel : C.mut, align: 'right' });
+        for (let i = 0; i < NT; i++) {
+          const x = GX + i * CW + 4, sel = KU.idx[l][i], sq = (CW - 8 - 9) / 4;
+          for (let e = 0; e < 4; e++) box(x + e * (sq + 3), y + RH / 2 - sq / 2, sq, sq, 3, sel.includes(e) ? ECOL[e] : 'rgba(58,67,88,.55)', null);
+        }
+      });
+    }
+    alpha(hl, () => { box(GX - 4, GY + 2 * RH + 2, NT * CW + 8, RH - 4, 8, null, C.yel, 2.5); SIX.forEach((i) => box(GX + i * CW + 1, GY - 4, CW - 2, NL * RH + 8, 6, null, 'rgba(246,196,69,.55)', 1.5)); });
+    alpha(seg(t, 61.0, 61.8), () => { box(GX + TI * CW + 1, GY - 4, CW - 2, NL * RH + 8, 6, null, C.acc, 2.5); });
+    // legenda warna expert
+    [0, 1, 2, 3].forEach((e) => { box(GX + e * 120, GY + NL * RH + 26, 20, 20, 4, ECOL[e], null); T('e' + e, GX + e * 120 + 30, GY + NL * RH + 37, { mono: true, size: 18, w: 700, color: C.ink2 }); });
+    T('kotak berwarna = 2 expert yang dipilih router (top-2)', GX + 500, GY + NL * RH + 37, { size: 18, w: 650, color: C.mut });
+  });
+}
+
+/* ---------- adegan 6: 384 expert ---------- */
+const NC = 32, NR = 12, Q = 30, QG = 6, QX = 160, QY = 330;
+const LIT = (() => { let s = 7, r = () => ((s = (s * 1103515245 + 12345) >>> 0) / 4294967296); const out = new Set(); while (out.size < V4.aktif_per_token) out.add(Math.floor(r() * V4.expert_per_layer)); return out; })();
+function many(t) {
+  const A = fade(t, 68.4, 80.0, 0.5, 0.5); if (A <= 0) return;
+  const grow = seg(t, 68.6, 71.0), lit = seg(t, 72.0, 73.0);
+  alpha(A, () => {
+    for (let n = 0; n < V4.expert_per_layer; n++) {
+      const c = n % NC, r = Math.floor(n / NC), a = clamp(grow * 1.4 - (r / NR) * 0.4, 0, 1), on = LIT.has(n) && lit > 0;
+      alpha(a, () => box(QX + c * (Q + QG), QY + r * (Q + QG), Q, Q, 4, on ? C.gre : 'rgba(58,67,88,.7)', on ? '#fff' : null, 1.5));
+    }
+    alpha(lit, () => { const sx = QX + NC * (Q + QG) + 30; box(sx, QY, Q * 1.6, Q * 1.6, 6, C.vio, '#fff', 1.5); T('shared', sx + Q * 0.8, QY + Q * 1.6 + 22, { size: 18, w: 750, color: C.vio, align: 'center' }); });
+    const RX = 1420;
+    alpha(seg(t, 73.0, 73.8), () => {
+      T('DeepSeek-V4-Pro · config.json', RX, QY + 10, { size: 20, w: 700, color: C.mut });
+      seq([[String(V4.aktif_per_token), C.gre], [' / ', C.ink2], [String(V4.expert_per_layer), C.ink]], RX, QY + 70, { size: 54 });
+      T(`= ${fx(100 * V4.aktif_per_token / V4.expert_per_layer, 2)}% expert routed`, RX, QY + 130, { size: 24, w: 750, color: C.ink2 });
+      T(`+ ${V4.shared} shared expert`, RX, QY + 168, { size: 24, w: 750, color: C.vio });
+      T(`nanowhale tadi: 2 / 4 = 50%`, RX, QY + 230, { size: 21, w: 700, color: C.mut });
+    });
+  });
+}
+
+/* ---------- adegan 7: memori vs komputasi ---------- */
+function bars(t) {
+  const A = seg(t, 80.4, 81.2); if (A <= 0) return;
+  alpha(A, () => {
+    const x0 = 520, Wb = 1040, y1 = 440, y2 = 600, frac = V4.aktif_resmi_B / V4.total_resmi_B;
+    T('DeepSeek-V4-Pro (README: 1,6T / 49B)', 160, 340, { size: 22, w: 700, color: C.mut });
+    T('dimuat ke memori', x0 - 20, y1, { size: 24, w: 750, color: C.ink, align: 'right' }); T('semua expert', x0 - 20, y1 + 30, { size: 18, w: 650, color: C.mut, align: 'right' });
+    box(x0, y1 - 30, Wb * seg(t, 81.0, 82.6), 60, 6, C.ora, null);
+    alpha(seg(t, 82.4, 83.0), () => T('1,6T parameter', x0 + Wb + 16, y1, { mono: true, size: 24, w: 800, color: C.ora }));
+    T('dihitung per token', x0 - 20, y2, { size: 24, w: 750, color: C.ink, align: 'right' }); T('expert yang menyala', x0 - 20, y2 + 30, { size: 18, w: 650, color: C.mut, align: 'right' });
+    alpha(seg(t, 83.4, 84.0), () => { box(x0, y2 - 30, Math.max(4, Wb * frac * seg(t, 83.4, 84.6)), 60, 6, C.gre, null); T(`${V4.aktif_resmi_B}B (${fx(100 * frac, 1)}%) · ±${2 * V4.aktif_resmi_B} GFLOP per token`, x0 + Wb * frac + 18, y2, { mono: true, size: 24, w: 800, color: C.gre }); });
+    alpha(seg(t, 85.0, 85.8), () => T('Memori menentukan GPU yang harus disiapkan; parameter aktif menentukan kecepatan dan biaya per token.', 160, 740, { size: 24, w: 700, color: C.ink2 }));
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); sentence(t); block(t); grid(t); many(t); bars(t); });
+Kit.done();
+</script>
+</body>
+</html>

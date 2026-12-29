@@ -1,0 +1,1618 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M13 · GPT dari Nol: Model, Training Loop &amp; Sampling — Generative AI Engineering</title>
+<meta name="description" content="Merakit GPT lengkap dalam beberapa ratus baris: konfigurasi, model dua preset, data, training loop beranotasi (tidak dilatih), sampling, KV cache, memuat bobot GPT-2, dan menelusuri setiap tensor model 260 ribu parameter di browser.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .box.gray { fill: var(--panel-3); stroke: var(--line-2); }
+  .dg .box.swap { stroke: var(--yellow); stroke-width: 2.2; stroke-dasharray: 6 4; }
+  .dg .ln.thick { stroke-width: 3.2; } .dg .ln.red { stroke: var(--red); } .dg .ln.yellow { stroke: var(--yellow); }
+  .dg .ah.cyan { fill: var(--cyan); } .dg .ah.violet { fill: var(--violet); } .dg .ah.green { fill: var(--green); } .dg .ah.red { fill: var(--red); }
+  .dg .t.sm { font-size: 12px; } .dg .s.ink { fill: var(--ink-2); } .dg .s.lg { font-size: 12.5px; }
+  .dg .plus { fill: var(--panel); stroke: var(--cyan); stroke-width: 2; }
+  .dg .cell { fill: var(--panel-2); stroke: var(--line-2); stroke-width: 1; }
+  .dg .cell.k { fill: var(--violet-soft); stroke: var(--violet); } .dg .cell.v { fill: var(--green-soft); stroke: var(--green); }
+  .dg .cell.new { fill: var(--accent-soft); stroke: var(--accent); }
+  .dg .cell.hl { fill: var(--yellow-soft); stroke: var(--yellow); }
+  .dg .grid-ln { stroke: var(--line); stroke-width: 1; }
+  .m13-num td, .m13-num th { font-variant-numeric: tabular-nums; }
+  .m13-num td.r, .m13-num th.r { text-align: right; }
+  .lab .stage-cap { font-size: 13.5px; color: var(--muted); margin: 8px 0 0; }
+  .lab > .src-date { margin: 0 18px 14px; }
+  .lab .info-panel table { width: 100%; border-collapse: collapse; }
+  .lab .info-panel code { font-size: 12px; overflow-wrap: anywhere; }
+  .m13-honest { margin: 10px 18px 0; padding: 8px 12px; border-left: 3px solid var(--yellow); background: var(--yellow-soft); border-radius: 6px; font-size: 13.5px; color: var(--ink-2); }
+  .m13-code { font: 500 12.5px/1.5 var(--font-mono); border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 6px 0; overflow-x: auto; }
+  .m13-code .cl { display: grid; grid-template-columns: 2.2em minmax(0, 1fr); gap: 0 8px; padding: 1px 10px 1px 4px; cursor: pointer; white-space: pre; color: var(--ink-2); border-left: 3px solid transparent; }
+  .m13-code .cl > i { font-style: normal; color: var(--faint); text-align: right; user-select: none; }
+  .m13-code .cl:hover { background: var(--panel-2); }
+  .m13-code .cl.on { background: var(--accent-soft); color: var(--ink); border-left-color: var(--accent); }
+  .m13-code .cl.off { opacity: .45; }
+  .m13-code .cm { color: var(--muted); }
+  .m13-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; font-size: 13px; }
+  .m13-grid label { display: grid; gap: 2px; color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; }
+  .lab-controls input[type=number], .lab-controls input[type=text], .m13-grid select { width: 100%; min-width: 0; font: 500 13px var(--font-mono); padding: 5px 6px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); }
+  .m13-params { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; background: var(--panel); }
+  .m13-params > summary { cursor: pointer; font-size: 13.5px; color: var(--ink-2); font-weight: 600; }
+  .m13-params[open] > summary { margin-bottom: 8px; }
+  .m13-pairs { font: 500 12.5px/1.6 var(--font-mono); color: var(--ink-2); max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg); }
+  .m13-pairs div { overflow-wrap: anywhere; }
+  .m13-pairs b { color: var(--accent); }
+  .m13-pairs .ctx { color: var(--cyan); }
+  .m13-status { font-weight: 700; }
+  .m13-status.ok { color: var(--green); } .m13-status.no { color: var(--red); }
+  .m13-gen { font: 500 14px/1.7 var(--font-mono); border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 10px 12px; min-height: 96px; overflow-wrap: anywhere; }
+  .m13-gen span { cursor: pointer; border-radius: 4px; padding: 1px 0; }
+  .m13-gen span.pr { color: var(--cyan); }
+  .m13-gen span.sel { outline: 2px solid var(--accent); }
+  .m13-bar { height: 10px; border-radius: 6px; background: var(--panel-3); overflow: hidden; margin-top: 4px; }
+  .m13-bar > i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .15s; }
+  .m13-kvt { font: 500 12px var(--font-mono); color: var(--ink-2); }
+  .m13-steps { font-size: 13.5px; color: var(--ink-2); }
+  .m13-steps b { color: var(--ink); }
+  .m13-steps code { font-size: 12px; }
+  .v3-host { height: 520px; }
+  #lab-telusur-token-3d .lab-controls > .info-panel { grid-column: 1 / -1; min-height: 0; }
+  #lab-telusur-token-3d .lab-controls { align-items: start; }
+  @media (max-width: 760px) { .v3-host { height: 440px; } }
+</style>
+</head>
+<body class="course" data-module="m13" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M13</span><span data-mod-part></span></div>
+      <h1>GPT dari Nol: Model, Training Loop &amp; Sampling</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> bisakah kita menulis seluruh <span data-g="GPT">GPT</span> dalam ±300 baris dan mengerti setiap barisnya? Bisa. Kelas yang kita rakit di modul ini memuat bobot GPT-2 resmi (124.439.808 parameter) dengan logit yang cocok sampai 4,6·10⁻⁵, memuat model 260 ribu parameter yang berjalan di browser ini, dan lolos smoke test dalam dua detik. Langkah training ditulis lengkap dan dijelaskan baris demi baris, tetapi tidak dijalankan sebagai training sungguhan.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-pembuka">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-telusur-token-3d">Langsung ke lab utama</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m13"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>10 tujuan</small></h3>
+          <ol>
+            <li>Merakit model dari komponen M10–M12: konfigurasi, embedding, tumpukan blok, norm akhir, <code>lm_head</code>, inisialisasi, weight tying; <code>forward</code> mengembalikan <code>(logits, loss)</code>.</li>
+            <li>Menyiapkan data teks → token ID → berkas biner, mengambil batch <code>(x, y)</code>, dan menjelaskan mengapa satu sekuens sepanjang T memberi T contoh.</li>
+            <li>Membaca training loop produksi mini baris demi baris: kelompok weight decay, warmup + cosine, akumulasi gradien, clipping, autocast, evaluasi, checkpoint, logging.</li>
+            <li>Menjalankan pemeriksaan kewarasan: loss awal ≈ \(\ln V\), overfit satu batch, loss smoke test turun.</li>
+            <li>Membaca hasil training yang dipublikasikan, lengkap dengan tanggal dan perangkat kerasnya.</li>
+            <li>Menulis loop generasi autoregresif dengan pemotongan konteks, temperature, dan top-k.</li>
+            <li>Mengimplementasikan KV cache dan membuktikan keluarannya identik dengan versi tanpa cache.</li>
+            <li>Memuat bobot GPT-2 resmi ke kelas buatan sendiri dan mencocokkan logitnya.</li>
+            <li>Menelusuri setiap tensor model kecil sungguhan untuk satu token.</li>
+            <li>Memilih implementasi acuan yang tepat untuk belajar lebih lanjut.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-teks seg-tokenizer seg-id seg-embedding seg-posisi seg-norm seg-mixer seg-residual seg-ffn seg-norm-akhir seg-unembedding seg-logit seg-sampling seg-token ring-training ring-inferensi"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- ===================================================================== PEMBUKA -->
+<section class="sec" id="s-pembuka" data-title="Peta modul dan label kode">
+  <h2>Peta modul: satu kelas, tiga bukti, empat label</h2>
+  <p>Modul M10 sampai M12 memberimu komponennya: self-attention, informasi posisi, dan blok Transformer. Modul ini merakitnya menjadi model utuh, lalu melakukan semua yang dilakukan orang terhadap sebuah GPT: menyiapkan data, menulis training loop, memeriksa kewarasan, membangkitkan teks, mempercepat generasi dengan KV cache, dan memuat bobot milik orang lain. Seluruh peta anatomi menyala di atas, karena kali ini semua bagiannya kita sentuh.</p>
+  <p>Mesin pembuat kursus tidak punya GPU, dan pemilik kursus meminta langkah training ditulis sebagai kode yang dijelaskan, bukan dijalankan. Jadi kebenaran kode dibuktikan dengan tiga cara yang semuanya bisa dijalankan di CPU dalam hitungan detik:</p>
+  <ol class="steps">
+    <li><b>Paritas dengan GPT-2 resmi.</b> Bobot <code>openai-community/gpt2</code> dimuat ke kelas kita; logitnya dibandingkan dengan <code>transformers</code>. Selisih maksimum 4,58·10⁻⁵ di semua posisi tiga kalimat.</li>
+    <li><b>Paritas dengan model 260 ribu parameter.</b> Checkpoint publik stories260K dimuat ke preset gaya Llama; logitnya dibandingkan dengan inferensi numpy yang ditulis terpisah mengikuti <code>run.c</code>. Selisih maksimum 1,05·10⁻⁵. Model yang sama berjalan di halaman ini lewat library <code>LM</code>.</li>
+    <li><b>Smoke test.</b> Konfigurasi 8.256 parameter dilatih 20 langkah pada Bahasa Mini: loss mulai di sekitar \(\ln 88 = 4{,}48\) dan turun ke 3,1–3,3 dalam ±0,1 detik.</li>
+  </ol>
+  <p>Setiap blok kode di halaman ini diberi label tingkat verifikasi. Labelnya jujur: bila sebuah baris hanya bisa berjalan di GPU, labelnya mengatakan begitu.</p>
+  <div class="verif-legend">
+    <span class="verif v-dijalankan">dijalankan</span><span>kode dan keluaran nyata dari mesin pembuat kursus (25 Des 2026, torch 2.16.0+cpu)</span>
+    <span class="verif v-smoke">smoke ≤ 60 dtk</span><span>training pada model dan data mainan, hanya untuk membuktikan kode tidak rusak</span>
+    <span class="verif v-introspeksi">introspeksi</span><span>impor dan signature dicek di venv kursus</span>
+    <span class="verif v-tidak-dijalankan">tidak dijalankan</span><span>butuh GPU atau compiler yang tidak ada di mesin pembuat; alasannya disebut</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Berkas</th><th>Isi</th><th>Tingkat</th></tr></thead>
+      <tbody>
+        <tr><td><code>project/llm_mini/model.py</code></td><td><code>GPTConfig</code>, <code>CONFIGS</code>, kelas <code>GPT</code> dua preset, pemuat bobot GPT-2 dan llama2.c</td><td>dijalankan + smoke</td></tr>
+        <tr><td><code>project/llm_mini/prepare_mini.py</code></td><td>Bahasa Mini → <code>train.bin</code>, <code>val.bin</code></td><td>dijalankan</td></tr>
+        <tr><td><code>project/llm_mini/train.py</code></td><td>training loop gaya nanoGPT (cabang GPU tidak dijalankan)</td><td>smoke</td></tr>
+        <tr><td><code>project/llm_mini/sample.py</code></td><td>sampling tanpa dan dengan KV cache</td><td>dijalankan</td></tr>
+        <tr><td><code>project/tests/test_smoke_pretrain.py</code></td><td>enam uji asap, ±2 detik</td><td>smoke</td></tr>
+        <tr><td><code>code/kewarasan.py</code>, <code>stories260k_torch.py</code>, <code>kv_cache_uji.py</code>, <code>muat_gpt2.py</code></td><td>pemeriksaan kewarasan dan tiga uji paritas; perintah dan keluaran lengkap di <code>code/README.md</code></td><td>smoke / dijalankan</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Komponen tidak ditulis ulang: <code>model.py</code> mengimpor <code>Block</code> dan <span data-g="RMSNorm"><code>RMSNorm</code></span> dari <code>blocks.py</code> (<a href="../m12-blok-transformer/index.html#s-masuk-keluar">M12</a>), yang di dalamnya memakai <code>CausalSelfAttention</code> dari <code>attention.py</code> (<a href="../m10-self-attention/index.html#s-implementasi">M10</a>), dan tabel <span data-g="RoPE">RoPE</span> dari <code>rope.py</code> (<a href="../m11-posisi/index.html#s-rope">M11</a>). Isi <code>model.py</code> sendiri ±170 baris di luar pemuat bobot (±115 baris kode, sisanya docstring, komentar, dan baris kosong); <code>train.py</code> 165 baris, <code>sample.py</code> 96 baris.</p>
+</section>
+
+<!-- ===================================================================== 1. RAKIT MODEL -->
+<section class="sec" id="s-rakit-model" data-title="Konfigurasi dan kelas model">
+  <h2>Merakit model: konfigurasi, satu kelas, dua preset</h2>
+
+  <h3>GPT dalam satu rumus</h3>
+  <p>GPT adalah mesin tebak-token-berikutnya. Ia membaca deretan <span data-g="Token">token</span> dan mengeluarkan satu distribusi peluang untuk token sesudahnya. Teks panjang dibangkitkan dengan mengulang tebakan itu. Secara formal, GPT adalah Transformer <span data-g="Decoder-only">decoder-only</span> dengan <span data-g="Causal mask">causal mask</span> yang dilatih memaksimalkan peluang teks:</p>
+  $$p(x_1,\dots,x_T)=\prod_{t=1}^{T} p_\theta(x_t \mid x_{&lt;t}),\qquad \mathcal{L}(\theta)=-\frac{1}{BT}\sum_{b=1}^{B}\sum_{t=1}^{T}\ln p_\theta\big(y_{b,t}\mid x_{b,1},\dots,x_{b,t}\big)$$
+  <dl class="eq-explain">
+    <dt>\(x_{b,t}\)</dt><dd>token ke-\(t\) pada baris ke-\(b\) sebuah batch berukuran \(B\) baris × \(T\) token</dd>
+    <dt>\(y_{b,t}\)</dt><dd>target: token sesudahnya, \(y_{b,t} = x_{b,t+1}\)</dd>
+    <dt>\(p_\theta\)</dt><dd>peluang dari model dengan parameter \(\theta\); diperoleh dari <span data-g="Logit">logit</span> lewat <span data-g="Softmax">softmax</span></dd>
+    <dt>\(\mathcal{L}\)</dt><dd>rata-rata <span data-g="Cross-entropy">cross-entropy</span> atas \(B \cdot T\) posisi, dalam nat per token</dd>
+  </dl>
+  <p>Nama "GPT" berasal dari Radford dkk. (2018). Arsitektur yang kita rakit mengikuti GPT-2 (Radford dkk., 2019): GPT-1 dengan LayerNorm dipindah ke depan tiap sub-blok, satu LayerNorm tambahan sesudah blok terakhir, vocabulary 50.257, dan konteks 1.024. Contoh angka yang bisa kamu cocokkan nanti di lab: model 260K yang diberi "Once upon a time" (ID <code>[1, 403, 407, 261, 378]</code>) memberi peluang 0,9688 untuk <code>','</code>, 0,0287 untuk <code>' there'</code>, dan 0,0003 untuk <code>' in'</code> sebagai token keenam.</p>
+  <div class="callout intuition">
+    <p>Satu forward tidak "memahami seluruh kalimat lalu menjawab". Ia menghasilkan satu distribusi per posisi, tidak lebih. Jawaban panjang adalah rantai tebakan, dan setiap mata rantainya bisa kamu lihat di lab Bagian 10.</p>
+  </div>
+
+  <h3>Konfigurasi: tiga belas angka yang menentukan model</h3>
+  <p><code>GPTConfig</code> adalah dataclass kecil. Setiap field-nya akan muncul lagi sebagai shape tensor atau sebagai saklar arsitektur.</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/model.py (GPTConfig, CONFIGS)" data-verif="dijalankan" data-verif-note="dibuat dan dihitung parameternya di venv kursus">
+<script type="text/plain">
+@dataclass
+class GPTConfig:
+    vocab_size: int = 88
+    block_size: int = 32
+    n_layer: int = 2
+    n_head: int = 2
+    n_kv_head: int | None = None      # None → n_head (MHA); lebih kecil → GQA
+    n_embd: int = 32
+    d_ff: int | None = None           # None: gpt2 → 4d; llama → int(2·4d/3) dibulatkan ke kelipatan 4
+    style: str = "gpt2"               # "gpt2" | "llama"
+    bias: bool = True
+    dropout: float = 0.0
+    norm_eps: float = 1e-5
+    rope_theta: float = 10000.0
+    tie_weights: bool = True
+
+    def __post_init__(self):
+        if self.n_kv_head is None:
+            self.n_kv_head = self.n_head
+        if self.d_ff is None:
+            h = int(2 * 4 * self.n_embd / 3)
+            self.d_ff = 4 * self.n_embd if self.style == "gpt2" else 4 * ((h + 3) // 4)
+
+CONFIGS = {
+    "mini": GPTConfig(vocab_size=88, block_size=32, n_layer=2, n_head=2, n_embd=32),
+    "smoke": GPTConfig(vocab_size=88, block_size=16, n_layer=2, n_head=2, n_embd=16),
+    "stories260k": GPTConfig(vocab_size=512, block_size=512, n_layer=5, n_head=8, n_kv_head=4,
+                             n_embd=64, d_ff=172, style="llama", bias=False),
+    "gpt2-small": GPTConfig(vocab_size=50257, block_size=1024, n_layer=12, n_head=12, n_embd=768),
+}
+</script>
+    <ol class="ann">
+      <li data-lines="3-8">V, konteks maksimum (<span data-g="Block size">block size</span>), jumlah layer L, jumlah query head H, jumlah KV head K, lebar residual d. Lebar FFN \(d_{ff}\) dihitung otomatis bila kosong.</li>
+      <li data-lines="10">Satu saklar memilih "bumbu": <code>"gpt2"</code> atau <code>"llama"</code>. Kelasnya tetap satu.</li>
+      <li data-lines="20-22">Rumus llama2.c: \(\lfloor 2 \cdot 4 \cdot 64/3\rfloor = 170\), dibulatkan ke kelipatan 4 → 172 untuk stories260K.</li>
+      <li data-lines="24-30">Empat preset kursus. <code>mini</code> dipakai lab training dan default <code>train.py</code>; <code>smoke</code> dipakai uji asap; dua lainnya untuk memuat checkpoint publik.</li>
+    </ol>
+  </div>
+
+  <h3>Satu kelas, dua preset: hanya empat komponen yang berganti</h3>
+  <p>GPT-2 (2019) dan model gaya Llama (yang dipakai stories260K) sering dianggap dua arsitektur berbeda. Tabel berikut memperlihatkan bahwa urutan kotaknya sama persis; yang berganti hanya isi empat kotak, ditambah dua saklar kecil.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Komponen</th><th>Preset <code>gpt2</code> (GPT-2 2019)</th><th>Preset <code>llama</code> (stories260K)</th><th>Pemilik konsep</th></tr></thead>
+      <tbody>
+        <tr><td><b>1. Posisi</b></td><td><code>wpe</code>: embedding posisi terlatih, ditambahkan ke <code>wte</code></td><td>RoPE pada q dan k, pasangan bertetangga (konvensi llama2.c)</td><td><a href="../m11-posisi/index.html#s-rope">M11</a></td></tr>
+        <tr><td><b>2. Normalisasi</b></td><td><code>nn.LayerNorm</code> (eps 1e-5)</td><td><code>RMSNorm</code> (eps 1e-5)</td><td><a href="../m12-blok-transformer/index.html#s-normalisasi">M12</a></td></tr>
+        <tr><td><b>3. FFN</b></td><td><code>c_fc</code> → <span data-g="GELU">GELU</span> (tanh) → <code>c_proj</code>, \(d_{ff} = 4d\)</td><td>SwiGLU: <code>w2(silu(w1 x) * w3 x)</code>, \(d_{ff} = 172\)</td><td><a href="../m12-blok-transformer/index.html#s-ffn">M12</a></td></tr>
+        <tr><td><b>4. Attention</b></td><td>MHA (K = H = 12)</td><td>GQA (H = 8 query head, K = 4 KV head)</td><td><a href="../m10-self-attention/index.html#s-multihead">M10</a>, <a href="../m17-efisiensi-attention/index.html#s-mqa-gqa">M17</a></td></tr>
+        <tr><td>Bias pada Linear</td><td>ya</td><td>tidak</td><td>M12</td></tr>
+        <tr><td>Weight tying</td><td>ya</td><td>ya</td><td>M12</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Kelas kursus memakai satu proyeksi gabungan <code>c_attn</code> berukuran \((H + 2K)\cdot d_{head}\): 2.304 untuk GPT-2 (\(3 \times 768\)) dan 128 untuk stories260K (\(64 + 2 \times 32\)). Pilihan kecil ini berbuah besar di Bagian 9: memuat GPT-2 cukup dengan transpose, dan memuat stories260K cukup dengan menyambung tiga matriks <code>wq</code>, <code>wk</code>, <code>wv</code> sepanjang sumbu keluaran.</p>
+
+  <h3>Kelas <code>GPT</code>: dari ID ke logit</h3>
+  <div class="code" data-lang="python" data-file="project/llm_mini/model.py (class GPT)" data-verif="dijalankan" data-verif-note="paritas logit GPT-2 dan stories260K; smoke test">
+<script type="text/plain">
+class GPT(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        mods = dict(wte=nn.Embedding(config.vocab_size, config.n_embd))         # token → vektor
+        if config.style == "gpt2":
+            mods["wpe"] = nn.Embedding(config.block_size, config.n_embd)       # posisi terlatih
+        mods["drop"] = nn.Dropout(config.dropout)
+        mods["h"] = nn.ModuleList([Block(config) for _ in range(config.n_layer)])
+        mods["ln_f"] = _norm(config)                                            # LayerNorm | RMSNorm
+        self.transformer = nn.ModuleDict(mods)
+        self.lm_head = nn.Linear(config.n_embd, config.vocab_size, bias=False)  # unembedding
+        if config.tie_weights:
+            self.transformer.wte.weight = self.lm_head.weight                   # weight tying
+        if config.style == "llama":                                             # RoPE: tabel cos/sin (M11)
+            cos, sin = build_rope_cache(config.block_size, config.n_embd // config.n_head,
+                                        base=config.rope_theta)
+            self.register_buffer("rope_cos", cos, persistent=False)
+            self.register_buffer("rope_sin", sin, persistent=False)
+        self.apply(self._init_weights)                                          # N(0; 0,02), bias nol
+        for pn, p in self.named_parameters():                                   # scaled residual init
+            if pn.endswith("c_proj.weight") or pn.endswith("w2.weight"):
+                nn.init.normal_(p, mean=0.0, std=0.02 / math.sqrt(2 * config.n_layer))
+
+    def forward(self, idx, targets=None, cache=None):
+        B, T = idx.shape
+        start = cache["pos"] if cache is not None else 0
+        if start + T > self.config.block_size:
+            raise ValueError("konteks melebihi block_size")
+        x = self.transformer.wte(idx)                                           # (B, T, d)
+        if self.config.style == "gpt2":
+            x = x + self.transformer.wpe(torch.arange(start, start + T, device=idx.device))
+        x = self.transformer.drop(x)
+        rope = None
+        if self.config.style == "llama":
+            rope = (self.rope_cos[start:start + T], self.rope_sin[start:start + T])
+        for i, block in enumerate(self.transformer.h):
+            x = block(x, rope=rope, cache=None if cache is None else cache["layers"][i], start_pos=start)
+        logits = self.lm_head(self.transformer.ln_f(x))                         # (B, T, V)
+        loss = None
+        if targets is not None:
+            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1), ignore_index=-100)
+        if cache is not None:
+            cache["pos"] = start + T
+        return logits, loss
+</script>
+    <ol class="ann">
+      <li data-lines="5-11"><code>ModuleDict</code> dan <code>ModuleList</code> mendaftarkan submodul, sehingga nama parameternya menjadi <code>transformer.h.0.attn.c_attn.weight</code>, sama dengan nanoGPT dan Hugging Face. List Python biasa tidak mendaftarkan apa pun.</li>
+      <li data-lines="13-14"><span data-g="Weight tying">Weight tying</span>: <code>wte</code> dan <code>lm_head</code> menunjuk tensor yang sama. Matriks \(V \times d\) dipakai dua kali: membaca token di awal, menilai token di akhir.</li>
+      <li data-lines="15-19">Preset llama tidak punya <code>wpe</code>; posisinya masuk lewat rotasi q dan k. Tabel cos/sin adalah buffer non-persisten: ikut <code>.to(device)</code> tetapi tidak masuk checkpoint.</li>
+      <li data-lines="20-23">Inisialisasi GPT-2: semua Linear dan Embedding \(\mathcal{N}(0; 0{,}02^2)\), lalu proyeksi yang menulis ke residual dikecilkan \(1/\sqrt{2L}\). Penurunannya di bawah.</li>
+      <li data-lines="27-28"><code>cache</code> menyimpan posisi awal. Tanpa cache, posisi selalu mulai dari 0; dengan cache, token baru mendapat posisi sesudah token yang sudah tersimpan (Bagian 8).</li>
+      <li data-lines="37-38">Setiap blok menerima tabel RoPE untuk posisinya dan slot cache layer itu. Bentuk x tidak pernah berubah: \((B, T, d)\) masuk, \((B, T, d)\) keluar.</li>
+      <li data-lines="39-42">Logit dihitung untuk <b>semua</b> posisi. Loss memakai <code>ignore_index=-100</code>, konvensi PyTorch dan Hugging Face, supaya SFT di <a href="../m22-instruction-tuning/index.html#s-loss-mask">M22</a> bisa memakai label −100 langsung (nanoGPT memakai −1).</li>
+    </ol>
+  </div>
+
+  <h3>Tiga keputusan kecil yang sering ditanyakan</h3>
+  <p><b>Mengapa weight tying?</b> Matriks \(V \times d\) di awal (membaca token) dan di akhir (menilai token) melakukan pekerjaan yang berkebalikan, jadi GPT-2 memakai satu tensor untuk keduanya. Hematnya besar ketika V besar: pada GPT-2 small, <code>wte</code> berisi 38.597.376 parameter, 31% dari total. Tanpa tying, model yang sama akan berisi \(124.439.808 + 38.597.376 = 163.037.184\) parameter. Pada stories260K hematnya 32.768 (12,6%). Konsekuensi praktisnya muncul di Bagian 9: <code>state_dict</code> tetap menulis dua nama untuk satu tensor, dan checkpoint llama2.c bahkan menyimpan salinannya dua kali.</p>
+  <p><b>Mengapa ada <code>ln_f</code>?</b> Pada blok pre-norm (M12), setiap sub-blok membaca residual lewat norm, tetapi residual itu sendiri tidak pernah dinormalisasi; ia hanya terus dijumlahkan. Sesudah blok terakhir, skalanya bebas. <code>ln_f</code> menormalkannya sekali lagi sebelum <code>lm_head</code>, sehingga skala logit tidak bergantung pada kedalaman model. Inilah "LayerNorm tambahan sesudah blok terakhir" yang disebut paper GPT-2.</p>
+  <p><b>Mengapa logit semua posisi?</b> Training butuh semua posisi, karena setiap posisi adalah satu soal. Generasi hanya butuh posisi terakhir; nanoGPT karena itu menghitung <code>lm_head(x[:, [-1], :])</code> saat inferensi. Bedanya terasa: untuk GPT-2 dengan T = 1.024, logit semua posisi berukuran \(1.024 \times 50.257 \times 4 = 205.852.672\) byte (±196 MiB) per sekuens float32, sedangkan posisi terakhir saja 201.028 byte. Kelas kursus tetap menghitung semua posisi agar lab penelusuran dan uji paritas bisa membaca logit di setiap posisi; di model besar, optimasi nanoGPT itu wajib.</p>
+
+  <h3>Inisialisasi: 0,02 dan skala residual</h3>
+  <p><span data-g="Residual stream">Residual stream</span> (M12) adalah jumlahan: setiap sub-blok <b>menambahkan</b> sesuatu ke aliran yang sama. Kalau setiap tambahan berukuran wajar, jumlah 24 tambahan menjadi terlalu besar. GPT-2 mengecilkan tambahan itu sejak awal. Paper GPT-1 menulis bahwa "a simple weight initialization of N(0, 0.02) was sufficient"; paper GPT-2 menambahkan: "We scale the weights of residual layers at initialization by a factor of \(1/\sqrt{N}\) where N is the number of residual layers". Satu blok punya dua jalur residual (attention dan FFN), jadi \(N = 2L\).</p>
+  <p><b>Penurunan.</b> Tulis keluaran blok terakhir sebagai \(x_{2L} = x_0 + \sum_{i=1}^{2L} f_i\), dengan tiap tambahan \(f_i\) kira-kira saling bebas dan beragam \(v\). Ragam jumlahan variabel bebas adalah jumlah ragamnya:</p>
+  $$\mathrm{Var}(x_{2L}) = \mathrm{Var}(x_0) + \sum_{i=1}^{2L}\mathrm{Var}(f_i) = \mathrm{Var}(x_0) + 2L\,v.$$
+  <p>Ragam tumbuh linear dengan kedalaman. Bila bobot proyeksi terakhir tiap sub-blok dikali \(c\), keluarannya dikali \(c\) dan ragamnya dikali \(c^2\). Pilih \(c = 1/\sqrt{2L}\): setiap tambahan menjadi \(v/(2L)\), dan total \(2L \cdot v/(2L) = v\) tidak lagi bergantung pada L.</p>
+  <dl class="eq-explain">
+    <dt>\(L\)</dt><dd>jumlah blok; <code>n_layer</code></dd>
+    <dt>\(v\)</dt><dd>ragam keluaran satu sub-blok sebelum diskalakan</dd>
+    <dt>\(c\)</dt><dd>faktor skala bobot proyeksi; simpangan baku awal menjadi \(0{,}02 \cdot c\)</dd>
+  </dl>
+  <p><b>Angka.</b> GPT-2 small (L = 12): \(0{,}02/\sqrt{24} = 0{,}004082\). Konfigurasi <code>mini</code> (L = 2): \(0{,}02/\sqrt{4} = 0{,}01\). Di kode, "proyeksi yang menulis ke residual" adalah <code>attn.c_proj</code> dan <code>mlp.c_proj</code> (atau <code>w2</code> pada <span data-g="SwiGLU">SwiGLU</span>). Satu catatan jujur: <code>model.py</code> llama2.c menerapkan skala ini pada <code>wo</code> dan <code>w3</code> (proyeksi "up"), bukan <code>w2</code>. Untuk memuat checkpoint, perbedaan itu tidak berpengaruh; ia hanya relevan bila melatih dari nol.</p>
+  <div class="callout warn">
+    <p><b>"0,02 itu angka ajaib."</b> Bukan. Itu aturan praktis GPT-1 untuk d = 768, dekat dengan \(1/\sqrt{768} \approx 0{,}036\). nanochat 2026 sudah memakai skema lain (<code>wte</code> dengan simpangan baku 0,8, <code>lm_head</code> 0,001, proyeksi residual nol). Itu resep lanjutan untuk <a href="../m16-training-skala/index.html#s-resep-optimisasi">M16</a>, bukan bahan GPT pertamamu.</p>
+  </div>
+
+  <h3>Menghitung parameter dengan rumus M12</h3>
+  <p>Untuk preset GPT-2 (dengan bias dan weight tying), rumus dari <a href="../m12-blok-transformer/index.html#s-hitung-parameter">M12</a> adalah</p>
+  $$N_{\text{gpt2}} = \underbrace{Vd}_{\texttt{wte}} + \underbrace{T_{max}d}_{\texttt{wpe}} + L\big(\underbrace{4d^2+4d}_{\text{attention}} + \underbrace{8d^2+5d}_{\text{FFN}} + \underbrace{4d}_{\text{2 LayerNorm}}\big) + \underbrace{2d}_{\texttt{ln\_f}}$$
+  <p>Untuk preset llama tanpa bias, dengan GQA dan tying: \(N_{\text{llama}} = Vd + L\big(d(H+2K)d_{head} + d^2 + 3d\,d_{ff} + 2d\big) + d\).</p>
+  <p><b>Hitung ulang <code>mini</code></b> (V 88, \(T_{max}\) 32, L 2, d 32): <code>wte</code> \(88 \cdot 32 = 2.816\); <code>wpe</code> \(32 \cdot 32 = 1.024\); per blok attention \(4 \cdot 32^2 + 4 \cdot 32 = 4.224\), FFN \(8 \cdot 32^2 + 5 \cdot 32 = 8.352\), norm \(4 \cdot 32 = 128\), total 12.704; dua blok 25.408; <code>ln_f</code> 64. Jumlah: \(2.816 + 1.024 + 25.408 + 64 = 29.312\).</p>
+  <div class="table-wrap">
+    <table class="m13-num">
+      <thead><tr><th>Konfigurasi</th><th class="r">V</th><th class="r">T<sub>max</sub></th><th class="r">L</th><th class="r">H/K</th><th class="r">d</th><th class="r">d<sub>ff</sub></th><th>Rincian</th><th class="r">Total</th></tr></thead>
+      <tbody>
+        <tr><td><code>smoke</code></td><td class="r">88</td><td class="r">16</td><td class="r">2</td><td class="r">2/2</td><td class="r">16</td><td class="r">64</td><td>1.408 + 256 + 2 × 3.280 + 32</td><td class="r"><b>8.256</b></td></tr>
+        <tr><td><code>mini</code></td><td class="r">88</td><td class="r">32</td><td class="r">2</td><td class="r">2/2</td><td class="r">32</td><td class="r">128</td><td>2.816 + 1.024 + 2 × 12.704 + 64</td><td class="r"><b>29.312</b></td></tr>
+        <tr><td>stories260K</td><td class="r">512</td><td class="r">512</td><td class="r">5</td><td class="r">8/4</td><td class="r">64</td><td class="r">172</td><td>32.768 + 5 × 45.440 + 64</td><td class="r"><b>260.032</b></td></tr>
+        <tr><td>GPT-2 small</td><td class="r">50.257</td><td class="r">1.024</td><td class="r">12</td><td class="r">12/12</td><td class="r">768</td><td class="r">3.072</td><td>38.597.376 + 786.432 + 12 × 7.087.872 + 1.536</td><td class="r"><b>124.439.808</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Keempat total sama dengan <code>sum(p.numel() for p in model.parameters())</code> di venv kursus; <code>parameters()</code> menghitung tensor berbagi sekali. Rincian blok stories260K: <code>c_attn</code> \(64 \times 128 = 8.192\), <code>wo</code> 4.096, <code>w1 + w2 + w3</code> \(= 3 \times 11.008 = 33.024\), dua RMSNorm 128.</p>
+  <div class="callout note">
+    <p><b>Angka di paper tidak selalu benar.</b> Tabel 2 paper GPT-2 menulis model terkecil "117M", padahal penjumlahan shape bobot resminya 124.439.808. README repositori <code>openai/gpt-2</code> sendiri kemudian menulis "our original parameter counts were wrong". Jebakan kedua: <code>get_num_params()</code> nanoGPT secara default mengurangi <code>wpe</code>, sehingga mencetak 123.653.376. Selalu tanyakan apa yang dihitung.</p>
+  </div>
+
+  <h3>Menelusuri shape dari ID sampai logit</h3>
+  <p>Tabel di bawah diukur dengan hook pada kelas kursus (GPT-2 small, B = 1, T = 8) dan direkam dari forward stories260K untuk "Once upon a time" (T = 5).</p>
+  <div class="table-wrap">
+    <table class="m13-num">
+      <thead><tr><th>Langkah</th><th>GPT-2 small</th><th>stories260K (T = 5)</th></tr></thead>
+      <tbody>
+        <tr><td><code>idx</code></td><td>(1, 8) long</td><td>(1, 5)</td></tr>
+        <tr><td><code>wte(idx)</code> (+ <code>wpe(pos)</code>)</td><td>(1, 8, 768)</td><td>(1, 5, 64), tanpa <code>wpe</code></td></tr>
+        <tr><td><code>ln_1(x)</code></td><td>(1, 8, 768)</td><td>(1, 5, 64)</td></tr>
+        <tr><td><code>c_attn(x)</code></td><td>(1, 8, 2304)</td><td>(1, 5, 128)</td></tr>
+        <tr><td>q / k / v sesudah <code>view</code> + <code>transpose</code></td><td>(1, 12, 8, 64) × 3</td><td>q (1, 8, 5, 8); k, v (1, 4, 5, 8)</td></tr>
+        <tr><td>skor \(q k^\top/\sqrt{d_{head}}\)</td><td>(1, 12, 8, 8)</td><td>(1, 8, 5, 5)</td></tr>
+        <tr><td><code>att @ v</code> → gabung head → <code>c_proj</code> + residual</td><td>(1, 8, 768)</td><td>(1, 5, 64)</td></tr>
+        <tr><td>FFN dalam</td><td><code>c_fc</code> (1, 8, 3072)</td><td><code>w1</code>, <code>w3</code> (1, 5, 172)</td></tr>
+        <tr><td>FFN keluar + residual, lalu <code>ln_f</code></td><td>(1, 8, 768)</td><td>(1, 5, 64)</td></tr>
+        <tr><td><code>lm_head</code> → logits</td><td>(1, 8, 50257)</td><td>(1, 5, 512)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Pola yang harus kamu bawa: lebar d tidak pernah berubah di sepanjang residual stream. Yang melebar hanya bagian dalam sub-blok (\((H+2K)d_{head}\) di attention, \(d_{ff}\) di FFN) dan ujung akhir (V). Lab berikut membuat pola itu bisa diraba untuk konfigurasi apa pun.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 640" role="img" aria-label="Arsitektur GPT lengkap dengan nama variabel kode dan shape tiga preset">
+      <defs>
+        <marker id="g1-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="g1-ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah cyan"/></marker>
+      </defs>
+      <!-- jalur residual -->
+      <path class="ln cyan thick" d="M118 548V128" marker-end="url(#g1-ahc)"/>
+      <text class="s" x="96" y="340" transform="rotate(-90 96 340)" text-anchor="middle">residual stream (B, T, d)</text>
+      <!-- idx -->
+      <g data-tip="<b>idx</b> (B, T) bertipe long: token ID hasil tokenizer."><rect class="box yellow" x="150" y="582" width="300" height="40" rx="9"/><text class="t" x="300" y="607" text-anchor="middle">idx (B, T)</text></g>
+      <path class="ln" d="M300 582V566" marker-end="url(#g1-ah)"/>
+      <!-- wte + wpe -->
+      <g data-tip="<b>transformer.wte</b>: nn.Embedding(V, d). Juga dipakai lm_head (weight tying)."><rect class="box cyan" x="150" y="526" width="190" height="40" rx="9"/><text class="t" x="245" y="551" text-anchor="middle">transformer.wte</text></g>
+      <g data-tip="<b>transformer.wpe</b>: posisi terlatih, hanya preset gpt2. Preset llama memakai RoPE di dalam attention."><rect class="box cyan dash swap" x="350" y="526" width="150" height="40" rx="9"/><text class="t sm" x="425" y="545" text-anchor="middle">+ transformer.wpe</text><text class="s" x="425" y="559" text-anchor="middle">hanya gpt2 ★1</text></g>
+      <path class="ln" d="M150 546H130" marker-end="url(#g1-ah)"/>
+      <!-- blok -->
+      <rect class="box dash" x="140" y="176" width="380" height="330" rx="14" fill="none"/>
+      <text class="t" x="508" y="198" text-anchor="end">× n_layer</text>
+      <text class="s" x="150" y="196">transformer.h[i] (Block, M12)</text>
+      <g data-tip="<b>ln_1</b>: LayerNorm (gpt2) atau RMSNorm (llama). Pre-norm: dibaca sebelum attention."><rect class="box gray swap" x="160" y="456" width="150" height="34" rx="8"/><text class="t sm" x="235" y="478" text-anchor="middle">ln_1 ★2</text></g>
+      <path class="ln" d="M118 473H160"/>
+      <g data-tip="<b>attn.c_attn</b>: satu Linear d → (H + 2K)·d_head, lalu dipecah menjadi q, k, v."><rect class="box violet" x="160" y="412" width="220" height="34" rx="8"/><text class="t sm" x="270" y="434" text-anchor="middle">attn.c_attn → q, k, v</text></g>
+      <g data-tip="<b>RoPE</b> pada q dan k: pasangan bertetangga (2i, 2i+1). Hanya preset llama."><rect class="box gray dash swap" x="390" y="412" width="120" height="34" rx="8"/><text class="t sm" x="450" y="430" text-anchor="middle">RoPE ★1</text><text class="s" x="450" y="442" text-anchor="middle">hanya llama</text></g>
+      <g data-tip="<b>Attention</b>: softmax(q·kᵀ/√d_head + causal mask)·v. gpt2: MHA (K = H); llama: GQA (8 query head berbagi 4 KV head)."><rect class="box violet swap" x="160" y="366" width="350" height="36" rx="8"/><text class="t sm" x="335" y="389" text-anchor="middle">softmax(q·kᵀ/√d_head + mask)·v   MHA | GQA ★4</text></g>
+      <g data-tip="<b>attn.c_proj</b>: gabungan head → d. Diinisialisasi 0,02/√(2L)."><rect class="box violet" x="160" y="322" width="220" height="34" rx="8"/><text class="t sm" x="270" y="344" text-anchor="middle">attn.c_proj</text></g>
+      <path class="ln violet" d="M160 339H132"/><circle class="plus" cx="118" cy="339" r="10"/><text class="t" x="118" y="344" text-anchor="middle">+</text>
+      <g data-tip="<b>ln_2</b>: norm sebelum FFN."><rect class="box gray swap" x="160" y="278" width="150" height="34" rx="8"/><text class="t sm" x="235" y="300" text-anchor="middle">ln_2 ★2</text></g>
+      <path class="ln" d="M118 295H160"/>
+      <g data-tip="<b>FFN</b> gpt2: mlp.c_fc → GELU(tanh) → mlp.c_proj. llama: mlp.w1, mlp.w3 → silu(w1 x)·w3 x → mlp.w2."><rect class="box green swap" x="160" y="224" width="350" height="44" rx="8"/><text class="t sm" x="335" y="243" text-anchor="middle">mlp.c_fc → GELU → mlp.c_proj  ★3</text><text class="s" x="335" y="259" text-anchor="middle">llama: mlp.w1, mlp.w3 → silu ⊙ → mlp.w2</text></g>
+      <path class="ln green" d="M160 246H132"/><circle class="plus" cx="118" cy="246" r="10"/><text class="t" x="118" y="251" text-anchor="middle">+</text>
+      <!-- ln_f, lm_head -->
+      <g data-tip="<b>transformer.ln_f</b>: norm akhir sesudah blok terakhir (tambahan GPT-2)."><rect class="box gray swap" x="150" y="126" width="190" height="36" rx="8"/><text class="t sm" x="245" y="149" text-anchor="middle">transformer.ln_f ★2</text></g>
+      <path class="ln cyan" d="M118 144H150"/>
+      <g data-tip="<b>lm_head</b>: Linear d → V tanpa bias; bobotnya = transformer.wte.weight."><rect class="box acc" x="150" y="76" width="190" height="36" rx="8"/><text class="t sm" x="245" y="99" text-anchor="middle">lm_head</text></g>
+      <path class="ln" d="M245 126V114" marker-end="url(#g1-ah)"/>
+      <path class="ln acc dash" d="M340 94H574V514H245V523" marker-end="url(#g1-ah)"/>
+      <text class="s" x="586" y="320" text-anchor="middle" transform="rotate(90 586 320)">berbagi bobot (weight tying)</text>
+      <g data-tip="<b>logits</b> (B, T, V) untuk semua posisi; loss = F.cross_entropy(logits, targets, ignore_index=-100)."><rect class="box acc" x="150" y="22" width="300" height="38" rx="9"/><text class="t sm" x="300" y="46" text-anchor="middle">logits (B, T, V) → cross_entropy → loss</text></g>
+      <path class="ln" d="M245 76V62" marker-end="url(#g1-ah)"/>
+      <!-- tabel shape -->
+      <g transform="translate(606 40)">
+        <text class="t" x="0" y="0">Shape tiga preset (B = 1, T = 8)</text>
+        <text class="s ink" x="0" y="26">tensor</text><text class="s ink" x="118" y="26">GPT-2 small</text><text class="s ink" x="214" y="26">stories260K</text><text class="s ink" x="300" y="26">mini</text>
+        <line class="grid-ln" x1="0" y1="34" x2="350" y2="34"/>
+        <text class="s m" x="0" y="54">x (residual)</text><text class="s m" x="118" y="54">(1,8,768)</text><text class="s m" x="214" y="54">(1,8,64)</text><text class="s m" x="300" y="54">(1,8,32)</text>
+        <text class="s m" x="0" y="78">c_attn</text><text class="s m" x="118" y="78">(1,8,2304)</text><text class="s m" x="214" y="78">(1,8,128)</text><text class="s m" x="300" y="78">(1,8,96)</text>
+        <text class="s m" x="0" y="102">skor</text><text class="s m" x="118" y="102">(1,12,8,8)</text><text class="s m" x="214" y="102">(1,8,8,8)</text><text class="s m" x="300" y="102">(1,2,8,8)</text>
+        <text class="s m" x="0" y="126">FFN dalam</text><text class="s m" x="118" y="126">(1,8,3072)</text><text class="s m" x="214" y="126">(1,8,172)</text><text class="s m" x="300" y="126">(1,8,128)</text>
+        <text class="s m" x="0" y="150">logits</text><text class="s m" x="118" y="150">(1,8,50257)</text><text class="s m" x="214" y="150">(1,8,512)</text><text class="s m" x="300" y="150">(1,8,88)</text>
+        <text class="s m" x="0" y="174">parameter</text><text class="s m" x="118" y="174">124.439.808</text><text class="s m" x="214" y="174">260.032</text><text class="s m" x="300" y="174">29.312</text>
+        <line class="grid-ln" x1="0" y1="186" x2="350" y2="186"/>
+        <rect class="box swap" x="0" y="214" width="26" height="16" rx="4" fill="none"/>
+        <text class="s lg" x="36" y="227">★ = empat komponen yang berganti</text>
+        <text class="s" x="36" y="246">★1 posisi · ★2 norm · ★3 FFN · ★4 attention</text>
+        <text class="s" x="0" y="282">Arah aliran: bawah ke atas (kedalaman).</text>
+        <text class="s" x="0" y="300">Garis cyan tebal = residual stream; dua ⊕ per blok.</text>
+        <text class="s" x="0" y="318">Arahkan kursor ke kotak untuk penjelasan.</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 13.1.</b> Arsitektur GPT kursus dengan nama variabel yang sama dengan <code>model.py</code>. Kotak bergaris kuning (★) adalah empat komponen yang berganti antara preset <code>gpt2</code> dan <code>llama</code>; urutan kotaknya tetap. Diadaptasi dari struktur <code>model.py</code> nanoGPT dan <code>model.py</code> llama2.c.</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-shape-tracer" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Shape Tracer Baris demi Baris</h3></div>
+    <p class="lab-goal">Yang harus disadari: lebar d konstan di sepanjang residual stream; hanya bagian dalam sub-blok dan ujung V yang melebar. Parameter terbesar ada di embedding (bila V besar) dan di FFN. Klik baris kode atau pakai tombol naik/turun.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m13-code" data-role="code" aria-label="Kode forward; klik baris untuk melihat shape"></div>
+        <canvas data-role="shape" aria-label="Lebar tensor tiap baris (skala log) dan porsi parameter per kelompok"></canvas>
+        <p class="stage-cap"><b>Atas:</b> kode <code>forward</code> yang disederhanakan. <b>Bawah:</b> lebar dimensi terakhir tensor di tiap baris (skala log) dan porsi parameter per kelompok.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Konfigurasi</span><select data-c="preset"><option value="gpt2-small">GPT-2 small</option><option value="stories260k">stories260K</option><option value="mini">mini kursus</option><option value="smoke">smoke</option><option value="custom">isi sendiri</option></select></label>
+        <label class="ctrl"><span>Batch B</span><output></output><input type="range" data-c="B" min="1" max="64" step="1" value="1"></label>
+        <label class="ctrl"><span>Panjang T</span><output></output><input type="range" data-c="T" min="1" max="1024" step="1" value="8"></label>
+        <details class="m13-params" data-role="custom">
+          <summary>Angka konfigurasi (isi sendiri)</summary>
+          <div class="m13-grid">
+            <label>V<input type="number" data-k="V" min="2" max="300000" step="1" value="50304"></label>
+            <label>T_max<input type="number" data-k="Tmax" min="1" max="1048576" step="1" value="1024"></label>
+            <label>L<input type="number" data-k="L" min="1" max="200" step="1" value="12"></label>
+            <label>d<input type="number" data-k="d" min="2" max="65536" step="1" value="768"></label>
+            <label>H<input type="number" data-k="H" min="1" max="256" step="1" value="12"></label>
+            <label>K (KV head)<input type="number" data-k="K" min="1" max="256" step="1" value="12"></label>
+            <label>d_ff<input type="number" data-k="dff" min="1" max="262144" step="1" value="3072"></label>
+            <label>style<select data-k="style"><option value="gpt2">gpt2</option><option value="llama">llama</option></select></label>
+            <label>bias<select data-k="bias"><option value="1">ya</option><option value="0">tidak</option></select></label>
+            <label>tying<select data-k="tie"><option value="1">ya</option><option value="0">tidak</option></select></label>
+          </div>
+        </details>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="up">Baris sebelumnya</button><button class="btn sm" type="button" data-c="down">Baris berikutnya</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>GPT-2 small, B = 1, T = 8: baris <code>c_attn</code> memberi (1, 8, 2304), baris skor (1, 12, 8, 8), baris logits (1, 8, 50257); total 124.439.808.</li>
+        <li>Pilih stories260K dan T = 5: q (1, 8, 5, 8) tetapi k (1, 4, 5, 8). Dua query head berbagi satu KV head (GQA); totalnya 260.032.</li>
+        <li>Pilih "isi sendiri" (angkanya sudah GPT-2 dengan V = 50.304, padding nanoGPT): total 124.475.904, selisih 47 × 768 = 36.096 dari GPT-2 resmi. Ubah tying ke "tidak": total naik V·d.</li>
+        <li>Bandingkan porsi embedding (<code>wte</code> + <code>wpe</code>) di readout: GPT-2 small 31,6% (39,4 juta dari 124,4 juta), stories260K 12,6%, mini 13,1%. Di FFN, GPT-2 small menyimpan 45,5%.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ===================================================================== 2. DATA & BATCH -->
+<section class="sec" id="s-data-batch" data-title="Data: teks ke batch (x, y)">
+  <h2>Data: dari teks ke <code>train.bin</code> dan batch <code>(x, y)</code></h2>
+  <p>Seluruh korpus menjadi satu pita angka panjang. Batch adalah beberapa potongan pita yang diambil acak; targetnya potongan yang sama digeser satu langkah ke kanan. Itu saja. Bagian ini membuatnya konkret dengan Bahasa Mini, korpus sintetis kursus yang distribusinya diketahui persis (M03).</p>
+
+  <h3>Teks → ID → berkas biner</h3>
+  <p><code>prepare_mini.py</code> mengikuti pola nanoGPT: kalimat diubah menjadi ID token, disambung menjadi satu aliran, lalu ditulis sebagai array <code>uint16</code> tanpa header. Dua byte per token cukup selama \(V &lt; 65.536\). GPT-2 butuh itu (ID maksimum 50.256); Bahasa Mini (V = 88) sebenarnya muat di <code>uint8</code>, tetapi <code>uint16</code> dipakai agar kodenya sama untuk tokenizer mana pun.</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/prepare_mini.py (inti)" data-verif="dijalankan" data-verif-note="±0,2 detik di CPU">
+<script type="text/plain">
+def prepare(out_dir="data/mini", n_train=20000, n_val=2000, seed_train=1, seed_val=2):
+    out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+    train = np.array(bm.stream(bm.corpus(n_train, seed_train)), dtype=np.uint16)
+    val = np.array(bm.stream(bm.corpus(n_val, seed_val)), dtype=np.uint16)
+    train.tofile(out / "train.bin")                  # 2 byte per token, tanpa header
+    val.tofile(out / "val.bin")
+    sha = hashlib.sha256(train.tobytes()).hexdigest()
+    ...
+</script>
+    <ol class="ann">
+      <li data-lines="3">Format aliran: setiap kalimat ditulis <code>kata … .</code> lalu <code>&lt;/s&gt;</code> (ID 1). <code>bahasa_mini.stream</code> sengaja <b>tidak</b> memasukkan <code>&lt;s&gt;</code>.</li>
+      <li data-lines="5-6"><code>ndarray.tofile</code> menulis byte mentah. Pembacanya harus tahu dtype-nya; tidak ada metadata di dalam berkas.</li>
+      <li data-lines="7">Sidik jari aliran train. Nilainya sama dengan yang dicatat riset M15 untuk paritas shard.</li>
+    </ol>
+  </div>
+  <pre class="code-out">train_tokens 142615 | val_tokens 14229 | train.bin 285230 byte | 0.18 detik
+sha256 train: 5e971c97ce8247d871d6356af938318a6e0baaaff6b8a0433740f8f91de26ba8
+20 token pertama: budi membeli pintu . dia melihat pintu itu . &lt;/s&gt; satu tambah lima sama dengan enam . &lt;/s&gt; agus membeli
+ID: [4, 55, 22, 2, 75, 58, 22, 69, 2, 1, 44, 82, 48, 83, 84, 49, 2, 1, 9, 55]</pre>
+  <p>Mengapa tanpa <code>&lt;s&gt;</code>? Karena kalimat berikutnya selalu dimulai sesudah <code>&lt;/s&gt;</code>, token itu sekaligus menjadi penanda awal, persis peran <code>&lt;|endoftext|&gt;</code> di GPT-2. Bila <code>&lt;s&gt;</code> ikut di aliran, ia selalu tertebak sesudah <code>&lt;/s&gt;</code> dengan loss nol, dan rata-rata loss turun di bawah lantai entropy Bahasa Mini secara semu. Angkanya cocok dengan spesifikasi fondasi: <code>corpus(20000, seed 1)</code> = 142.615 token, berkas 285.230 byte.</p>
+
+  <h3>Mengambil batch: <code>get_batch</code></h3>
+  <div class="code" data-lang="python" data-file="project/llm_mini/train.py (get_batch)" data-verif="dijalankan" data-verif-note="dipakai smoke test dan kewarasan.py">
+<script type="text/plain">
+def get_batch(split, data_dir, batch_size, block_size, device="cpu", generator=None):
+    data = np.memmap(os.path.join(data_dir, f"{split}.bin"), dtype=np.uint16, mode="r")
+    ix = torch.randint(len(data) - block_size, (batch_size,), generator=generator)
+    x = torch.stack([torch.from_numpy(data[i:i + block_size].astype(np.int64)) for i in ix])
+    y = torch.stack([torch.from_numpy(data[i + 1:i + 1 + block_size].astype(np.int64)) for i in ix])
+    return x.to(device), y.to(device)
+</script>
+    <ol class="ann">
+      <li data-lines="2"><code>np.memmap</code> membaca dari disk sesuai kebutuhan; nanoGPT membuatnya ulang tiap batch untuk menghindari kebocoran memori. <code>dtype</code> wajib sama dengan saat menulis, dan <code>mode="r"</code> mencegah berkas data ikut tertulisi.</li>
+      <li data-lines="3">B posisi awal acak di \([0, N - T)\). Untuk Bahasa Mini ada 142.607 posisi awal yang mungkin dengan T = 8.</li>
+      <li data-lines="4-5"><code>y</code> adalah jendela yang sama digeser satu. <code>astype(np.int64)</code> perlu karena <code>nn.Embedding</code> meminta indeks <code>long</code>.</li>
+    </ol>
+  </div>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Jalur data: kalimat, deret ID, berkas train.bin, lalu matriks x dan y">
+      <defs><marker id="g2-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="20" y="24">1 · Teks</text>
+      <g data-tip="Satu kalimat Bahasa Mini dari corpus(20000, 1)."><rect class="box yellow" x="20" y="40" width="250" height="56" rx="9"/><text class="s ink m" x="32" y="63">budi membeli pintu . dia</text><text class="s ink m" x="32" y="81">melihat pintu itu . &lt;/s&gt;</text></g>
+      <path class="ln" d="M145 96V118" marker-end="url(#g2-ah)"/>
+      <g data-tip="Token ID menurut VOCAB Bahasa Mini; &lt;/s&gt; = 1."><rect class="box yellow" x="20" y="120" width="250" height="40" rx="9"/><text class="s ink m" x="32" y="145">[4, 55, 22, 2, 75, 58, 22, 69, 2, 1]</text></g>
+      <path class="ln" d="M270 140H318" marker-end="url(#g2-ah)"/>
+      <text class="t" x="330" y="24">2 · train.bin (uint16)</text>
+      <g data-tip="Seluruh aliran ditulis sebagai uint16: 2 byte per token, 142.615 token = 285.230 byte.">
+        <rect class="box gray" x="330" y="120" width="290" height="40" rx="6"/>
+        <g class="s m">
+          <text class="s m" x="340" y="145">04 00 37 00 16 00 02 00 4b 00 3a 00 …</text>
+        </g>
+      </g>
+      <rect class="box cyan" x="410" y="112" width="132" height="56" rx="6" fill="none"/>
+      <text class="s" x="476" y="186" text-anchor="middle">np.memmap: jendela baca [i, i+T+1)</text>
+      <text class="s" x="330" y="60">142.615 token · 285.230 byte</text>
+      <text class="s" x="330" y="78">little-endian, tanpa header</text>
+      <path class="ln" d="M620 140H668" marker-end="url(#g2-ah)"/>
+      <text class="t" x="680" y="24">3 · Batch (B = 4, T = 8)</text>
+      <g transform="translate(680 40)">
+        <text class="s ink" x="0" y="12">x</text>
+        <g data-tip="Baris 0 (start 39.668): . &lt;/s&gt; ayam agus berwarna hitam . &lt;/s&gt;">
+          <rect class="cell hl" x="16" y="2" width="200" height="16" rx="3"/>
+        </g>
+        <rect class="cell" x="16" y="22" width="200" height="16" rx="3"/><rect class="cell" x="16" y="42" width="200" height="16" rx="3"/><rect class="cell" x="16" y="62" width="200" height="16" rx="3"/>
+        <text class="s m" x="22" y="14">2 1 14 9 79 39 2 1</text>
+        <text class="s ink" x="0" y="112">y</text>
+        <rect class="cell hl" x="16" y="102" width="200" height="16" rx="3"/>
+        <rect class="cell" x="16" y="122" width="200" height="16" rx="3"/><rect class="cell" x="16" y="142" width="200" height="16" rx="3"/><rect class="cell" x="16" y="162" width="200" height="16" rx="3"/>
+        <text class="s m" x="22" y="114">1 14 9 79 39 2 1 13</text>
+        <path class="ln acc" d="M236 12C262 40 262 80 236 108" marker-end="url(#g2-ah)"/>
+        <text class="s" x="244" y="64">geser 1</text>
+      </g>
+      <text class="s ink" x="680" y="246">Satu baris = T = 8 soal:</text>
+      <text class="s m" x="680" y="264">.→&lt;/s&gt; · . &lt;/s&gt;→ayam · … · (8 token)→anjing</text>
+      <text class="s" x="20" y="214">Tidak ada &lt;s&gt; di aliran: &lt;/s&gt; sekaligus penanda awal kalimat</text>
+      <text class="s" x="20" y="232">(peran &lt;|endoftext|&gt; GPT-2). Bila &lt;s&gt; ikut, loss turun di bawah</text>
+      <text class="s" x="20" y="250">lantai entropy secara semu.</text>
+    </svg>
+    <figcaption><b>Gambar 13.2.</b> Jalur data: teks → ID → <code>train.bin</code> (<code>uint16</code>) → batch. Angka start dan isi baris 0 adalah vektor uji riset R13 (mulberry32 seed 1948, start = ⌊u·(N − T)⌋ = 39.668); lab di bawah menghitung ulang semuanya di browser.</figcaption>
+  </figure>
+
+  <h3>Mengapa satu baris memberi T contoh</h3>
+  <p>Ambil baris 0 dari batch di atas: <code>x = [., &lt;/s&gt;, ayam, agus, berwarna, hitam, ., &lt;/s&gt;]</code> dengan <code>y = [&lt;/s&gt;, ayam, agus, berwarna, hitam, ., &lt;/s&gt;, anjing]</code>. Baris ini memuat delapan soal sekaligus: "sesudah <code>.</code> → <code>&lt;/s&gt;</code>", "sesudah <code>. &lt;/s&gt;</code> → <code>ayam</code>", dan seterusnya sampai "sesudah seluruh 8 token → <code>anjing</code>". Causal mask (<a href="../m10-self-attention/index.html#s-mask">M10</a>) memastikan posisi t hanya melihat \(x_{\le t}\), sehingga kedelapan soal itu sah dikerjakan dalam satu forward. Satu batch default (B = 4, T = 8) berarti 32 contoh; satu langkah smoke test (16 × 16) berarti 256.</p>
+  <p>Inilah <span data-g="Teacher forcing">teacher forcing</span> versi Transformer: selama training, posisi t selalu diberi token <b>benar</b> \(x_{\le t}\), bukan tebakan model sebelumnya, sehingga semua posisi bisa dihitung paralel. Saat generasi token benar tidak ada, jadi model harus memakan tebakannya sendiri satu per satu (Bagian 7).</p>
+  <div class="callout warn">
+    <p><b>"Training berjalan token demi token seperti generasi."</b> Tidak. Satu forward training menghitung B × T prediksi sekaligus. Nuansa: microgpt (Karpathy, 12 Feb 2026) memang memproses token satu per satu dengan KV cache selama training demi kesederhanaan; blognya menyatakan hasilnya setara, dan implementasi produksi memproses semua posisi sekaligus.</p>
+  </div>
+  <p><b>Sampel acak, bukan lintasan berurutan.</b> <code>get_batch</code> mengambil posisi awal secara acak <i>dengan pengembalian</i>: jendela yang sama bisa terambil dua kali, dan sebagian token mungkin tidak pernah terambil. Karena itu "epoch" di training gaya nanoGPT adalah ukuran statistik (total token yang dilihat dibagi ukuran data), bukan satu putaran berurutan atas berkas. Untuk korpus 142.615 token dan batch 16 × 32 = 512 token, satu "epoch" setara ±279 langkah.</p>
+  <p><b>Validasi dari aliran terpisah.</b> <code>val.bin</code> dibangkitkan dari seed lain (<code>corpus(2000, 2)</code>), jadi jendela validasi tidak pernah tumpang-tindih dengan berkas train. Pada data nyata, pemisahan train/val yang bocor (dokumen yang sama di kedua sisi) membuat loss validasi tampak lebih baik dari kenyataan; urusan itu, termasuk deduplikasi dan kontaminasi benchmark, dibahas di <a href="../m15-data-llm/index.html#s-kontaminasi">M15</a>.</p>
+  <p>Konsekuensi kecil yang sering terlupa: jendela acak bisa mulai di tengah kalimat. Posisi-posisi awal jendela seperti itu konteksnya terpotong, sehingga loss-nya lebih tinggi. Itu bukan bug; rata-rata atas banyak jendela tetap memperkirakan loss per token dengan benar.</p>
+
+  <div class="lab" id="lab-batch-target" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Dari Teks ke Batch (x, y)</h3></div>
+    <p class="lab-goal">Yang harus disadari: satu baris sepanjang T memberi T contoh training, dan target hanyalah input yang digeser satu. Klik sel di matriks x untuk melihat konteks yang boleh dilihat posisi itu.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="tape" aria-label="Potongan aliran token di sekitar jendela baris yang disorot"></canvas>
+        <canvas data-role="xy" aria-label="Matriks x dan y; klik sel untuk memilih posisi"></canvas>
+        <div class="m13-pairs" data-role="pairs"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Batch B</span><output></output><input type="range" data-c="B" min="1" max="8" step="1" value="4"></label>
+        <label class="ctrl"><span>Panjang T</span><output></output><input type="range" data-c="T" min="4" max="32" step="1" value="8"></label>
+        <label class="ctrl"><span>Seed (mulberry32)</span><input type="number" data-c="seed" min="0" max="999999" step="1" value="1948"></label>
+        <label class="ctrl"><span>Baris disorot</span><output></output><input type="range" data-c="row" min="0" max="7" step="1" value="0"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="reroll">Acak ulang (seed + 1)</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Seed 1948, B = 4, T = 8: posisi awal 39.668, 112.148, 130.936, 123.366, dan baris 0 berbunyi <code>. &lt;/s&gt; ayam agus berwarna hitam . &lt;/s&gt;</code>. Sama dengan vektor uji Python.</li>
+        <li>Sorot baris 2: pasangan "… dia melihat → sepeda" menebak benda yang sudah muncul di konteks. Itu pola menyalin (templat T4) di dalam satu baris.</li>
+        <li>Klik sel x di kolom 0: konteksnya hanya satu token. Klik kolom terakhir: seluruh baris terlihat. Inilah causal mask.</li>
+        <li>Naikkan T ke 32 dan B ke 8: 256 contoh per batch, sama dengan satu langkah smoke test.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ===================================================================== 3. TRAINING LOOP -->
+<section class="sec" id="s-training-loop" data-title="Training loop beranotasi">
+  <h2>Training loop produksi mini, baris demi baris</h2>
+  <p>Satu iterasi training selalu sama: ambil batch → forward → loss → <span data-g="Backpropagation">backward</span> → rapikan gradien → langkah optimizer → catat. Semua yang lain adalah bumbu yang membuat loop itu stabil, cepat, dan bisa dilanjutkan bila mesin mati. <code>train.py</code> kursus mengikuti urutan <code>train.py</code> nanoGPT, dengan tiga perubahan yang dibutuhkan torch 2.16: <code>torch.amp.GradScaler("cuda")</code> menggantikan <code>torch.cuda.amp.GradScaler</code> yang kini memicu peringatan deprecated, <code>torch.compile</code> mati secara default di CPU/Windows, dan checkpoint menyimpan dict, bukan objek.</p>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-training-loop.png" src="../../videos/v-training-loop.mp4" aria-label="Video: satu iterasi training GPT mini dari batch sampai update bobot"></video>
+    <figcaption><b>Video 119 detik, bernarasi.</b> Satu iterasi dengan konfigurasi <code>mini</code> (29.312 parameter). Batch 16 × 32 diambil dari aliran <code>train.bin</code> 142.615 token dengan sampler yang sama dengan Lab 13.2, dan target adalah input yang digeser satu (512 soal). Forward menghasilkan logit (16, 32, 88). Loss awal ±ln 88 = 4,477; langkah pertama run acuan 4,5351. Backward memberi <code>.grad</code>, lalu gradien dipotong pada norma 1,0 dan AdamW melangkah dengan lr warmup–cosine. Kurva 3.000 langkah dan P("buku" kedua) 0,013 → 0,929 berasal dari rekaman run acuan R13 (Python, CPU), bukan training di video. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 560" role="img" aria-label="Diagram alir training loop dengan nomor baris train.py">
+      <defs><marker id="g3-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="Baris 64–69: seed, presisi matmul, konteks autocast, GradScaler."><rect class="box green" x="60" y="14" width="420" height="40" rx="9"/><text class="s m" x="72" y="38">L64–69</text><text class="t sm" x="290" y="38" text-anchor="middle">seed · set_float32_matmul_precision · ctx · scaler</text></g>
+      <path class="ln" d="M270 54V70" marker-end="url(#g3-ah)"/>
+      <g data-tip="Baris 75–76: model dan AdamW dengan dua kelompok parameter."><rect class="box green" x="60" y="72" width="420" height="40" rx="9"/><text class="s m" x="72" y="96">L75–76</text><text class="t sm" x="290" y="96" text-anchor="middle">GPT(cfg) · AdamW: decay (≥ 2D) | tanpa decay</text></g>
+      <path class="ln" d="M270 112V128" marker-end="url(#g3-ah)"/>
+      <g data-tip="Baris 78–79: torch.compile, mati secara default (inductor gagal di Windows tanpa MSVC)."><rect class="box gray dash" x="60" y="130" width="420" height="36" rx="9"/><text class="s m" x="72" y="152">L78–79</text><text class="t sm" x="290" y="153" text-anchor="middle">opsional: torch.compile(model)</text></g>
+      <path class="ln" d="M270 166V182" marker-end="url(#g3-ah)"/>
+      <rect class="box dash" x="40" y="184" width="460" height="364" rx="14" fill="none"/>
+      <text class="s" x="52" y="202">loop: for it in range(max_iters + 1)  · L105</text>
+      <g data-tip="Baris 106–108: lr untuk iterasi ini dari get_lr (warmup + cosine)."><rect class="box green" x="60" y="212" width="420" height="34" rx="8"/><text class="s m" x="72" y="234">L106</text><text class="t sm" x="290" y="234" text-anchor="middle">lr = get_lr(it) → semua param_groups</text></g>
+      <g data-tip="Baris 109–116: tiap eval_interval, estimate_loss lalu torch.save bila val membaik."><rect class="box green" x="60" y="252" width="420" height="34" rx="8"/><text class="s m" x="72" y="274">L109–116</text><text class="t sm" x="290" y="274" text-anchor="middle">estimate_loss() → torch.save(ckpt) bila val turun</text></g>
+      <rect class="box dash" x="70" y="294" width="400" height="118" rx="10" fill="none"/>
+      <text class="s" x="82" y="310">× grad_accum (K micro-batch) · L119</text>
+      <g data-tip="Baris 120–122: forward + loss di dalam autocast, loss dibagi K."><rect class="box green" x="86" y="318" width="368" height="26" rx="7"/><text class="s m" x="96" y="336">L121–122</text><text class="t sm" x="290" y="336" text-anchor="middle">with ctx: loss = model(X, Y) / K</text></g>
+      <g data-tip="Baris 123: ambil batch berikutnya selagi GPU masih menghitung."><rect class="box green" x="86" y="348" width="368" height="26" rx="7"/><text class="s m" x="96" y="366">L123</text><text class="t sm" x="290" y="366" text-anchor="middle">X, Y = get_batch("train")  (prefetch)</text></g>
+      <g data-tip="Baris 124: backward MENJUMLAHKAN gradien ke .grad."><rect class="box green" x="86" y="378" width="368" height="26" rx="7"/><text class="s m" x="96" y="396">L124</text><text class="t sm" x="290" y="396" text-anchor="middle">scaler.scale(loss).backward()</text></g>
+      <g data-tip="Baris 127–128: unscale (wajib bila fp16) lalu clip; norma SEBELUM dipotong dicatat."><rect class="box green" x="60" y="420" width="420" height="34" rx="8"/><text class="s m" x="72" y="442">L127–128</text><text class="t sm" x="290" y="442" text-anchor="middle">scaler.unscale_ → clip_grad_norm_(…, 1,0)</text></g>
+      <g data-tip="Baris 129–131: langkah AdamW, perbarui skala fp16, kosongkan gradien."><rect class="box green" x="60" y="460" width="420" height="34" rx="8"/><text class="s m" x="72" y="482">L129–131</text><text class="t sm" x="290" y="482" text-anchor="middle">scaler.step · scaler.update · zero_grad(set_to_none)</text></g>
+      <g data-tip="Baris 132–138: loss, lr, norma, ms/iter, token/detik."><rect class="box green" x="60" y="500" width="420" height="34" rx="8"/><text class="s m" x="72" y="522">L132–138</text><text class="t sm" x="290" y="522" text-anchor="middle">log: loss · lr · norm · ms/iter · token/detik</text></g>
+      <path class="ln dash" d="M480 517C520 517 520 229 482 229" marker-end="url(#g3-ah)"/>
+      <!-- legenda + kurva lr -->
+      <g transform="translate(580 40)">
+        <rect class="box green" x="0" y="0" width="22" height="14" rx="3"/><text class="s lg" x="32" y="12">dijalankan di smoke test (CPU, 20 iterasi)</text>
+        <rect class="box gray dash" x="0" y="24" width="22" height="14" rx="3"/><text class="s lg" x="32" y="36">tidak dijalankan (butuh GPU / compiler)</text>
+        <text class="s" x="0" y="66">Cabang GPU di dalam kotak hijau: autocast bf16/fp16,</text>
+        <text class="s" x="0" y="82">GradScaler aktif, AdamW fused = tidak dijalankan.</text>
+        <text class="t" x="0" y="122">Jadwal lr konfigurasi mini (rekaman R13)</text>
+        <g transform="translate(20 136)">
+          <line class="grid-ln" x1="0" y1="90" x2="210" y2="90"/><line class="grid-ln" x1="0" y1="0" x2="0" y2="90"/>
+          <line class="grid-ln" x1="0" y1="10" x2="210" y2="10" stroke-dasharray="3 3"/>
+          <path class="ln acc" d="M0.0 88.4 L0.7 72.7 L1.3 57.1 L2.0 41.4 L2.7 25.7 L3.3 10.0 L6.7 10.1 L10.0 10.2 L13.3 10.5 L16.7 10.8 L20.0 11.3 L23.3 11.8 L26.7 12.5 L30.0 13.2 L33.3 14.1 L36.7 15.0 L40.0 16.0 L43.3 17.1 L46.7 18.3 L50.0 19.5 L53.3 20.9 L56.7 22.3 L60.0 23.8 L63.3 25.3 L66.7 26.9 L70.0 28.6 L73.3 30.3 L76.7 32.0 L80.0 33.8 L83.3 35.6 L86.7 37.5 L90.0 39.3 L93.3 41.2 L96.7 43.1 L100.0 45.0 L103.3 47.0 L106.7 48.9 L110.0 50.8 L113.3 52.7 L116.7 54.5 L120.0 56.4 L123.3 58.2 L126.7 60.0 L130.0 61.7 L133.3 63.4 L136.7 65.1 L140.0 66.7 L143.3 68.2 L146.7 69.7 L150.0 71.1 L153.3 72.5 L156.7 73.7 L160.0 74.9 L163.3 76.0 L166.7 77.0 L170.0 77.9 L173.3 78.8 L176.7 79.5 L180.0 80.2 L183.3 80.7 L186.7 81.2 L190.0 81.5 L193.3 81.8 L196.7 81.9 L200.0 82.0"/>
+          <text class="s m" x="-6" y="14" text-anchor="end">3·10⁻³</text><text class="s m" x="-6" y="86" text-anchor="end">0</text>
+          <text class="s m" x="0" y="106">0</text><text class="s m" x="200" y="106" text-anchor="end">3.000</text>
+          <text class="s" x="8" y="30">warmup 50</text><text class="s" x="120" y="40">cosine → 3·10⁻⁴</text>
+        </g>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 13.3.</b> Alur satu iterasi dengan nomor baris <code>project/llm_mini/train.py</code>. Hijau = jalur yang benar-benar berjalan di smoke test CPU; abu putus-putus = hanya aktif dengan GPU atau compiler. Kanan: jadwal lr rekaman mainan R13 (warmup 50 langkah ke 3·10⁻³, cosine ke 3·10⁻⁴ pada langkah 3.000), dihitung dengan rumus <code>get_lr</code>.</figcaption>
+  </figure>
+
+  <div class="code" data-lang="python" data-file="project/llm_mini/train.py (train, baris 63–131)" data-verif="smoke" data-verif-note="20 iterasi konfigurasi smoke di CPU; cabang GPU tidak dijalankan">
+<script type="text/plain">
+    torch.manual_seed(seed)
+    torch.set_float32_matmul_precision("high")                 # izinkan TF32 untuk matmul float32 di GPU
+    device_type = "cuda" if "cuda" in device else "cpu"
+    ptdtype = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}[dtype]
+    ctx = nullcontext() if device_type == "cpu" or dtype == "float32" else torch.amp.autocast(device_type=device_type, dtype=ptdtype)
+    scaler = torch.amp.GradScaler(device_type, enabled=(dtype == "float16"))
+    cfg = dataclasses.replace(CONFIGS[config_name])
+    model = GPT(cfg).to(device)
+    optimizer = model.configure_optimizers(weight_decay, learning_rate, betas=(0.9, 0.95))
+    raw_model = model                                          # simpan bobot dari sini
+    if compile_model:
+        model = torch.compile(model)                           # state_dict-nya berawalan "_orig_mod."
+
+    X, Y = batch("train")
+    for it in range(max_iters + 1):
+        lr = get_lr(it, max_iters, learning_rate)
+        for g in optimizer.param_groups:
+            g["lr"] = lr
+        if it % eval_interval == 0 or it == max_iters:
+            ev = estimate_loss()                               # no_grad, eval(), rata-rata eval_iters batch
+            if ev["val"] < best_val and it > 0:
+                best_val = ev["val"]
+                torch.save({"model": raw_model.state_dict(), "optimizer": optimizer.state_dict(),
+                            "model_args": dataclasses.asdict(cfg), "iter_num": it,
+                            "best_val_loss": best_val}, ckpt_path)
+        if it == max_iters:
+            break
+        for micro in range(grad_accum):
+            with ctx:
+                _, loss = model(X, Y)
+                loss = loss / grad_accum                       # .backward() menjumlahkan → bagi K
+            X, Y = batch("train")                              # prefetch batch berikutnya
+            scaler.scale(loss).backward()
+        if grad_clip > 0:
+            scaler.unscale_(optimizer)                         # wajib sebelum clipping bila fp16
+            norm = torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip).item()
+        scaler.step(optimizer)
+        scaler.update()
+        optimizer.zero_grad(set_to_none=True)
+</script>
+    <ol class="ann">
+      <li data-lines="2">Hanya memengaruhi matmul float32 di GPU yang punya TF32; di CPU kursus diperlakukan seperti <code>"highest"</code>.</li>
+      <li data-lines="5-6">Di CPU atau float32, <code>ctx</code> adalah <code>nullcontext()</code> dan scaler nonaktif. Di GPU dengan bf16, autocast membungkus forward + loss; fp16 butuh GradScaler.</li>
+      <li data-lines="9">Dua kelompok parameter: tensor ≥ 2 dimensi (bobot Linear, embedding) mendapat weight decay; bias dan gain norm tidak.</li>
+      <li data-lines="10-12">Simpan dari <code>raw_model</code>. Modul hasil <code>torch.compile</code> memberi kunci berawalan <code>_orig_mod.</code>, persis jebakan di Bagian 9.</li>
+      <li data-lines="16-18">lr diubah langsung di <code>param_groups</code> tiap iterasi; tidak perlu objek scheduler.</li>
+      <li data-lines="19-25">Checkpoint hanya ditulis bila val loss membaik. <code>model_args</code> disimpan sebagai dict agar <code>torch.load</code> default (<code>weights_only=True</code>) bisa membukanya.</li>
+      <li data-lines="28-33">Akumulasi: K forward-backward sebelum satu langkah. Loss dibagi K karena gradien dijumlahkan.</li>
+      <li data-lines="34-36">Clipping mengembalikan norma total <b>sebelum</b> dipotong. Catat nilainya: lonjakan norma adalah tanda awal ketidakstabilan.</li>
+      <li data-lines="37-39"><code>zero_grad(set_to_none=True)</code> melepas tensor gradien, bukan mengisinya nol; hemat memori dan sedikit lebih cepat.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python -m llm_mini.train --config smoke --max_iters 20 --batch_size 16 --learning_rate 1e-2 --warmup_iters 2 --eval_interval 10
+parameter: 8,256 | token per iterasi: 256
+iter 0: train 4.4801 | val 4.4794
+iter 0: loss 4.4786 | lr 3.33e-03 | norm 1.463 | 82.8 ms/iter | 3,091 token/detik
+iter 10: train 3.8218 | val 3.7906
+iter 10: loss 3.8611 | lr 6.28e-03 | norm 0.630 | 10.8 ms/iter | 23,661 token/detik
+iter 20: train 3.5933 | val 3.5802</pre>
+  <p>Keluaran nyata, total ±4,6 detik termasuk impor torch. Ini smoke test, bukan training: 20 iterasi × 256 token = 5.120 token, sekitar 4% dari satu epoch Bahasa Mini.</p>
+  <p><b>Membaca log itu baris demi baris.</b> Baris <code>iter 0: train … | val …</code> datang dari <code>estimate_loss()</code> sebelum langkah pertama: 4,4801 dan 4,4794, keduanya dekat \(\ln 88 = 4{,}4773\), seperti seharusnya untuk model acak. Baris log berikutnya mencatat lr 3,33·10⁻³: dengan warmup 2 langkah, \(\eta(0) = 10^{-2} \cdot (0+1)/(2+1)\). Di iterasi 10, cosine sudah berjalan: \(r = (10-2)/(20-2) = 0{,}444\), sehingga \(\eta = 10^{-3} + \tfrac12(1 + \cos(0{,}444\pi))(10^{-2} - 10^{-3}) = 6{,}28\cdot10^{-3}\), persis angka di log. Norma gradien turun dari 1,463 ke 0,630: di awal gradien besar karena model jauh dari apa pun yang masuk akal. Angka ms per iterasi di baris pertama mencakup evaluasi awal, jadi jangan dipakai untuk mengukur kecepatan; baris iterasi 10 (10,8 ms, ±23.700 token per detik) lebih jujur, dengan label satu mesin, beban paralel.</p>
+  <p><b>Mengapa warmup?</b> Pada langkah-langkah pertama, estimasi momen kedua AdamW masih bertumpu pada sangat sedikit gradien, dan bobot masih jauh dari daerah yang stabil. Lr penuh sejak langkah 0 berisiko membuat loss melonjak. Warmup menaikkan lr pelan-pelan sampai statistik optimizer cukup terisi. Panjang warmup adalah hyperparameter: 2.000 langkah di GPT-2 nanoGPT, 700 di llm.c, 100 di shakespeare_char, 50 di rekaman mainan kursus.</p>
+  <div class="code" data-lang="python" data-file="cabang GPU (konfigurasi, bukan berkas terpisah)" data-verif="tidak-dijalankan" data-verif-note="mesin pembuat tanpa GPU; inductor butuh compiler C++">
+<script type="text/plain">
+# [tidak dijalankan: mesin tanpa GPU; torch.compile (inductor) butuh compiler C++ yang tidak ada di Windows pembuat]
+# Yang aktif bila train(..., device="cuda") di GPU Ampere atau lebih baru:
+dtype = "bfloat16"                                     # nilai default train.dtype bila cuda.is_bf16_supported()
+ctx = torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16)
+scaler = torch.amp.GradScaler("cuda", enabled=False)   # bf16: tidak perlu scaler; fp16: enabled=True
+optimizer = model.configure_optimizers(0.1, 6e-4)      # fused=True otomatis bila bobot di CUDA
+compile_model = True                                   # di Linux + GPU: forward pertama lambat, sesudahnya cepat
+</script>
+  </div>
+
+  <p>Tutorial lama sering memakai API yang sudah bergeser. Signature di bawah dibaca langsung dari venv kursus, bukan dari ingatan; kartu lengkapnya ada di bagian Referensi fungsi.</p>
+  <div class="code" data-lang="python" data-file="introspeksi (venv kursus)" data-verif="introspeksi" data-verif-note="impor dan signature saja">
+<script type="text/plain">
+import inspect, torch, numpy, transformers
+print("torch", torch.__version__, "| numpy", numpy.__version__, "| transformers", transformers.__version__)
+print(inspect.signature(torch.amp.autocast.__init__))
+print(inspect.signature(torch.load))
+print(inspect.signature(numpy.memmap.__new__))
+print(torch.get_float32_matmul_precision())
+</script>
+  </div>
+  <pre class="code-out">torch 2.16.0+cpu | numpy 2.5.5 | transformers 5.27.1
+(self, device_type: str, dtype: torch.dtype | None = None, enabled: bool = True, cache_enabled: bool | None = None)
+(f: Union[str, os.PathLike[str], IO[bytes]], map_location: collections.abc.Callable[[torch.types.Storage, str], torch.types.Storage] | torch.device | str | dict[str, str] | None = None, pickle_module: Any = None, *, weights_only: bool | None = None, mmap: bool | None = None, **pickle_load_args: Any) -> Any
+(cls, filename, dtype=&lt;class 'numpy.uint8'&gt;, mode='r+', offset=0, shape=None, order='C')
+highest</pre>
+  <p>Dua hal yang perlu dicatat dari keluaran ini: <code>weights_only</code> default-nya <code>None</code>, yang di torch 2.16 berarti <code>True</code>; dan <code>numpy.memmap</code> default-nya <code>dtype=uint8</code> dengan <code>mode='r+'</code>, dua jebakan yang dibahas di Bagian 3.</p>
+
+  <h3>Kelompok parameter dan AdamW</h3>
+  <p>Weight decay pada gain norm akan menarik skala norm ke nol tanpa alasan, jadi hanya tensor ≥ 2 dimensi yang mendapat decay. Untuk konfigurasi <code>smoke</code>: 7.808 parameter dengan decay dan 448 tanpa decay. Untuk GPT-2 small: 124.318.464 dengan decay dan 121.344 tanpa decay (bias dan LayerNorm: \(12 \times 9.984 + 1.536\)). Optimizer-nya <span data-g="AdamW">AdamW</span> (<a href="../m05-backprop-optimisasi/index.html#s-optimizer">M05</a>) dengan \(\beta = (0{,}9;\ 0{,}95)\) dan weight decay 0,1, seperti konfigurasi GPT-2 nanoGPT. Argumen <code>fused=True</code> hanya berlaku di CUDA.</p>
+
+  <h3>Learning rate: warmup linear + cosine</h3>
+  <p><span data-g="Learning rate">Learning rate</span> naik linear selama w langkah pertama (<span data-g="Warmup">warmup</span>), lalu turun mengikuti setengah gelombang kosinus ke \(\eta_{min}\):</p>
+  $$\eta(t)=\begin{cases}\eta_{max}\,\dfrac{t+1}{w+1} &amp; t&lt;w\\[6pt] \eta_{min}+\tfrac12\big(1+\cos(\pi r)\big)(\eta_{max}-\eta_{min}),\quad r=\dfrac{t-w}{t_{decay}-w} &amp; w\le t\le t_{decay}\\[6pt] \eta_{min} &amp; t&gt;t_{decay}\end{cases}$$
+  <dl class="eq-explain">
+    <dt>\(w\)</dt><dd>langkah warmup; <code>warmup_iters</code></dd>
+    <dt>\(t_{decay}\)</dt><dd>langkah ketika cosine mencapai \(\eta_{min}\) (<code>lr_decay_iters</code> nanoGPT; di <code>train.py</code> kursus sama dengan <code>max_iters</code>)</dd>
+    <dt>\(r\)</dt><dd>kemajuan cosine dari 0 ke 1; \(r = \tfrac12\) memberi tepat titik tengah \((\eta_{max}+\eta_{min})/2\)</dd>
+  </dl>
+  <p><b>Cek angka</b> dengan konfigurasi GPT-2 nanoGPT (\(\eta_{max} = 6\cdot10^{-4}\), w = 2.000, \(t_{decay}\) = 600.000, \(\eta_{min} = 6\cdot10^{-5}\)): \(\eta(0) = 6\cdot10^{-4}/2.001 = 2{,}9985\cdot10^{-7}\); \(\eta(1.999) = 5{,}997\cdot10^{-4}\); \(\eta(2.000) = 6\cdot10^{-4}\); di \(t = 301.000\) nilai \(r = 0{,}5\) sehingga \(\eta = 6\cdot10^{-5} + \tfrac12(6\cdot10^{-4} - 6\cdot10^{-5}) = 3{,}3\cdot10^{-4}\); \(\eta(600.000) = 6\cdot10^{-5}\). llama2.c memakai varian \(\eta_{max}\,t/w\) (mulai tepat dari 0) dan \(\eta_{min} = 0\); lab di bawah bisa memakai keduanya.</p>
+
+  <h3>Gradient accumulation: penurunan pembagian K</h3>
+  <p>Bila batch yang diinginkan tidak muat di memori, jalankan K micro-batch dan jumlahkan gradiennya sebelum satu langkah optimizer: <span data-g="Gradient accumulation">gradient accumulation</span>. Loss batch besar adalah rata-rata loss micro-batch (berukuran sama):</p>
+  $$\mathcal{L}=\frac{1}{K}\sum_{k=1}^{K}\mathcal{L}_k \;\Rightarrow\; \nabla\mathcal{L}=\sum_{k=1}^{K}\nabla\!\left(\frac{\mathcal{L}_k}{K}\right).$$
+  <p>Karena <code>.backward()</code> <b>menjumlahkan</b> ke <code>.grad</code>, setiap loss micro-batch harus dibagi K sebelum backward. Uji di <code>code/kewarasan.py</code>: satu batch 16 contoh vs 4 micro-batch × 4 memberi selisih gradien maksimum 3,0·10⁻⁸; tanpa pembagian, norma gradien tepat 4,0000× lebih besar. Dengan AdamW faktor itu sebagian besar hilang di normalisasi Adam, tetapi <span data-g="Gradient clipping">clipping</span> dan epsilon ikut bergeser: bug yang sulit terlihat dari kurva loss.</p>
+  <div class="callout warn">
+    <p><b>"Batch besar = model lebih pintar."</b> Yang menentukan adalah total token dan jadwal lr. Akumulasi hanya meniru batch besar dengan memori kecil; waktunya sama dengan menjalankan K kali lebih banyak forward-backward.</p>
+  </div>
+
+  <h3>Evaluasi, checkpoint, logging</h3>
+  <p><code>estimate_loss()</code> memakai <code>@torch.no_grad()</code>, memanggil <code>model.eval()</code> (mematikan <span data-g="Dropout">dropout</span>), merata-rata <code>eval_iters</code> batch untuk split train dan val, lalu kembali ke <code>model.train()</code>. <span data-g="Checkpoint">Checkpoint</span> berisi <code>model</code>, <code>optimizer</code>, <code>model_args</code> (dict), <code>iter_num</code>, dan <code>best_val_loss</code>: cukup untuk melanjutkan training atau memakai model. Baris log mencatat loss, lr, norma gradien, ms per iterasi, dan token per detik; nanoGPT juga mencetak MFU (perkiraan pemakaian FLOPs puncak GPU), yang dibahas di <a href="../m16-training-skala/index.html#s-flops">M16</a>.</p>
+
+  <h3 id="s-token-epoch">Token per langkah, total token, epoch</h3>
+  <p>"Langkah" tidak berarti apa-apa tanpa "token per langkah". Tiga rumus ini menghubungkan konfigurasi training dengan ukuran data:</p>
+  $$\text{token per langkah} = B \times T \times K \times N_{gpu},\qquad \text{total token} = \text{token per langkah}\times\text{langkah},\qquad \text{epoch} = \frac{\text{total token}}{\text{token dataset}}$$
+  <div class="table-wrap">
+    <table class="m13-num">
+      <thead><tr><th>Run</th><th class="r">B</th><th class="r">T</th><th class="r">K × GPU</th><th class="r">Token/langkah</th><th class="r">Langkah</th><th class="r">Total token</th><th class="r">Token dataset</th><th class="r">Epoch</th></tr></thead>
+      <tbody>
+        <tr><td>nanoGPT GPT-2 124M</td><td class="r">12</td><td class="r">1.024</td><td class="r">5 × 8</td><td class="r">491.520</td><td class="r">600.000</td><td class="r">294.912.000.000</td><td class="r">9.035.582.198</td><td class="r">32,64</td></tr>
+        <tr><td>llm.c GPT-2 124M</td><td class="r">64</td><td class="r">1.024</td><td class="r">1 × 8</td><td class="r">524.288</td><td class="r">19.073*</td><td class="r">9.999.745.024</td><td class="r">10 miliar</td><td class="r">≈ 1</td></tr>
+        <tr><td>nanoGPT shakespeare_char</td><td class="r">64</td><td class="r">256</td><td class="r">1 × 1</td><td class="r">16.384</td><td class="r">5.000</td><td class="r">81.920.000</td><td class="r">1.003.854</td><td class="r">81,61</td></tr>
+        <tr><td>stories260K (config asli)</td><td class="r">128</td><td class="r">512</td><td class="r">1 × 1</td><td class="r">65.536</td><td class="r">100.000</td><td class="r">6.553.600.000</td><td class="r">tidak diketahui</td><td class="r">—</td></tr>
+        <tr><td>mini kursus (rekaman R13)</td><td class="r">16</td><td class="r">32</td><td class="r">1 × 1</td><td class="r">512</td><td class="r">3.000</td><td class="r">1.536.000</td><td class="r">142.615</td><td class="r">10,77</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="nanoGPT config/train_gpt2.py, config/train_shakespeare_char.py, data/*/prepare.py; llm.c Discussion #481; stories260K.pt['config']; *19.073 diturunkan = ⌊10¹⁰ / 524.288⌋, bukan dikutip" data-tanggal="diakses 24 Des 2026"></p>
+  <p>Cek baris pertama: \(12 \times 1.024 \times 5 \times 8 = 491.520\); dikali 600.000 = 294,9 miliar token; dibagi 9,04 miliar token OpenWebText ≈ 32,6. Komentar config nanoGPT sendiri menulis "this makes total number of tokens be 300B" (pembulatan). Jadi GPT-2 versi nanoGPT melihat setiap token OpenWebText ±33 kali, sedangkan llm.c melihat 10 miliar token FineWeb sekitar sekali dan tetap melampaui GPT-2 di HellaSwag (29,9 vs 29,4). Data yang lebih baik bisa menggantikan pengulangan; detailnya di <a href="../m15-data-llm/index.html#s-hitung-skala">M15</a> dan <a href="../m16-training-skala/index.html#s-scaling-laws">M16</a>.</p>
+
+  <div class="lab" id="lab-anatomi-training" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Anatomi Jadwal Training</h3></div>
+    <p class="lab-goal">Bukan training: kalkulator. Yang harus disadari: "langkah" tidak berarti apa-apa tanpa "token per langkah". GPT-2 nanoGPT melihat OpenWebText ±33 kali, llm.c melihat FineWeb sekali.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="lr" aria-label="Kurva learning rate terhadap langkah"></canvas>
+        <canvas data-role="tok" aria-label="Token yang dilihat dibanding ukuran dataset, per epoch"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset</span><select data-c="preset"><option value="0">nanoGPT GPT-2 124M</option><option value="1">llm.c GPT-2 124M</option><option value="2">nanoGPT shakespeare_char</option><option value="3">stories260K (config asli)</option><option value="4">mini kursus (rekaman)</option></select></label>
+        <div class="ctrl"><span>Rumus lr</span><div class="seg" data-c="rumus"><button type="button" data-value="nanogpt">nanoGPT</button><button type="button" data-value="llama2c">llama2.c</button></div></div>
+        <details class="m13-params" open>
+          <summary>Angka (bisa diubah)</summary>
+          <div class="m13-grid" data-role="grid">
+            <label>B<input type="number" data-k="B" min="1" step="1"></label>
+            <label>T<input type="number" data-k="T" min="1" step="1"></label>
+            <label>K (akumulasi)<input type="number" data-k="K" min="1" step="1"></label>
+            <label>GPU<input type="number" data-k="G" min="1" step="1"></label>
+            <label>langkah<input type="number" data-k="steps" min="1" step="1"></label>
+            <label>warmup<input type="number" data-k="warmup" min="0" step="1"></label>
+            <label>lr maks<input type="number" data-k="lrmax" min="0" step="any"></label>
+            <label>lr min<input type="number" data-k="lrmin" min="0" step="any"></label>
+            <label>token dataset<input type="number" data-k="data" min="0" step="1"></label>
+            <label>token/detik<input type="number" data-k="tps" min="0" step="1"></label>
+            <label>$ per jam node<input type="number" data-k="price" min="0" step="any"></label>
+          </div>
+        </details>
+        <label class="ctrl"><span>Langkah yang diperiksa</span><output></output><input type="range" data-c="probe" min="0" max="1000" step="1" value="500"></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="nanoGPT config/train_gpt2.py dan README (token/detik diturunkan dari ±4 hari; shakespeare_char dari ±3 menit); llm.c Discussion #481 (1.851.852 token/s diturunkan dari 10 miliar token / 90 menit; harga ±$14/jam Lambda Mei 2024; rumus warmup = asumsi lab); stories260K.pt['config'] (lama training tidak disebut); mini: rekaman R13 (3.000 langkah, 39,8 detik CPU)" data-tanggal="diakses 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>nanoGPT GPT-2: 491.520 token/langkah, 294.912.000.000 total, 32,639 epoch. Geser "langkah yang diperiksa" ke tengah: lr di langkah 301.000 = 3,3·10⁻⁴.</li>
+        <li>llm.c: 524.288 token/langkah × 19.073 = 9.999.745.024 token; dengan 1.851.852 token/detik → 1,5 jam → $21 pada $14/jam.</li>
+        <li>stories260K dengan rumus llama2.c (slider melompat per 1.000 langkah): lr(0) = 0, lr(1.000) = 10⁻³, lr(51.000) = 4,921·10⁻⁴ (tepat 5·10⁻⁴ di titik tengah 50.500), lr(100.000) = 0.</li>
+        <li>Ubah K dari 5 ke 10 pada preset nanoGPT: token per langkah dan epoch berlipat dua, padahal jumlah langkah tidak berubah.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ===================================================================== 4. SANITY CHECK -->
+<section class="sec" id="s-sanity-check" data-title="Pemeriksaan kewarasan dan smoke test">
+  <h2>Pemeriksaan kewarasan dan smoke test</h2>
+  <p>Training sungguhan mahal; bug yang ketahuan sesudah tiga hari GPU lebih mahal lagi. Karena itu setiap orang yang serius menjalankan daftar pemeriksaan murah sebelum menekan tombol. Daftar di bawah dijalankan oleh <code>code/kewarasan.py</code> dan <code>project/tests/test_smoke_pretrain.py</code>; angka di kolom ketiga adalah keluaran nyata.</p>
+  <div class="table-wrap">
+    <table class="m13-num">
+      <thead><tr><th>Pemeriksaan</th><th>Angka harapan</th><th>Terukur (25 Des 2026)</th></tr></thead>
+      <tbody>
+        <tr><td>Jumlah parameter = rumus</td><td>smoke 8.256; mini 29.312; 260K 260.032; GPT-2 124.439.808</td><td>sama persis</td></tr>
+        <tr><td><code>y</code> = <code>x</code> digeser satu</td><td><code>torch.equal(y[:, :-1], x[:, 1:])</code></td><td>True</td></tr>
+        <tr><td>Loss awal</td><td>\(\ln V\) ± 0,1 (+σ²/2)</td><td>4,4845 (V 88); 6,2558 (V 512); 11,0154 (V 50.257)</td></tr>
+        <tr><td>Overfit satu batch</td><td>&lt; 0,01 dalam ≤ 150 langkah</td><td>0,0013 di langkah 150</td></tr>
+        <tr><td>Smoke 20 langkah</td><td>turun ≥ 0,5 nat; &lt; 60 detik</td><td>4,49 → 3,10–3,34; ±0,1 detik</td></tr>
+        <tr><td>Akumulasi = batch besar</td><td>|Δgrad| ≤ 10⁻⁶</td><td>3,0·10⁻⁸</td></tr>
+        <tr><td>Paritas logit GPT-2 / 260K</td><td>|Δ| ≤ 10⁻³ / 10⁻⁴</td><td>4,58·10⁻⁵ / 1,05·10⁻⁵</td></tr>
+        <tr><td>KV cache</td><td>token identik; |Δlogit| ≤ 10⁻⁴</td><td>identik; 1,91·10⁻⁵</td></tr>
+        <tr><td>Checkpoint pulang-pergi</td><td><code>torch.load</code> default berhasil; tying tetap</td><td>berhasil; <code>data_ptr</code> sama</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>(a) Loss awal ≈ ln V, dan mengapa sedikit di atasnya</h3>
+  <figure class="fig" id="video-loss-awal">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-loss-awal.jpg" src="../../videos/v-loss-awal.mp4" aria-label="Video: Loss pertama sudah bisa ditebak"></video>
+    <figcaption><b>Video 177 detik, bernarasi.</b> Loss langkah pertama ditebak dari banyaknya pilihan, dicocokkan dengan hasil ukur, lalu dipakai untuk menemukan dua macam bug. Semua angkanya diukur pada kelas GPT kursus yang belum dilatih, dengan seed yang sama dengan tabel di bawah ini. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Model acak belum tahu apa-apa, jadi tebakannya hampir seragam atas V token, dan cross-entropy distribusi seragam adalah \(-\ln(1/V) = \ln V\). Untuk Bahasa Mini itu \(\ln 88 = 4{,}4773\); untuk stories260K \(\ln 512 = 6{,}2383\); untuk GPT-2 \(\ln 50.257 = 10{,}8249\).</p>
+  <p><b>Penurunan koreksinya.</b> Dengan inisialisasi 0,02 dan weight tying, logit \(z_i = h\cdot w_i\), dengan \(h\) keluaran norm akhir (ragam per komponen ≈ 1, jadi \(\lVert h\rVert^2 \approx d\)) dan \(w_i \sim \mathcal{N}(0, 0{,}02^2 I)\). Maka \(z_i \approx \mathcal{N}(0, \sigma^2)\) dengan \(\sigma = 0{,}02\sqrt{d}\). Loss satu posisi adalah \(\ln\sum_j e^{z_j} - z_y\); ambil rata-rata, pakai \(\mathbb{E}[z_y] = 0\) dan hukum bilangan besar untuk jumlah V suku:</p>
+  $$\mathbb{E}[\mathcal{L}_0] \approx \ln\big(V\,\mathbb{E}[e^{z}]\big) = \ln V + \ln e^{\sigma^2/2} = \ln V + \frac{\sigma^2}{2}.$$
+  <dl class="eq-explain">
+    <dt>\(\mathbb{E}[e^{z}] = e^{\sigma^2/2}\)</dt><dd>rata-rata eksponensial variabel normal \(\mathcal{N}(0,\sigma^2)\) (fungsi pembangkit momen di titik 1)</dd>
+    <dt>\(\sigma\)</dt><dd>simpangan baku logit; terukur 0,0850 (d 16), 0,1631 (d 64), 0,5545 (d 768), dekat dengan \(0{,}02\sqrt{d}\) = 0,08; 0,16; 0,5543</dd>
+  </dl>
+  <div class="table-wrap">
+    <table class="m13-num">
+      <thead><tr><th class="r">d</th><th class="r">V</th><th class="r">\(\ln V\)</th><th class="r">σ terukur</th><th class="r">\(\ln V+\sigma^2/2\)</th><th class="r">loss terukur</th></tr></thead>
+      <tbody>
+        <tr><td class="r">16</td><td class="r">88</td><td class="r">4,4773</td><td class="r">0,0850</td><td class="r">4,4809</td><td class="r">4,4845</td></tr>
+        <tr><td class="r">64</td><td class="r">512</td><td class="r">6,2383</td><td class="r">0,1631</td><td class="r">6,2516</td><td class="r">6,2558</td></tr>
+        <tr><td class="r">768</td><td class="r">50.257</td><td class="r">10,8249</td><td class="r">0,5545</td><td class="r">10,9786</td><td class="r">11,0154</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Inilah sebab model GPT-2 acak terukur ±11,0, bukan 10,82. Sisa selisih (±0,04 untuk d = 768) datang dari batch kecil (8 × 64 token acak) dan dari asumsi "\(z_i\) saling bebas". <b>Aturan praktis:</b> loss awal di atas \(\ln V + 1\) berarti skala logit atau inisialisasi keliru (misalnya <code>nn.Embedding</code> dibiarkan \(\mathcal{N}(0,1)\)); di bawah \(\ln V - 0{,}5\) berarti ada kebocoran target, misalnya <code>y</code> tidak digeser: pada d = 768 lossnya 9,84. Di model kecil turunnya lebih sedikit (4,26 pada d = 16). Causal mask yang hilang tidak terlihat di langkah 0, karena model acak belum memakai konteksnya; gejalanya baru muncul saat loss training turun terlalu cepat.</p>
+
+  <h3>(b) Overfit satu batch, (c) smoke test turun</h3>
+  <p>Latih berulang pada <b>satu batch tetap</b> (B = 4, T = 16, lr 10⁻², tanpa weight decay). Model yang benar harus bisa menghafalnya: loss 4,5020 (langkah 0) → 1,3502 (25) → 0,1111 (50) → 0,0047 (100) → 0,0013 (150) → di bawah 0,0001 (299), total ±1 detik. Model yang tidak bisa menghafal satu batch pasti punya bug: gradien tidak mengalir, lr nol, atau mask salah.</p>
+  <p>Smoke test sesungguhnya memakai batch acak yang terus berganti: konfigurasi <code>smoke</code>, 20 langkah, B = 16, T = 16, AdamW lr 10⁻², clipping 1,0. Tiga seed memberi 4,4913 → 3,1017; 4,4812 → 3,3355; 4,4743 → 3,2682, masing-masing ±0,1 detik.</p>
+  <div class="code" data-lang="python" data-file="code/kewarasan.py (inti smoke dan overfit)" data-verif="smoke" data-verif-note="model 8.256 parameter, total 4,4 detik di CPU">
+<script type="text/plain">
+for seed in (0, 1, 2):                                    # smoke: batch acak berganti
+    torch.manual_seed(seed); g = torch.Generator().manual_seed(seed)
+    m = GPT(CONFIGS["smoke"])
+    opt = m.configure_optimizers(weight_decay=0.1, learning_rate=1e-2)
+    for _ in range(20):
+        x, y = get_batch("train", tmp, 16, 16, generator=g)
+        _, loss = m(x, y)
+        opt.zero_grad(set_to_none=True); loss.backward()
+        torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0); opt.step()
+
+x, y = get_batch("train", tmp, 4, 16, generator=g)        # overfit: SATU batch tetap
+for step in range(300):
+    _, loss = m(x, y); opt.zero_grad(set_to_none=True); loss.backward(); opt.step()
+</script>
+  </div>
+  <pre class="code-out">… (tiga baris pertama: jumlah parameter dan tabel loss awal di atas; lengkap di code/README.md)
+smoke seed 0: loss 4.4913 -> 3.1017 | 0.13 s
+smoke seed 1: loss 4.4812 -> 3.3355 | 0.13 s
+smoke seed 2: loss 4.4743 -> 3.2682 | 0.10 s
+overfit satu batch: 0:4.5020 25:1.3502 50:0.1111 100:0.0047 150:0.0013 299:0.0000 | 1.03 s
+akumulasi: max|g_besar - g_akum| 3.0e-08 | tanpa dibagi K: norma 4.0000x
+checkpoint dict: dimuat ok | kunci state_dict 29 | wte &amp; lm_head dua kunci: True | tying tetap: True
+checkpoint dataclass: UnpicklingError: Weights only load failed. This file can still be loaded, to </pre>
+  <p>Baris terakhir adalah jebakan nyata: menyimpan objek dataclass di checkpoint membuat <code>torch.load</code> default menolak berkasnya. Kode kursus menyimpan <code>dataclasses.asdict(cfg)</code>. Uji asap proyek merangkum semuanya dalam enam fungsi <code>test_*</code>:</p>
+  <div class="code" data-lang="bash" data-file="project/ (uji asap)" data-verif="smoke" data-verif-note="enam uji, ±2 detik + impor">
+<script type="text/plain">
+python tests/test_smoke_pretrain.py        # atau: python -m pytest -q tests/test_smoke_pretrain.py
+</script>
+  </div>
+  <pre class="code-out">LULUS test_param_count
+LULUS test_shift_by_one
+LULUS test_initial_loss_near_lnV
+LULUS test_loss_decreases_20_steps
+train.bin belum ada -> prepare_mini: {'train_tokens': 142615, 'val_tokens': 14229, 'sha256_train': '5e971c97ce8247d871d6356af938318a6e0baaaff6b8a0433740f8f91de26ba8', 'vocab_size': 88}
+parameter: 8,256 | token per iterasi: 256
+iter 0: train 4.4827 | val 4.4829
+iter 0: loss 4.4924 | lr 3.33e-03 | norm 1.531 | 54.3 ms/iter | 4,715 token/detik
+iter 10: train 3.8483 | val 3.8403
+iter 10: loss 3.8200 | lr 6.28e-03 | norm 0.930 | 8.8 ms/iter | 29,077 token/detik
+iter 20: train 3.5740 | val 3.5792
+LULUS test_train_function_smoke
+LULUS test_kv_cache_identical
+total 2.00 dtk</pre>
+
+  <h3>Gejala, penyebab, perbaikan</h3>
+  <p>Kesalahan berikut pernah terjadi pada hampir setiap orang yang menulis GPT pertamanya. Semuanya menghasilkan gejala yang bisa dikenali dalam hitungan detik bila kamu tahu apa yang dicari.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Gejala</th><th>Penyebab</th><th>Perbaikan</th></tr></thead>
+      <tbody>
+        <tr><td>Loss awal ≫ ln V (mis. 15 untuk V = 88)</td><td>logit terlalu besar: tensor embedding yang dipakai bersama <code>lm_head</code> masih \(\mathcal{N}(0,1)\), bawaan <code>nn.Embedding</code></td><td>terapkan \(\mathcal{N}(0; 0{,}02^2)\) dan skala residual</td></tr>
+        <tr><td>Loss awal ≪ ln V, atau loss training turun ke ±0 sangat cepat</td><td>target bocor: y tidak digeser, atau causal mask hilang (yang ini tidak terlihat di langkah 0)</td><td>cek <code>y[:, :-1] == x[:, 1:]</code>; cek mask</td></tr>
+        <tr><td><code>RuntimeError: Expected tensor … Long</code></td><td>ID dari <code>memmap</code> masih <code>uint16</code></td><td><code>.astype(np.int64)</code> sebelum <code>torch.from_numpy</code></td></tr>
+        <tr><td>Data terbaca dua kali lebih panjang, ID aneh</td><td><code>np.memmap</code> tanpa <code>dtype=np.uint16</code></td><td>sebut dtype eksplisit; <code>mode='r'</code></td></tr>
+        <tr><td>Sebagian bobot tidak pernah berubah</td><td>blok disimpan di list Python biasa</td><td><code>nn.ModuleList</code> / <code>nn.ModuleDict</code></td></tr>
+        <tr><td><code>Unexpected key(s) "_orig_mod.…"</code></td><td>checkpoint dari model hasil <code>torch.compile</code></td><td>buang awalan; simpan <code>raw_model.state_dict()</code></td></tr>
+        <tr><td><code>size mismatch … [768, 2304]</code></td><td>bobot <code>Conv1D</code> HF belum ditranspos</td><td>transpose empat bobot per blok</td></tr>
+        <tr><td><code>UnpicklingError: Weights only load failed</code></td><td>checkpoint berisi objek Python (dataclass, Namespace)</td><td>simpan <code>asdict(cfg)</code></td></tr>
+        <tr><td><code>InductorError: … cl is not found</code></td><td><code>torch.compile</code> bawaan di Windows tanpa MSVC</td><td><code>compile_model = False</code></td></tr>
+        <tr><td>Loss meledak sesudah ratusan langkah</td><td>lr terlalu tinggi, tanpa warmup/clipping, atau fp16 tanpa GradScaler</td><td>warmup, clip 1,0, bf16 atau GradScaler</td></tr>
+        <tr><td>Akumulasi memberi hasil berbeda dari batch besar</td><td>loss micro-batch tidak dibagi K</td><td><code>loss = loss / K</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><b>Urutan debugging yang hemat waktu.</b> Mulai dari konfigurasi <code>smoke</code> di CPU: bug shape muncul dalam detik, bukan jam. Cetak shape sekali di setiap baris <code>forward</code> (itulah Lab 13.1), atau pasang <code>register_forward_hook</code> pada semua modul daun. Bandingkan dengan acuan sedini mungkin: logit vs <code>transformers</code> untuk GPT-2, logit vs numpy <code>run.c</code> untuk stories260K; selisih ≥ 10⁻² hampir pasti bug (transpose, konvensi RoPE, eps norm). Catat norma gradien dari <code>clip_grad_norm_</code>, karena lonjakan norma mendahului loss yang meledak. Terakhir, tabur seed di semua tempat (<code>torch.manual_seed</code>, <code>torch.Generator</code> untuk <code>randint</code> dan <code>multinomial</code>) agar bug bisa diulang persis.</p>
+
+  <h3>Apa yang dibuktikan, dan apa yang tidak</h3>
+  <div class="grid-3">
+    <div class="card"><h4>Dibuktikan</h4><p>Kode jalan ujung ke ujung, shape cocok, gradien mengalir, optimizer mengubah bobot ke arah yang benar, checkpoint bisa dibuka.</p></div>
+    <div class="card"><h4>Tidak dibuktikan</h4><p>Hyperparameter bagus, model mencapai loss rendah, tidak ada <span data-g="Overfitting">overfitting</span>, atau kode cepat di GPU.</p></div>
+    <div class="card"><h4>Bukti forward</h4><p>Paritas logit dengan checkpoint resmi (Bagian 9) adalah bukti kuat bahwa <b>forward</b> benar, bukan bahwa <b>training</b> benar.</p></div>
+  </div>
+  <p>Sebuah <span data-g="Smoke test">smoke test</span> hanya menjawab "apakah mesinnya menyala". Ia tidak menjawab "seberapa jauh mobilnya bisa pergi".</p>
+
+  <h3>Loss rendah ≠ model bagus</h3>
+  <p>Overfit satu batch mencapai loss di bawah 0,0001, dan model itu tidak berguna. Bahasa Mini memberi patokan yang jarang dimiliki dataset lain: karena distribusinya diketahui persis, loss validasi model <b>sempurna</b> adalah lantai <span data-g="Entropy">entropy</span> 1,071977 nat/token (v1). Loss di bawah lantai pada data validasi mustahil; loss train di bawah lantai berarti model menghafal kalimat train. Untuk 2.000 kalimat validasi <code>corpus(2000, seed 2)</code>, lantai oracle-nya \(\sum_s -\ln P(s) / \sum_s (|s|+1) = 1{,}07417\) (selisih dari 1,071977 adalah variasi sampel).</p>
+  <div class="callout warn">
+    <p><b>"Loss training rendah berarti modelnya bagus."</b> Loss train bisa ditekan ke ±0 dengan menghafal. Yang penting loss validasi dan perilaku model. Di lab berikut, NLL validasi rekaman berhenti di 1,106, tidak pernah menembus lantai 1,074.</p>
+  </div>
+
+  <div class="lab" id="lab-gpt-mainan-live" data-tags="2D, rekaman">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">GPT Mainan Belajar</h3></div>
+    <p class="lab-goal">Yang harus disadari: training hanyalah loop forward–loss–backward–update. Pola menyalin muncul lebih dulu, ketergantungan jarak jauh belakangan, dan NLL validasi tidak pernah bisa menembus lantai entropy.</p>
+    <p class="m13-honest"><b>Rekaman run acuan, bukan training di browser.</b> Mesin training Transformer JavaScript (<code>LM.tiny</code>) belum tersedia di library kursus, jadi lab ini memutar ulang rekaman nyata: GPT <code>mini</code> 29.312 parameter dilatih 3.000 langkah (B 16, AdamW lr 3·10⁻³) dengan torch 2.16 di CPU pada 24 Des 2026, 39,8 detik (riset R13, <code>toy_live.py</code>). Yang dihitung di browser: lantai entropy, peluang benar eksak dari Bahasa Mini, dan jadwal lr.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="loss" aria-label="Kurva loss train per langkah dan NLL validasi per 100 langkah dengan garis lantai"></canvas>
+        <div class="stage-grid">
+          <canvas data-role="att" aria-label="Peta attention 2 layer kali 2 head untuk kalimat probe"></canvas>
+          <canvas data-role="p" aria-label="Peluang token benar per posisi kalimat probe, model vs eksak"></canvas>
+        </div>
+      </div>
+      <div class="lab-controls">
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="play">Putar</button><button class="btn sm" type="button" data-c="reset">Ulang</button></div>
+        <label class="ctrl"><span>Kecepatan putar</span><select data-c="speed"><option value="100">100 langkah/detik</option><option value="300" selected>300 langkah/detik</option><option value="1000">1.000 langkah/detik</option></select></label>
+        <label class="ctrl"><span>Langkah</span><output></output><input type="range" data-c="step" min="0" max="3000" step="50" value="0"></label>
+        <div class="ctrl"><span>Kalimat probe</span><div class="seg" data-c="probe"><button type="button" data-value="T4">T4 menyalin</button><button type="button" data-value="T3">T3 jarak jauh</button></div></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Langkah 0: loss train 4,5351, dekat garis \(\ln 88\) = 4,477. NLL validasi 4,5294.</li>
+        <li>Geser ke 300 dengan probe T4: P("buku" kedua) melompat dari 0,0127 ke 0,9289. Pola menyalin terbentuk lebih dulu.</li>
+        <li>Pilih T3 dan bandingkan langkah 1.000 dengan 3.000: P("mengeong") baru naik dari 0,1569 ke 0,9966. Ketergantungan jarak jauh butuh lebih lama.</li>
+        <li>Langkah 3.000: NLL validasi 1,1062, selisih 0,032 dari lantai oracle 1,0742. Garis hijau tidak pernah ditembus.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ===================================================================== 5. HASIL PUBLIK -->
+<section class="sec" id="s-hasil-publik" data-title="Seperti apa training sungguhan">
+  <h2>Seperti apa training sungguhan: angka dari repositori acuan</h2>
+  <p>Kita tidak melatih apa pun di modul ini, jadi angka hasil training harus datang dari orang yang benar-benar melatih, lengkap dengan perangkat keras dan tanggalnya. Semua baris di bawah dibuka langsung dari README atau diskusi resmi tiap repositori.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Repo / run</th><th>Hasil</th><th>Perangkat keras dan lama</th><th>Tanggal sumber</th></tr></thead>
+      <tbody>
+        <tr><td>nanoGPT · GPT-2 124M di OpenWebText</td><td>loss ±2,85</td><td>1 node 8×A100 40GB, ±4 hari</td><td>README (catatan "Update Nov 2025")</td></tr>
+        <tr><td>nanoGPT · checkpoint OpenAI dievaluasi di OWT</td><td>train/val: 124M 3,11/3,12; 350M 2,85/2,84; 774M 2,66/2,67; 1558M 2,56/2,54</td><td>evaluasi saja</td><td>README</td></tr>
+        <tr><td>nanoGPT · shakespeare_char (6L/6H/384d)</td><td>val terbaik 1,4697</td><td>1 A100, ±3 menit</td><td>README</td></tr>
+        <tr><td>nanoGPT · shakespeare_char versi CPU (4L/4H/128d)</td><td>loss 1,88</td><td>CPU, ±3 menit</td><td>README</td></tr>
+        <tr><td>llm.c · GPT-2 124M, 10 miliar token FineWeb</td><td>melampaui checkpoint OpenAI di val FineWeb; HellaSwag 29,9 (GPT-2 124M: 29,4)</td><td>1 node 8×A100 80GB SXM, ±90 menit, ±$14/jam → ±$20</td><td>28 Mei 2024</td></tr>
+        <tr><td>llama2.c · stories260K</td><td>val loss 1,297 (checkpoint: 1,2968 pada iterasi 98.000)</td><td>seri tinyllamas: "a few hours" di 4×A100 40GB (model 110M ±24 jam)</td><td>README; config run 13 Agu 2023</td></tr>
+        <tr><td>nanochat · "time to GPT-2" (CORE &gt; 0,256525)</td><td>3,04 jam (29 Jan 2026) → 1,65 jam (14 Mar 2026)</td><td>1 node 8×H100, ±$24/jam → "so 2 hours is ~$48"; spot ±$15</td><td>README commit <code>92d63d4</code></td></tr>
+        <tr><td>microgpt · 4.192 parameter, nama</td><td>1.000 langkah: loss ±3,3 → ±2,37</td><td>±1 menit di MacBook</td><td>12 Feb 2026</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="github.com/karpathy/nanoGPT README; github.com/karpathy/llm.c/discussions/481; github.com/karpathy/llama2.c README + stories260K.pt; github.com/karpathy/nanochat README (commit 92d63d4); karpathy.github.io/2026/02/12/microgpt" data-tanggal="dibuka 24 Des 2026"></p>
+  <p><b>Cara membaca tabel ini.</b> Angka-angka itu <b>tidak bisa dibandingkan langsung</b>. Datasetnya berbeda (OpenWebText, FineWeb, TinyStories, daftar nama), tokenizernya berbeda (50.257, 32.768, 512, dan 27 karakter), metriknya berbeda (loss nat per token, <code>val_bpb</code>, skor CORE, HellaSwag). Loss stories260K 1,297 tidak "lebih baik" daripada GPT-2 3,11: cerita anak dengan vocabulary 512 jauh lebih mudah ditebak. nanochat memakai <code>val_bpb</code> (bit per byte) justru karena metrik itu tidak bergantung pada ukuran vocabulary: \(\text{bpb} = \dfrac{\mathcal{L}_{\text{nat/token}}}{\ln 2} \times \dfrac{\text{jumlah token}}{\text{jumlah byte}}\). Tokenizer dengan vocabulary besar membuat tiap token membawa lebih banyak byte, jadi loss per token naik, tetapi faktor token/byte turun; hasil kalinya bisa dibandingkan lintas tokenizer. Dua catatan teliti tentang baris nanochat: target CORE 0,256525 menurut README adalah skor GPT-2 <b>1.6B</b>, bukan GPT-2 124M; dan angka "GPT-2 2019 ±$43.000" adalah klaim README nanochat, bukan pernyataan OpenAI.</p>
+  <p><b>Membaca kurva loss.</b> Jarak antara loss train dan loss val adalah termometer overfitting. Baseline OpenAI di atas punya train ≈ val (3,11/3,12): model dilatih jauh kurang dari satu epoch OpenWebText, jadi tidak sempat menghafal. Pada rekaman mainan kursus, NLL validasi turun cepat sampai langkah ±300 (1,30), lalu melambat dan mendekati lantai (1,106 di langkah 3.000). Bentuk "cepat lalu landai" ini muncul juga di run besar; bentuk kurva dan dinamikanya dibedah di <a href="../m16-training-skala/index.html#s-kurva-loss">M16</a>.</p>
+  <div class="callout industry">
+    <p>Harga sewa di tabel adalah milik penulis repo pada tanggalnya: 8×A100 80GB ±$14/jam (Lambda, Mei 2024, llm.c #481) dan 8×H100 ±$24/jam (±$3/GPU/jam, README nanochat 2026). Itu bukan harga pasar hari ini. Saat merencanakan training sendiri, hitung dulu total token × biaya per token, lalu cek harga terkini; kalkulator biaya lengkap ada di <a href="../m16-training-skala/index.html#s-biaya">M16</a>.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== 6. GENERASI -->
+<section class="sec" id="s-generasi" data-title="Loop generasi">
+  <h2>Loop generasi: tebak satu, tempel, ulangi</h2>
+  <p><span data-g="Generasi autoregresif">Generasi autoregresif</span> adalah loop lima langkah. Model tidak mengingat apa pun di antara langkah; ia membaca ulang seluruh konteks setiap kali.</p>
+  <ol class="steps">
+    <li><b>Potong konteks:</b> <code>idx_cond = idx[:, -block_size:]</code>. Token di luar <span data-g="Context window">context window</span> benar-benar hilang.</li>
+    <li><b>Forward, ambil posisi terakhir:</b> <code>logits = model(idx_cond)[0][:, -1, :]</code>.</li>
+    <li><b>Atur distribusi:</b> bagi dengan <span data-g="Temperature">temperature</span>; untuk top-k, set logit di bawah peringkat k menjadi \(-\infty\).</li>
+    <li><b>Ambil sampel:</b> <code>probs = softmax(logits)</code>, lalu <code>torch.multinomial(probs, 1)</code>. Temperature 0 berarti argmax.</li>
+    <li><b>Tempel dan ulangi:</b> <code>idx = torch.cat([idx, next], dim=1)</code>. Untuk stories260K, berhenti bila token berikutnya adalah BOS (ID 1).</li>
+  </ol>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Loop generasi autoregresif">
+      <defs><marker id="g4-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="Konteks: semua token sejauh ini (prompt + yang sudah dibangkitkan)."><rect class="box yellow" x="20" y="120" width="170" height="56" rx="10"/><text class="t sm" x="105" y="143" text-anchor="middle">konteks idx</text><text class="s m" x="105" y="162" text-anchor="middle">[… token]</text></g>
+      <path class="ln" d="M190 148H226" marker-end="url(#g4-ah)"/>
+      <g data-tip="Potong ke block_size terakhir. Dengan embedding posisi terlatih, token lama di luar jendela hilang."><rect class="box gray" x="228" y="120" width="140" height="56" rx="10"/><text class="t sm" x="298" y="143" text-anchor="middle">potong</text><text class="s m" x="298" y="162" text-anchor="middle">[-block_size:]</text></g>
+      <path class="ln" d="M368 148H404" marker-end="url(#g4-ah)"/>
+      <g data-tip="Forward penuh; hanya logit posisi terakhir yang dipakai."><rect class="box cyan" x="406" y="120" width="150" height="56" rx="10"/><text class="t sm" x="481" y="143" text-anchor="middle">model(idx_cond)</text><text class="s m" x="481" y="162" text-anchor="middle">logits[:, -1, :]</text></g>
+      <path class="ln" d="M556 148H592" marker-end="url(#g4-ah)"/>
+      <g data-tip="Temperature membagi logit; top-k membuang semua di luar k terbesar."><rect class="box acc" x="594" y="120" width="150" height="56" rx="10"/><text class="t sm" x="669" y="143" text-anchor="middle">/ T · top-k</text><text class="s m" x="669" y="162" text-anchor="middle">softmax</text></g>
+      <path class="ln" d="M744 148H780" marker-end="url(#g4-ah)"/>
+      <g data-tip="multinomial mengambil satu token dari distribusi; T = 0 → argmax."><rect class="box acc" x="782" y="120" width="160" height="56" rx="10"/><text class="t sm" x="862" y="143" text-anchor="middle">multinomial</text><text class="s m" x="862" y="162" text-anchor="middle">token baru</text></g>
+      <path class="ln acc" d="M862 120C862 40 105 40 105 118" marker-end="url(#g4-ah)"/>
+      <text class="t sm" x="480" y="50" text-anchor="middle">torch.cat([idx, next], dim=1): tempel, lalu ulangi</text>
+      <text class="s m" x="480" y="98" text-anchor="middle">contoh 260K: "Once upon a time" → ',' (0,9688)</text>
+      <rect class="box dash" x="190" y="214" width="580" height="60" rx="10" fill="none"/>
+      <text class="t sm" x="480" y="238" text-anchor="middle">Model tidak menyimpan apa pun di antara putaran.</text>
+      <text class="s" x="480" y="258" text-anchor="middle">Setiap putaran adalah fungsi murni dari konteks; KV cache (Bagian 8) hanya menyimpan hasil hitung untuk konteks yang sama.</text>
+    </svg>
+    <figcaption><b>Gambar 13.4.</b> Loop generasi autoregresif. Angka contoh: stories260K diberi "Once upon a time", token keenam <code>','</code> dengan peluang 0,9688 (dihitung, sama dengan R01).</figcaption>
+  </figure>
+  <div class="code" data-lang="python" data-file="project/llm_mini/sample.py (sample_next, sample)" data-verif="dijalankan" data-verif-note="dipakai uji asap dan CLI sample">
+<script type="text/plain">
+def sample_next(logits, temperature=1.0, top_k=None, generator=None):
+    if temperature == 0:
+        return logits.argmax(dim=-1, keepdim=True)                     # greedy
+    logits = logits / temperature
+    if top_k is not None and top_k > 0:
+        v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
+        logits = logits.masked_fill(logits < v[:, [-1]], float("-inf"))
+    return torch.multinomial(F.softmax(logits, dim=-1), num_samples=1, generator=generator)
+
+@torch.no_grad()
+def sample(model, idx, max_new_tokens, temperature=1.0, top_k=None, seed=None):
+    g, T = _generator(seed), model.config.block_size
+    model.eval()
+    for _ in range(max_new_tokens):
+        idx_cond = idx if idx.size(1) <= T else idx[:, -T:]               # konteks dipotong
+        logits, _ = model(idx_cond)                                       # forward penuh
+        idx = torch.cat([idx, sample_next(logits[:, -1, :], temperature, top_k, g)], dim=1)
+    return idx
+</script>
+    <ol class="ann">
+      <li data-lines="2-3">Temperature 0 tidak boleh dibagi; langsung argmax.</li>
+      <li data-lines="5-7">Top-k: logit di bawah nilai ke-k menjadi \(-\infty\), sehingga peluangnya nol sesudah softmax dan sisanya ternormalisasi ulang.</li>
+      <li data-lines="8">Satu <code>torch.Generator</code> bertabur seed membuat sampling bisa diulang persis.</li>
+      <li data-lines="13">Tanpa <code>model.eval()</code>, dropout tetap aktif walau di dalam <code>no_grad</code>.</li>
+      <li data-lines="15-16">Forward penuh atas seluruh konteks setiap langkah. Bagian berikutnya menghapus pemborosan ini.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python -m llm_mini.sample --out_dir out/mini --start "&lt;/s&gt;" --max_new_tokens 12 --temperature 0.8 --seed 1948
+&lt;/s&gt; nasi tambah lari dapur &lt;/s&gt; . &lt;/s&gt; agus &lt;/s&gt; satu roti ucok
+1931 token/detik | KV cache tidak | iter ckpt 20 | val 3.5802</pre>
+  <p><b>Berapa mahal loop ini?</b> Untuk membangkitkan N token dari prompt sepanjang \(L_0\), loop tanpa cache menjalankan forward atas \(L_0\), lalu \(L_0 + 1\), …, lalu \(L_0 + N - 1\) token: total \(N L_0 + N(N-1)/2\) token yang diproses, padahal hanya N token baru. Untuk 128 token dari satu token BOS, itu 8.256 forward-per-posisi demi 128 token. Posisi yang sama dihitung ulang berkali-kali dengan hasil yang identik. Bagian berikutnya menghapus pemborosan ini.</p>
+  <p><b>Kapan berhenti?</b> Ada tiga cara: batas jumlah token (<code>max_new_tokens</code>), token akhir khusus (BOS untuk stories260K, <code>&lt;/s&gt;</code> untuk Bahasa Mini, <code>&lt;|endoftext|&gt;</code> untuk GPT-2), atau string berhenti yang dicari di teks hasil decode. Kode M13 hanya memakai yang pertama agar loop tetap pendek; lab di bawah dan library <code>LM</code> juga berhenti ketika model memilih BOS.</p>
+  <p>Teks kacau, sesuai harapan sesudah 20 iterasi smoke test. Untuk teks yang masuk akal kita pakai model yang sudah dilatih orang lain: stories260K. Greedy dari "Once upon a time" memberi "Once upon a time, there was a little girl named Lily. She loved to play outside in the park. …". Dengan temperature 0,8, top-k 20, dan <code>torch.Generator().manual_seed(1948)</code>, PyTorch memberi "Once upon a time, there was a girl named Lily. She loved to play with her toys and race. …"; RNG JavaScript di lab tidak akan mereplikasi urutan acak PyTorch, jadi untuk T &gt; 0 jangan harapkan teks yang sama persis.</p>
+  <p><b>Temperature sebagai rasio peluang.</b> Karena \(p_i \propto e^{z_i/T}\), rasio peluang dua token hanya bergantung pada selisih logitnya dibagi T: \(p_i/p_j = e^{(z_i - z_j)/T}\). Untuk "Once upon a time", logit <code>','</code> = 17,7994 dan <code>' there'</code> = 14,2813, selisih 3,518. Pada T = 1 rasionya \(e^{3{,}518} = 33{,}7\), cocok dengan 0,9688/0,0287. Pada T = 0,5 selisih efektifnya dua kali lipat: \(e^{7{,}036} \approx 1.136\). Pada T = 2 separuhnya: \(e^{1{,}759} = 5{,}81\), cocok dengan 0,6384/0,1099. Saat T → 0 rasio menuju tak hingga (argmax); saat T → ∞ semua rasio menuju 1 (distribusi seragam).</p>
+  <p><b>Apa yang dilakukan temperature, dengan angka.</b> Untuk logit posisi terakhir "Once upon a time": T = 1 memberi <code>','</code> 0,9688, <code>' there'</code> 0,0287, <code>' in'</code> 0,0003, entropy 0,1564 nat. T = 0,5 menajamkan: 0,9991 / 0,0009, entropy 0,0071. T = 2 meratakan: 0,6384 / 0,1099 / 0,0112, entropy 2,0033. Top-k 5 (T = 1) membuang sisa distribusi lalu menormalisasi ulang: <code>','</code> 0,9705, <code>' there'</code> 0,0288. Distribusinya sama; hanya cara memilih yang berubah. Strategi decoding lanjut (top-p, min-p, beam, penalti) ada di <a href="../m26-decoding-sampling/index.html#s-sampling">M26</a>.</p>
+  <div class="callout warn">
+    <p><b>"Model mengingat percakapan sebelumnya."</b> <code>forward</code> adalah fungsi murni dari <code>idx</code>. Aplikasi chat mengirim ulang seluruh riwayat setiap giliran (atau menyimpan KV cache-nya di server); begitu riwayat terpotong melewati <code>block_size</code>, informasinya hilang. Bukti di lab: konteks sama + seed sama = teks sama, apa pun yang dibangkitkan sebelumnya.</p>
+  </div>
+
+  <div class="lab" id="lab-pembangkit-teks" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Pembangkit Teks 260K</h3></div>
+    <p class="lab-goal">Yang harus disadari: temperature dan top-k tidak mengubah model, hanya cara memilih dari distribusinya. Seed sama + konteks sama = keluaran sama, karena model tidak punya state. Klik token mana pun untuk melihat sepuluh kandidat teratas di langkah itu.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m13-gen" data-role="gen" aria-label="Teks hasil generasi; warna = peluang token terpilih"></div>
+        <canvas data-role="top" aria-label="Sepuluh token teratas pada langkah yang dipilih"></canvas>
+        <p class="stage-cap">Teks cyan = prompt. Token hasil generasi diwarnai menurut peluangnya saat dipilih (makin pekat = makin yakin). Model dilatih pada cerita anak berbahasa Inggris, jadi prompt bahasa Inggris memberi hasil paling masuk akal.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Prompt</span><input type="text" data-c="prompt" value="Once upon a time" maxlength="120" aria-label="Prompt"></label>
+        <label class="ctrl"><span>Temperature (0 = greedy)</span><output></output><input type="range" data-c="T" min="0" max="2" step="0.05" value="0.8"></label>
+        <label class="ctrl"><span>Top-k (0 = mati)</span><output></output><input type="range" data-c="k" min="0" max="512" step="1" value="20"></label>
+        <label class="ctrl"><span>Seed</span><input type="number" data-c="seed" min="0" max="999999" step="1" value="1948"></label>
+        <label class="ctrl"><span>Maks token</span><output></output><input type="range" data-c="n" min="16" max="400" step="8" value="120"></label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="gen">Bangkitkan</button><button class="btn sm" type="button" data-c="again">Ulang dengan seed sama</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="karpathy/tinyllamas stories260K, lisensi MIT (assets/models/stories260k.NOTICE.md); dijalankan di browser dengan LM" data-tanggal="diunduh 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Klik token pertama hasil generasi (sesudah "time"): sepuluh kandidat dengan <code>','</code> teratas. Dengan T = 1 dan top-k 0, peluangnya 0,9688.</li>
+        <li>Set T = 0: teks greedy dimulai "Once upon a time, there was a little girl named Lily. She loved to play outside in the park.", sama dengan PyTorch.</li>
+        <li>Tekan "Ulang dengan seed sama" dua kali: readout menampilkan "identik ✓". Model tidak menyimpan apa pun di antara dua panggilan.</li>
+        <li>Naikkan T ke 2 dan top-k ke 0: kata-kata mulai aneh, dan peluang rata-rata token terpilih turun tajam.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ===================================================================== 7. KV CACHE -->
+<section class="sec" id="s-kv-cache" data-title="KV cache">
+  <h2>KV cache: jangan hitung ulang yang sudah dihitung</h2>
+  <p>Loop di bagian sebelumnya memboroskan hampir semua kerjanya. Pada langkah t, key (K) dan value (V) semua token lama <b>tidak berubah</b>: causal mask membuat token lama tidak pernah melihat token baru, jadi K dan V-nya identik dengan langkah sebelumnya. Simpan saja. Yang perlu dihitung baru hanya q, k, v untuk token terbaru. Itulah <span data-g="KV cache">KV cache</span>.</p>
+  <p><b>Apa yang disimpan.</b> Per layer: tensor K dan V berbentuk \((B, K, T_{cache}, d_{head})\), dengan K jumlah KV head. Query lama tidak perlu disimpan, karena hanya query token terbaru yang dipakai. Di kode kursus, <code>GPT.new_cache()</code> menyiapkan buffer per layer sepanjang <code>block_size</code>, dan <code>CausalSelfAttention</code> milik M10 mengisinya di posisi <code>start_pos</code>.</p>
+
+  <h3>Penurunan jumlah operasi</h3>
+  <p>Hitung skor \(q\cdot k\) saat membangkitkan N token mulai dari konteks satu token.</p>
+  <ul>
+    <li><b>Tanpa cache</b>, langkah t menjalankan forward penuh pada t token. Implementasi standar menghitung matriks skor \(t \times t\) lalu memask-nya: \(\sum_{t=1}^{N} t^2 = \frac{N(N+1)(2N+1)}{6}\). Yang benar-benar terpakai hanya segitiga bawah, \(\sum_t t(t+1)/2 = \frac{N(N+1)(N+2)}{6}\).</li>
+    <li><b>Dengan cache</b>, langkah t menghitung satu query terhadap t key: \(\sum_{t=1}^{N} t = \frac{N(N+1)}{2}\).</li>
+    <li>Rasionya \(\dfrac{\sum t^2}{\sum t} = \dfrac{N(N+1)(2N+1)/6}{N(N+1)/2} = \dfrac{2N+1}{3}\). Untuk proyeksi linear (bagian terbesar FLOPs model kecil), tanpa cache diproses \(\sum t = N(N+1)/2\) token, dengan cache hanya N token: rasio \((N+1)/2\).</li>
+  </ul>
+  <div class="table-wrap">
+    <table class="m13-num">
+      <thead><tr><th class="r">N</th><th class="r">\(\sum t^2\)</th><th class="r">\(\sum t\)</th><th class="r">rasio skor</th><th class="r">rasio proyeksi \((N+1)/2\)</th></tr></thead>
+      <tbody>
+        <tr><td class="r">64</td><td class="r">89.440</td><td class="r">2.080</td><td class="r">43,0</td><td class="r">32,5</td></tr>
+        <tr><td class="r">256</td><td class="r">5.625.216</td><td class="r">32.896</td><td class="r">171,0</td><td class="r">128,5</td></tr>
+        <tr><td class="r">512</td><td class="r">44.870.400</td><td class="r">131.328</td><td class="r">341,7</td><td class="r">256,5</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cek baris pertama: \(64 \cdot 65 \cdot 129/6 = 89.440\) dan \(64 \cdot 65/2 = 2.080\); \(89.440/2.080 = 43 = (2 \cdot 64 + 1)/3\).</p>
+
+  <h3>Biaya memori</h3>
+  $$\text{byte} = 2 \times L \times K \times d_{head} \times T \times B \times \text{byte per angka}$$
+  <dl class="eq-explain">
+    <dt>2</dt><dd>K dan V</dd>
+    <dt>\(L, K, d_{head}\)</dt><dd>jumlah layer, jumlah KV head, lebar per head</dd>
+    <dt>\(T, B\)</dt><dd>token yang tersimpan dan jumlah sekuens paralel</dd>
+  </dl>
+  <p>stories260K: \(2 \times 5 \times 4 \times 8 \times 4 = 1.280\) byte per token (float32), 655.360 byte (640 KiB) pada konteks penuh 512. Tanpa GQA (8 KV head) dua kali lipat. GPT-2 small: \(2 \times 12 \times 12 \times 64 \times 4 = 73.728\) byte per token, 75.497.472 byte (72 MiB) pada 1.024 token. <code>mini</code>: 512 byte per token. Kalikan dengan jumlah sekuens yang dilayani bersamaan dan angkanya cepat membengkak: 32 sekuens GPT-2 small pada konteks penuh butuh \(32 \times 75.497.472 = 2.415.919.104\) byte (±2,25 GiB) float32, hampir lima kali ukuran bobot modelnya sendiri (124.439.808 × 4 byte ≈ 498 MB). Untuk model besar dengan konteks panjang, memori cache inilah yang membatasi berapa pengguna bisa dilayani sekaligus; matematika lanjutannya (MQA, GQA, MLA, cache berhalaman) di <a href="../m17-efisiensi-attention/index.html#s-kv-cache-memori">M17</a> dan <a href="../m39-inference-serving/index.html#s-kv-berhalaman">M39</a>.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 380" role="img" aria-label="KV cache per layer pada stories260K: pita K dan V yang memanjang satu sel per token">
+      <defs><marker id="g5-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah violet"/></marker></defs>
+      <text class="t" x="20" y="24">KV cache stories260K sesudah 6 token (5 layer × K dan V)</text>
+      <g transform="translate(20 44)">
+        <!-- 5 layer; tiap layer pita K (6 sel lama + 1 baru) dan V -->
+        <g data-tip="Layer 4: K (4 KV head × t × 8) dan V, masing-masing satu sel per token."><text class="s m" x="0" y="14">h.4</text>
+          <rect class="cell k" x="40" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="70" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="100" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="130" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="160" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="190" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="220" y="2" width="28" height="16" rx="3"/>
+          <rect class="cell v" x="270" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="300" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="330" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="360" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="390" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="420" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="450" y="2" width="28" height="16" rx="3"/></g>
+        <g transform="translate(0 30)" data-tip="Layer 3"><text class="s m" x="0" y="14">h.3</text>
+          <rect class="cell k" x="40" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="70" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="100" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="130" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="160" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="190" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="220" y="2" width="28" height="16" rx="3"/>
+          <rect class="cell v" x="270" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="300" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="330" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="360" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="390" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="420" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="450" y="2" width="28" height="16" rx="3"/></g>
+        <g transform="translate(0 60)" data-tip="Layer 2"><text class="s m" x="0" y="14">h.2</text>
+          <rect class="cell k" x="40" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="70" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="100" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="130" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="160" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="190" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="220" y="2" width="28" height="16" rx="3"/>
+          <rect class="cell v" x="270" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="300" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="330" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="360" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="390" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="420" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="450" y="2" width="28" height="16" rx="3"/></g>
+        <g transform="translate(0 90)" data-tip="Layer 1"><text class="s m" x="0" y="14">h.1</text>
+          <rect class="cell k" x="40" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="70" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="100" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="130" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="160" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="190" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="220" y="2" width="28" height="16" rx="3"/>
+          <rect class="cell v" x="270" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="300" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="330" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="360" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="390" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="420" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="450" y="2" width="28" height="16" rx="3"/></g>
+        <g transform="translate(0 120)" data-tip="Layer 0"><text class="s m" x="0" y="14">h.0</text>
+          <rect class="cell k" x="40" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="70" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="100" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="130" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="160" y="2" width="28" height="16" rx="3"/><rect class="cell k" x="190" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="220" y="2" width="28" height="16" rx="3"/>
+          <rect class="cell v" x="270" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="300" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="330" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="360" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="390" y="2" width="28" height="16" rx="3"/><rect class="cell v" x="420" y="2" width="28" height="16" rx="3"/><rect class="cell new" x="450" y="2" width="28" height="16" rx="3"/></g>
+        <text class="s ink" x="40" y="162">K: (B, 4 KV head, t, 8)</text><text class="s ink" x="270" y="162">V: (B, 4 KV head, t, 8)</text>
+        <text class="s" x="40" y="180">token 1 … 6 (tersimpan)</text><text class="s" x="214" y="180">baru</text>
+      </g>
+      <!-- q baru menatap K -->
+      <g transform="translate(560 50)">
+        <g data-tip="Token baru menghasilkan q untuk 8 query head; pasangan head (2h, 2h+1) memakai KV head h (GQA)."><rect class="box acc" x="0" y="0" width="150" height="40" rx="9"/><text class="t sm" x="75" y="18" text-anchor="middle">q token baru</text><text class="s m" x="75" y="32" text-anchor="middle">8 query head</text></g>
+        <path class="ln violet" d="M0 10C-50 10 -70 -12 -110 -12H-292" marker-end="url(#g5-ah)"/>
+        <text class="s" x="0" y="66">menatap seluruh pita K layer yang sama;</text>
+        <text class="s" x="0" y="82">hasilnya menimbang pita V</text>
+        <text class="t sm" x="0" y="122">Yang TIDAK disimpan: q token lama.</text>
+        <text class="s" x="0" y="140">GQA: 8 query head berbagi 4 KV head → cache setengah.</text>
+        <text class="t sm" x="0" y="176">1.280 byte/token → 640 KiB di 512 token</text>
+        <text class="s" x="0" y="194">= 2 × 5 layer × 4 head × 8 × 4 byte</text>
+      </g>
+      <!-- grafik kecil sum t2 vs sum t -->
+      <g transform="translate(60 268)">
+        <line class="grid-ln" x1="0" y1="90" x2="300" y2="90"/><line class="grid-ln" x1="0" y1="0" x2="0" y2="90"/>
+        <path class="ln red" d="M0.0 90.0 L37.5 89.8 L75.0 88.6 L112.5 85.2 L150.0 78.7 L187.5 68.0 L225.0 52.0 L262.5 29.7 L300.0 0.0"/>
+        <path class="ln cyan" d="M0.0 90.00 L37.5 90.00 L75.0 89.98 L112.5 89.96 L150.0 89.93 L187.5 89.90 L225.0 89.85 L262.5 89.80 L300.0 89.74" style="stroke-width:2.4"/>
+        <text class="s m" x="0" y="106">0</text><text class="s m" x="300" y="106" text-anchor="end">N = 512</text>
+        <text class="s" x="306" y="6">Σt² = 44.870.400 (tanpa cache)</text>
+        <text class="s" x="306" y="86">Σt = 131.328 (dengan cache): ±0,3% dari Σt², nyaris menempel di sumbu</text>
+      </g>
+    </svg>
+    <figcaption><b>Gambar 13.5.</b> KV cache stories260K. Tiap layer menyimpan pita K (ungu) dan V (hijau) yang memanjang satu sel per token; token baru (merah muda) hanya menghitung q, k, v miliknya. Bawah: jumlah skor kumulatif tanpa cache (\(\sum t^2\), merah) vs dengan cache (\(\sum t\), cyan) untuk N sampai 512, skala linear.</figcaption>
+  </figure>
+
+  <div class="code" data-lang="python" data-file="model.py (new_cache) + sample.py (sample_kv)" data-verif="dijalankan" data-verif-note="uji asap + kv_cache_uji.py pada stories260K">
+<script type="text/plain">
+def new_cache(self, batch_size=1):
+    c, p = self.config, self.lm_head.weight
+    shape = (batch_size, c.n_kv_head, c.block_size, c.n_embd // c.n_head)
+    return {"pos": 0, "layers": [(torch.zeros(shape, dtype=p.dtype, device=p.device),
+                                  torch.zeros(shape, dtype=p.dtype, device=p.device)) for _ in range(c.n_layer)]}
+
+@torch.no_grad()
+def sample_kv(model, idx, max_new_tokens, temperature=1.0, top_k=None, seed=None):
+    if idx.size(1) + max_new_tokens > model.config.block_size + 1:
+        raise ValueError("prompt + token baru melebihi block_size")
+    g = _generator(seed)
+    model.eval()
+    cache = model.new_cache(idx.size(0))
+    logits, _ = model(idx, cache=cache)                    # prefill: seluruh prompt sekaligus
+    for i in range(max_new_tokens):
+        nxt = sample_next(logits[:, -1, :], temperature, top_k, g)
+        idx = torch.cat([idx, nxt], dim=1)
+        if i < max_new_tokens - 1:
+            logits, _ = model(nxt, cache=cache)            # decode: hanya token baru
+    return idx
+</script>
+    <ol class="ann">
+      <li data-lines="3-5">Satu pasang buffer (K, V) per layer berbentuk \((B, K, T_{max}, d_{head})\). <code>"pos"</code> mencatat berapa posisi sudah terisi.</li>
+      <li data-lines="9-10">Dengan embedding posisi terlatih, cache tidak bisa "digeser" melewati <code>block_size</code>; versi tanpa cache justru memotong konteks dan menghitung ulang.</li>
+      <li data-lines="14">Prefill: prompt diproses dalam satu forward dengan causal mask, dan K/V-nya langsung tersimpan.</li>
+      <li data-lines="18-19">Decode: <code>idx</code> berisi satu token, <code>forward</code> membaca <code>cache["pos"]</code> sebagai posisinya, attention menatap semua key yang tersimpan.</li>
+    </ol>
+  </div>
+
+  <h3>Prefill dan decode: dua fase dengan watak berbeda</h3>
+  <p>Generasi dengan cache terdiri dari dua fase. <b>Prefill</b> memproses seluruh prompt dalam satu forward (dengan causal mask, persis seperti training) sambil mengisi cache; semua posisi prompt dihitung paralel, jadi fase ini banyak aritmetika per byte bobot yang dibaca. <b>Decode</b> lalu memproses satu token per langkah; setiap langkah membaca seluruh bobot model dan seluruh cache hanya untuk menghasilkan satu token. Di GPU, decode karena itu dibatasi bandwidth memori, bukan kecepatan hitung. Itulah sebab layanan inferensi mengukur dua angka berbeda (waktu ke token pertama dan token per detik sesudahnya), dan sebab teknik seperti GQA yang mengecilkan cache berdampak langsung pada kecepatan; detailnya di <a href="../m17-efisiensi-attention/index.html#s-biaya-attention">M17</a> dan <a href="../m39-inference-serving/index.html#s-anatomi-latensi">M39</a>.</p>
+  <p>Satu batasan khas posisi terlatih: cache GPT-2 tidak bisa "digeser" melewati 1.024 token, karena tabel <code>wpe</code> hanya punya 1.024 baris dan posisi setiap K yang tersimpan sudah tertanam di vektornya. Versi tanpa cache bisa memotong konteks lalu menghitung ulang semuanya dengan posisi baru; versi dengan cache harus berhenti, atau mengisi ulang cache dari konteks yang dipotong.</p>
+
+  <h3>Bukti: keluarannya identik</h3>
+  <p><code>code/kv_cache_uji.py</code> membangkitkan 64 token greedy dari tiga prompt pada stories260K, sekali tanpa dan sekali dengan cache, lalu membandingkan token dan logit setiap langkah.</p>
+  <pre class="code-out">$ python kv_cache_uji.py --gpt2
+Once upon a time   identik True  max|dlogit| 1.91e-05
+Tom had a red ball identik True  max|dlogit| 1.34e-05
+Lily and Ben were  identik True  max|dlogit| 1.74e-05
+N    sum_t2     sum_t   rasio | proyeksi: token tanpa / dengan cache
+64   89440      2080      43.0 | 2080 / 64
+256  5625216    32896    171.0 | 32896 / 256
+512  44870400   131328   341.7 | 131328 / 512
+memori KV stories260K: 1280 byte/token fp32 | konteks penuh 512: 655360 byte
+waktu dari BOS (Python, 4 thread):
+  N=64  tanpa cache  0.122 s | dengan cache  0.094 s | rasio  1.3x
+  N=256 tanpa cache  1.387 s | dengan cache  0.519 s | rasio  2.7x
+  N=511 tanpa cache  4.879 s | dengan cache  0.880 s | rasio  5.5x
+KV cache GPT-2 (greedy 24 token): identik True, max|dlogit| 1.83e-04
+"Hello, my name is John. I'm a writer, and I'm a writer. I'm a writer. I'm a writer. I"</pre>
+  <p>Token identik di semua kasus. Logit tidak sama <b>persis</b>: selisihnya ±10⁻⁵ pada stories260K dan 1,8·10⁻⁴ pada GPT-2 (logitnya bernilai puluhan sampai ratusan). Sebabnya urutan penjumlahan floating point: tanpa cache, PyTorch mengalikan matriks berbentuk \((t, d)\); dengan cache, matriks \((1, d)\), dan kernel yang berbeda menjumlahkan dalam urutan berbeda. Karena itu uji memakai toleransi (10⁻⁴), bukan <code>==</code>. Di LM JavaScript kursus kedua jalur memanggil fungsi per-posisi yang sama dengan urutan penjumlahan yang sama, sehingga selisihnya tepat 0; lab di bawah memperlihatkannya.</p>
+  <p><b>Waktu nyata tidak turun sebesar rasio operasi.</b> Untuk 511 token, rasio skor adalah 341,7 dan rasio proyeksi 256, tetapi waktu Python hanya turun ±5× (run lain di mesin yang sama: 4,33 s vs 0,94 s; riset R13: 11,51 s vs 2,31 s; satu mesin, beban paralel). Pada model 260 ribu parameter, biaya per langkah didominasi overhead pemanggilan Python dan PyTorch, bukan aritmetika. Di JavaScript tanpa overhead framework, rasionya jauh lebih dekat ke rasio proyeksi; ukur sendiri di lab.</p>
+  <div class="callout warn">
+    <p><b>"KV cache mengubah keluaran."</b> Tidak. Matematikanya identik karena causal mask; yang berubah hanya biaya. Bila keluaran dengan dan tanpa cache berbeda lebih dari pembulatan, kodemu punya bug, biasanya posisi (RoPE atau <code>wpe</code>) yang tidak digeser dengan <code>start_pos</code>.</p>
+  </div>
+
+  <div class="lab" id="lab-kv-cache" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">KV Cache: Jangan Hitung Ulang</h3></div>
+    <p class="lab-goal">Yang harus disadari: keluaran sama persis (sampai pembulatan float); yang berubah hanya biaya. Lab membangkitkan N token greedy pada stories260K dua kali: tanpa cache (forward penuh atas seluruh prefiks tiap langkah) dan dengan cache.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="ops" aria-label="Jumlah skor attention kumulatif tanpa dan dengan cache"></canvas>
+        <canvas data-role="kv" aria-label="Waktu terukur, memori cache, dan isi cache per layer"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Token baru N</span><output></output><input type="range" data-c="N" min="8" max="504" step="8" value="128"></label>
+        <label class="ctrl"><span>Prompt</span><select data-c="prompt"><option value="">(hanya BOS)</option><option value="Once upon a time">Once upon a time</option><option value="Tom had a red ball">Tom had a red ball</option></select></label>
+        <div class="ctrl"><span>Urutan</span><div class="seg" data-c="order"><button type="button" data-value="AB">tanpa cache dulu</button><button type="button" data-value="BA">dengan cache dulu</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="log" checked> Sumbu-y log</label>
+        <div class="btn-row"><button class="btn primary sm" type="button" data-c="run">Jalankan keduanya</button><button class="btn sm" type="button" data-c="stop">Batal</button></div>
+        <div class="m13-bar" aria-hidden="true"><i data-role="bar"></i></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="karpathy/tinyllamas stories260K, lisensi MIT (assets/models/stories260k.NOTICE.md); dijalankan di browser dengan LM; waktu diukur di perangkatmu" data-tanggal="diunduh 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Kurva teori langsung terlihat: untuk N = 64, Σt² = 89.440 dan Σt = 2.080 (rasio 43,0). Geser N; angka di panel ikut berubah.</li>
+        <li>Jalankan N = 128: badge "token identik ✓" dan |Δlogit| maks 0. Di JavaScript kedua jalur menjumlahkan dalam urutan yang sama; di PyTorch selisihnya 1,9·10⁻⁵.</li>
+        <li>Bandingkan waktu: di mesin pembuat, N = 128 memberi rasio waktu ±48–78× (beberapa run; satu mesin, beban paralel), di sekitar rasio MAC yang dihitung LM (×61,6) dan rasio token proyeksi \((N+1)/2 = 64{,}5\), jauh di atas ±5× milik Python. Waktu terukur bergantung pada perangkatmu.</li>
+        <li>Memori cache tumbuh 1.280 byte per token: N = 104 dari BOS menyimpan 104 posisi (BOS + 103 token; token terakhir tidak perlu diproses) = 133.120 byte; konteks penuh 512 = 655.360 byte.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ===================================================================== 8. MUAT GPT-2 -->
+<section class="sec" id="s-muat-gpt2" data-title="Memuat GPT-2 resmi">
+  <h2>Memuat GPT-2 resmi ke kelas sendiri</h2>
+  <p>Bobot hanyalah kamus <code>nama → tensor</code>. Memuat = mencocokkan nama dan bentuk, lalu menyalin. Tiga hal membuatnya tidak sepele untuk GPT-2: orientasi bobot <code>Conv1D</code>, buffer yang bukan parameter, dan ukuran vocabulary.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kunci di <code>model.safetensors</code></th><th>Kunci kelas kursus</th><th>Perlakuan</th></tr></thead>
+      <tbody>
+        <tr><td><code>wte.weight</code> (50257, 768)</td><td><code>transformer.wte.weight</code> (= <code>lm_head.weight</code>)</td><td>salin</td></tr>
+        <tr><td><code>wpe.weight</code> (1024, 768)</td><td><code>transformer.wpe.weight</code></td><td>salin</td></tr>
+        <tr><td><code>h.N.ln_1.*</code>, <code>h.N.ln_2.*</code>, <code>ln_f.*</code></td><td>sama, dengan awalan <code>transformer.</code></td><td>salin</td></tr>
+        <tr><td><code>h.N.attn.c_attn.weight</code> (768, 2304)</td><td><code>…attn.c_attn.weight</code> (2304, 768)</td><td><b>transpose</b></td></tr>
+        <tr><td><code>h.N.attn.c_proj.weight</code>, <code>h.N.mlp.c_fc.weight</code>, <code>h.N.mlp.c_proj.weight</code></td><td>sama</td><td><b>transpose</b></td></tr>
+        <tr><td>semua bias <code>c_attn</code>, <code>c_proj</code>, <code>c_fc</code></td><td>sama</td><td>salin</td></tr>
+        <tr><td><code>h.N.attn.bias</code> (1, 1, 1024, 1024)</td><td>—</td><td><b>lewati</b> (buffer causal mask)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><b>Transpose.</b> <code>Conv1D</code> di <code>transformers</code> bekerja seperti <code>nn.Linear</code> tetapi menyimpan <code>weight</code> sebagai (in, out) dan menghitung <code>torch.addmm(bias, x, weight)</code>, sedangkan <code>nn.Linear</code> menyimpan (out, in). Empat bobot per blok × 12 blok = 48 tensor harus ditranspos. <b>Buffer.</b> Berkas safetensors memuat 12 buffer <code>h.N.attn.bias</code> berbentuk (1, 1, 1024, 1024): \(12 \times 1.048.576 = 12.582.912\) angka mask, bukan parameter terlatih. Itulah sebab metadata berkas melaporkan \(124.439.808 + 12.582.912 = 137.022.720\) angka. <b>Vocabulary.</b> nanoGPT memakai <code>vocab_size = 50304</code> (dibulatkan ke kelipatan 64 agar lebih cepat di GPU) saat melatih dari nol; kelas berukuran itu punya \(47 \times 768 = 36.096\) parameter lebih (124.475.904) dan tidak bisa menerima bobot resmi tanpa penyesuaian. Bobot OpenAI butuh 50.257.</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/model.py (load_hf_gpt2_state)" data-verif="dijalankan" data-verif-note="bobot openai-community/gpt2, inferensi CPU">
+<script type="text/plain">
+GPT2_TRANSPOSED = ("attn.c_attn.weight", "attn.c_proj.weight", "mlp.c_fc.weight", "mlp.c_proj.weight")
+
+@torch.no_grad()
+def load_hf_gpt2_state(model, hf_sd):
+    sd = model.state_dict()
+    rep = {"disalin": 0, "ditranspos": 0, "dilewati": []}
+    for k, v in hf_sd.items():
+        if k.endswith(".attn.bias") or k.endswith(".attn.masked_bias"):
+            rep["dilewati"].append(k)                           # buffer causal mask (1, 1, 1024, 1024)
+            continue
+        kk = k if k.startswith(("transformer.", "lm_head")) else "transformer." + k
+        if kk.endswith(GPT2_TRANSPOSED):
+            assert v.shape[::-1] == sd[kk].shape
+            sd[kk].copy_(v.t())                                 # Conv1D (in, out) → Linear (out, in)
+            rep["ditranspos"] += 1
+        else:
+            assert v.shape == sd[kk].shape
+            sd[kk].copy_(v)
+        rep["disalin"] += 1
+    return rep
+</script>
+    <ol class="ann">
+      <li data-lines="5">Kunci <code>state_dict()</code> menunjuk storage parameter yang sama, jadi <code>copy_</code> langsung mengisi model. <code>wte</code> dan <code>lm_head</code> berbagi tensor: menyalin <code>wte.weight</code> sekaligus mengisi <code>lm_head</code>.</li>
+      <li data-lines="8-10">Buffer mask dilewati. <code>transformers</code> 5.27.1 sendiri mengabaikannya lewat <code>_keys_to_ignore_on_load_unexpected</code>.</li>
+      <li data-lines="12-14">Assert bentuk terbalik: bila lupa transpose, kesalahan muncul di sini, bukan sebagai logit kacau tanpa pesan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python muat_gpt2.py
+safetensors: 160 tensor, 137,022,720 angka | h.0.attn.c_attn.weight (768, 2304) | h.0.attn.bias (1, 1, 1024, 1024)
+own num_params 124,439,808 | lm_head berbagi dengan wte: True
+muat: 148 disalin, 48 ditranspos, 12 buffer dilewati
+hf num_parameters 124,439,808 | Conv1D weight (768, 2304) | attn impl: sdpa | state_dict 149 kunci
+'Hello, my name is'            max|d| 4.58e-05  argmax sama: True  top-3: ' John' 0.0099, ' K' 0.0082, ' J' 0.0076
+'The capital of Indonesia is'  max|d| 4.58e-05  argmax sama: True  top-3: ' the' 0.0965, ' a' 0.0541, ' now' 0.0365
+'Saya suka makan nasi goreng'  max|d| 4.58e-05  argmax sama: True  top-3: '.' 0.0551, 'i' 0.0321, 'a' 0.0265</pre>
+  <p><b>Nama, parameter, dan buffer.</b> Tiga daftar berbeda sering tertukar. <code>model.parameters()</code> pada GPT-2 berisi 148 tensor unik (tensor berbagi dihitung sekali). <code>state_dict()</code> milik <code>GPT2LMHeadModel</code> di transformers 5.27.1 berisi 149 kunci, karena <code>lm_head.weight</code> ditulis sebagai nama tersendiri walau menunjuk tensor yang sama dengan <code>wte</code>. Berkas safetensors berisi 160 tensor, karena 12 buffer mask ikut tersimpan. Kelas kursus mendaftarkan tabel RoPE sebagai buffer <code>persistent=False</code>, sehingga tidak masuk <code>state_dict</code> sama sekali. Pendekatan lain yang sama sahnya: petakan nama dulu ke dict baru, lalu panggil <code>model.load_state_dict(sd_baru, strict=True)</code>, sehingga setiap kunci yang hilang atau berlebih langsung memicu error.</p>
+  <p><b>Tokenizer ikut dimuat.</b> Bobot GPT-2 hanya bermakna bersama tokenizer BPE-nya (50.257 token, M06). "Hello, my name is" menjadi 5 token (<code>[15496, 11, 616, 1438, 318]</code>), sedangkan "Saya suka makan nasi goreng" menjadi 11 token: tokenizer yang dilatih pada teks berbahasa Inggris memecah bahasa Indonesia menjadi potongan lebih kecil, sehingga konteks yang sama memuat lebih sedikit kata (<a href="../m06-tokenisasi/index.html#s-dampak">M06</a>). Uji paritas sengaja memakai tiga kalimat dengan panjang dan bahasa berbeda agar posisi dan token yang jarang ikut teruji.</p>
+  <p>Selisih maksimum 4,58·10⁻⁵ di semua posisi, argmax sama di setiap posisi. Logit GPT-2 untuk kalimat-kalimat ini berkisar ±[−130, −28], jadi toleransi yang wajar adalah 10⁻³; selisih ≥ 10⁻² hampir pasti bug (transpose, eps norm, varian GELU). Urutan di skrip disengaja: model kursus dihitung lalu dihapus sebelum model <code>transformers</code> dimuat, sehingga puncak memori ±1,1 GB.</p>
+
+  <h3 id="s-muat-260k">Memuat stories260K (format llama2.c)</h3>
+  <p><code>stories260K.pt</code> (1.061.090 byte) dimuat dengan <code>torch.load</code> default (<code>weights_only=True</code>) tanpa error, karena isinya hanya dict, angka, string, dan tensor. Dua jebakan menunggu di dalamnya. Pertama, semua kunci berawalan <code>_orig_mod.</code>: model disimpan dari modul hasil <code>torch.compile</code> (config checkpoint memuat <code>compile: True</code>). Kedua, <code>output.weight</code> ikut tersimpan walaupun identik dengan <code>tok_embeddings.weight</code> (weight tying), sehingga berkas berisi 292.800 angka padahal parameter uniknya 260.032; selisihnya tepat \(512 \times 64 = 32.768\).</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/model.py (load_llama2c_state)" data-verif="dijalankan" data-verif-note="stories260K.pt dari karpathy/tinyllamas">
+<script type="text/plain">
+@torch.no_grad()
+def load_llama2c_state(model, ck_sd):
+    sd0 = {k.removeprefix("_orig_mod."): v for k, v in ck_sd.items()}        # awalan dari torch.compile
+    sd = model.state_dict()
+    sd["transformer.wte.weight"].copy_(sd0["tok_embeddings.weight"])           # = lm_head; output.weight diabaikan
+    for i in range(model.config.n_layer):
+        p, q = f"layers.{i}.", f"transformer.h.{i}."
+        sd[q + "attn.c_attn.weight"].copy_(torch.cat([sd0[p + "attention.wq.weight"],
+                                                      sd0[p + "attention.wk.weight"],
+                                                      sd0[p + "attention.wv.weight"]], dim=0))   # (128, 64)
+        sd[q + "attn.c_proj.weight"].copy_(sd0[p + "attention.wo.weight"])
+        for w in ("w1", "w2", "w3"):
+            sd[q + f"mlp.{w}.weight"].copy_(sd0[p + f"feed_forward.{w}.weight"])
+        sd[q + "ln_1.weight"].copy_(sd0[p + "attention_norm.weight"])
+        sd[q + "ln_2.weight"].copy_(sd0[p + "ffn_norm.weight"])
+    sd["transformer.ln_f.weight"].copy_(sd0["norm.weight"])
+</script>
+    <ol class="ann">
+      <li data-lines="3">Buang awalan <code>_orig_mod.</code>; tanpa ini setiap kunci "tidak dikenal".</li>
+      <li data-lines="8-10">Inilah buah proyeksi gabungan: <code>wq</code> (64, 64), <code>wk</code> (32, 64), <code>wv</code> (32, 64) cukup disambung sepanjang sumbu keluaran menjadi <code>c_attn</code> (128, 64).</li>
+      <li data-lines="12-13">Nama SwiGLU sama dengan llama2.c: <code>w1</code> gerbang, <code>w3</code> naik, <code>w2</code> turun. Menukar <code>w1</code> dan <code>w3</code> mengubah hasil.</li>
+    </ol>
+  </div>
+  <pre class="code-out">$ python stories260k_torch.py
+DEFAULT LOAD OK; kunci: ['best_val_loss', 'config', 'iter_num', 'model', 'model_args']
+model_args: {'dim': 64, 'n_layers': 5, 'n_heads': 8, 'n_kv_heads': 4, 'vocab_size': 512, 'multiple_of': 4, 'max_seq_len': 512, 'dropout': 0.05}
+iter_num: 98000 | best_val_loss: 1.2968
+contoh kunci: _orig_mod.tok_embeddings.weight | jumlah tensor: 48
+awalan _orig_mod. True | output.weight = tok_embeddings.weight True | angka tersimpan di .pt 292800 | num_params 260032
+'Once upon a time'     [1, 403, 407, 261, 378]  max|d| vs numpy run.c 1.00e-05 | .pt vs .bin 0.0e+00 | top: ',' 0.968794, ' there' 0.028729
+'Tom had a red ball'   [1, 274, 287, 381, 261, 352, 266, 268, 388]  max|d| vs numpy run.c 1.00e-05 | .pt vs .bin 0.0e+00 | top: '.' 0.612654, ' named' 0.079914
+'Lily and Ben were'    [1, 317, 269, 368, 302, 382, 276]  max|d| vs numpy run.c 1.05e-05 | .pt vs .bin 0.0e+00 | top: ' play' 0.359289, ' t' 0.200742
+… (tiga baris berikutnya: argmax per posisi, peta attention lapis 0, berkas JSON; lengkap di code/README.md)</pre>
+  <p>Pembandingnya adalah inferensi numpy yang ditulis terpisah mengikuti semantik <code>run.c</code> (RMSNorm eps 1e-5, RoPE pasangan bertetangga, GQA, SwiGLU, classifier berbagi bobot). Selisih ±10⁻⁵ pada logit yang bernilai belasan: forward kelas kursus benar. Rute kedua, berkas biner <code>stories260K.bin</code> yang juga dibaca LM JavaScript, memberi logit identik (selisih 0).</p>
+  <div class="callout warn">
+    <p><b>Jebakan RoPE yang tidak memicu error.</b> llama2.c memutar pasangan bertetangga (0,1), (2,3), …; implementasi Hugging Face Llama memakai <code>rotate_half</code> (separuh pertama dengan separuh kedua) dengan bobot yang dipermutasi. Ganti konvensi stories260K ke <code>rotate_half</code> dan kode tetap jalan: top-1 untuk "Once upon a time" masih <code>','</code>, tetapi peluangnya turun dari 0,9688 ke 0,8054, peringkat kedua berubah dari <code>' there'</code> (0,0287) menjadi <code>' she'</code> (0,0969), dan selisih logit maksimum 10,97. Teksnya masih tampak wajar. Hanya uji paritas yang menangkap bug ini (diukur dengan <code>rope.apply_rope(style="half")</code> milik M11, 25 Des 2026).</p>
+  </div>
+</section>
+
+<!-- ===================================================================== 9. TELUSUR -->
+<section class="sec" id="s-telusur" data-title="Menelusuri satu token">
+  <h2>Model 260 ribu parameter di browser: setiap tensor bisa diklik</h2>
+  <p>Semua yang kita rakit di Bagian 2 berjalan di lab ini, pada bobot stories260K yang sama dengan yang baru saja kita muat di PyTorch. Library <code>LM</code> kursus membaca berkas biner llama2.c yang dibundel di halaman, menjalankan forward posisi demi posisi, dan menangkap setiap aktivasi antara. Selftest halaman ini mencocokkan logit JavaScript dengan vektor PyTorch untuk tiga prompt (toleransi |Δlogit| ≤ 10⁻³).</p>
+  <p>Cara membaca adegannya: posisi token berjajar dari kiri ke kanan, kedalaman naik dari bawah ke atas. Lantai paling bawah adalah <code>transformer.wte</code>. Tiap blok punya dua lantai: <b>attn</b> (keluaran attention yang ditambahkan ke residual, dengan busur ungu untuk pola attention head yang dipilih) dan <b>mlp</b> (aktivasi SwiGLU, 172 nilai per posisi). Tabung cyan adalah residual stream tiap posisi. Di kanan tiap blok tertulis token yang akan diprediksi <b>bila model berhenti di blok itu</b> (logit lens: norm akhir + <code>lm_head</code> atas residual saat itu). Di puncak: logit posisi terakhir dan token yang diambil.</p>
+
+  <div class="lab" id="lab-telusur-token-3d" data-tags="3D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Menelusuri Satu Token Menembus Model</h3></div>
+    <p class="lab-goal">Yang harus disadari: tidak ada langkah tersembunyi. Seluruh "kecerdasan" adalah rangkaian perkalian matriks yang bisa diikuti, dan prediksi token berikutnya terbentuk bertahap di residual stream. Klik lantai mana pun untuk melihat nilai tensornya.</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <div class="v3-host" aria-label="Forward stories260K dalam 3D: lantai per tahap, tabung residual per posisi"></div>
+        <div class="stage-grid">
+          <canvas data-role="top" aria-label="Sepuluh token berikutnya teratas sesudah temperature"></canvas>
+          <canvas data-role="att" aria-label="Pola attention layer dan head terpilih"></canvas>
+        </div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Prompt (bahasa Inggris)</span><input type="text" data-c="prompt" value="Once upon a time" maxlength="160" aria-label="Prompt"></label>
+        <div class="ctrl"><span>Mode</span><div class="seg" data-c="mode"><button type="button" data-value="langkah">langkah demi langkah</button><button type="button" data-value="jalan">berjalan</button></div></div>
+        <label class="ctrl"><span>Lapis fokus</span><select data-c="layer"><option value="-1">semua</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+        <label class="ctrl"><span>Head attention</span><output></output><input type="range" data-c="head" min="0" max="7" step="1" value="0"></label>
+        <label class="ctrl"><span>Temperature</span><output></output><input type="range" data-c="T" min="0" max="2" step="0.05" value="1"></label>
+        <label class="toggle"><input type="checkbox" data-c="argmax"> Argmax tiap posisi</label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="next">Tahap berikutnya</button><button class="btn primary sm" type="button" data-c="take">Ambil token</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="karpathy/tinyllamas stories260K (MIT), dijalankan di browser dengan LM; paritas dengan PyTorch: code/stories260k_torch.py" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Prompt bawaan: panel 10 token teratas menunjukkan <code>','</code> 0,9688 dan <code>' there'</code> 0,0287 pada T = 1; readout mencatat logit <code>','</code> = 17,799.</li>
+        <li>Ikuti label logit lens di kanan tiap blok: <code>h.0</code> dan <code>h.1</code> masih menebak <code>' time'</code> (1,00), lalu <code>h.2</code> pindah ke <code>','</code> 0,66, <code>h.3</code> 0,89, <code>h.4</code> 0,97.</li>
+        <li>Pilih lapis 0, head 0: baris terakhir peta attention adalah 0,03 / 0,02 / 0,05 / 0,31 / 0,60 (segitiga atas nol). Vektor PyTorch: 0,0256 / 0,0161 / 0,0457 / 0,3095 / 0,6031; klik bujur sangkar <code>h.0 attn</code> di kolom <code>time</code> untuk melihat tiga desimal.</li>
+        <li>Ketik "Tom had a red ball" dan nyalakan "Argmax tiap posisi": di posisi " a" model menebak " big", bukan " red". Prediksi ≠ token yang benar-benar datang.</li>
+        <li>Tekan "Ambil token" beberapa kali: setiap klik menjalankan satu putaran loop generasi Bagian 7 dan menambah satu kolom.</li>
+      </ul>
+    </details>
+  </div>
+  <h3>Satu forward dengan angka</h3>
+  <p>Ikuti posisi terakhir prompt bawaan ("Once upon a time", token <code>' time'</code>) melewati lima blok, dengan logit lens sesudah tiap blok. Angkanya dihitung di lab dan dicek ulang dengan PyTorch pada kelas kursus (hook pada tiap <code>Block</code>, 25 Des 2026):</p>
+  <div class="table-wrap">
+    <table class="m13-num">
+      <thead><tr><th>Sesudah</th><th>Prediksi teratas</th><th>Peringkat kedua</th></tr></thead>
+      <tbody>
+        <tr><td><code>wte</code> (sebelum blok)</td><td><code>' time'</code> 1,00</td><td>—</td></tr>
+        <tr><td><code>h.0</code></td><td><code>' time'</code> 1,00</td><td><code>' day'</code> ±0</td></tr>
+        <tr><td><code>h.1</code></td><td><code>' time'</code> 0,9993</td><td><code>' day'</code> 0,0004</td></tr>
+        <tr><td><code>h.2</code></td><td><code>','</code> 0,6643</td><td><code>' time'</code> 0,233</td></tr>
+        <tr><td><code>h.3</code></td><td><code>','</code> 0,8874</td><td><code>' there'</code> 0,0761</td></tr>
+        <tr><td><code>h.4</code> (= keluaran model)</td><td><code>','</code> 0,9688</td><td><code>' there'</code> 0,0287</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cara membacanya: tepat sesudah embedding, logit lens menebak token yang sedang dibaca, <code>' time'</code>, karena <code>lm_head</code> berbagi bobot dengan <code>wte</code> dan residual masih berisi embedding itu sendiri. Dua blok pertama belum banyak mengubah arah itu. Mulai <code>h.2</code> prediksi berpindah ke <code>','</code>, dan dua blok terakhir mempertajamnya dari 0,66 ke 0,97. Tidak ada momen ajaib di mana "model memutuskan"; setiap blok menambahkan sedikit vektor ke residual stream, dan jumlahnya pelan-pelan menunjuk ke token berikutnya. Logit lens dan alat interpretability lain dibahas tuntas di <a href="../m41-interp-dasar/index.html#s-logit-lens">M41</a>.</p>
+  <p>Apa yang ditambahkan lab ini dibanding explainer pihak lain: <a href="https://bbycroft.net/llm" target="_blank" rel="noopener">LLM Visualization</a> dan <a href="https://poloclub.github.io/transformer-explainer/" target="_blank" rel="noopener">Transformer Explainer</a> menggambar GPT gaya GPT-2. Model di sini bergaya Llama, dengan keempat komponen modern (RoPE, RMSNorm, SwiGLU, GQA), dan bobotnya sama persis dengan checkpoint yang dimuat di PyTorch. Model yang sama dipakai lagi untuk kuantisasi di <a href="../m38-kuantisasi-distilasi/index.html#s-mengukur-dampak">M38</a> dan untuk logit lens serta ablasi di <a href="../m41-interp-dasar/index.html#s-logit-lens">M41</a>.</p>
+  <div class="callout intuition">
+    <p><b>"Model sekecil itu tidak relevan."</b> stories260K memakai keempat komponen Llama; GPT-2 124M dan model miliaran parameter memakai blok yang sama dalam urutan yang sama. Yang berbeda adalah lebar, kedalaman, data, dan beberapa trik efisiensi, bukan cara kerjanya. Itu sebabnya model 260 ribu parameter cukup untuk melihat seluruh mekanisme.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== 10. REPO ACUAN -->
+<section class="sec" id="s-repo-acuan" data-title="Peta implementasi acuan">
+  <h2>Peta implementasi acuan dan apa yang berubah saat skala naik</h2>
+  <p>Ada banyak "GPT dari nol" di internet. Memilih acuan yang tepat menghemat berminggu-minggu. Tabel ini memuat status per 24 Des 2026, dibuka langsung dari repositori dan API GitHub.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Repo</th><th>Lisensi</th><th>Status</th><th>Pakai untuk apa</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://github.com/karpathy/minGPT" target="_blank" rel="noopener">minGPT</a></td><td>MIT</td><td>semi-arsip sejak Jan 2023</td><td>sejarah; GPT ±300 baris pertama</td></tr>
+        <tr><td><a href="https://github.com/karpathy/nanoGPT" target="_blank" rel="noopener"><span data-g="nanoGPT">nanoGPT</span></a></td><td>MIT</td><td>usang (Nov 2025), kode tetap terbaca</td><td><b>acuan gaya kode M13</b>: <code>model.py</code>/<code>train.py</code>, <code>from_pretrained</code> GPT-2</td></tr>
+        <tr><td><a href="https://github.com/karpathy/llama2.c" target="_blank" rel="noopener">llama2.c</a></td><td>MIT</td><td>tidak aktif (push terakhir 6 Agu 2024)</td><td>preset llama (<code>model.py</code>), sumber stories260K, inferensi <code>run.c</code></td></tr>
+        <tr><td><a href="https://github.com/karpathy/nanochat" target="_blank" rel="noopener">nanochat</a></td><td>MIT</td><td>aktif (commit <code>92d63d4</code>, 3 Jul 2026)</td><td>tahapan lengkap tokenizer → pretraining → SFT → eval → chat; leaderboard biaya/waktu</td></tr>
+        <tr><td><a href="https://github.com/karpathy/llm.c" target="_blank" rel="noopener">llm.c</a></td><td>MIT</td><td>push terakhir 26 Jun 2025</td><td>bukti "GPT-2 dalam 90 menit / $20"; C/CUDA</td></tr>
+        <tr><td><a href="https://karpathy.github.io/2026/02/12/microgpt/" target="_blank" rel="noopener">microgpt</a></td><td>gist (lisensi tidak disebut)</td><td>12 Feb 2026</td><td>seluruh algoritma dalam satu berkas, Python murni</td></tr>
+        <tr><td><a href="https://github.com/rasbt/LLMs-from-scratch" target="_blank" rel="noopener">Buku Raschka</a></td><td>Apache-2.0 (repo)</td><td>aktif</td><td>urutan pedagogis bab demi bab; bonus KV cache, GQA, model 2025–2026</td></tr>
+        <tr><td><a href="https://github.com/stanford-cs336/assignment1-basics" target="_blank" rel="noopener">CS336 Tugas 1</a></td><td>MIT</td><td>commit terakhir 7 Apr 2026</td><td>jalur lanjutan tingkat riset</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="README dan API GitHub tiap repositori; blog karpathy.github.io" data-tanggal="dibuka 24 Des 2026"></p>
+  <p><b>Keputusan kursus.</b> Kode M13 bergaya nanoGPT untuk preset GPT-2 dan mengikuti <code>model.py</code> llama2.c untuk preset llama, karena keduanya ±300 baris yang bisa dibaca sekali duduk. nanochat dipin di commit <code>92d63d4</code> sebagai acuan tahapan dan angka, bukan tulang punggung kode: <code>gpt.py</code>-nya sudah disetel untuk speedrun (smear, backout, value embedding, <code>x0_lambdas</code>, logit softcap 15, QK-norm, ReLU², pola sliding window <code>"SSSL"</code>, optimizer Muon, tanpa <code>torch.amp.autocast</code>). Itu bahan <a href="../m16-training-skala/index.html#s-resep-optimisasi">M16</a>–<a href="../m20-bedah-model-terbuka/index.html#s-objek-bedah">M20</a>, bukan GPT pertama. microgpt adalah bacaan "seluruh algoritma dalam satu halaman" yang sangat baik sesudah modul ini.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 360" role="img" aria-label="Peta repositori acuan GPT dan hubungannya">
+      <defs><marker id="g6-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="minGPT (MIT): ±300 baris; semi-arsip sejak Jan 2023."><rect class="box gray" x="20" y="150" width="150" height="56" rx="10"/><text class="t sm" x="95" y="173" text-anchor="middle">minGPT</text><text class="s" x="95" y="192" text-anchor="middle">MIT · semi-arsip 2023</text></g>
+      <path class="ln" d="M170 178H228" marker-end="url(#g6-ah)"/><text class="s" x="199" y="168" text-anchor="middle">tulis ulang</text>
+      <g data-tip="nanoGPT (MIT): model.py + train.py ±300 baris; README: 'prioritizes teeth over education'; usang sejak Nov 2025. Acuan gaya kode M13."><rect class="box cyan" x="230" y="146" width="170" height="64" rx="10"/><text class="t sm" x="315" y="170" text-anchor="middle">nanoGPT ★ M13</text><text class="s" x="315" y="188" text-anchor="middle">MIT · usang Nov 2025</text><text class="s" x="315" y="202" text-anchor="middle">gaya kode preset gpt2</text></g>
+      <path class="ln" d="M400 160C450 100 470 70 510 64" marker-end="url(#g6-ah)"/>
+      <path class="ln" d="M400 170C450 150 470 140 510 138" marker-end="url(#g6-ah)"/>
+      <path class="ln" d="M400 190C450 210 470 220 510 222" marker-end="url(#g6-ah)"/>
+      <path class="ln" d="M400 200C450 260 470 290 510 296" marker-end="url(#g6-ah)"/>
+      <g data-tip="llm.c (MIT): C/CUDA; GPT-2 124M ±90 menit di 8×A100 80GB, ±$20 (28 Mei 2024)."><rect class="box green" x="512" y="36" width="190" height="56" rx="10"/><text class="t sm" x="607" y="59" text-anchor="middle">llm.c</text><text class="s" x="607" y="78" text-anchor="middle">MIT · 2024 · 90 menit / $20</text></g>
+      <g data-tip="llama2.c (MIT): preset gaya Llama, seri tinyllamas termasuk stories260K, inferensi run.c."><rect class="box violet" x="512" y="110" width="190" height="56" rx="10"/><text class="t sm" x="607" y="133" text-anchor="middle">llama2.c ★ M13</text><text class="s" x="607" y="152" text-anchor="middle">MIT · 2023 · stories260K</text></g>
+      <g data-tip="nanochat (MIT): semua tahap LLM, leaderboard 'time to GPT-2'; dipin di commit 92d63d4 (3 Jul 2026)."><rect class="box acc" x="512" y="194" width="190" height="56" rx="10"/><text class="t sm" x="607" y="217" text-anchor="middle">nanochat</text><text class="s" x="607" y="236" text-anchor="middle">MIT · Okt 2025– · 92d63d4</text></g>
+      <g data-tip="microgpt: 200 baris Python murni tanpa dependensi (12 Feb 2026)."><rect class="box yellow" x="512" y="268" width="190" height="56" rx="10"/><text class="t sm" x="607" y="291" text-anchor="middle">microgpt</text><text class="s" x="607" y="310" text-anchor="middle">Feb 2026 · 200 baris</text></g>
+      <g data-tip="modded-nanogpt: sumber ide speedrun yang dipinjam nanochat."><rect class="box gray dash" x="760" y="194" width="180" height="56" rx="10"/><text class="t sm" x="850" y="217" text-anchor="middle">modded-nanogpt</text><text class="s" x="850" y="236" text-anchor="middle">ide speedrun</text></g>
+      <path class="ln dash" d="M760 222H704" marker-end="url(#g6-ah)"/>
+      <g data-tip="Buku Raschka (Manning 2024; repo Apache-2.0)."><rect class="box gray" x="760" y="36" width="180" height="56" rx="10"/><text class="t sm" x="850" y="59" text-anchor="middle">Buku Raschka</text><text class="s" x="850" y="78" text-anchor="middle">Manning 2024 · Apache-2.0</text></g>
+      <g data-tip="Stanford CS336 Tugas 1 (repo MIT)."><rect class="box gray" x="760" y="110" width="180" height="56" rx="10"/><text class="t sm" x="850" y="133" text-anchor="middle">CS336 Tugas 1</text><text class="s" x="850" y="152" text-anchor="middle">Stanford · MIT · 2026</text></g>
+      <text class="s" x="850" y="20" text-anchor="middle">jalur terpisah</text>
+      <text class="s" x="20" y="300">★ = acuan kode M13</text>
+      <text class="s" x="20" y="318">panah = turunan / mewarisi ide</text>
+    </svg>
+    <figcaption><b>Gambar 13.6.</b> Peta implementasi acuan. Dua simpul bertanda ★ adalah dasar kode kursus; nanochat menjadi acuan tahapan dan angka. Lisensi dan status per 24 Des 2026 (README dan API GitHub).</figcaption>
+  </figure>
+
+  <h3>Dari 260 ribu ke 124 juta ke miliaran parameter</h3>
+  <p>Yang <b>tetap</b> di semua skala: token → embedding → L blok (norm → attention → residual → norm → FFN → residual) → norm akhir → unembedding → sampling; objektif tebak-token-berikutnya; dan loop training yang sama. Yang <b>berubah</b> saat skala naik cukup disebut di sini, karena masing-masing punya modul pemilik: data (<a href="../m15-data-llm/index.html#s-pipeline-kurasi">M15</a>), presisi bf16/fp8 dan optimizer seperti Muon (<a href="../m16-training-skala/index.html#s-presisi">M16</a>; nanochat memakai <code>MuonAdamW</code>), paralelisme banyak GPU (<a href="../m16-training-skala/index.html#s-distribusi">M16</a>), efisiensi attention dan cache (<a href="../m17-efisiensi-attention/index.html#s-mqa-gqa">M17</a>–<a href="../m18-attention-sejuta-token/index.html#s-kenapa-sejuta">M18</a>), Mixture of Experts (<a href="../m19-mixture-of-experts/index.html#s-gagasan">M19</a>), dan trik stabilitas seperti QK-norm dan logit softcap.</p>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 340" role="img" aria-label="Perbandingan stories260K, GPT-2 124M, dan model miliaran parameter">
+      <g class="s ink">
+        <text class="t" x="20" y="30">besaran</text>
+        <text class="t" x="230" y="30">stories260K (2023)</text>
+        <text class="t" x="470" y="30">GPT-2 124M (2019; llm.c 2024)</text>
+        <text class="t" x="740" y="30">model terbuka 2026 (M19–M20)</text>
+      </g>
+      <line class="grid-ln" x1="20" y1="40" x2="940" y2="40"/>
+      <g class="s lg">
+        <text class="s lg" x="20" y="64">parameter</text><text class="s lg m" x="230" y="64">260.032</text><text class="s lg m" x="470" y="64">124.439.808</text><text class="s lg" x="740" y="64">ratusan miliar – triliunan (MoE)</text>
+        <text class="s lg" x="20" y="92">d / L / H</text><text class="s lg m" x="230" y="92">64 / 5 / 8 (4 KV)</text><text class="s lg m" x="470" y="92">768 / 12 / 12</text><text class="s lg" x="740" y="92">lihat config.json (M20)</text>
+        <text class="s lg" x="20" y="120">vocabulary</text><text class="s lg m" x="230" y="120">512</text><text class="s lg m" x="470" y="120">50.257</text><text class="s lg" x="740" y="120">32.768 (nanochat) s.d. ratusan ribu</text>
+        <text class="s lg" x="20" y="148">konteks</text><text class="s lg m" x="230" y="148">512</text><text class="s lg m" x="470" y="148">1.024</text><text class="s lg" x="740" y="148">±1 juta token</text>
+        <text class="s lg" x="20" y="176">token dilihat</text><text class="s lg" x="230" y="176">6,55 miliar (TinyStories)</text><text class="s lg" x="470" y="176">±295 miliar OWT / 10 miliar FineWeb</text><text class="s lg" x="740" y="176">triliunan (M15)</text>
+        <text class="s lg" x="20" y="204">komputasi</text><text class="s lg" x="230" y="204">4×A100, "a few hours" (seri)</text><text class="s lg" x="470" y="204">8×A100: 4 hari → 90 menit</text><text class="s lg" x="740" y="204">ribuan GPU (M16)</text>
+        <text class="s lg" x="20" y="232">komponen khas</text><text class="s lg" x="230" y="232">RoPE, RMSNorm, SwiGLU, GQA</text><text class="s lg" x="470" y="232">posisi terlatih, LayerNorm, GELU</text><text class="s lg" x="740" y="232">+ MLA, sliding window, MoE, fp8</text>
+      </g>
+      <line class="grid-ln" x1="20" y1="250" x2="940" y2="250"/>
+      <rect class="box cyan" x="20" y="266" width="920" height="54" rx="10"/>
+      <text class="t" x="480" y="290" text-anchor="middle">Komponen inti tidak berubah: embedding → L × (norm → attention → + → norm → FFN → +) → norm → unembedding → sampling.</text>
+      <text class="s" x="480" y="308" text-anchor="middle">Objektif dan loop training juga sama. Yang naik adalah lebar, kedalaman, data, dan kecerdikan efisiensi.</text>
+    </svg>
+    <figcaption><b>Gambar 13.7.</b> Tiga titik bertanggal. Kolom kanan sengaja dibiarkan umum: angka per model (vocabulary, konteks, parameter aktif) dibaca dari <code>config.json</code> resmi di M20. Sumber: <code>stories260K.pt</code>, config GPT-2 resmi, README nanoGPT/llm.c/nanochat, FACTS kursus (24 Des 2026).</figcaption>
+  </figure>
+  <h3>Urutan belajar sesudah modul ini</h3>
+  <p>Bila kamu ingin menulis ulang semuanya dengan tanganmu sendiri, urutan yang efisien adalah: (1) baca <code>model.py</code> kursus sampai setiap baris bisa kamu jelaskan, lalu tulis ulang tanpa melihat; (2) baca microgpt untuk melihat seluruh algoritma, termasuk autograd, dalam satu berkas Python murni; (3) ikuti video "Let's reproduce GPT-2 (124M)" sambil membandingkan dengan <code>train.py</code> kursus, karena urutan bloknya sama; (4) baca <code>gpt.py</code> nanochat dan tandai setiap baris yang tidak ada di M13: daftar itulah peta modul M16–M20. Tugas 1 CS336 cocok bila kamu ingin dinilai dengan uji otomatis di tingkat riset.</p>
+  <div class="callout industry">
+    <p>Di industri, langkah pertama memahami model baru hampir selalu sama dengan modul ini: baca <code>config.json</code>, hitung parameternya dari rumus, muat bobotnya ke implementasi yang kamu kenal, dan cocokkan logitnya dengan implementasi resmi. Bila logitnya cocok sampai ±10⁻⁴, kamu benar-benar mengerti arsitekturnya; bila tidak, ada detail yang belum kamu ketahui.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== LATIHAN -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 13.1 — Empat saklar</h3>
+    <div class="meta">±25 menit · Python, inisialisasi model saja (&lt; 1 detik)</div>
+    <p>Mulai dari <code>GPTConfig(style="gpt2", vocab_size=512, block_size=512, n_layer=5, n_head=8, n_embd=64)</code>. Nyalakan satu per satu: RoPE (hapus <code>wpe</code>), RMSNorm (bias norm hilang), SwiGLU (\(d_{ff}\) = 172), GQA (K = 4), bias mati. Catat <code>num_params()</code> sesudah tiap saklar. Karena kelas kursus mengikat saklar posisi, norm, dan FFN ke satu field <code>style</code>, hitung angka antara dengan rumus Bagian 2, lalu cocokkan angka akhir dengan <code>GPT(CONFIGS["stories260k"]).num_params()</code>.</p>
+    <div class="accept"><b>Kriteria selesai:</b> angka akhir tepat 260.032, dan kamu bisa menjelaskan selisih tiap saklar dengan satu baris rumus. Urutan saklar boleh bebas; hasil akhirnya sama.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 13.2 — Loss vs lantai</h3>
+    <div class="meta">±30 menit · Python, inferensi saja</div>
+    <p>Tulis <code>eval_kalimat(model)</code> yang menghitung NLL per token pada <code>bahasa_mini.corpus(2000, 2)</code> dengan konteks <code>[&lt;/s&gt;] + kalimat</code> dan target <code>kalimat + [&lt;/s&gt;]</code>. Bandingkan dengan lantai oracle \(\sum_s -\ln P(s) / \sum_s (|s|+1)\) yang bisa kamu hitung dari <code>bahasa_mini.logprob</code>.</p>
+    <div class="accept"><b>Kriteria selesai:</b> model acak memberi ±4,5; lantai oracle 1,07417. (Rekaman R13 sesudah 3.000 langkah: 1,106.) Melatih model sendiri boleh, sebagai pilihan di mesinmu.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 13.3 — Jebakan RoPE</h3>
+    <div class="meta">±20 menit · Python, inferensi stories260K</div>
+    <p>Muat stories260K dengan <code>GPT.from_llama2c</code>, lalu paksa attention memakai <code>rope.apply_rope(..., style="half")</code>. Bandingkan top-3 untuk "Once upon a time" dan selisih logit maksimum terhadap konvensi pasangan bertetangga.</p>
+    <div class="accept"><b>Kriteria selesai:</b> |Δlogit| maks ±10,97; top-1 tetap <code>','</code> tetapi turun dari 0,9688 ke 0,8054; peringkat kedua menjadi <code>' she'</code> 0,0969. Tulis satu paragraf: mengapa kode yang "jalan tanpa error" belum tentu benar.</div>
+  </div>
+</section>
+
+<!-- ===================================================================== RINGKASAN -->
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>GPT = embedding → L blok pre-norm → norm akhir → <code>lm_head</code> yang berbagi bobot dengan embedding. Satu kelas dengan saklar <code>style</code> memuat GPT-2 dan model gaya Llama; hanya posisi, norm, FFN, dan attention yang berganti.</li>
+      <li>Inisialisasi 0,02 ditambah skala \(1/\sqrt{2L}\) pada proyeksi penulis residual menjaga ragam residual stream tetap konstan terhadap kedalaman.</li>
+      <li>Satu baris sepanjang T memberi T contoh: target adalah input digeser satu, dan causal mask membuat semua posisi dilatih paralel.</li>
+      <li>Training loop = lr (warmup + cosine) → K × (forward, loss/K, backward) → clip → step → zero_grad, ditambah evaluasi, checkpoint dict, dan logging. Token per langkah = B × T × K × GPU.</li>
+      <li>Sebelum training sungguhan: loss awal ≈ \(\ln V + \sigma^2/2\), overfit satu batch, smoke test turun, paritas logit. Smoke test membuktikan mesinnya menyala, bukan kualitasnya.</li>
+      <li>Generasi = potong konteks, ambil logit terakhir, temperature/top-k, sampel, tempel. Model tidak punya ingatan di luar konteks.</li>
+      <li>KV cache menurunkan skor dari \(\sum t^2\) ke \(\sum t\) tanpa mengubah keluaran (selisih logit hanya pembulatan float), dengan biaya \(2LKd_{head}\) angka per token.</li>
+      <li>Memuat bobot orang lain = mencocokkan nama dan bentuk: transpose <code>Conv1D</code>, lewati buffer mask, buang <code>_orig_mod.</code>, abaikan <code>output.weight</code> duplikat, dan buktikan dengan paritas logit.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Enam soal pertama adalah soal hitungan.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Judul, kanal, durasi, dan status embed dicek ulang dengan <code>tools/yt-verify.mjs</code> pada 25 Des 2026. Semua berbahasa Inggris; kesesuaiannya dinilai dari chapter resmi.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Paper terpenting diberi catatan cara membaca. Kartu fungsi lengkap ada di bawah daftar referensi.</p>
+  <ul id="refs"></ul>
+  <h3>Referensi fungsi</h3>
+  <p>Sepuluh kartu pertama milik modul ini; sisanya disalin persis dari modul pemiliknya (M02, M03, M04, M05, M07, M08, M09) karena fungsinya muncul di kode M13. Fungsi milik modul yang belum terbit (<code>F.scaled_dot_product_attention</code> di M10, <code>safetensors.torch.load_file</code> dan <code>nn.LayerNorm</code> di M12, <code>torch.amp.GradScaler</code> di M16) dijelaskan di modul pemiliknya.</p>
+  <div class="fn-ref" data-fns="torch.nn.ModuleList,torch.nn.ModuleDict,torch.amp.autocast,torch.compile,numpy.memmap,torch.save,torch.load,torch.inference_mode,transformers.GPT2LMHeadModel.from_pretrained,torch.set_float32_matmul_precision,torch.nn.functional.cross_entropy,torch.multinomial,torch.optim.AdamW,torch.nn.utils.clip_grad_norm_,torch.no_grad,torch.randint,torch.manual_seed,torch.nn.Dropout,torch.topk,torch.nn.Embedding,torch.nn.Linear,torch.stack,torch.nn.Module.named_parameters,torch.nn.Module.register_forward_hook,torch.arange,torch.Tensor.view,torch.equal"></div>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/js/lib/lm.js"></script>
+<script src="../../assets/models/stories260k.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

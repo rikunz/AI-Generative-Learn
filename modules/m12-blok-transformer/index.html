@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M12 · Blok Transformer: Residual Stream, Normalisasi &amp; FFN — Generative AI Engineering</title>
+<meta name="description" content="Isi satu blok Transformer selain attention: residual stream sebagai jumlah yang bisa dipecah, LayerNorm dan RMSNorm, pre-LN vs post-LN, FFN dari GELU sampai SwiGLU sebagai memori key–value, dropout, embedding dan unembedding dengan weight tying, lalu menghitung parameter dan FLOPs model nyata dari config.json sampai cocok dengan angka resmi.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+/* ---- gaya khusus M12 (kecil; komponen dasar dari course.css) ---- */
+.m12-kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 13.5px; margin: 6px 0; }
+.m12-kv dt { color: var(--muted); } .m12-kv dd { margin: 0; font-family: var(--font-mono); overflow-wrap: anywhere; }
+.m12-note { font-size: 13px; color: var(--muted); margin: 6px 0 0; line-height: 1.45; }
+.m12-ctx { font: 13px/1.55 var(--font-mono); margin: 0; padding: 0; list-style: none; }
+.m12-ctx li { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--line); padding: 2px 0; }
+.m12-ctx li span:first-child { overflow-wrap: anywhere; min-width: 0; }
+.m12-ctx mark { background: var(--green-soft); color: var(--green); font-weight: 700; padding: 0 2px; border-radius: 3px; }
+.m12-ctx .nx { color: var(--muted); }
+.m12-ctx .z { color: var(--muted); white-space: nowrap; }
+.m12-abl { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.m12-abl button { border: 1px solid var(--line-2); background: var(--panel); color: var(--ink-2); font: 600 12px var(--font-mono); padding: 4px 2px; border-radius: 6px; cursor: pointer; min-height: 32px; }
+.m12-abl button.attn { border-color: color-mix(in srgb, var(--violet) 55%, var(--line-2)); }
+.m12-abl button.mlp { border-color: color-mix(in srgb, var(--green) 55%, var(--line-2)); }
+.m12-abl button.off { background: var(--red-soft); color: var(--red); border-color: var(--red); text-decoration: line-through; }
+.m12-calc { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px 10px; }
+.m12-calc label { display: grid; gap: 2px; font-size: 12.5px; color: var(--ink-2); font-weight: 550; }
+.m12-calc input[type=number], .m12-calc select { min-height: 34px; padding: 4px 8px; font: 600 14px var(--font-mono); }
+.m12-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.m12-tbl td, .m12-tbl th { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+.m12-tbl td.r, .m12-tbl th.r { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+.m12-tbl tr.tot td { font-weight: 700; color: var(--accent); border-bottom: 0; }
+.m12-ok { color: var(--green); font-weight: 700; } .m12-bad { color: var(--red); font-weight: 700; }
+.m12-formula { font: 600 13.5px/1.6 var(--font-mono); color: var(--ink); overflow-wrap: anywhere; }
+.m12-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.m12-row input[type=text] { flex: 1 1 160px; }
+td.m12-hl, th.m12-hl { background: var(--accent-soft); }
+.lab .info-panel .katex { font-size: 1.02em; }
+</style>
+</head>
+<body class="course" data-module="m12" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M12</span><span data-mod-part></span></div>
+      <h1>Blok Transformer: Residual Stream, Normalisasi &amp; FFN</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> selain attention, apa lagi isi satu blok, dan mengapa urutannya begitu? Jawabannya ada tiga: sebuah <span data-g="Residual stream">residual stream</span> yang tidak pernah dihapus, norm yang menyetel skala setiap bacaan, dan <span data-g="Feed-forward network">feed-forward network</span> yang memegang mayoritas parameter. Setelah modul ini kamu bisa mengambil <code>config.json</code> model apa pun, menggambar bloknya, lalu menghitung parameter dan FLOPs-nya sampai cocok dengan angka resmi.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-peta-blok">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-blok-3d">Langsung ke lab pertama</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-dla" role="img" aria-label="Model stories260K di browser: logit token koma sesudah Once upon a time dipecah menjadi sebelas sumbangan residual stream yang ditumpuk satu per satu"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>9 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan residual connection sebagai residual stream: kanal tempat setiap sublayer membaca dan menulis secara aditif.</li>
+            <li>Menulis rumus LayerNorm dan RMSNorm, dan menjelaskan mengapa pre-LN menggantikan post-LN.</li>
+            <li>Menjelaskan FFN \(d \to d_{ff} \to d\), aktivasi dari ReLU ke GELU ke SwiGLU, penyesuaian \(d_{ff}\) agar parameter setara, dan FFN sebagai memori key–value.</li>
+            <li>Menjelaskan dropout dan mengapa LLM besar sering dilatih tanpa dropout.</li>
+            <li>Menelusuri jalur masuk (embedding token + posisi) dan jalur keluar (norm akhir, unembedding, logit), termasuk weight tying.</li>
+            <li>Menghitung parameter dan FLOPs per komponen untuk GPT-2 small dan model modern, lalu mencocokkannya dengan angka resmi.</li>
+            <li>Membedakan encoder-only, decoder-only, dan encoder–decoder dari sisi blok dan mask.</li>
+            <li>Membandingkan blok 2017 dengan blok LLM modern: pre-RMSNorm, RoPE, SwiGLU, GQA, tanpa bias.</li>
+            <li>Menjelaskan apa yang berubah sepanjang kedalaman dengan data dari model sungguhan.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-embedding seg-norm seg-residual seg-ffn seg-norm-akhir seg-unembedding"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     PETA SATU BLOK + lab-blok-3d
+     ===================================================================== -->
+<section class="sec" id="s-peta-blok" data-title="Peta satu blok">
+  <h2>Peta satu blok: dua kali "baca, hitung, tambahkan"</h2>
+  <p>Di M10 kamu membedah attention, dan di M11 kamu melihat cara posisi masuk ke dalamnya. Attention hanya satu dari dua sublayer di setiap blok. Satu blok LLM modern bisa ditulis dalam dua baris:</p>
+  $$x \leftarrow x + \mathrm{Attn}\big(\mathrm{Norm}(x)\big), \qquad x \leftarrow x + \mathrm{FFN}\big(\mathrm{Norm}(x)\big).$$
+  <p>Baca kedua baris itu sebagai pola yang sama, diulang dua kali. <b>Baca</b>: ambil \(x\) dari stream lewat norm. <b>Hitung</b>: jalankan attention (mencampur informasi antar token) atau FFN (mengolah tiap token sendiri-sendiri). <b>Tambahkan</b>: jumlahkan hasilnya ke \(x\). Tanda \(\leftarrow\) bukan "ganti \(x\) dengan hasil baru". Isi lama tetap ada; hasil baru ditambahkan di atasnya. Seluruh modul ini menjelaskan konsekuensi dari satu tanda tambah itu.</p>
+  <dl class="eq-explain">
+    <dt>\(B, T\)</dt><dd>ukuran batch dan panjang deret token; tensor di dalam blok berbentuk \((B, T, d)\)</dd>
+    <dt>\(d\)</dt><dd><span data-g="d_model">d_model</span>: lebar residual stream, yaitu banyak angka per token (GPT-2 small 768, stories260K 64)</dd>
+    <dt>\(h, h_{kv}\)</dt><dd>jumlah head query dan head key/value attention; \(h_{kv} &lt; h\) berarti GQA (M17)</dd>
+    <dt>\(d_{ff}\)</dt><dd><span data-g="d_ff">d_ff</span>: lebar lapis tengah FFN (GPT-2: \(4d\) = 3.072)</dd>
+    <dt>\(V, L\)</dt><dd>ukuran <span data-g="Vocabulary">vocabulary</span> dan jumlah blok yang ditumpuk</dd>
+  </dl>
+  <p>Lab berikut menggambar satu blok sebagai aliran tensor dari bawah ke atas. Tabung cyan adalah stream. Kotak di kirinya adalah sublayer yang membaca dari tabung lalu menulis kembali ke simpul ⊕. Klik komponen untuk melihat shape, jumlah parameter, dan rumusnya. Kembalilah ke lab ini saat membaca tiap bagian.</p>
+
+  <div class="lab" id="lab-blok-3d" data-tags="3D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Anatomi Satu Blok</h3></div>
+    <p class="lab-goal">Yang harus disadari: stream tidak pernah diganti, hanya ditambahi. Pada pre-LN, norm hanya ada di cabang baca dan paket di tabung terus membesar di setiap ⊕. Pada post-LN, norm duduk di atas tabung dan menormalkan stream itu sendiri.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <p class="stage-cap"><b>Bawah → atas:</b> stream masuk, sublayer attention (ungu), lalu sublayer FFN (hijau). Norm berwarna abu. Paket cyan menunjukkan isi stream; ukurannya bertambah setiap kali ada penjumlahan.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model</span><select data-c="preset"><option value="gpt2">GPT-2 small (d 768, h 12)</option><option value="s260">stories260K (d 64, h 8, h_kv 4)</option></select></label>
+        <div class="ctrl"><span>Letak norm</span><div class="seg" data-c="ln"><button type="button" data-value="pre" class="on">pre-LN</button><button type="button" data-value="post">post-LN</button></div></div>
+        <div class="ctrl"><span>Jenis norm</span><div class="seg" data-c="norm"><button type="button" data-value="ln" class="on">LayerNorm</button><button type="button" data-value="rms">RMSNorm</button></div></div>
+        <div class="ctrl"><span>FFN</span><div class="seg" data-c="ffn"><button type="button" data-value="gelu" class="on">GELU · 2 matriks</button><button type="button" data-value="swiglu">SwiGLU · 3 matriks</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="bias" checked> Bias di Linear dan LayerNorm</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default GPT-2 (LayerNorm, GELU, bias): satu blok = 7.087.872 parameter. Ganti ke RMSNorm: turun 1.536 (dua norm kehilangan \(\beta\)) menjadi 7.086.336.</li>
+        <li>Pilih SwiGLU lalu matikan bias: 7.079.424, sama persis dengan GELU tanpa bias. Itulah bukti \(3d \cdot \tfrac83 d = 8d^2\).</li>
+        <li>Ganti ke post-LN dan perhatikan paket cyan: di pre-LN ukurannya naik di tiap ⊕ dan tidak pernah dikecilkan; di post-LN ukurannya kembali ke awal setiap kali melewati norm di atas tabung. Jumlah parameter tidak berubah, yang berubah hanya letak norm.</li>
+        <li>Pilih stories260K: preset ini memakai RMSNorm, SwiGLU dengan \(d_{ff}\) = 172, dan tanpa bias. Satu lapis = 45.440 parameter.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     1. RESIDUAL STREAM
+     ===================================================================== -->
+<section class="sec" id="s-residual-stream" data-title="Residual stream">
+  <h2>Residual stream: jumlah yang tidak pernah dihapus</h2>
+  <p><b>Intuisi.</b> Bayangkan papan tulis bersama yang lebarnya \(d\) kolom untuk setiap token. Setiap sublayer membaca papan, menghitung sesuatu, lalu menambahkan catatannya ke papan. Tidak ada sublayer yang menghapus papan dan menulis ulang dari nol. Papan itulah residual stream.</p>
+
+  <h3>Definisi</h3>
+  <p><span data-g="Residual connection">Residual connection</span> (He dkk. 2016) membungkus sebuah fungsi \(f\) menjadi \(x \mapsto x + f(x)\). Satu blok <span data-g="Pre-LN">pre-LN</span> memakainya dua kali. Dengan indeks setengah untuk stream di antara dua sublayer:</p>
+  $$x_{\ell+\frac12} = x_\ell + \mathrm{Attn}_\ell\big(\mathrm{Norm}(x_\ell)\big), \qquad x_{\ell+1} = x_{\ell+\frac12} + \mathrm{FFN}_\ell\big(\mathrm{Norm}(x_{\ell+\frac12})\big).$$
+  <p>Tulis \(a_\ell\) untuk keluaran attention lapis \(\ell\) dan \(m_\ell\) untuk keluaran FFN-nya. Substitusikan baris pertama ke baris kedua, lalu ulangi untuk semua lapis:</p>
+  $$x_1 = x_0 + a_0 + m_0, \quad x_2 = x_0 + a_0 + m_0 + a_1 + m_1, \quad \dots \quad x_L = x_0 + \sum_{\ell=0}^{L-1}\big(a_\ell + m_\ell\big).$$
+  <dl class="eq-explain">
+    <dt>\(x_0\)</dt><dd>embedding token (ditambah embedding posisi pada GPT-2): titik awal stream</dd>
+    <dt>\(a_\ell, m_\ell\)</dt><dd>apa yang ditulis attention dan FFN lapis \(\ell\); masing-masing vektor berdimensi \(d\) per token</dd>
+    <dt>\(x_L\)</dt><dd>stream sesudah blok terakhir, sebelum norm akhir dan <span data-g="Unembedding">unembedding</span></dd>
+  </dl>
+  <p>Keluaran model adalah <b>jumlah</b>: embedding ditambah semua yang pernah ditulis. Elhage dkk. (2021) menulisnya begini: "The residual stream is simply the sum of the output of all the previous layers and the original embedding. We generally think of the residual stream as a communication channel". Mereka juga mencatat bahwa informasi yang sudah ditambahkan menetap di sebuah subruang sampai ada lapis lain yang aktif menghapusnya, sehingga dimensi stream berperan seperti memori atau bandwidth bersama.</p>
+  <p><b>Contoh hitung tangan (\(d = 2\)).</b> Mulai dari \(x_0 = (1{,}0;\ 0)\). Attention lapis 0 menulis \((0;\ 0{,}5)\), jadi \(x = (1{,}0;\ 0{,}5)\). FFN lapis 0 menulis \((0{,}2;\ 0)\), jadi \(x = (1{,}2;\ 0{,}5)\). Komponen kedua seluruhnya "milik" attention, sedangkan komponen pertama sebagian besar milik embedding. Karena operasinya penjumlahan, siapa menulis apa bisa ditelusuri kembali. Inilah dasar <i>direct logit attribution</i> di bagian <a href="#s-sepanjang-kedalaman">Sepanjang kedalaman</a>.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Residual stream digambar sebagai jalan tol horizontal dari embedding ke norm akhir, dengan sepuluh simpang sublayer yang membaca lewat norm dan menulis lewat penjumlahan">
+      <defs>
+        <marker id="ah-g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="ah-g2c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-cyan"/></marker>
+      </defs>
+      <text class="s" x="480" y="18" text-anchor="middle">tiap simpang: turun = baca lewat Norm, naik = tulis lewat penjumlahan (+)</text>
+      <rect x="96" y="140" width="740" height="26" rx="13" class="box cyan"/>
+      <text class="s m" x="466" y="157" text-anchor="middle">residual stream x (B, T, d) — tidak pernah diganti</text>
+      <g data-tip="<b>Embedding</b><br>x₀ = E[token] (+ P[t] pada GPT-2): titik awal stream."><rect class="box cyan" x="6" y="128" width="84" height="50" rx="10"/><text class="t" x="48" y="150" text-anchor="middle">embedding</text><text class="s m" x="48" y="166" text-anchor="middle">x₀</text></g>
+      <g data-tip="<b>Norm akhir → unembedding → logit</b><br>Stream dinormalkan sekali di ujung, lalu dikali W_U."><rect class="box acc" x="842" y="128" width="112" height="50" rx="10"/><text class="t" x="898" y="150" text-anchor="middle">norm akhir</text><text class="s" x="898" y="166" text-anchor="middle">→ logit</text></g>
+      <g data-tip="<b>attn0</b>: baca Norm(x), tulis a₀ ke stream"><path class="ln violet" d="M128 140V96" marker-end="url(#ah-g2)"/><rect class="box violet" x="110" y="58" width="56" height="34" rx="8"/><text class="t" x="138" y="80" text-anchor="middle">attn0</text><path class="ln violet" d="M158 92V138" marker-end="url(#ah-g2)"/></g>
+      <g data-tip="<b>mlp0</b>: baca Norm(x), tulis m₀ ke stream"><path class="ln green" d="M196 166V210" marker-end="url(#ah-g2)"/><rect class="box green" x="178" y="214" width="56" height="34" rx="8"/><text class="t" x="206" y="236" text-anchor="middle">mlp0</text><path class="ln green" d="M226 214V168" marker-end="url(#ah-g2)"/></g>
+      <g data-tip="<b>attn1</b>"><path class="ln violet" d="M268 140V96" marker-end="url(#ah-g2)"/><rect class="box violet" x="250" y="58" width="56" height="34" rx="8"/><text class="t" x="278" y="80" text-anchor="middle">attn1</text><path class="ln violet" d="M298 92V138" marker-end="url(#ah-g2)"/></g>
+      <g data-tip="<b>mlp1</b>"><path class="ln green" d="M336 166V210" marker-end="url(#ah-g2)"/><rect class="box green" x="318" y="214" width="56" height="34" rx="8"/><text class="t" x="346" y="236" text-anchor="middle">mlp1</text><path class="ln green" d="M366 214V168" marker-end="url(#ah-g2)"/></g>
+      <g data-tip="<b>attn2</b>"><path class="ln violet" d="M408 140V96" marker-end="url(#ah-g2)"/><rect class="box violet" x="390" y="58" width="56" height="34" rx="8"/><text class="t" x="418" y="80" text-anchor="middle">attn2</text><path class="ln violet" d="M438 92V138" marker-end="url(#ah-g2)"/></g>
+      <g data-tip="<b>mlp2</b>"><path class="ln green" d="M476 166V210" marker-end="url(#ah-g2)"/><rect class="box green" x="458" y="214" width="56" height="34" rx="8"/><text class="t" x="486" y="236" text-anchor="middle">mlp2</text><path class="ln green" d="M506 214V168" marker-end="url(#ah-g2)"/></g>
+      <g data-tip="<b>attn3</b>"><path class="ln violet" d="M548 140V96" marker-end="url(#ah-g2)"/><rect class="box violet" x="530" y="58" width="56" height="34" rx="8"/><text class="t" x="558" y="80" text-anchor="middle">attn3</text><path class="ln violet" d="M578 92V138" marker-end="url(#ah-g2)"/></g>
+      <g data-tip="<b>mlp3</b>"><path class="ln green" d="M616 166V210" marker-end="url(#ah-g2)"/><rect class="box green" x="598" y="214" width="56" height="34" rx="8"/><text class="t" x="626" y="236" text-anchor="middle">mlp3</text><path class="ln green" d="M646 214V168" marker-end="url(#ah-g2)"/></g>
+      <g data-tip="<b>attn4</b>"><path class="ln violet" d="M688 140V96" marker-end="url(#ah-g2)"/><rect class="box violet" x="670" y="58" width="56" height="34" rx="8"/><text class="t" x="698" y="80" text-anchor="middle">attn4</text><path class="ln violet" d="M718 92V138" marker-end="url(#ah-g2)"/></g>
+      <g data-tip="<b>mlp4</b>"><path class="ln green" d="M756 166V210" marker-end="url(#ah-g2)"/><rect class="box green" x="738" y="214" width="56" height="34" rx="8"/><text class="t" x="766" y="236" text-anchor="middle">mlp4</text><path class="ln green" d="M786 214V168" marker-end="url(#ah-g2)"/></g>
+      <g class="f-cyan"><circle cx="112" cy="153" r="4.5"/><circle cx="176" cy="153" r="5.3"/><circle cx="246" cy="153" r="6"/><circle cx="316" cy="153" r="6.6"/><circle cx="388" cy="153" r="7.2"/><circle cx="456" cy="153" r="7.8"/><circle cx="530" cy="153" r="8.4"/><circle cx="598" cy="153" r="9"/><circle cx="668" cy="153" r="9.6"/><circle cx="736" cy="153" r="10.2"/><circle cx="812" cy="153" r="10.8"/></g>
+      <text class="s" x="96" y="276">"mobil" cyan = vektor satu token: ukurannya bertambah di tiap simpang, karena setiap sublayer menambah, bukan mengganti</text>
+      <text class="t m" x="954" y="276" text-anchor="end">x_L = x₀ + Σ (a_ℓ + m_ℓ)</text>
+      <text class="s" x="954" y="294" text-anchor="end">Elhage dkk.: "a communication channel"</text>
+    </svg>
+    <figcaption><b>Gambar 12.1.</b> Residual stream sebagai jalan tol untuk model 5 lapis seperti stories260K. Setiap sublayer adalah jalan masuk dan keluar: turun membaca (lewat norm), naik menulis (lewat penjumlahan). Diadaptasi dari Elhage dkk. (2021).</figcaption>
+  </figure>
+
+  <h3>Jalan raya gradien</h3>
+  <figure class="fig" id="video-residual">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-residual.jpg" src="../../videos/v-residual.mp4" aria-label="Video: Residual connection: satu tanda tambah penyelamat gradien"></video>
+    <figcaption><b>Video 184 detik, bernarasi.</b> Dua menara berisi 24 lapis yang sama, dengan dan tanpa penjumlahan. Pesan dari puncak dikali 0,1 atau 1,1 di tiap lapis, sehingga sampai di dasar sebagai 10⁻²⁴ atau 9,85, sama dengan hitungan di bawah ini. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Residual connection lahir untuk masalah training: jaringan yang sangat dalam sulit dilatih karena gradien mengecil atau membesar saat melewati banyak lapis (<span data-g="Vanishing gradient">vanishing gradient</span>, M05). Untuk satu blok \(x_{\ell+1} = x_\ell + f(x_\ell)\), aturan rantai memberi Jacobian (matriks \(d \times d\) berisi semua turunan parsial keluaran terhadap input)</p>
+  $$\frac{\partial x_{\ell+1}}{\partial x_\ell} = I + J_\ell, \qquad J_\ell = \frac{\partial f}{\partial x_\ell}.$$
+  <p>Sepanjang banyak lapis, Jacobian-nya dikalikan. Jabarkan perkaliannya:</p>
+  $$\frac{\partial x_L}{\partial x_\ell} = \prod_{k=\ell}^{L-1}\big(I + J_k\big) = I + \sum_k J_k + \sum_{k&lt;k'} J_{k'}J_k + \dots$$
+  <p>Suku \(I\) adalah jalur identitas: gradien dari loss sampai ke lapis awal tanpa harus melewati perkalian Jacobian apa pun. Cek dengan skalar: misalkan setiap lapis punya turunan 0,1 dan ada 24 lapis. Tanpa residual, gradien terkalikan \(0{,}1^{24} = 10^{-24}\) dan praktis lenyap. Dengan residual, \((1 + 0{,}1)^{24} \approx 9{,}85\), dan suku \(I\) saja sudah menyumbang 1.</p>
+  <p>Karena keluaran \(L\) lapis dijumlahkan, variansnya ikut tumbuh dengan kedalaman. Paper GPT-2 karena itu menskalakan bobot "residual layers" saat inisialisasi dengan \(1/\sqrt N\), dengan \(N\) jumlah residual layer. Implementasi Hugging Face menafsirkannya sebagai dua jalur residual per blok: <code>std = initializer_range / sqrt(2·n_layer)</code> untuk bobot <code>c_proj</code>. Untuk GPT-2 small: \(0{,}02/\sqrt{24} \approx 0{,}0041\) (diperiksa dari sumber transformers 5.27.1).</p>
+
+  <h3>Angka dari model nyata</h3>
+  <p>Pada stories260K (5 lapis, \(d = 64\)), norma rata-rata stream di 23.872 posisi dari 120 cerita korpus (BOS dikecualikan) adalah 1,993 untuk embedding, lalu 3,511 → 5,082 → 6,935 → 9,558 → 12,749 sesudah lapis 4. Stream terus membesar karena setiap sublayer menambah, bukan mengganti. Angka ini dihitung skrip <code>code/residual_stream_stories.py</code>; kamu bisa melihat norma per token di <a href="#lab-residual-stream">lab Menelusuri Residual Stream</a>.</p>
+
+  <div class="callout intuition">
+    <p>Pikirkan sublayer sebagai penulis catatan kaki, bukan penyunting yang menulis ulang naskah. Setiap penulis membaca seluruh naskah beserta catatan sebelumnya, lalu menambah catatannya sendiri. Lapis ke-30 masih bisa membaca embedding asli, karena tidak ada yang pernah menghapusnya.</p>
+  </div>
+
+  <h3>Dua miskonsepsi</h3>
+  <p><b>"Residual connection hanya trik agar training stabil."</b> Stabilitas memang alasan awalnya, tetapi residual juga menentukan struktur komputasi. Model menjadi jumlah kontribusi yang bisa dipisah satu per satu. Sublayer berkomunikasi lewat subruang bersama, dan lapis mana pun bisa membaca hasil lapis mana pun sebelumnya. Varian jalur residual 2026 (bagian <a href="#s-residual-2026">Residual 2026</a>) justru mengubah jalur ini untuk menambah kemampuan, bukan hanya stabilitas.</p>
+  <p><b>"Tiap layer mengolah lalu menyerahkan hasilnya sepenuhnya ke layer berikutnya."</b> Yang diserahkan adalah stream yang masih berisi embedding asli dan semua tulisan sebelumnya. Dua bukti dari stories260K: sumbangan langsung embedding ke logit token yang benar rata-rata 0,70 dari total 14,81, dan <i>logit lens</i> (membaca stream di tengah jalan dengan norm akhir dan unembedding; metodenya milik M41) pada lapis 0 dan 1 masih menebak token input itu sendiri.</p>
+</section>
+
+<!-- =====================================================================
+     2. NORMALISASI
+     ===================================================================== -->
+<section class="sec" id="s-normalisasi" data-title="Normalisasi">
+  <h2>Normalisasi: LayerNorm, RMSNorm, dan letaknya</h2>
+  <p><b>Intuisi.</b> Sublayer bekerja paling baik bila inputnya berskala stabil. Padahal stream terus membesar: di stories260K normanya naik lebih dari enam kali dari embedding sampai lapis terakhir. Norm "menyetel volume" vektor setiap token sebelum dibaca, tanpa banyak mengubah arah informasinya.</p>
+
+  <h3>LayerNorm</h3>
+  <p><span data-g="Layer normalization">Layer normalization</span> (Ba, Kiros &amp; Hinton 2016) bekerja pada satu token \(x \in \mathbb{R}^d\). Ada tiga langkah: hitung rata-rata, hitung varians, lalu normalkan dan beri skala serta geser yang dilatih.</p>
+  $$\mu = \frac1d \sum_{i=1}^{d} x_i, \qquad \sigma^2 = \frac1d \sum_{i=1}^{d} (x_i - \mu)^2, \qquad y = \gamma \odot \frac{x - \mu}{\sqrt{\sigma^2 + \epsilon}} + \beta.$$
+  <dl class="eq-explain">
+    <dt>\(\mu, \sigma^2\)</dt><dd>rata-rata dan varians komponen token itu sendiri; pembaginya \(d\), bukan \(d - 1\) (setara <code>torch.var(correction=0)</code>)</dd>
+    <dt>\(\epsilon\)</dt><dd>bilangan kecil di dalam akar (bawaan PyTorch \(10^{-5}\)) agar tidak membagi dengan nol</dd>
+    <dt>\(\gamma, \beta\)</dt><dd>skala dan geser per komponen yang dilatih, masing-masing berdimensi \(d\): satu LayerNorm punya \(2d\) parameter (<code>LayerNorm(768)</code> = 1.536)</dd>
+    <dt>\(\odot\)</dt><dd>perkalian elemen demi elemen</dd>
+  </dl>
+
+  <h3>RMSNorm</h3>
+  <p><span data-g="RMSNorm">RMSNorm</span> (Zhang &amp; Sennrich 2019) membuang pengurangan rata-rata dan \(\beta\). Yang tersisa hanya pembagian dengan <i>root mean square</i>:</p>
+  $$\mathrm{rms}(x) = \sqrt{\frac1d \sum_{i=1}^{d} x_i^2 + \epsilon}, \qquad y = \gamma \odot \frac{x}{\mathrm{rms}(x)}.$$
+  <p>Penulisnya berhipotesis bahwa "re-centering invariance in LayerNorm is dispensable" dan melaporkan waktu jalan turun 7% sampai 64% pada model di paper mereka dengan performa sebanding. Parameternya \(d\) per norm. Hampir semua LLM terbuka sejak LLaMA memakai RMSNorm.</p>
+  <p><b>Geometrinya.</b> Bila \(\epsilon\) diabaikan, \(\mathrm{rms}(x) = \|x\|/\sqrt d\), jadi keluaran RMSNorm sebelum dikali \(\gamma\) selalu bernorma tepat \(\sqrt d\): semua token diproyeksikan ke permukaan bola berjari-jari \(\sqrt d\) (M02). LayerNorm melakukan hal yang sama sesudah memusatkan: rata-rata kuadrat keluarannya 1, jadi normanya juga \(\sqrt d\). Yang tersisa untuk dibaca sublayer adalah <b>arah</b> vektor, lalu \(\gamma\) menskalakan tiap komponen.</p>
+
+  <h3>Contoh angka</h3>
+  <p>Ambil \(x = [1, 2, 3, 4]\) dan \(\epsilon = 10^{-5}\), tanpa \(\gamma\) dan \(\beta\).</p>
+  <ul>
+    <li><b>LayerNorm:</b> \(\mu = 2{,}5\); \(\sigma^2 = (2{,}25 + 0{,}25 + 0{,}25 + 2{,}25)/4 = 1{,}25\); \(\sqrt{1{,}25001} = 1{,}118038\). Hasilnya y = [−1,341635; −0,447212; 0,447212; 1,341635]. Rata-rata keluaran 0 dan rata-rata kuadratnya 0,999992 (bukan tepat 1 karena \(\epsilon\)).</li>
+    <li><b>RMSNorm:</b> \(\overline{x^2} = (1 + 4 + 9 + 16)/4 = 7{,}5\); \(\sqrt{7{,}50001} = 2{,}738615\). Hasilnya y = [0,365148; 0,730296; 1,095444; 1,460593].</li>
+    <li>Dengan γ = [1; 2; 0,5; 1] dan β = [0; 0; 1; −1]: LayerNorm memberi [−1,341635; −0,894424; 1,223606; 0,341635], RMSNorm (tanpa β) memberi [0,365148; 1,460593; 0,547722; 1,460593].</li>
+  </ul>
+  <p><b>Sifat invarian.</b> Kalikan semua komponen dengan 10: \([10, 20, 30, 40]\) memberi RMSNorm yang hampir identik (beda di digit keenam: 0,730296 menjadi 0,730297) dan LayerNorm \(\pm 1{,}341641,\ \pm 0{,}447214\). Keduanya <b>invarian skala</b>; selisih kecil itu hanya akibat \(\epsilon\). Tambahkan 10 ke semua komponen: \([11, 12, 13, 14]\) memberi LayerNorm yang identik dengan \([1, 2, 3, 4]\), tetapi RMSNorm berubah menjadi [0,876501; 0,956183; 1,035865; 1,115547]. Hanya LayerNorm yang <b>invarian geser</b>. Dua kasus tepi: vektor konstan \([3, 3, 3, 3]\) menjadi 0 semua di LayerNorm (informasinya hilang) dan 0,999999 di RMSNorm; vektor nol menjadi 0 di keduanya, karena \(\epsilon\) mencegah pembagian dengan nol.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Dua kartu rumus: LayerNorm dengan 2d parameter, RMSNorm dengan d parameter, contoh x = 1, 2, 3, 4, dan tabel invarian skala dan geser">
+      <rect class="box" x="8" y="8" width="460" height="232" rx="14"/>
+      <rect class="box" x="492" y="8" width="460" height="232" rx="14"/>
+      <text class="t big" x="28" y="38">LayerNorm</text><text class="s" x="448" y="38" text-anchor="end">Ba, Kiros &amp; Hinton 2016</text>
+      <text class="t big" x="512" y="38">RMSNorm</text><text class="s" x="932" y="38" text-anchor="end">Zhang &amp; Sennrich 2019</text>
+      <text class="t m" x="28" y="76">μ = mean(x)    σ² = mean((x − μ)²)</text>
+      <text class="t m" x="28" y="104">y = γ ⊙ (x − μ) / √(σ² + ε) + β</text>
+      <text class="t m" x="512" y="76">rms = √(mean(x²) + ε)</text>
+      <text class="t m" x="512" y="104">y = γ ⊙ x / rms</text>
+      <text class="s" x="28" y="134">langkah: pusatkan → bagi simpangan baku → skala γ → geser β</text>
+      <text class="s" x="512" y="134">langkah: bagi root mean square → skala γ (tanpa pusat, tanpa β)</text>
+      <rect class="box dash" x="28" y="150" width="190" height="30" rx="8"/><text class="t m" x="123" y="170" text-anchor="middle">2d parameter (γ, β)</text>
+      <rect class="box dash" x="512" y="150" width="190" height="30" rx="8"/><text class="t m" x="607" y="170" text-anchor="middle">d parameter (γ)</text>
+      <text class="s" x="236" y="170">LayerNorm(768) = 1.536</text>
+      <text class="s" x="720" y="170">RMSNorm(768) = 768</text>
+      <text class="s m" x="28" y="208">[1, 2, 3, 4] → [−1,342; −0,447; 0,447; 1,342]</text>
+      <text class="s m" x="512" y="208">[1, 2, 3, 4] → [0,365; 0,730; 1,095; 1,461]</text>
+      <text class="s" x="28" y="228">rata-rata keluaran 0, rata-rata kuadrat ≈ 1</text>
+      <text class="s" x="512" y="228">rata-rata kuadrat keluaran ≈ 1</text>
+      <rect class="box" x="8" y="256" width="944" height="66" rx="12"/>
+      <text class="t" x="28" y="282">invarian skala (x → 10x)</text><text class="t f-green" x="300" y="282">✓ LayerNorm</text><text class="t f-green" x="430" y="282">✓ RMSNorm</text>
+      <text class="t" x="28" y="308">invarian geser (x → x + 10)</text><text class="t f-green" x="300" y="308">✓ LayerNorm</text><text class="t f-red" x="430" y="308">✗ RMSNorm</text>
+      <text class="s" x="932" y="282" text-anchor="end">ε selalu di DALAM akar:</text>
+      <text class="s" x="932" y="300" text-anchor="end">PyTorch, HF Llama/T5, llama2.c, Gemma</text>
+    </svg>
+    <figcaption><b>Gambar 12.2.</b> Kartu rumus LayerNorm dan RMSNorm. RMSNorm membuang langkah pemusatan dan \(\beta\), sehingga kehilangan invarian geser tetapi tetap invarian skala. Angka contoh dihitung ulang di <code>code/norm_dari_rumus.py</code>.</figcaption>
+  </figure>
+
+  <h3>LayerNorm bukan BatchNorm</h3>
+  <p>Miskonsepsi umum: <b>"LayerNorm sama dengan BatchNorm."</b> Keduanya menormalkan, tetapi sumbunya berbeda. BatchNorm menormalkan <b>setiap fitur di sepanjang batch</b> (dan posisi), sehingga hasil satu token bergantung pada contoh lain di batch yang sama, dan saat inferensi ia memakai statistik berjalan yang dikumpulkan selama training. LayerNorm menormalkan <b>setiap token di sepanjang \(d\)</b>. Ba dkk. menulis: "layer normalization performs exactly the same computation at training and test times". Pada tensor \((B, T, d)\), LayerNorm menghitung \(B \cdot T\) pasang \((\mu, \sigma)\), satu per token. Untuk sekuens berpanjang beda, padding, dan generasi satu token per langkah dengan batch 1, hanya LayerNorm atau RMSNorm yang masuk akal.</p>
+
+  <h3>Letak \(\epsilon\) dan detail implementasi</h3>
+  <p>Rumusnya sederhana, tetapi port dari satu library ke library lain sering gagal di detail kecil. Tabel ini dibaca dari kode terpasang atau repositori resmi pada 24 Des 2026.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Implementasi</th><th>Rumus persis</th><th>\(\epsilon\) bawaan</th><th>Catatan</th></tr></thead>
+      <tbody>
+        <tr><td><code>torch.nn.LayerNorm</code> (torch 2.16.0)</td><td>\(\gamma \odot (x - \mu)/\sqrt{\sigma^2 + \epsilon} + \beta\)</td><td>1e-5</td><td>varians bias; <code>bias=False</code> → hanya \(\gamma\)</td></tr>
+        <tr><td><code>torch.nn.RMSNorm</code> (torch 2.16.0)</td><td>\(\gamma \odot x/\sqrt{\epsilon + \overline{x^2}}\)</td><td><code>None</code> → <code>finfo(float32).eps</code> ≈ 1,19 × 10⁻⁷</td><td>tidak membaca ε config; set eksplisit</td></tr>
+        <tr><td>HF <code>LlamaRMSNorm</code> (transformers 5.27.1)</td><td>di float32: <code>x · rsqrt(mean(x²) + eps)</code>, cast ke dtype input, <b>lalu</b> kali <code>weight</code></td><td><code>rms_norm_eps</code> dari config</td><td>docstring: "equivalent to T5LayerNorm"</td></tr>
+        <tr><td>HF <code>GemmaRMSNorm</code> / <code>Gemma3RMSNorm</code></td><td>sama, tetapi dikali <b>\((1 + w)\)</b> di float32 baru cast</td><td>1e-6</td><td><code>weight</code> diinisialisasi <b>nol</b></td></tr>
+        <tr><td>HF <code>T5LayerNorm</code></td><td>RMS tanpa rata-rata dan tanpa bias</td><td>1e-6</td><td>"also known as Root Mean Square Layer Normalization"</td></tr>
+        <tr><td>llama2.c <code>model.py</code> / <code>run.c</code></td><td><code>x · rsqrt(mean(x²) + eps)</code>, <code>type_as(x)</code>, kali <code>weight</code></td><td><code>norm_eps</code> 1e-5</td><td><code>run.c</code>: <code>ss = Σx²/n + 1e-5; ss = 1/sqrt(ss)</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="kode torch 2.16.0 dan transformers 5.27.1 terpasang; github karpathy/llama2.c (dibaca riset R12)" data-tanggal="24 Des 2026"></p>
+  <p>Di semua implementasi itu \(\epsilon\) berada <b>di dalam akar</b>. Pilihan \(\epsilon\) tetap penting: pada vektor kecil \([10^{-4};\ -2 \cdot 10^{-4};\ 3 \cdot 10^{-4};\ 0]\), komponen pertama keluaran RMSNorm float32 menjadi 0,0316 dengan \(\epsilon = 10^{-5}\), 0,0983 dengan \(10^{-6}\), dan 0,2547 dengan <code>eps=None</code>.</p>
+  <div class="callout warn">
+    <p><b>Jebakan <code>torch.nn.RMSNorm(eps=None)</code>.</b> Nilai bawaannya bukan 1e-5 atau 1e-6, melainkan epsilon tipe komputasi: <code>torch.finfo(torch.float32).eps</code> ≈ 1,19 × 10⁻⁷ untuk input fp16, bf16, dan fp32. Bila kamu memuat bobot Llama, Qwen, atau stories260K ke kelas ini tanpa mengisi <code>eps</code> dari config, keluarannya meleset sedikit, dan selisih itu menumpuk di setiap lapis.</p>
+  </div>
+
+  <div class="code" data-lang="python" data-file="code/norm_dari_rumus.py" data-verif="dijalankan">
+<script type="text/plain">
+import torch
+torch.set_printoptions(precision=6)                       # cetak 6 desimal seperti keluaran di bawah
+def layer_norm(x, g=1.0, b=0.0, eps=1e-5):
+    mu = x.mean(-1, keepdim=True)
+    var = ((x - mu) ** 2).mean(-1, keepdim=True)          # penaksir bias (pembagi d)
+    return g * (x - mu) / torch.sqrt(var + eps) + b       # eps DI DALAM akar
+
+def rms_norm(x, g=1.0, eps=1e-5):
+    return g * x / torch.sqrt((x * x).mean(-1, keepdim=True) + eps)
+
+x = torch.tensor([1.0, 2.0, 3.0, 4.0], dtype=torch.float64)
+ln = torch.nn.LayerNorm(4, eps=1e-5, dtype=torch.float64)
+rn = torch.nn.RMSNorm(4, eps=1e-5, dtype=torch.float64)
+print("LayerNorm [1,2,3,4]:", layer_norm(x))
+print("RMSNorm   [1,2,3,4]:", rms_norm(x))
+print("selisih vs nn.LayerNorm / nn.RMSNorm:", (layer_norm(x) - ln(x)).abs().max().item(), (rms_norm(x) - rn(x)).abs().max().item())
+for nama, v in [("×10 ", x * 10), ("+10 ", x + 10)]:
+    print(f"{nama}: LN {layer_norm(v).numpy().round(6)}  RMS {rms_norm(v).numpy().round(6)}")
+kecil = torch.tensor([1e-4, -2e-4, 3e-4, 0.0])
+for eps in (1e-5, 1e-6, None):
+    print(f"RMSNorm float32 eps={eps}: komponen pertama {torch.nn.RMSNorm(4, eps=eps)(kecil)[0].item():.4f}")
+</script>
+    <ol class="ann">
+      <li data-lines="5">Varians dengan pembagi \(d\). Memakai <code>torch.var</code> bawaan (pembagi \(d-1\)) membuat hasil meleset faktor \(\sqrt{d/(d-1)}\).</li>
+      <li data-lines="6,9">\(\epsilon\) ditambahkan sebelum akar, sama dengan semua implementasi di tabel.</li>
+      <li data-lines="16">Selisih 0,0 terhadap modul PyTorch pada float64: rumus di halaman ini persis.</li>
+      <li data-lines="17-18">Vektor ×10 dan +10: uji invarian skala dan geser.</li>
+      <li data-lines="20-21">Tiga pilihan \(\epsilon\) pada vektor kecil memberi tiga hasil yang jauh berbeda.</li>
+    </ol>
+  </div>
+  <pre class="code-out">LayerNorm [1,2,3,4]: tensor([-1.341635, -0.447212,  0.447212,  1.341635], dtype=torch.float64)
+RMSNorm   [1,2,3,4]: tensor([0.365148, 0.730296, 1.095444, 1.460593], dtype=torch.float64)
+selisih vs nn.LayerNorm / nn.RMSNorm: 0.0 0.0
+×10 : LN [-1.341641 -0.447214  0.447214  1.341641]  RMS [0.365148 0.730297 1.095445 1.460593]
++10 : LN [-1.341635 -0.447212  0.447212  1.341635]  RMS [0.876501 0.956183 1.035865 1.115547]
+RMSNorm float32 eps=1e-05: komponen pertama 0.0316
+RMSNorm float32 eps=1e-06: komponen pertama 0.0983
+RMSNorm float32 eps=None: komponen pertama 0.2547</pre>
+
+  <h3>Post-LN vs pre-LN</h3>
+  <p>Letak norm lebih penting daripada jenisnya. Transformer 2017 menaruh norm sesudah penjumlahan; GPT-2 dan hampir semua LLM sesudahnya menaruhnya di awal cabang:</p>
+  $$\text{post-LN (2017):}\ \ x_{\ell+1} = \mathrm{LN}\big(x_\ell + F(x_\ell)\big), \qquad \text{pre-LN (GPT-2 dst.):}\ \ x_{\ell+1} = x_\ell + F\big(\mathrm{LN}(x_\ell)\big).$$
+  <p>Pada <span data-g="Post-LN">post-LN</span>, stream itu sendiri dinormalkan setiap sublayer, sehingga jalur identitas murni terputus: gradien harus melewati LayerNorm di setiap lapis. Xiong dkk. (ICML 2020) membuktikan dengan teori mean field (analisis perilaku rata-rata jaringan saat bobotnya masih acak) bahwa saat inisialisasi, pada post-LN "the expected gradients of the parameters near the output layer are large". Akibatnya learning rate besar di awal membuat training tidak stabil, dan <span data-g="Warmup">warmup</span> diperlukan. Pada pre-LN gradien "well-behaved at initialization", dan mereka menunjukkan pre-LN tanpa warmup mencapai hasil sebanding dengan waktu training lebih singkat. Wang dkk. (ACL 2019) menunjukkan pre-norm memungkinkan encoder dalam (30 dan 25 lapis) yang mengungguli Transformer-Big dan Base 6 lapis sebesar 0,4–2,4 BLEU, dengan ukuran 1,6× lebih kecil dan training 3× lebih cepat daripada Transformer-Big.</p>
+  <p><b>Norm akhir.</b> Pada pre-LN, stream di jalur utama tidak pernah dinormalkan. Karena itu dibutuhkan satu norm sesudah blok terakhir sebelum unembedding. Paper GPT-2: "an additional layer normalization was added after the final self-attention block" (<code>ln_f</code>). Tanpa norm akhir, logit akan membesar mengikuti norma stream, yang pada GPT-2 mencapai ±438 sebelum <code>ln_f</code>.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 500" role="img" aria-label="Tiga blok berdampingan: Transformer 2017 post-LN dengan norm di jalur utama, GPT-2 pre-LN dengan norm di cabang, dan LLM modern dengan RMSNorm, GQA, dan SwiGLU">
+      <defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t big" x="160" y="26" text-anchor="middle">Transformer 2017</text><text class="s" x="160" y="44" text-anchor="middle">post-LN · norm di jalur utama</text>
+      <text class="t big" x="480" y="26" text-anchor="middle">GPT-2 2019</text><text class="s" x="480" y="44" text-anchor="middle">pre-LN · jalur utama polos</text>
+      <text class="t big" x="800" y="26" text-anchor="middle">LLM modern 2023–2025</text><text class="s" x="800" y="44" text-anchor="middle">pre-RMSNorm · GQA · SwiGLU</text>
+      <!-- (a) post-LN -->
+      <path class="ln cyan" d="M160 446V96" marker-end="url(#ah-g1)"/>
+      <text class="s m" x="160" y="464" text-anchor="middle">x masuk</text>
+      <path class="ln" d="M160 426H246V350H170" marker-end="url(#ah-g1)"/>
+      <g data-tip="Multi-head attention 8 head (encoder) atau bermask (decoder)."><rect class="box violet" x="98" y="380" width="124" height="30" rx="8"/><text class="t" x="160" y="400" text-anchor="middle">MHA</text></g>
+      <circle cx="160" cy="350" r="10" class="box cyan"/><text class="t" x="160" y="355" text-anchor="middle">+</text>
+      <g data-tip="LayerNorm di jalur utama: stream itu sendiri dinormalkan."><rect class="box dash" x="104" y="306" width="112" height="26" rx="7"/><text class="t" x="160" y="324" text-anchor="middle">LayerNorm</text></g>
+      <path class="ln" d="M160 292H246V218H170" marker-end="url(#ah-g1)"/>
+      <g data-tip="FFN ReLU, d_ff = 4d (2.048 untuk d = 512)."><rect class="box green" x="98" y="248" width="124" height="30" rx="8"/><text class="t" x="160" y="268" text-anchor="middle">FFN · ReLU · 4d</text></g>
+      <circle cx="160" cy="218" r="10" class="box cyan"/><text class="t" x="160" y="223" text-anchor="middle">+</text>
+      <rect class="box dash" x="104" y="174" width="112" height="26" rx="7"/><text class="t" x="160" y="192" text-anchor="middle">LayerNorm</text>
+      <text class="s" x="160" y="86" text-anchor="middle">keluar sudah ternormalkan</text>
+      <!-- (b) GPT-2 pre-LN -->
+      <path class="ln cyan" d="M480 446V96" marker-end="url(#ah-g1)"/>
+      <text class="s m" x="480" y="464" text-anchor="middle">x masuk</text>
+      <path class="ln" d="M480 432H382V418" marker-end="url(#ah-g1)"/>
+      <rect class="box dash" x="326" y="390" width="112" height="26" rx="7"/><text class="t" x="382" y="408" text-anchor="middle">LayerNorm</text>
+      <path class="ln" d="M382 390V376" marker-end="url(#ah-g1)"/>
+      <g data-tip="Attention bermask causal, 12 head."><rect class="box violet" x="318" y="344" width="128" height="30" rx="8"/><text class="t" x="382" y="364" text-anchor="middle">MHA causal</text></g>
+      <path class="ln" d="M382 344V330H468" marker-end="url(#ah-g1)"/>
+      <circle cx="480" cy="330" r="10" class="box cyan"/><text class="t" x="480" y="335" text-anchor="middle">+</text>
+      <path class="ln" d="M480 302H382V288" marker-end="url(#ah-g1)"/>
+      <rect class="box dash" x="326" y="260" width="112" height="26" rx="7"/><text class="t" x="382" y="278" text-anchor="middle">LayerNorm</text>
+      <path class="ln" d="M382 260V246" marker-end="url(#ah-g1)"/>
+      <g data-tip="FFN GELU (aproksimasi tanh), d_ff = 4d = 3.072."><rect class="box green" x="318" y="214" width="128" height="30" rx="8"/><text class="t" x="382" y="234" text-anchor="middle">FFN · GELU · 4d</text></g>
+      <path class="ln" d="M382 214V200H468" marker-end="url(#ah-g1)"/>
+      <circle cx="480" cy="200" r="10" class="box cyan"/><text class="t" x="480" y="205" text-anchor="middle">+</text>
+      <text class="s" x="560" y="160">× 12 blok</text>
+      <g data-tip="ln_f: satu-satunya norm di jalur utama, sesudah blok terakhir."><rect class="box dash" x="424" y="112" width="112" height="26" rx="7"/><text class="t" x="480" y="130" text-anchor="middle">LN akhir</text></g>
+      <!-- (c) modern -->
+      <path class="ln cyan" d="M800 446V96" marker-end="url(#ah-g1)"/>
+      <text class="s m" x="800" y="464" text-anchor="middle">x masuk</text>
+      <path class="ln" d="M800 432H702V418" marker-end="url(#ah-g1)"/>
+      <rect class="box dash" x="646" y="390" width="112" height="26" rx="7"/><text class="t" x="702" y="408" text-anchor="middle">RMSNorm</text>
+      <path class="ln" d="M702 390V376" marker-end="url(#ah-g1)"/>
+      <g data-tip="Grouped-query attention dengan RoPE di q dan k; kadang QK-norm."><rect class="box violet" x="638" y="344" width="128" height="30" rx="8"/><text class="t" x="702" y="364" text-anchor="middle">GQA + RoPE</text></g>
+      <path class="ln" d="M702 344V330H788" marker-end="url(#ah-g1)"/>
+      <circle cx="800" cy="330" r="10" class="box cyan"/><text class="t" x="800" y="335" text-anchor="middle">+</text>
+      <path class="ln" d="M800 302H702V288" marker-end="url(#ah-g1)"/>
+      <rect class="box dash" x="646" y="260" width="112" height="26" rx="7"/><text class="t" x="702" y="278" text-anchor="middle">RMSNorm</text>
+      <path class="ln" d="M702 260V246" marker-end="url(#ah-g1)"/>
+      <g data-tip="SwiGLU: w2(silu(w1 x) ⊙ w3 x), tiga matriks tanpa bias."><rect class="box green" x="626" y="214" width="152" height="30" rx="8"/><text class="t" x="702" y="234" text-anchor="middle">SwiGLU: gate ⊙ up → down</text></g>
+      <path class="ln" d="M702 214V200H788" marker-end="url(#ah-g1)"/>
+      <circle cx="800" cy="200" r="10" class="box cyan"/><text class="t" x="800" y="205" text-anchor="middle">+</text>
+      <text class="s" x="880" y="160">× L blok</text>
+      <rect class="box dash" x="744" y="112" width="112" height="26" rx="7"/><text class="t" x="800" y="130" text-anchor="middle">RMSNorm akhir</text>
+      <text class="s" x="842" y="366">QK-norm (opsional)</text>
+      <text class="s" x="842" y="236">tanpa bias</text>
+      <!-- angka -->
+      <text class="t m" x="160" y="488" text-anchor="middle">7.087.872 / blok</text>
+      <text class="t m" x="480" y="488" text-anchor="middle">7.087.872 / blok</text>
+      <text class="t m" x="800" y="488" text-anchor="middle">7.079.424 / blok</text>
+    </svg>
+    <figcaption><b>Gambar 12.3.</b> Tiga generasi blok. Angka bawah: parameter satu blok untuk \(d = 768\) (\(h = h_{kv} = 12\); blok modern dengan SwiGLU \(d_{ff} = 2.048\) tanpa bias). Pada post-LN, norm duduk di jalur utama; pada pre-LN, jalur utama polos dan butuh satu norm akhir. Diadaptasi dari Xiong dkk. 2020 (Gbr. 1) dan Vaswani dkk. 2017 (Gbr. 1).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-norm" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">LayerNorm vs RMSNorm</h3></div>
+    <p class="lab-goal">Yang harus disadari: LayerNorm memusatkan lalu menskalakan, RMSNorm hanya menskalakan; keduanya invarian skala, hanya LayerNorm invarian geser. Bagian B adalah <b>simulasi mainan, bukan training</b>: tumpukan lapis acak memperlihatkan prediksi Xiong dkk., yaitu gradien post-LN membesar ke arah keluaran, sedangkan pre-LN tidak (walau tidak datar sempurna).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="vec" aria-label="Batang vektor input, keluaran LayerNorm, dan keluaran RMSNorm untuk empat komponen"></canvas>
+        <canvas data-role="grad" aria-label="Norma gradien matriks W2 per lapis untuk tumpukan pre-LN dan post-LN"></canvas>
+        <p class="stage-cap"><b>Atas (A):</b> vektor input dan dua keluaran norm. <b>Bawah (B):</b> norma Frobenius gradien \(\partial \mathcal{L}/\partial W_2\) per lapis pada tumpukan \(L\) lapis \(F(x) = \mathrm{ReLU}(xW_1^\top)W_2^\top\), float64, LayerNorm tanpa affine.</p>
+      </div>
+      <div class="lab-controls">
+        <h4>A · Vektor x (d = 4)</h4>
+        <label class="ctrl"><span>x₁</span><output></output><input type="range" data-c="x0" min="-50" max="50" step="0.5" value="1"></label>
+        <label class="ctrl"><span>x₂</span><output></output><input type="range" data-c="x1" min="-50" max="50" step="0.5" value="2"></label>
+        <label class="ctrl"><span>x₃</span><output></output><input type="range" data-c="x2" min="-50" max="50" step="0.5" value="3"></label>
+        <label class="ctrl"><span>x₄</span><output></output><input type="range" data-c="x3" min="-50" max="50" step="0.5" value="4"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="kali">× 10</button><button class="btn sm" type="button" data-c="geser">+ 10</button><button class="btn sm" type="button" data-c="konst">konstan</button><button class="btn sm" type="button" data-c="awal">[1, 2, 3, 4]</button></div>
+        <label class="ctrl"><span>ε</span><select data-c="eps"><option value="1e-5">1e-5 (bawaan)</option><option value="1e-6">1e-6</option><option value="0">0</option></select></label>
+        <h4>B · Simulasi gradien (mainan)</h4>
+        <label class="ctrl"><span>Seed</span><output></output><input type="range" data-c="seed" min="1" max="10" step="1" value="1"></label>
+        <label class="ctrl"><span>Jumlah lapis L</span><select data-c="L"><option value="6">6</option><option value="12">12</option><option value="24" selected>24</option><option value="48">48</option></select></label>
+        <label class="ctrl"><span>d (d_ff = 2d, N = 8 token)</span><select data-c="d"><option value="16">16</option><option value="32" selected>32</option><option value="64">64</option></select></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Mulai dari [1, 2, 3, 4]: LayerNorm [−1,342; −0,447; 0,447; 1,342], RMSNorm [0,365; 0,730; 1,095; 1,461]. Klik "× 10": kedua vektor keluaran tidak berubah pada tiga desimal. Pengaruh ε baru terlihat di digit keenam (LayerNorm ±1,341641, lihat Contoh angka); di readout ia tampak pada rata-rata kuadrat yang naik ke 1,000000 (LN dari 0,999992, RMS dari 0,999999).</li>
+        <li>Klik "[1, 2, 3, 4]" lalu "+ 10": LayerNorm tetap sama persis, RMSNorm menjadi [0,877; 0,956; 1,036; 1,116]. Hanya LayerNorm yang invarian geser.</li>
+        <li>Klik "konstan" ([3, 3, 3, 3]): LayerNorm memberi nol semua, RMSNorm memberi 1,000 semua. Pilih ε = 0 lalu geser semua komponen ke 0: readout menulis "tak terdefinisi".</li>
+        <li>Bagian B, seed 1, L 24, d 32: lapis 1 → lapis 24, pre-LN 10,83 → 7,18 (rasio 0,66), post-LN 9,13 → 25,61 (rasio 2,80). Geser seed 1–10: rasio pre-LN tetap 0,34–0,70, post-LN 1,03–2,91.</li>
+        <li>Seed 1, bandingkan L = 6 dan L = 48: gradien lapis terakhir pre-LN turun 9,26 → 5,02, sedangkan post-LN naik 15,02 → 27,24. Ini sejalan dengan gambar Xiong dkk.: saat jumlah lapis bertambah, gradien lapis terakhir pre-LN mengecil.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Variasi letak norm di model terbuka</h3>
+  <p>Pola pre-LN dua norm per blok bukan satu-satunya. Dibaca dari kode transformers 5.27.1: <b>Gemma 3</b> memakai empat norm per blok (<code>input_layernorm</code>, <code>post_attention_layernorm</code>, <code>pre_feedforward_layernorm</code>, <code>post_feedforward_layernorm</code>), yaitu norm sebelum <b>dan</b> sesudah sublayer, di dalam cabang residual. <b>OLMo 2</b> menaruh norm hanya pada <b>keluaran</b> sublayer, \(x + \mathrm{Norm}(\mathrm{Attn}(x))\), dan memakai QK-norm. Kim dkk. (ICML 2025) menamai pola "norm di sekeliling sublayer" sebagai Peri-LN dan mencatat bahwa beberapa model terbuka sudah memakainya "silently".</p>
+  <p><b>QK-norm</b> menormalkan query dan key sebelum dot product (Henry dkk., Findings EMNLP 2020); isinya milik bagian attention (<a href="../m10-self-attention/index.html#s-skala">M10</a>). Qwen3 memakai RMSNorm per head (\(2 \times\) head_dim parameter per lapis), sedangkan OLMo 2 menormalkan seluruh proyeksi q dan k. Detail ini muncul lagi saat menghitung parameter.</p>
+  <div class="callout warn">
+    <p><b>Jebakan nama.</b> Di kelas Hugging Face untuk Llama, modul bernama <code>post_attention_layernorm</code> sebenarnya norm <b>sebelum</b> FFN, jadi tetap pre-norm. Jangan membacanya sebagai post-LN. Hanya OLMo 2 dan Gemma 3 yang benar-benar menaruh norm pada keluaran sublayer.</p>
+  </div>
+  <p><b>"Pre-LN selalu lebih baik"</b> juga terlalu sederhana. Karena stream tidak pernah dinormalkan, normanya tumbuh tanpa batas dengan kedalaman, dan sumbangan relatif setiap lapis mengecil. Sun dkk. (NeurIPS 2025, <i>The Curse of Depth</i>) mengaitkan pre-LN dengan temuan bahwa hampir separuh lapis LLM populer kurang efektif, lalu mengusulkan LayerNorm Scaling (varians keluaran norm diskalakan \(1/\sqrt{\text{kedalaman}}\)). Arah lain bahkan membuang norm: DyT (Zhu, Chen, He, LeCun, Liu; CVPR 2025) mengganti norm dengan \(\tanh(\alpha x)\). Masalah yang sama memotivasi varian jalur residual 2026 di bagian <a href="#s-residual-2026">Residual 2026</a>.</p>
+</section>
+
+<!-- =====================================================================
+     3. FFN
+     ===================================================================== -->
+<section class="sec" id="s-ffn" data-title="FFN">
+  <h2>FFN: dari dua matriks rasio 4 ke SwiGLU</h2>
+  <p>Attention mencampur informasi antar token. FFN mengerjakan sisi yang lain: setiap token diolah <b>sendiri-sendiri</b> dengan bobot yang sama. Bentuk dasarnya dua <span data-g="Fully connected layer">fully connected layer</span> dengan aktivasi di tengah, yaitu <span data-g="MLP">MLP</span> dari M04 yang ditaruh di dalam blok.</p>
+
+  <h3>Dua matriks, rasio 4</h3>
+  $$\mathrm{FFN}(x) = W_2\,\phi(W_1 x + b_1) + b_2, \qquad W_1 \in \mathbb{R}^{d_{ff} \times d},\ \ W_2 \in \mathbb{R}^{d \times d_{ff}}.$$
+  <dl class="eq-explain">
+    <dt>\(W_1, b_1\)</dt><dd>proyeksi naik \(d \to d_{ff}\): \(d \cdot d_{ff} + d_{ff}\) parameter</dd>
+    <dt>\(\phi\)</dt><dd>aktivasi elemen demi elemen (ReLU, GELU, …)</dd>
+    <dt>\(W_2, b_2\)</dt><dd>proyeksi turun \(d_{ff} \to d\): \(d_{ff} \cdot d + d\) parameter</dd>
+  </dl>
+  <p>Transformer 2017 base memakai \(d = 512\) dan \(d_{ff} = 2.048\); GPT-2 small memakai \(768 \to 3.072\). Dengan \(d_{ff} = 4d\), parameternya \(2d \cdot 4d + 4d + d = 8d^2 + 5d\). Untuk GPT-2 small: <code>c_fc</code> 2.362.368 + <code>c_proj</code> 2.360.064 = 4.722.432 per blok, hampir dua kali attention di blok yang sama (2.362.368).</p>
+
+  <h3>Aktivasi: ReLU → GELU → SiLU</h3>
+  <p>Transformer 2017 memakai <span data-g="ReLU">ReLU</span> \(\max(0, z)\). GPT-2 memakai <span data-g="GELU">GELU</span> \(z\,\Phi(z)\) (Hendrycks &amp; Gimpel 2016) dalam aproksimasi tanh <code>gelu_new</code>: \(0{,}5z\big(1 + \tanh(\sqrt{2/\pi}(z + 0{,}044715z^3))\big)\). LLM modern memakai <span data-g="SiLU">SiLU</span> \(z\,\sigma(z)\) di dalam gerbang. Nilai uji (float64, dicocokkan dengan <code>F.gelu</code> dan <code>F.silu</code>): GELU(1) = 0,841345 (versi tanh 0,841192), GELU(−1) = −0,158655, SiLU(1) = 0,731059, SiLU(−1) = −0,268941, SiLU(−3) = −0,142278. Selisih terbesar GELU eksak dan tanh hanya 4,73 × 10⁻⁴, di \(z \approx \pm 2{,}70\). Perbandingan lengkap aktivasi, turunannya, dan dead ReLU ada di <a href="../m04-neuron-mlp/index.html#s-aktivasi">M04</a>.</p>
+
+  <h3>SwiGLU: gerbang × nilai</h3>
+  <p><span data-g="SwiGLU">SwiGLU</span> (Shazeer 2020) mengganti satu matriks naik dengan dua: satu menjadi gerbang, satu menjadi nilai.</p>
+  $$\mathrm{FFN}_{\mathrm{SwiGLU}}(x) = W_2\big(\mathrm{SiLU}(W_1 x) \odot W_3 x\big), \qquad W_1, W_3 \in \mathbb{R}^{d_{ff} \times d},\ \ W_2 \in \mathbb{R}^{d \times d_{ff}},\ \text{tanpa bias.}$$
+  <p>Di Hugging Face, \(W_1\) bernama <code>gate_proj</code>, \(W_3\) <code>up_proj</code>, dan \(W_2\) <code>down_proj</code>; <code>LlamaMLP.forward</code> persis <code>down_proj(act_fn(gate_proj(x)) * up_proj(x))</code>. Shazeer melaporkan GEGLU dan SwiGLU memberi perplexity terbaik di antara varian yang ia uji. LLaMA (Touvron dkk. 2023) memakai SwiGLU dengan dimensi \(\tfrac23 4d\), bukan \(4d\).</p>
+  <p><b>Intuisi gerbang.</b> Pada \(\mathrm{SiLU}(a) \cdot b\): bila \(a \ll 0\), gerbang hampir 0 dan neuron diam; bila \(a \gg 0\), gerbang hampir sama dengan \(a\) dan neuron meneruskan \(a \cdot b\). Karena \(b\) linear, hasilnya boleh negatif. Nilai uji: \((a, b) = (1, 1) \to 0{,}731059\); \((-1, 2) \to -0{,}537883\); \((2, -0{,}5) \to -0{,}880797\); \((0, 5) \to 0\); \((3, 3) \to 8{,}573167\); \((-3, -3) \to 0{,}426833\).</p>
+
+  <h3>Bukti: \(d_{ff} = \tfrac83 d\) menyamakan parameter</h3>
+  <p>SwiGLU punya tiga matriks, jadi dengan \(d_{ff}\) yang sama ia 1,5 kali lebih besar dari FFN dua matriks. Berapa \(d_{ff}\) yang membuat keduanya setara?</p>
+  <ol class="steps">
+    <li>FFN rasio 4 tanpa bias: dua matriks \(d \times 4d\), jadi \(2 \cdot d \cdot 4d = 8d^2\) parameter.</li>
+    <li>SwiGLU: tiga matriks \(d \times d_{ff}\), jadi \(3\,d\,d_{ff}\) parameter.</li>
+    <li>Setarakan: \(3\,d\,d_{ff} = 8d^2 \;\Rightarrow\; d_{ff} = \tfrac{8}{3}d = \tfrac23(4d)\).</li>
+    <li>FLOPs per token juga sama, karena FLOPs matmul = 2 × jumlah bobot (bagian <a href="#s-hitung-parameter">Hitung parameter</a>).</li>
+  </ol>
+  <p>Shazeer menulisnya langsung: "To keep the number of parameters and the amount of computation constant, we reduce the number of hidden units \(d_{ff}\) … by a factor of 2/3". Cek angka: \(d = 768 \to d_{ff} = 2.048\) tepat, dan \(3 \cdot 768 \cdot 2.048 = 4.718.592 = 8 \cdot 768^2\). Untuk \(d = 4.096\) hasilnya 10.922,67, tidak bulat. llama2.c membulatkannya ke atas ke kelipatan <code>multiple_of</code>: \(d = 4.096\) dengan <code>multiple_of</code> 256 memberi 11.008 (rasio 2,6875), dan \(d = 64\) dengan <code>multiple_of</code> 4 memberi 172, persis \(d_{ff}\) stories260K. Kelas <code>SwiGLU</code> di proyek kursus memakai aturan yang sama:</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/blocks.py" data-verif="smoke" data-verif-note="code/uji_blocks.py: 15 cek lolos dalam 3,2 detik">
+<script type="text/plain">
+class SwiGLU(nn.Module):
+    """w2(silu(w1 x) · w3 x), tanpa bias. hidden_dim None → int(2·4·dim/3) dibulatkan ke atas ke kelipatan multiple_of (dim 64 → 172)."""
+
+    def __init__(self, dim: int, hidden_dim: int | None = None, multiple_of: int = 4, dropout: float = 0.0):
+        super().__init__()
+        if hidden_dim is None:
+            # Kesetaraan parameter dengan FFN rasio 4: 3·d·d_ff = 8·d² → d_ff = 8d/3, lalu dibulatkan (aturan llama2.c).
+            hidden_dim = int(2 * 4 * dim / 3)
+            hidden_dim = multiple_of * ((hidden_dim + multiple_of - 1) // multiple_of)
+        self.w1 = nn.Linear(dim, hidden_dim, bias=False)        # gate (HF: gate_proj)
+        self.w2 = nn.Linear(hidden_dim, dim, bias=False)        # down (HF: down_proj)
+        self.w3 = nn.Linear(dim, hidden_dim, bias=False)        # up   (HF: up_proj)
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # Gerbang silu(w1 x) menentukan seberapa banyak "nilai" w3 x diteruskan; hasilnya boleh negatif.
+        # Menukar w1 dan w3 mengubah hasil (gerbang vs nilai), jadi urutannya penting saat memuat bobot.
+        return self.dropout(self.w2(F.silu(self.w1(x)) * self.w3(x)))
+</script>
+    <ol class="ann">
+      <li data-lines="8-9">Aturan llama2.c: <code>int()</code> memotong 170,67 menjadi 170, lalu dibulatkan ke atas ke kelipatan 4 → 172.</li>
+      <li data-lines="10-12">Tiga matriks tanpa bias; nama mengikuti llama2.c, padanan Hugging Face di komentar.</li>
+      <li data-lines="18">SiLU hanya dikenakan pada cabang gerbang. Smoke test memeriksa <code>SwiGLU(64).w1.weight.shape == (172, 64)</code> dan paritas dengan bobot nyata stories260K.</li>
+    </ol>
+  </div>
+  <p><b>Model nyata tidak terikat 8/3.</b> Rasio \(8/3\) hanya titik kesetaraan parameter. Config resmi memilih rasio lain:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>\(d \to d_{ff}\)</th><th>Rasio \(d_{ff}/d\)</th><th>FFN</th></tr></thead>
+      <tbody>
+        <tr><td>SmolLM2-135M</td><td>576 → 1.536</td><td>2,67</td><td>SwiGLU</td></tr>
+        <tr><td>stories260K · OLMo-2-1124-7B</td><td>64 → 172 · 4.096 → 11.008</td><td>2,69</td><td>SwiGLU</td></tr>
+        <tr><td>Qwen3-0.6B · Qwen3-8B</td><td>1.024 → 3.072 · 4.096 → 12.288</td><td>3,0</td><td>SwiGLU</td></tr>
+        <tr><td>Llama-3.1-8B · Mistral-7B-v0.3</td><td>4.096 → 14.336</td><td>3,5</td><td>SwiGLU</td></tr>
+        <tr><td>Gemma 4 31B</td><td>5.376 → 21.504</td><td>4,0</td><td>GeGLU (<code>gelu_pytorch_tanh</code>)</td></tr>
+        <tr><td>GPT-2 small (pembanding)</td><td>768 → 3.072</td><td>4,0</td><td>2 matriks, GELU</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi di Hugging Face (Llama dari mirror unsloth/Meta-Llama-3.1-8B); header stories260K.bin" data-tanggal="24 Des 2026"></p>
+
+  <div class="lab" id="lab-swiglu" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">GELU vs SwiGLU</h3></div>
+    <p class="lab-goal">Yang harus disadari: GELU dan SiLU mirip ReLU yang dihaluskan dan sedikit negatif; SwiGLU adalah gerbang × nilai linear, jadi keluarannya bisa negatif di dua kuadran; dan \(d_{ff} = \tfrac83 d\) membuat parameter SwiGLU setara FFN rasio 4.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid">
+          <canvas data-role="curve" aria-label="Kurva ReLU, GELU eksak, GELU tanh, dan SiLU dari minus 4 sampai 4"></canvas>
+          <canvas data-role="gate" aria-label="Peta panas gerbang SiLU(a) kali b untuk a dan b dari minus 4 sampai 4, dengan kontur nol"></canvas>
+        </div>
+        <p class="stage-cap"><b>Panel kurva:</b> empat aktivasi; garis vertikal = posisi \(z\) pilihanmu, titik = minimum GELU dan SiLU. <b>Panel gerbang:</b> \(\mathrm{SiLU}(a) \cdot b\); merah positif, biru negatif, garis putus = nol. Warna memakai skala akar bertanda agar nilai kecil tetap terlihat; klik peta untuk membaca nilai sebenarnya.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>z (baca kurva)</span><output></output><input type="range" data-c="z" min="-4" max="4" step="0.05" value="1"></label>
+        <div class="ctrl"><span>Gerbang di peta</span><div class="seg" data-c="gate"><button type="button" data-value="silu" class="on">SiLU(a)·b</button><button type="button" data-value="gelu">GELU(a)·b</button></div></div>
+        <h4>Kalkulator kesetaraan</h4>
+        <label class="ctrl"><span>d</span><input type="number" data-c="d" min="1" max="65536" step="1" value="64" aria-label="d model"></label>
+        <label class="ctrl"><span>multiple_of</span><select data-c="mult"><option value="1">1</option><option value="4" selected>4</option><option value="64">64</option><option value="128">128</option><option value="256">256</option></select></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="p1">64 · 4</button><button class="btn sm" type="button" data-c="p2">576 · 64</button><button class="btn sm" type="button" data-c="p3">768 · 256</button><button class="btn sm" type="button" data-c="p4">4096 · 256</button></div>
+        <div class="info-panel" data-role="calc"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Geser z ke 1: GELU 0,8413, GELU tanh 0,8412, SiLU 0,7311. Geser ke −1: GELU −0,1587, SiLU −0,2689. SiLU lebih negatif dan minimumnya lebih dalam: titik di kurva menandai −0,2785 di z = −1,2785 (SiLU) dan −0,1700 di z = −0,7518 (GELU). Geser z ke −1,30 dan −0,75 untuk membaca nilai di dekatnya di readout: SiLU −0,2784, GELU −0,1700.</li>
+        <li>Klik peta di sekitar (a, b) = (3, 3): sekitar 8,57. Di (−3, −3): sekitar 0,43, positif kecil karena SiLU(−3) negatif dikali b negatif. Kuadran kanan bawah (a besar, b negatif) adalah keluaran negatif besar.</li>
+        <li>Klik preset 64 · 4: 8d/3 = 170,67 → d_ff 172, SwiGLU 33.024 vs FFN rasio 4 32.768 (+0,78%). Preset 768 · 256: 2.048, keduanya 4.718.592, sama persis.</li>
+        <li>Preset 4096 · 256: d_ff 11.008, SwiGLU 135.266.304 vs 134.217.728 (+0,78%). Ganti multiple_of ke 1: d_ff 10.922 (int memotong), selisih menjadi −0,01%.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>FFN sebagai memori key → value</h3>
+  <p>Geva dkk. (EMNLP 2021) menulis ulang FFN sebagai jumlah per neuron. Untuk FFN dua matriks tanpa bias:</p>
+  $$\mathrm{FFN}(x) = \sum_{j=1}^{d_{ff}} \underbrace{\phi(k_j \cdot x)}_{\text{koefisien memori}}\, v_j, \qquad k_j = \text{baris } j \text{ dari } W_1,\quad v_j = \text{kolom } j \text{ dari } W_2.$$
+  <p>Setiap neuron \(j\) punya <b>key</b> \(k_j\): vektor yang mengukur seberapa cocok input dengan sebuah pola. Ia juga punya <b>value</b> \(v_j\): arah yang ditulis ke stream dengan bobot sebesar aktivasinya. Geva dkk. menemukan bahwa key berkorelasi dengan pola tekstual di data training, value menginduksi distribusi atas vocabulary, dan "lower layers tend to capture shallow patterns, while upper layers learn more semantic ones". Value cenderung memusatkan peluang pada token yang muncul tepat sesudah pola itu. Lanjutan mereka (EMNLP 2022) menguraikan setiap pembaruan FFN menjadi "sub-updates" per vektor parameter yang masing-masing "promoting concepts".</p>
+  <p>Paper 2021 itu juga menulis bahwa FFN "constitute two-thirds of a transformer model's parameters". Itu benar untuk parameter <b>non-embedding</b>: \(8d^2/12d^2 = 2/3\). Bila embedding ikut dihitung, porsi FFN GPT-2 small adalah 45,5%. Pada SwiGLU, koefisiennya \(\mathrm{SiLU}(w_{1,j} \cdot x)\,(w_{3,j} \cdot x)\) dan bisa negatif, jadi sebuah neuron juga bisa menulis \(-v_j\).</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="FFN sebagai memori: baris W1 sebagai key yang mendeteksi pola remem-b, aktivasi neuron 8,66, kolom W2 sebagai value yang mendorong token er">
+      <defs><marker id="ah-g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="126" y="26" text-anchor="middle">W₁ (d_ff × d) · key</text>
+      <rect class="box green" x="40" y="40" width="172" height="172" rx="6"/>
+      <g class="f-muted" opacity="0.35"><rect x="52" y="54" width="148" height="6"/><rect x="52" y="70" width="148" height="6"/><rect x="52" y="86" width="148" height="6"/><rect x="52" y="134" width="148" height="6"/><rect x="52" y="150" width="148" height="6"/><rect x="52" y="166" width="148" height="6"/><rect x="52" y="182" width="148" height="6"/><rect x="52" y="198" width="148" height="6"/></g>
+      <g data-tip="Key k₁₄ lapis 3: baris 14 dari w1 (dan w3). Mendeteksi potongan 'b' sesudah 'remem'."><rect x="46" y="104" width="160" height="16" rx="3" class="f-green"/><text class="s m" x="126" y="116" text-anchor="middle" style="fill:var(--bg)">baris j = 14</text></g>
+      <text class="s" x="126" y="232" text-anchor="middle">pola: "…remem[b]"</text>
+      <path class="ln" d="M212 112H330" marker-end="url(#ah-g4)"/>
+      <text class="s m" x="270" y="104" text-anchor="middle">k_j · x̂</text>
+      <g data-tip="Aktivasi neuron L3 n14 di token 'b' pada 'Tom will be happy to remember the bright sun.': 8,657"><circle cx="378" cy="112" r="44" class="box green"/><text class="t big" x="378" y="108" text-anchor="middle">8,66</text><text class="s" x="378" y="126" text-anchor="middle">aktivasi a_j</text></g>
+      <path class="ln" d="M422 112H520" marker-end="url(#ah-g4)"/>
+      <text class="s m" x="470" y="104" text-anchor="middle">× v_j</text>
+      <text class="t" x="590" y="26" text-anchor="middle">W₂ (d × d_ff) · value</text>
+      <rect class="box green" x="524" y="40" width="132" height="172" rx="6"/>
+      <g class="f-muted" opacity="0.35"><rect x="536" y="50" width="6" height="152"/><rect x="552" y="50" width="6" height="152"/><rect x="568" y="50" width="6" height="152"/><rect x="616" y="50" width="6" height="152"/><rect x="632" y="50" width="6" height="152"/></g>
+      <g data-tip="Value v₁₄: kolom 14 dari w2, ditulis ke stream dikali aktivasi."><rect x="584" y="44" width="16" height="164" rx="3" class="f-green"/></g>
+      <text class="s" x="590" y="232" text-anchor="middle">kolom j = 14</text>
+      <path class="ln" d="M656 126H700" marker-end="url(#ah-g4)"/>
+      <text class="s m" x="830" y="30" text-anchor="middle">proyeksi value ke vocabulary: E · (g ⊙ v_j)</text>
+      <g data-tip="Token yang paling didorong value L3 n14 (dihitung dari bobot): et 1,156 · er 1,151 · ime 0,984">
+        <rect class="box acc" x="704" y="48" width="56" height="28" rx="6"/><text class="t m" x="732" y="67" text-anchor="middle">et</text>
+        <rect class="box acc" x="768" y="48" width="56" height="28" rx="6"/><text class="t m" x="796" y="67" text-anchor="middle">er</text>
+        <rect class="box acc" x="832" y="48" width="56" height="28" rx="6"/><text class="t m" x="860" y="67" text-anchor="middle">ime</text>
+      </g>
+      <rect class="box" x="704" y="88" width="56" height="28" rx="6"/><text class="s m" x="732" y="107" text-anchor="middle">le</text>
+      <rect class="box" x="768" y="88" width="56" height="28" rx="6"/><text class="s m" x="796" y="107" text-anchor="middle">y</text>
+      <rect class="box" x="832" y="88" width="56" height="28" rx="6"/><text class="s m" x="860" y="107" text-anchor="middle">h</text>
+      <rect class="box" x="896" y="88" width="56" height="28" rx="6"/><text class="s m" x="924" y="107" text-anchor="middle">…</text>
+      <text class="s" x="828" y="146" text-anchor="middle">token berikutnya yang sebenarnya: "er"</text>
+      <text class="s" x="828" y="164" text-anchor="middle">(remem·b → er)</text>
+      <text class="t m" x="480" y="270" text-anchor="middle">FFN(x) = Σ_j φ(k_j · x) · v_j</text>
+      <text class="s" x="480" y="292" text-anchor="middle">contoh dipilih karena mudah dibaca: median skor kecocokan seluruh 860 neuron hanya 0,06</text>
+    </svg>
+    <figcaption><b>Gambar 12.4.</b> Neuron FFN stories260K lapis 3 nomor 14 sebagai pasangan key → value. Aktivasi dan proyeksi value dihitung dari bobot model di <code>code/statistik_neuron_ffn.py</code>. Diadaptasi dari Geva dkk. 2021 (Gbr. 1).</figcaption>
+  </figure>
+
+  <h3>Bukti di stories260K, dan statistik yang jujur</h3>
+  <p>Untuk stories260K, aktivasi neuron \(j\) di lapis \(\ell\) adalah \(a_j = \mathrm{SiLU}(w_{1,j} \cdot \hat x)\,(w_{3,j} \cdot \hat x)\), dengan \(\hat x\) stream yang sudah melewati RMSNorm FFN. Value dibaca dengan memproyeksikannya ke vocabulary: \(E\,(g_{final} \odot w_{2,:,j})\), dengan \(E\) tabel embedding yang sekaligus unembedding karena tied. Skor <b>agree10</b> = fraksi 50 posisi korpus dengan aktivasi tertinggi yang token berikutnya masuk 10 besar proyeksi value. Tebakan acak memberi \(10/512 = 0{,}0195\). Korpusnya 300 cerita yang dibangkitkan model itu sendiri (aset <code>korpus260k</code>, 59.423 posisi).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Neuron</th><th>Konteks teratas (… <b>token</b> → berikutnya)</th><th>Value mendorong</th><th>agree10</th></tr></thead>
+      <tbody>
+        <tr><td>L0 n132</td><td>"I f<b>ou</b>" → <code>nd</code></td><td><code>ou</code>, <code>9</code>, <code>se</code>, <code>nd</code></td><td>1,00</td></tr>
+        <tr><td>L0 n140</td><td>"a big bird <b>named</b>" → <code> Tim</code></td><td><code> named</code>, <code> upon</code>, <code> S</code>, <code> B</code></td><td>0,84</td></tr>
+        <tr><td>L2 n16</td><td>"H<b>er</b>" → <code> mom</code></td><td><code> mom</code>, <code> her</code>, <code> c</code>, <code> p</code>, <code> friend</code></td><td>0,90</td></tr>
+        <tr><td>L2 n160</td><td>"wil<b>l</b>" → <code> be</code></td><td><code> f</code>, <code> play</code>, <code> be</code></td><td>0,70</td></tr>
+        <tr><td>L3 n73</td><td>"\"O<b>k</b>" → <code>ay</code></td><td><code>a</code>, <code>ay</code>, <code> up</code></td><td>1,00</td></tr>
+        <tr><td>L3 n14</td><td>"remem<b>b</b>" → <code>er</code></td><td><code>et</code>, <code>er</code>, <code>ime</code></td><td>0,98</td></tr>
+        <tr><td>L3 n133</td><td>"brig<b>h</b>" → <code>t</code></td><td><code>t</code>, <code>n</code>, <code>f</code></td><td>1,00</td></tr>
+        <tr><td>L4 n53</td><td>"beauti<b>f</b>", "pic<b>t</b>" → <code>u</code></td><td><code>u</code>, <code>$</code>, <code>z</code></td><td>1,00</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Tabel itu menyesatkan bila dibaca sendirian. Delapan neuron di atas, dan 24 neuron di lab berikut, <b>dipilih justru karena mudah dibaca</b>: per lapis, di antara neuron yang aktivasi maksimumnya di atas median lapisnya, ambil agree10 tertinggi. Statistik untuk <b>semua</b> 860 neuron (5 lapis × 172): median agree10 hanya 0,06, rata-rata 0,18, persentil 90 = 0,58. Median per lapis naik dari 0,00 di lapis 0 ke 0,04, 0,04, 0,12, lalu 0,19 di lapis 4. Banyaknya token pemicu berbeda di 50 posisi teraktif juga naik: median 2 di lapis 0, lalu 4,5, 7, 8, dan 9. Dengan tokenizer 512 token, neuron lapis awal hampir semuanya detektor potongan kata tunggal. Pola yang lebih kontekstual, dengan value yang lebih sering selaras dengan token berikutnya, baru muncul di lapis 3–4.</p>
+  <p><b>Kritik "knowledge neuron".</b> Dai dkk. (ACL 2022) mengusulkan bahwa neuron FFN tertentu menyimpan fakta tertentu. Niu dkk. (ICLR 2024) berargumen bahwa modul MLP "do not store knowledge, but rather complex 'token expression patterns'", dan bahwa metode penyuntingan ROME gagal pada kriteria simetri dan sinonimi yang mereka usulkan. Hase dkk. (NeurIPS 2023) melaporkan bahwa lokalisasi berbasis kausalitas ternyata tidak memprediksi keberhasilan penyuntingan pengetahuan. Pegangan untuk modul ini: "key → value" adalah <b>lensa yang berguna</b>, bukan bukti bahwa satu neuron = satu fakta. Mengapa satu neuron sering merespons beberapa pola sekaligus (superposition) dibahas di <a href="../m42-interp-fitur/index.html#s-superposition">M42</a>.</p>
+
+  <div class="lab" id="lab-ffn-memori" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">FFN sebagai Memori</h3></div>
+    <p class="lab-goal">Yang harus disadari: neuron FFN mengenali pola di input (key) lalu menulis arah tertentu ke stream (value) yang mendorong token tertentu. Konteks teratas dan histogram adalah praterhitung; proyeksi value dan aktivasi teksmu dihitung langsung oleh model stories260K di browser.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="tok" aria-label="Token teks kamu diwarnai menurut aktivasi neuron terpilih"></canvas>
+        <div class="stage-grid">
+          <div class="info-panel" data-role="key"></div>
+          <canvas data-role="val" aria-label="Token yang paling didorong dan paling ditekan oleh value neuron terpilih"></canvas>
+        </div>
+        <canvas data-role="hist" aria-label="Histogram skor agree10 untuk 172 neuron di setiap lapis, dengan garis peluang acak"></canvas>
+        <p class="stage-cap"><b>Pita token:</b> teksmu, warna hijau = aktivasi \(a_j\) (merah = negatif), angka hanya untuk aktivasi ≥ 25% maks korpus. <b>Key:</b> 8 konteks korpus yang paling mengaktifkan neuron. <b>Value:</b> token yang paling didorong (merah muda) dan ditekan (biru). <b>Histogram:</b> agree10 seluruh 860 neuron; titik = neuron terpilih.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Neuron</span><select data-c="neuron"></select></label>
+        <label class="ctrl"><span>Teks (bahasa Inggris)</span><input type="text" data-c="text" value="Tom will be happy to remember the bright sun." maxlength="160" aria-label="Teks untuk dianalisis"></label>
+        <label class="toggle"><input type="checkbox" data-c="neg"> Tampilkan aktivasi negatif</label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="best">Neuron paling aktif di teks ini</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="stories260K (karpathy/tinyllamas, MIT) + korpus260k; konteks dan histogram praterhitung oleh code/statistik_neuron_ffn.py" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default L3 n14 dengan teks "Tom will be happy to remember the bright sun.": aktivasi tertinggi 8,657 di token <code>b</code> (re·mem·<b>b</b>). Value-nya mendorong <code>et</code>, <code>er</code>, <code>ime</code>: token berikutnya memang <code>er</code>.</li>
+        <li>Pilih L3 n133 pada teks yang sama: puncaknya 8,276 di <code>h</code> (brig·<b>h</b>), dan value-nya mendorong <code>t</code>. Pilih L2 n160: 2,752 di <code>l</code> (wil·<b>l</b>).</li>
+        <li>Ketik 'Her mom said, "Okay, you can go outside."' lalu pilih L3 n73: 10,221 di <code>k</code>. L2 n16: 3,441 di <code>er</code>. L4 n16: 5,865 di <code>s</code> (out·<b>s</b>·id·e).</li>
+        <li>Lihat histogram: hampir semua neuron lapis 0 menumpuk di dekat 0 (median 0,00), sedangkan lapis 4 punya ekor panjang (median 0,19). Neuron di daftar sengaja dipilih dari ekor kanan.</li>
+      </ul>
+    </details>
+  </div>
+  <p><b>Miskonsepsi: "FFN hanya MLP pelengkap."</b> FFN adalah mayoritas parameter (45,5% GPT-2 small, 70,2% Llama-3.1-8B), dan pada stories260K FFN adalah penyumbang terbesar logit token yang benar, seperti terlihat di bagian <a href="#s-sepanjang-kedalaman">Sepanjang kedalaman</a>.</p>
+</section>
+
+<!-- =====================================================================
+     4. DROPOUT
+     ===================================================================== -->
+<section class="sec" id="s-dropout" data-title="Dropout">
+  <h2>Dropout: tiga letak, dan mengapa LLM besar membuangnya</h2>
+  <p><span data-g="Dropout">Dropout</span> (M05) mematikan sebagian aktivasi secara acak saat training supaya model tidak bergantung pada jalur tertentu. Versi yang dipakai di mana-mana adalah <b>dropout terbalik</b>:</p>
+  $$y = \frac{m \odot x}{1 - p}, \quad m_i \sim \mathrm{Bernoulli}(1 - p) \ \ \text{(training)}, \qquad y = x \ \ \text{(inferensi)}.$$
+  <p>Pembagian dengan \(1 - p\) menjaga \(\mathbb{E}[y] = x\), sehingga saat inferensi tidak perlu koreksi apa pun. Contoh: \(p = 0{,}1\), \(x = [1, 2, 3, 4]\), mask \(m = [1, 0, 1, 1]\) memberi \(y = [1{,}111;\ 0;\ 3{,}333;\ 4{,}444]\).</p>
+  <p><b>Tiga letak di Transformer.</b></p>
+  <ol>
+    <li><b>Residual dropout</b> pada keluaran setiap sublayer sebelum ditambahkan ke stream. Vaswani dkk.: "We apply dropout to the output of each sub-layer, before it is added to the sub-layer input and normalized", ditambah pada jumlah embedding dan positional encoding, dengan \(P_{drop} = 0{,}1\) untuk model base.</li>
+    <li><b>Attention dropout</b> pada matriks peluang attention: <code>attn_pdrop</code> 0,1 di config GPT-2; <code>dropout_p</code> di <code>F.scaled_dot_product_attention</code>.</li>
+    <li><b>Embedding dropout</b>: <code>embd_pdrop</code> 0,1 di GPT-2. llama2.c memasang dropout sesudah embedding, sesudah <code>wo</code> attention, dan sesudah <code>w2</code> FFN.</li>
+  </ol>
+  <p><b>Praktik LLM besar.</b> PaLM (Chowdhery dkk. 2022): "The model was trained without dropout, although dropout of 0.1 is used for finetuning in most cases." Liu, Bauer &amp; Manning (Findings ACL 2025, <i>Drop Dropout on Single-Epoch Language Model Pretraining</i>) menguji BERT-base dan Pythia 160M serta 1,4B: tanpa dropout lebih baik pada pretraining satu epoch. Config model terbuka yang dibuka pada 24 Des 2026 semuanya menulis <code>attention_dropout: 0.0</code>: SmolLM2, Qwen3, Llama-3.1-8B, Mistral-7B-v0.3, OLMo-2-7B, DeepSeek-V3 dan V4-Flash, Qwen4, Gemma 4, gpt-oss; Phi-4-mini menulis <code>resid_pdrop: 0.0</code>. Alasan yang lazim dipakai (aturan praktis, bukan teorema): bila setiap token data hanya dilihat sekali, <span data-g="Overfitting">overfitting</span> bukan masalah utama, jadi dropout hanya membuang sinyal.</p>
+  <p class="src-date" data-sumber="config.json resmi Hugging Face; PaLM arXiv 2204.02311; Liu, Bauer &amp; Manning arXiv 2505.24788" data-tanggal="24 Des 2026"></p>
+  <p>Kontras yang menarik: stories260K sendiri dilatih dengan <code>dropout=0.05</code> (readme resmi dan <code>model_args</code> di checkpoint <code>.pt</code>). Model kecil yang dilatih banyak epoch pada data terbatas masih bisa diuntungkan dropout; model besar dengan data triliunan token yang dilihat sekali tidak.</p>
+  <div class="callout industry">
+    <p><b>Lupa <code>model.eval()</code></b> adalah sumber umum keluaran yang berubah-ubah pada model yang dilatih dengan dropout. Miskonsepsinya: "dropout aktif saat inferensi". Tidak: <code>eval()</code> mematikan semua <code>nn.Dropout</code>. Pengecualian yang sering terlewat: argumen <code>dropout_p</code> pada <code>F.scaled_dot_product_attention</code> tidak ikut mati otomatis, jadi kode yang benar menulis <code>dropout_p = p if self.training else 0.0</code>.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     5. MASUK DAN KELUAR
+     ===================================================================== -->
+<section class="sec" id="s-masuk-keluar" data-title="Masuk dan keluar">
+  <h2>Masuk dan keluar: embedding, norm akhir, unembedding</h2>
+  <p><b>Masuk.</b> Stream dimulai dari <span data-g="Embedding">embedding</span>: untuk token ke-\(t\), \(x_0[t] = E[\text{token}_t] + P[t]\), dengan \(E \in \mathbb{R}^{V \times d}\) (M06, M07) dan, untuk GPT-2, tabel posisi terlatih \(P \in \mathbb{R}^{1024 \times d}\) (<code>wpe</code>). Model gaya Llama tidak punya tabel posisi; posisi masuk lewat RoPE di dalam attention (<a href="../m11-posisi/index.html#s-rope">M11</a>). Vaswani dkk. mengalikan bobot embedding dengan \(\sqrt{d_{model}}\).</p>
+  <p><b>Keluar.</b> Sesudah blok terakhir: \(h = \mathrm{Norm}_{final}(x_L)\), lalu \(\text{logits} = W_U\,h\) dengan \(W_U \in \mathbb{R}^{V \times d}\) (<code>lm_head</code>), lalu <span data-g="Softmax">softmax</span> mengubah <span data-g="Logit">logit</span> menjadi peluang (M03; cara memilih token di M26). Karena ada norm akhir, logit hanya bergantung pada <b>arah</b> \(x_L\) (dan \(\gamma_{final}\)), bukan panjangnya. Stream boleh tumbuh sampai ratusan; yang dibaca unembedding tetap vektor berskala satuan.</p>
+
+  <h3>Weight tying</h3>
+  <p><span data-g="Weight tying">Weight tying</span> memakai matriks yang sama untuk masuk dan keluar: \(W_U = E\) (Press &amp; Wolf, EACL 2017; Inan dkk. 2016). Press &amp; Wolf melaporkan tying menurunkan perplexity berbagai language model dan bisa memangkas model terjemahan hingga kurang dari separuh ukuran tanpa merugikan performa. Vaswani dkk. juga berbagi satu matriks antara dua embedding dan transformasi sebelum softmax.</p>
+  <p>Penghematannya tepat \(V \cdot d\). GPT-2 small hemat 38.597.376 parameter (31% dari total). Bila Llama-3.1-8B di-tie, hematnya 525.336.576, hanya 6,5%. Karena itu tying lazim di model kecil (porsi embedding besar) dan jarang di model besar.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 270" role="img" aria-label="Weight tying: matriks E yang sama dipakai di bawah untuk lookup embedding dan di atas untuk menghasilkan logit">
+      <defs><marker id="ah-g5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="Unembedding: logits = E · h. Matriks yang sama dengan tabel embedding."><rect class="box cyan" x="40" y="22" width="300" height="56" rx="10"/><text class="t" x="190" y="46" text-anchor="middle">E (V × d) · unembedding</text><text class="s m" x="190" y="66" text-anchor="middle">logits = E · h → (B, T, V)</text></g>
+      <rect class="box acc" x="372" y="30" width="110" height="40" rx="8"/><text class="t" x="427" y="55" text-anchor="middle">logit</text>
+      <path class="ln" d="M340 50H370" marker-end="url(#ah-g5)"/>
+      <rect class="box dash" x="140" y="110" width="100" height="30" rx="8"/><text class="t" x="190" y="130" text-anchor="middle">norm akhir</text>
+      <path class="ln" d="M190 110V80" marker-end="url(#ah-g5)"/>
+      <rect class="box" x="100" y="152" width="180" height="26" rx="8"/><text class="s" x="190" y="170" text-anchor="middle">× L blok (stream)</text>
+      <path class="ln" d="M190 152V142" marker-end="url(#ah-g5)"/>
+      <g data-tip="Embedding: id token memilih satu baris E."><rect class="box cyan" x="40" y="196" width="300" height="56" rx="10"/><text class="t" x="190" y="220" text-anchor="middle">E (V × d) · embedding</text><text class="s m" x="190" y="240" text-anchor="middle">x₀ = E[token] → (B, T, d)</text></g>
+      <path class="ln" d="M190 196V180" marker-end="url(#ah-g5)"/>
+      <path class="ln acc dash" d="M40 50H18V224H40"/>
+      <text class="s" x="14" y="142" text-anchor="middle" transform="rotate(-90 14 142)">tensor yang sama</text>
+      <text class="t" x="540" y="44">GPT-2 small (tied)</text>
+      <text class="s m" x="540" y="66">hemat V·d = 50.257 × 768 = 38.597.376 (31%)</text>
+      <text class="t" x="540" y="110">Llama-3.1-8B (tidak tied)</text>
+      <text class="s m" x="540" y="132">dua tabel: 2 × 525.336.576 = 1.050.673.152</text>
+      <text class="s m" x="540" y="152">(13,1% dari 8.030.261.248)</text>
+      <text class="t" x="540" y="196">Catatan Vaswani dkk. 2017</text>
+      <text class="s" x="540" y="218">bobot embedding dikali √d_model; satu matriks dipakai</text>
+      <text class="s" x="540" y="236">untuk dua embedding dan transformasi sebelum softmax</text>
+    </svg>
+    <figcaption><b>Gambar 12.5.</b> Weight tying: lookup baris di bawah dan perkalian dengan stream ternormalisasi di atas memakai tensor yang sama. Tying menghemat parameter, bukan komputasi: perkalian \(d \times V\) di atas tetap dikerjakan.</figcaption>
+  </figure>
+
+  <p><b>Tying tidak universal.</b> Miskonsepsi: <b>"weight tying selalu dipakai."</b> Status <code>tie_word_embeddings</code> di config resmi pada 24 Des 2026:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tied (<code>true</code>)</th><th>Tidak tied (<code>false</code>)</th></tr></thead>
+      <tbody>
+        <tr><td>GPT-2, stories260K, SmolLM2-135M, SmolLM3-3B, Qwen3-0.6B, Phi-4-mini, Gemma 4 31B</td><td>Llama-3.1-8B, Mistral-7B-v0.3, Qwen3-8B, OLMo-2-1124-7B, DeepSeek-V3, DeepSeek-V4-Flash, Kimi K3, Qwen4-35B-A3B, gpt-oss-20b</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi Hugging Face (stories260K: header .bin dan model.py llama2.c)" data-tanggal="24 Des 2026"></p>
+  <p><b>Akibat tying yang terlihat di lab.</b> Jalur langsung embedding → unembedding memberi logit \(e_t \cdot e_{t'}\). Untuk \(t' = t\) nilainya \(\|e_t\|^2\), biasanya yang terbesar. Maka pada model tied, logit lens di lapis awal menebak token input itu sendiri. Pada stories260K dengan prompt "Once upon a time", top-1 sesudah embedding, lapis 0, dan lapis 1 tetap <code>&nbsp;time</code>; baru sesudah lapis 2 berganti ke <code>,</code> dengan peluang 0,664.</p>
+  <p>Di kode, tying adalah satu tensor yang dirujuk dua modul. Penghitung parameter yang menjumlahkan <code>state_dict</code> menghitungnya dua kali:</p>
+  <div class="code" data-lang="python" data-file="code/tying_gpt2.py" data-verif="dijalankan">
+<script type="text/plain">
+import transformers
+m = transformers.GPT2LMHeadModel(transformers.GPT2Config())          # bobot acak cukup untuk menghitung
+print(m.num_parameters(), m.num_parameters(exclude_embeddings=True))
+print(m.lm_head.weight.data_ptr() == m.transformer.wte.weight.data_ptr())
+print(sum(t.numel() for t in m.state_dict().values()))              # bobot tied terhitung dua kali
+</script>
+    <ol class="ann">
+      <li data-lines="2"><code>GPT2Config()</code> bawaan = GPT-2 small; tidak perlu mengunduh bobot untuk menghitung.</li>
+      <li data-lines="4">Alamat memori sama: <code>lm_head</code> dan <code>wte</code> adalah tensor yang sama.</li>
+      <li data-lines="5">124.439.808 + 38.597.376 = 163.037.184. <code>num_parameters()</code> menghapus duplikat; <code>state_dict</code> tidak.</li>
+    </ol>
+  </div>
+  <pre class="code-out">124439808 85056000
+True
+163037184</pre>
+</section>
+
+<!-- =====================================================================
+     6. HITUNG PARAMETER DAN FLOPs
+     ===================================================================== -->
+<section class="sec" id="s-hitung-parameter" data-title="Hitung parameter & FLOPs">
+  <h2>Menghitung parameter, FLOPs, dan memori dari config</h2>
+  <p>Sekarang semua komponen sudah dikenal, jadi jumlah <span data-g="Parameter">parameter</span> sebuah model bisa dihitung dari tujuh angka di <code>config.json</code>. Hasilnya harus cocok <b>persis</b> dengan angka resmi. Bila tidak cocok, selisihnya selalu punya penjelasan.</p>
+
+  <h3>GPT-2 per blok</h3>
+  <p>GPT-2 menggabungkan Q, K, dan V dalam satu matriks <code>c_attn</code>, memakai bias di semua Linear, dan memakai dua LayerNorm per blok:</p>
+  <ul>
+    <li><b>Attention:</b> \(W_{qkv} \in \mathbb{R}^{d \times 3d}\) + bias \(3d\) + \(W_o \in \mathbb{R}^{d \times d}\) + bias \(d\) = \(3d^2 + 3d + d^2 + d = 4d^2 + 4d\).</li>
+    <li><b>FFN:</b> \(W_{fc} \in \mathbb{R}^{d \times 4d}\) + bias \(4d\) + \(W_{proj} \in \mathbb{R}^{4d \times d}\) + bias \(d\) = \(8d^2 + 5d\).</li>
+    <li><b>Dua LayerNorm:</b> \(2 \times (\gamma + \beta) = 4d\).</li>
+    <li><b>Satu blok:</b> \(12d^2 + 13d\).</li>
+  </ul>
+  <p>Untuk \(d = 768\) (\(d^2 = 589.824\)): attention 2.362.368, FFN 4.722.432, LayerNorm 3.072, satu blok 7.087.872. Seluruh model:</p>
+  $$N = \underbrace{Vd}_{38.597.376} + \underbrace{Td}_{786.432} + 12 \times \underbrace{(12d^2 + 13d)}_{7.087.872} + \underbrace{2d}_{1.536} = 124.439.808.$$
+  <p>Angka ini cocok persis dengan penjumlahan shape tensor di <code>model.safetensors</code> resmi (tanpa buffer) dan dengan <code>GPT2LMHeadModel(GPT2Config()).num_parameters()</code>. Paper GPT-2 menulis "117M" untuk model terkecil; README repositori <code>openai/gpt-2</code> mengoreksinya: "our original parameter counts were wrong due to an error … you may have seen small referred to as 117M and medium referred to as 345M". Bila kamu menemukan "GPT-2 117M" di sumber lain, angka yang benar adalah 124.439.808.</p>
+  <p><b>Dua definisi "tanpa embedding".</b> Kaplan dkk. (2020) mendefinisikan \(N \approx 2 d_{model} n_{layer}(2d_{attn} + d_{ff}) = 12\,n_{layer} d_{model}^2\), tanpa bias, norm, dan embedding: untuk GPT-2 small \(12 \cdot 12 \cdot 768^2 = 84.934.656\). Sementara <code>num_parameters(exclude_embeddings=True)</code> memberi 85.056.000 karena hanya membuang <code>wte</code> dan <code>wpe</code>; bias dan LayerNorm tetap ikut. Selalu sebut definisi mana yang kamu pakai.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Treemap parameter GPT-2 small: FFN 45,5 persen, embedding token 31,0 persen, attention 22,8 persen, embedding posisi 0,6 persen, LayerNorm 0,03 persen, plus kotak terpisah buffer mask yang bukan parameter">
+      <text class="s" x="10" y="24">luas petak ∝ jumlah parameter · total 124.439.808</text>
+      <g data-tip="<b>FFN c_fc</b> (12 blok): 768 × 3.072 + 3.072 per blok = 28.348.416"><rect class="box green" x="10" y="36" width="341" height="125" rx="4"/><text class="t" x="180" y="92" text-anchor="middle">FFN c_fc</text><text class="s m" x="180" y="110" text-anchor="middle">28.348.416</text></g>
+      <g data-tip="<b>FFN c_proj</b> (12 blok): 3.072 × 768 + 768 per blok = 28.320.768"><rect class="box green" x="10" y="161" width="341" height="125" rx="4"/><text class="t" x="180" y="217" text-anchor="middle">FFN c_proj</text><text class="s m" x="180" y="235" text-anchor="middle">28.320.768</text></g>
+      <text class="t" x="180" y="306" text-anchor="middle">FFN 56.669.184 · 45,5%</text>
+      <g data-tip="<b>wte</b>: tabel embedding token 50.257 × 768 = 38.597.376 (juga dipakai sebagai lm_head)"><rect class="box cyan" x="351" y="36" width="233" height="250" rx="4"/><text class="t" x="467" y="150" text-anchor="middle">wte</text><text class="s m" x="467" y="168" text-anchor="middle">38.597.376</text><text class="s" x="467" y="186" text-anchor="middle">31,0% · juga lm_head</text></g>
+      <g data-tip="<b>attn.c_attn</b> (12 blok): 768 × 2.304 + 2.304 per blok = 21.261.312"><rect class="box violet" x="584" y="36" width="176" height="182" rx="4"/><text class="t" x="672" y="118" text-anchor="middle">attn c_attn</text><text class="s m" x="672" y="136" text-anchor="middle">21.261.312</text></g>
+      <g data-tip="<b>attn.c_proj</b> (12 blok): 768 × 768 + 768 per blok = 7.087.104"><rect class="box violet" x="584" y="218" width="176" height="61" rx="4"/><text class="t" x="672" y="246" text-anchor="middle">attn c_proj</text><text class="s m" x="672" y="263" text-anchor="middle">7.087.104</text></g>
+      <g data-tip="<b>wpe</b>: tabel posisi 1.024 × 768 = 786.432"><rect class="box cyan" x="584" y="279" width="176" height="6" rx="1"/></g>
+      <g data-tip="<b>LayerNorm</b>: 25 × 1.536 = 38.400 (0,03%)"><rect class="box dash" x="584" y="285" width="176" height="2" rx="1"/></g>
+      <text class="t" x="672" y="306" text-anchor="middle">attention 28.348.416 · 22,8%</text>
+      <path class="ln" d="M762 282H800"/><text class="s m" x="804" y="280">wpe 786.432 · 0,6%</text>
+      <path class="ln" d="M762 287H800V298"/><text class="s m" x="804" y="300">LayerNorm 38.400 · 0,03%</text>
+      <g data-tip="<b>Bukan parameter</b>: 12 buffer h.N.attn.bias berbentuk [1, 1, 1024, 1024] = mask causal yang tersimpan di model.safetensors."><rect class="box red dash" x="790" y="36" width="160" height="118" rx="6"/><text class="t" x="870" y="78" text-anchor="middle">buffer mask</text><text class="s m" x="870" y="96" text-anchor="middle">12 × 1.048.576</text><text class="s m" x="870" y="114" text-anchor="middle">= 12.582.912</text><text class="s" x="870" y="134" text-anchor="middle">bukan parameter</text></g>
+      <text class="s" x="870" y="176" text-anchor="middle">tersimpan di berkas</text>
+      <text class="s" x="870" y="192" text-anchor="middle">→ metadata 137.022.720</text>
+    </svg>
+    <figcaption><b>Gambar 12.6.</b> Treemap parameter GPT-2 small. FFN dan tabel embedding mendominasi; attention bukan bagian terbesar. Kotak merah di kanan adalah buffer yang ikut tersimpan di berkas tetapi bukan parameter (di luar total). Angka dari shape tensor <code>model.safetensors</code> resmi.</figcaption>
+  </figure>
+
+  <h3>Blok gaya Llama</h3>
+  <p>Model modern memisahkan Q, K, V, memakai GQA dengan \(h\) head query dan \(h_{kv}\) head key/value berdimensi \(d_h\), tidak memakai bias, dan memakai SwiGLU:</p>
+  $$P_{attn} = d\,h\,d_h + 2\,d\,h_{kv}d_h + h\,d_h\,d, \qquad P_{FFN} = 3\,d\,d_{ff}, \qquad P_{norm} = 2d\ \ (+\,2d_h \text{ bila QK-norm per head}),$$
+  $$N = V d\,(\times 2 \text{ bila tidak tied}) + L\,(P_{attn} + P_{FFN} + P_{norm}) + d.$$
+  <p><b>Contoh Llama-3.1-8B</b> (\(d\) 4.096, \(h\) 32, \(h_{kv}\) 8, \(d_h\) 128, \(d_{ff}\) 14.336, \(V\) 128.256, \(L\) 32, tidak tied): \(P_{attn}\) = 16.777.216 + 8.388.608 + 16.777.216 = 41.943.040; \(P_{FFN}\) = 176.160.768; \(P_{norm}\) = 8.192; per lapis 218.112.000; × 32 = 6.979.584.000; dua tabel embedding 1.050.673.152; norm akhir 4.096. Totalnya <b>8.030.261.248</b>, sama persis dengan <code>safetensors.total</code> API Hugging Face, dan juga dengan <code>total_size</code> di <code>model.safetensors.index.json</code> (16.060.522.496 byte bf16 ÷ 2).</p>
+  <p>Rumus yang sama cocok persis untuk delapan model; untuk GPT-2 ia memakai saklar seperti di kalkulator (bias, tabel posisi, LayerNorm \(2d\)). Dua koreksi kecil: Qwen3 punya <code>q_norm</code>/<code>k_norm</code> per head (\(2 d_h\) per lapis), dan OLMo 2 menormalkan seluruh vektor q dan k (\(h d_h + h_{kv} d_h\) per lapis).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>d · L</th><th>h / h_kv</th><th>d_ff</th><th>V</th><th>tied</th><th>Total rumus = resmi</th><th>Emb.</th><th>Attn</th><th>FFN</th></tr></thead>
+      <tbody>
+        <tr><td>GPT-2 small</td><td>768 · 12</td><td>12/12</td><td>3.072</td><td>50.257</td><td>ya</td><td>124.439.808</td><td>31,6%*</td><td>22,8%</td><td>45,5%</td></tr>
+        <tr><td>stories260K</td><td>64 · 5</td><td>8/4</td><td>172</td><td>512</td><td>ya</td><td>260.032</td><td>12,6%</td><td>23,6%</td><td>63,5%</td></tr>
+        <tr><td>SmolLM2-135M</td><td>576 · 30</td><td>9/3</td><td>1.536</td><td>49.152</td><td>ya</td><td>134.515.008</td><td>21,0%</td><td>19,7%</td><td>59,2%</td></tr>
+        <tr><td>Qwen3-0.6B</td><td>1.024 · 28</td><td>16/8 (d_h 128)</td><td>3.072</td><td>151.936</td><td>ya</td><td>596.049.920**</td><td>26,1%</td><td>29,6%</td><td>44,3%</td></tr>
+        <tr><td>Llama-3.1-8B</td><td>4.096 · 32</td><td>32/8</td><td>14.336</td><td>128.256</td><td>tidak</td><td>8.030.261.248</td><td>13,1%</td><td>16,7%</td><td>70,2%</td></tr>
+        <tr><td>Mistral-7B-v0.3</td><td>4.096 · 32</td><td>32/8</td><td>14.336</td><td>32.768</td><td>tidak</td><td>7.248.023.552</td><td>3,7%</td><td>18,5%</td><td>77,8%</td></tr>
+        <tr><td>OLMo-2-1124-7B</td><td>4.096 · 32</td><td>32/32</td><td>11.008</td><td>100.352</td><td>tidak</td><td>7.298.617.344</td><td>11,3%</td><td>29,4%</td><td>59,3%</td></tr>
+        <tr><td>Qwen3-8B</td><td>4.096 · 36</td><td>32/8 (d_h 128)</td><td>12.288</td><td>151.936</td><td>tidak</td><td>8.190.735.360</td><td>15,2%</td><td>18,4%</td><td>66,4%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json + safetensors.total dari huggingface.co/api/models/&lt;repo&gt; (dicatat riset R12); dihitung ulang code/hitung_parameter.py dari cache lokal" data-tanggal="24–25 Des 2026"></p>
+  <p class="small muted">Kolom "Emb." = embedding + unembedding (bila tidak tied). * GPT-2: token 31,0% + posisi 0,6%. ** Qwen3-0.6B: API menulis 751.632.384 karena <code>lm_head</code> disimpan terpisah walau <code>tie_word_embeddings: true</code>; parameter unik 596.049.920. Config Llama dibaca dari mirror <code>unsloth/Meta-Llama-3.1-8B</code> karena repo resmi gated.</p>
+  <div class="callout key">
+    <p><b>Mitos: "attention mengerjakan hampir semuanya."</b> Di kedelapan model ini attention tidak pernah menjadi bagian terbesar. FFN memegang 44–78% parameter; pada GPT-2 small dan SmolLM2-135M tabel embedding bahkan lebih besar dari seluruh attention. Bagian <a href="#s-sepanjang-kedalaman">Sepanjang kedalaman</a> menunjukkan bahwa pada stories260K FFN juga menyumbang 75% logit langsung token yang benar.</p>
+  </div>
+
+  <h3>FLOPs forward per token</h3>
+  <p><span data-g="FLOPs">FLOPs</span> menghitung operasi floating-point. Perkalian vektor \(1 \times n\) dengan matriks \(n \times m\) butuh \(nm\) perkalian dan \(nm\) penjumlahan, jadi ≈ \(2nm\) FLOPs. Artinya setiap bobot matriks menyumbang 2 FLOPs per token. Dua suku lain tidak berasal dari bobot: skor attention \(q \cdot k\) terhadap \(T_{ctx}\) key (\(2T_{ctx}d_{attn}\)) dan penjumlahan berbobot value (\(2T_{ctx}d_{attn}\) lagi):</p>
+  $$C_{\text{token}} \approx \underbrace{2 \sum(\text{bobot matmul per lapis}) \cdot L}_{\text{linear}} + \underbrace{4\,L\,T_{ctx}\,d_{attn}}_{QK^\top \text{ dan } AV} + \underbrace{2\,d\,V}_{\text{unembedding}}.$$
+  <div class="callout intuition">
+    <p>Cara cepat memperkirakan: saat satu token lewat, setiap bobot matriks dipakai tepat sekali, untuk satu perkalian dan satu penjumlahan. Jadi model 8 miliar parameter butuh sekitar 16 miliar FLOPs per token untuk forward, ditambah attention yang tumbuh dengan panjang konteks. Tabel embedding adalah pengecualian: ia hanya dibaca satu barisnya, tanpa perkalian.</p>
+  </div>
+  <p>Untuk GPT-2 small, suku FFN per lapis \(2 \cdot 8d^2\) = 9.437.184 FLOPs per token dan suku proyeksi attention \(2 \cdot 4d^2\) = 4.718.592. Kaplan dkk. menulis \(C_{forward} \approx 2N + 2n_{layer}n_{ctx}d_{model}\) tanpa unembedding; suku attention mereka setara dengan rata-rata konteks causal \(n_{ctx}/2\) dalam rumus di atas (tafsiran modul ini, bukan kutipan). <code>FlopCounterMode</code> PyTorch pada GPT-2 small memberi angka yang sama persis dengan rumus:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>T</th><th>Total FLOPs</th><th>linear (<code>addmm</code>)</th><th><code>lm_head</code> (<code>mm</code>)</th><th>attention (<code>bmm</code>)</th><th>per token</th></tr></thead>
+      <tbody>
+        <tr><td>128</td><td>32.228.179.968</td><td>21.743.271.936 (67,5%)</td><td>9.880.928.256 (30,7%)</td><td>603.979.776 (1,9%)</td><td>251.782.656</td></tr>
+        <tr><td>1.024</td><td>291.648.307.200</td><td>173.946.175.488 (59,6%)</td><td>79.047.426.048 (27,1%)</td><td>38.654.705.664 (13,3%)</td><td>284.812.800</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Tiga pelajaran. (1) Pada model kecil dengan vocabulary besar, unembedding memakan hampir sepertiga FLOPs, dan tying tidak mengurangi komputasi ini. (2) Penghitung FLOPs menghitung attention penuh \(T \times T\) walaupun separuhnya dimask causal. (3) Bias, LayerNorm, GELU, dan softmax tidak dihitung karena bukan matmul. Aturan praktis "forward ≈ 2N FLOPs per token" cukup tepat untuk model 7–8B pada konteks ±1.000 token, tetapi meleset untuk model kecil dan konteks panjang:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>T</th><th>linear</th><th>unembedding</th><th>attention</th><th>total / token</th><th>total ÷ 2N</th></tr></thead>
+      <tbody>
+        <tr><td>GPT-2 small</td><td>1.024</td><td>169.869.312</td><td>77.194.752</td><td>37.748.736</td><td>284.812.800</td><td>1,14</td></tr>
+        <tr><td>GPT-2 small</td><td>4.096 (hipotetis)</td><td>169.869.312</td><td>77.194.752</td><td>150.994.944</td><td>398.059.008</td><td>1,60</td></tr>
+        <tr><td>stories260K</td><td>512</td><td>453.120</td><td>65.536</td><td>655.360</td><td>1.174.016</td><td>2,26</td></tr>
+        <tr><td>Llama-3.1-8B</td><td>1.024</td><td>13.958.643.712</td><td>1.050.673.152</td><td>536.870.912</td><td>15.546.187.776</td><td>0,97</td></tr>
+        <tr><td>Llama-3.1-8B</td><td>4.096</td><td>13.958.643.712</td><td>1.050.673.152</td><td>2.147.483.648</td><td>17.156.800.512</td><td>1,07</td></tr>
+        <tr><td>Qwen3-8B</td><td>4.096</td><td>13.891.534.848</td><td>1.244.659.712</td><td>2.415.919.104</td><td>17.552.113.664</td><td>1,07</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Pada stories260K suku attention sudah lebih besar dari semua matmul pada \(T = 512\). Tabel embedding (lookup) tidak memakan FLOPs walaupun dihitung di \(N\); karena itu rasio Llama pada \(T = 1.024\) sedikit di bawah 1. Training ≈ 3 × forward ≈ 6N FLOPs per token adalah aturan praktis yang rinciannya milik <a href="../m16-training-skala/index.html#s-flops">M16</a>.</p>
+
+  <h3>Memori bobot</h3>
+  <p>Byte bobot = \(N\) × byte per parameter (fp32 4, bf16 2, int8 1, int4 0,5). GPT-2 small: fp32 497.759.232 byte ≈ 474,7 MiB, bf16 ≈ 237,4 MiB. Qwen3-0.6B (unik) bf16 ≈ 1,11 GiB. Llama-3.1-8B: fp32 ≈ 29,9 GiB, bf16 16.060.522.496 byte ≈ 14,96 GiB, int4 ≈ 3,74 GiB tanpa skala kuantisasi (M38). Mesin pembuat kursus ini (RAM 16 GB) karena itu hanya menjalankan model sampai ratusan juta parameter. Memori aktivasi dan KV cache milik M16 dan M17; di sini cukup diingat bahwa stream satu token berisi \(d\) angka per lapis.</p>
+
+  <div class="callout warn">
+    <p><b>Tiga jebakan hitung yang nyata (semuanya diverifikasi).</b> (1) <b>GPT-2:</b> <code>model.safetensors</code> berisi 160 tensor dengan 137.022.720 elemen, termasuk 12 buffer <code>h.N.attn.bias</code> berbentuk [1, 1, 1024, 1024]; <code>get_safetensors_metadata</code> melaporkan <code>{'F32': 137022720}</code>. (2) <b>Qwen3-0.6B:</b> 751.632.384 tersimpan vs 596.049.920 unik, karena <code>lm_head</code> disimpan walau tied. (3) <b>stories260K:</b> <code>state_dict</code> di <code>.pt</code> berisi 48 tensor dengan 292.800 elemen, karena <code>output.weight</code> (tied) ikut tersimpan, padahal parameter terlatih 260.032. Ditambah dua jebakan definisi: dengan atau tanpa embedding (Kaplan), dan bobot tied dihitung sekali atau dua kali.</p>
+  </div>
+
+  <div class="code" data-lang="python" data-file="code/hitung_parameter.py (potongan)" data-verif="dijalankan" data-verif-note="dari cache HF lokal; huggingface.co tidak terjangkau 25 Des 2026">
+<script type="text/plain">
+def hitung(c: dict) -> dict:
+    gpt2 = c.get("model_type") == "gpt2"
+    d = c.get("n_embd") or c["hidden_size"]
+    L = c.get("n_layer") or c["num_hidden_layers"]
+    H = c.get("n_head") or c["num_attention_heads"]
+    KV = c.get("num_key_value_heads") or H
+    hd = c.get("head_dim") or d // H
+    V = c["vocab_size"]
+    dff = (c.get("n_inner") or 4 * d) if gpt2 else c["intermediate_size"]
+    tied = c.get("tie_word_embeddings", True)
+    bias = gpt2 or c.get("attention_bias", False)
+    attn = d * H * hd + 2 * d * KV * hd + H * hd * d + ((H * hd + 2 * KV * hd + d) if bias else 0)
+    ffn = (2 * d * dff + dff + d) if gpt2 else 3 * d * dff
+    norm = 2 * (2 * d if gpt2 else d)
+    qk = {"qwen3": 2 * hd, "olmo2": H * hd + KV * hd}.get(c.get("model_type"), 0)
+    emb, pos = V * d, (c.get("n_positions", 0) * d if gpt2 else 0)
+    total = emb + pos + L * (attn + ffn + norm + qk) + (2 * d if gpt2 else d) + (0 if tied else V * d)
+    ...
+sd = load_file(path)                                                 # dict nama → tensor (mmap)
+total_el = sum(t.numel() for t in sd.values())
+buf = {k: t for k, t in sd.items() if k.endswith(".attn.bias")}     # titik di depan!
+...
+with torch.no_grad(), FlopCounterMode(display=False) as fc:
+    model(ids)
+</script>
+    <ol class="ann">
+      <li data-lines="12">Attention dengan GQA; bias hanya untuk GPT-2 (dan model yang menulis <code>attention_bias: true</code>).</li>
+      <li data-lines="13-14">GPT-2: dua matriks + bias dan LayerNorm \(2d\); gaya Llama: SwiGLU tanpa bias dan RMSNorm \(d\).</li>
+      <li data-lines="15">QK-norm: Qwen3 per head, OLMo 2 atas seluruh proyeksi. Tanpa baris ini, dua preset meleset sedikit.</li>
+      <li data-lines="21">Jebakan kecil yang sempat terjadi di skrip riset: <code>endswith("attn.bias")</code> juga cocok dengan <code>c_attn.bias</code> dan memberi 124.412.160. Pakai titik di depan.</li>
+      <li data-lines="23-24"><code>FlopCounterMode</code> menghitung FLOPs semua matmul selama forward; bobot acak sudah cukup.</li>
+    </ol>
+  </div>
+  <pre class="code-out">== GPT-2 small
+model.safetensors: 160 tensor, 137.022.720 elemen tersimpan
+  buffer mask causal: 12 × [1, 1, 1024, 1024] = 12.582.912
+  tanpa buffer: 124.439.808
+rumus 12d²+13d per blok: 7.087.872; total Vd + Td + 12·blok + 2d = 124.439.808
+num_parameters() = 124.439.808 · exclude_embeddings=True → 85.056.000 · Kaplan 12·L·d² = 84.934.656
+
+== Rumus vs angka resmi (API HF, 24 Des 2026)
+repo                                     rumus           resmi  cocok  emb%  attn%  ffn%
+openai-community/gpt2              124.439.808     124.439.808  ✓  31.6   22.8  45.5
+HuggingFaceTB/SmolLM2-135M         134.515.008     134.515.008  ✓  21.0   19.7  59.2
+Qwen/Qwen3-0.6B                    596.049.920     596.049.920  ✓  26.1   29.6  44.3
+unsloth/Meta-Llama-3.1-8B        8.030.261.248   8.030.261.248  ✓  13.1   16.7  70.2
+mistralai/Mistral-7B-v0.3        7.248.023.552   7.248.023.552  ✓   3.7   18.5  77.8
+allenai/OLMo-2-1124-7B           7.298.617.344   7.298.617.344  ✓  11.3   29.4  59.3
+Qwen/Qwen3-8B                    8.190.735.360   8.190.735.360  ✓  15.2   18.4  66.4
+
+== FLOPs forward GPT-2 small (bobot acak, batch 1, attention eager)
+T=128: total 32.228.179.968 = addmm 21.743.271.936 + mm 9.880.928.256 + bmm 603.979.776
+       per token 251.782.656 · rumus 251.782.656 (linear 169.869.312 + unembedding 77.194.752 + attention 4.718.592)
+T=1024: total 291.648.307.200 = addmm 173.946.175.488 + mm 79.047.426.048 + bmm 38.654.705.664
+       per token 284.812.800 · rumus 284.812.800 (linear 169.869.312 + unembedding 77.194.752 + attention 37.748.736)</pre>
+  <p>Angka <code>get_safetensors_metadata</code> berasal dari jalan riset 24 Des 2026, karena huggingface.co tidak terjangkau dari mesin pembuat saat modul ini dibangun. Fungsinya membaca header lewat HTTP tanpa mengunduh bobot:</p>
+  <div class="code" data-lang="python" data-file="metadata_gpt2.py" data-verif="introspeksi" data-verif-note="signature dicek di venv; keluaran dari jalan riset R12, 24 Des 2026">
+<script type="text/plain">
+from huggingface_hub import get_safetensors_metadata
+m = get_safetensors_metadata("openai-community/gpt2")        # hanya membaca header lewat HTTP
+print(m.sharded, m.parameter_count)                          # False {'F32': 137022720}
+info = m.files_metadata["model.safetensors"]
+print(len(info.tensors), info.tensors["h.0.attn.bias"].shape)  # 160 [1, 1, 1024, 1024]
+</script>
+  </div>
+
+  <div class="lab" id="lab-kalkulator-param" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kalkulator Parameter &amp; FLOPs</h3></div>
+    <p class="lab-goal">Yang harus disadari: dari beberapa angka config, jumlah parameter, FLOPs per token, dan memori bobot bisa dihitung persis; angka "resmi" yang berbeda selalu punya penjelasan (buffer, salinan tied, definisi tanpa embedding).</p>
+    <div class="lab-body stack">
+      <div class="lab-stage">
+        <canvas data-role="bar" aria-label="Batang bertumpuk porsi parameter per bagian model"></canvas>
+        <div class="stage-grid">
+          <div class="info-panel" data-role="tbl"></div>
+          <div class="info-panel" data-role="flops"></div>
+        </div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset (config resmi)</span><select data-c="preset"><option value="gpt2-small">GPT-2 small</option><option value="stories260k">stories260K</option><option value="smollm2-135m">SmolLM2-135M</option><option value="qwen3-0.6b">Qwen3-0.6B</option><option value="llama-3.1-8b">Llama-3.1-8B</option><option value="mistral-7b-v0.3">Mistral-7B-v0.3</option><option value="olmo-2-1124-7b">OLMo-2-1124-7B</option><option value="qwen3-8b">Qwen3-8B</option><option value="custom">kustom</option></select></label>
+        <label class="ctrl"><span>Posisi</span><select data-c="pos"><option value="learned">tabel terlatih (n_pos × d)</option><option value="rope">RoPE (tanpa tabel)</option></select></label>
+        <label class="ctrl"><span>Norm</span><select data-c="norm"><option value="ln">LayerNorm (2d)</option><option value="rms">RMSNorm (d)</option></select></label>
+        <label class="ctrl"><span>FFN</span><select data-c="ffn"><option value="mlp">2 matriks</option><option value="gated">bergerbang (3 matriks)</option></select></label>
+        <label class="ctrl"><span>QK-norm</span><select data-c="qk"><option value="0">tidak</option><option value="head">per head (2·d_h)</option><option value="full">seluruh proyeksi</option></select></label>
+        <div class="m12-calc" style="grid-column:1/-1">
+          <label>V<input type="number" data-c="V" min="1" step="1" value="50257"></label>
+          <label>d<input type="number" data-c="d" min="1" step="1" value="768"></label>
+          <label>L<input type="number" data-c="L" min="1" step="1" value="12"></label>
+          <label>h<input type="number" data-c="H" min="1" step="1" value="12"></label>
+          <label>h_kv<input type="number" data-c="KV" min="1" step="1" value="12"></label>
+          <label>d_h (head_dim)<input type="number" data-c="hd" min="1" step="1" value="64"></label>
+          <label>d_ff<input type="number" data-c="dff" min="1" step="1" value="3072"></label>
+          <label>T (konteks FLOPs)<input type="number" data-c="T" min="1" step="1" value="1024"></label>
+          <label>n_pos (tabel posisi)<input type="number" data-c="npos" min="1" step="1" value="1024"></label>
+        </div>
+        <div class="m12-row" style="grid-column:1/-1"><label class="toggle"><input type="checkbox" data-c="bias" checked> Bias</label><label class="toggle"><input type="checkbox" data-c="tied" checked> Weight tying</label><label class="toggle"><input type="checkbox" data-c="file"> Angka seperti di berkas</label></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="config.json + safetensors.total huggingface.co/api/models (riset R12)" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>GPT-2 small, T 1.024: total 124.439.808 ✓, FLOPs per token 284.812.800 (linear 169.869.312, unembedding 77.194.752, attention 37.748.736), Kaplan 188.743.680. Ubah T ke 128: 251.782.656.</li>
+        <li>Nyalakan "Angka seperti di berkas" pada GPT-2: muncul 137.022.720 (+ 12 × 1.024² buffer). Pada Qwen3-0.6B: 751.632.384 (+ V·d karena <code>lm_head</code> disimpan). Pada stories260K: 292.800 (checkpoint <code>.pt</code>).</li>
+        <li>Pilih Llama-3.1-8B lalu nyalakan Weight tying: total turun 525.336.576 menjadi 7.504.924.672, tetapi FLOPs per token tidak berubah sedikit pun.</li>
+        <li>Pada GPT-2, ganti FFN ke "bergerbang" tanpa mengubah d_ff: parameter FFN naik 1,5×. Turunkan d_ff ke 2.048 dan matikan bias: per blok kembali ke \(8d^2\) untuk FFN.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="lab" id="lab-menara-llm-3d" data-tags="3D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Menara LLM: Peta Parameter</h3></div>
+    <p class="lab-goal">Yang harus disadari: tabel embedding dan FFN mendominasi, attention bukan bagian terbesar, dan di model besar porsi embedding mengecil. Volume tiap kotak sebanding jumlah parameternya, dihitung dengan rumus yang sama dengan kalkulator.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="share" aria-label="Batang porsi parameter embedding, attention, FFN, dan norm untuk preset terpilih"></canvas>
+        <p class="stage-cap"><b>Bawah → atas:</b> lempeng embedding, \(L\) lantai (kotak ungu = attention, hijau = FFN, lapisan tipis abu = norm), lempeng unembedding. Bila tied, lempeng atas transparan dengan garis putus ke dasar. Klik lantai atau lempeng untuk rinciannya.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model</span><select data-c="preset"><option value="gpt2-small">GPT-2 small</option><option value="stories260k">stories260K</option><option value="smollm2-135m">SmolLM2-135M</option><option value="qwen3-0.6b">Qwen3-0.6B</option><option value="llama-3.1-8b">Llama-3.1-8B</option><option value="mistral-7b-v0.3">Mistral-7B-v0.3</option><option value="olmo-2-1124-7b">OLMo-2-1124-7B</option><option value="qwen3-8b">Qwen3-8B</option></select></label>
+        <div class="ctrl"><span>Skala volume</span><div class="seg" data-c="scale"><button type="button" data-value="model" class="on">per model</button><button type="button" data-value="global">bersama</button></div></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="config.json + safetensors.total huggingface.co/api/models (riset R12)" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>GPT-2 small: lempeng embedding di dasar lebih besar dari kotak FFN mana pun. Porsi di readout: embedding 31,6% (token 31,0% + posisi 0,6%), attention 22,8%, FFN 45,5%.</li>
+        <li>Llama-3.1-8B: 32 lantai, FFN 70,2%, embedding + unembedding 13,1% (masing-masing 6,5%; tidak tied, lempeng atas padat). Attention 16,7%.</li>
+        <li>Qwen3-0.6B: total rumus 596.049.920 ✓ terhadap parameter unik, sementara API menulis 751.632.384 (lihat info).</li>
+        <li>Pilih "bersama" lalu bandingkan stories260K dan Llama-3.1-8B: dengan satu skala volume, menara 260 ribu parameter nyaris tak terlihat. Rasionya 8.030.261.248 ÷ 260.032 ≈ 30.882 kali.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     7. TIGA KELUARGA
+     ===================================================================== -->
+<section class="sec" id="s-tiga-keluarga" data-title="Tiga keluarga">
+  <h2>Tiga keluarga: encoder-only, decoder-only, encoder–decoder</h2>
+  <p>Dari sisi <b>blok</b>, ketiga keluarga hampir identik: self-attention + FFN dengan residual dan norm. Yang membedakan adalah <b>mask</b> attention dan, pada encoder–decoder, satu sublayer tambahan.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Keluarga</th><th>Blok</th><th>Mask self-attention</th><th>Contoh</th><th>Objektif (M14)</th></tr></thead>
+      <tbody>
+        <tr><td><span data-g="Encoder-only">Encoder-only</span></td><td>self-attention + FFN</td><td>penuh (dua arah)</td><td>BERT (post-LN: HF <code>BertSelfOutput</code> = <code>LayerNorm(hidden + input)</code>)</td><td>masked LM</td></tr>
+        <tr><td><span data-g="Decoder-only">Decoder-only</span></td><td>self-attention bermask + FFN</td><td>causal (segitiga bawah)</td><td>GPT-2, Llama, semua flagship 2026</td><td>token berikutnya</td></tr>
+        <tr><td>Encoder–decoder</td><td>encoder seperti encoder-only; decoder: self-attention causal + <b>cross-attention</b> ke keluaran encoder + FFN (3 sublayer, 3 norm)</td><td>encoder penuh; decoder causal; cross penuh \(T_{dec} \times T_{enc}\)</td><td>Transformer 2017, T5 (HF <code>T5LayerFF</code>: \(x + \text{dropout}(\mathrm{FF}(\mathrm{Norm}(x)))\), jadi pre-norm)</td><td>seq2seq</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Tiga keluarga arsitektur dan mask attention-nya: penuh untuk encoder-only, segitiga bawah untuk decoder-only, dan tiga mask untuk encoder-decoder">
+      <text class="t big" x="150" y="28" text-anchor="middle">Encoder-only</text>
+      <text class="t big" x="470" y="28" text-anchor="middle">Decoder-only</text>
+      <text class="t big" x="800" y="28" text-anchor="middle">Encoder–decoder</text>
+      <g id="g7-m1" class="f-violet">
+        <rect x="80" y="50" width="26" height="26"/><rect x="108" y="50" width="26" height="26"/><rect x="136" y="50" width="26" height="26"/><rect x="164" y="50" width="26" height="26"/><rect x="192" y="50" width="26" height="26"/>
+        <rect x="80" y="78" width="26" height="26"/><rect x="108" y="78" width="26" height="26"/><rect x="136" y="78" width="26" height="26"/><rect x="164" y="78" width="26" height="26"/><rect x="192" y="78" width="26" height="26"/>
+        <rect x="80" y="106" width="26" height="26"/><rect x="108" y="106" width="26" height="26"/><rect x="136" y="106" width="26" height="26"/><rect x="164" y="106" width="26" height="26"/><rect x="192" y="106" width="26" height="26"/>
+        <rect x="80" y="134" width="26" height="26"/><rect x="108" y="134" width="26" height="26"/><rect x="136" y="134" width="26" height="26"/><rect x="164" y="134" width="26" height="26"/><rect x="192" y="134" width="26" height="26"/>
+        <rect x="80" y="162" width="26" height="26"/><rect x="108" y="162" width="26" height="26"/><rect x="136" y="162" width="26" height="26"/><rect x="164" y="162" width="26" height="26"/><rect x="192" y="162" width="26" height="26"/>
+      </g>
+      <g class="f-violet">
+        <rect x="400" y="50" width="26" height="26"/>
+        <rect x="400" y="78" width="26" height="26"/><rect x="428" y="78" width="26" height="26"/>
+        <rect x="400" y="106" width="26" height="26"/><rect x="428" y="106" width="26" height="26"/><rect x="456" y="106" width="26" height="26"/>
+        <rect x="400" y="134" width="26" height="26"/><rect x="428" y="134" width="26" height="26"/><rect x="456" y="134" width="26" height="26"/><rect x="484" y="134" width="26" height="26"/>
+        <rect x="400" y="162" width="26" height="26"/><rect x="428" y="162" width="26" height="26"/><rect x="456" y="162" width="26" height="26"/><rect x="484" y="162" width="26" height="26"/><rect x="512" y="162" width="26" height="26"/>
+      </g>
+      <g class="f-muted" opacity="0.18">
+        <rect x="428" y="50" width="26" height="26"/><rect x="456" y="50" width="26" height="26"/><rect x="484" y="50" width="26" height="26"/><rect x="512" y="50" width="26" height="26"/>
+        <rect x="456" y="78" width="26" height="26"/><rect x="484" y="78" width="26" height="26"/><rect x="512" y="78" width="26" height="26"/>
+        <rect x="484" y="106" width="26" height="26"/><rect x="512" y="106" width="26" height="26"/><rect x="512" y="134" width="26" height="26"/>
+      </g>
+      <!-- enc-dec: encoder 3x3 penuh, decoder 3x3 causal, cross 3x3 penuh -->
+      <text class="s" x="682" y="54" text-anchor="middle">encoder</text>
+      <g class="f-violet"><rect x="652" y="62" width="19" height="19"/><rect x="673" y="62" width="19" height="19"/><rect x="694" y="62" width="19" height="19"/><rect x="652" y="83" width="19" height="19"/><rect x="673" y="83" width="19" height="19"/><rect x="694" y="83" width="19" height="19"/><rect x="652" y="104" width="19" height="19"/><rect x="673" y="104" width="19" height="19"/><rect x="694" y="104" width="19" height="19"/></g>
+      <text class="s" x="800" y="54" text-anchor="middle">decoder</text>
+      <g class="f-violet"><rect x="770" y="62" width="19" height="19"/><rect x="770" y="83" width="19" height="19"/><rect x="791" y="83" width="19" height="19"/><rect x="770" y="104" width="19" height="19"/><rect x="791" y="104" width="19" height="19"/><rect x="812" y="104" width="19" height="19"/></g>
+      <g class="f-muted" opacity="0.18"><rect x="791" y="62" width="19" height="19"/><rect x="812" y="62" width="19" height="19"/><rect x="812" y="83" width="19" height="19"/></g>
+      <text class="s" x="918" y="54" text-anchor="middle">cross</text>
+      <g class="f-acc" opacity="0.75"><rect x="888" y="62" width="19" height="19"/><rect x="909" y="62" width="19" height="19"/><rect x="930" y="62" width="19" height="19"/><rect x="888" y="83" width="19" height="19"/><rect x="909" y="83" width="19" height="19"/><rect x="930" y="83" width="19" height="19"/><rect x="888" y="104" width="19" height="19"/><rect x="909" y="104" width="19" height="19"/><rect x="930" y="104" width="19" height="19"/></g>
+      <text class="s" x="918" y="142" text-anchor="middle">T_dec × T_enc</text>
+      <text class="s" x="150" y="206" text-anchor="middle">setiap token melihat semua token</text>
+      <text class="s" x="470" y="206" text-anchor="middle">token ke-i hanya melihat 1…i</text>
+      <text class="s" x="800" y="162" text-anchor="middle">decoder: self causal + cross ke encoder</text>
+      <rect class="box" x="40" y="222" width="220" height="56" rx="10"/><text class="t" x="150" y="245" text-anchor="middle">self-attn + FFN</text><text class="s" x="150" y="265" text-anchor="middle">BERT · masked LM</text>
+      <rect class="box" x="360" y="222" width="220" height="56" rx="10"/><text class="t" x="470" y="245" text-anchor="middle">self-attn bermask + FFN</text><text class="s" x="470" y="265" text-anchor="middle">GPT-2, Llama · token berikutnya</text>
+      <rect class="box" x="660" y="196" width="280" height="82" rx="10"/><text class="t" x="800" y="219" text-anchor="middle">decoder: 3 sublayer, 3 norm</text><text class="s" x="800" y="239" text-anchor="middle">self causal → cross → FFN</text><text class="s" x="800" y="262" text-anchor="middle">Transformer 2017, T5 · seq2seq</text>
+      <text class="s" x="480" y="296" text-anchor="middle">ungu = boleh dilihat (self-attention) · merah muda = cross-attention · abu = dimask</text>
+    </svg>
+    <figcaption><b>Gambar 12.7.</b> Tiga keluarga dan mask-nya. Baris = query (token yang sedang dihitung), kolom = key. Mengapa decoder-only menang dibahas di <a href="../m14-pretraining-keluarga/index.html#s-decoder-menang">M14</a>; isi mask causal dan cross-attention di <a href="../m10-self-attention/index.html#s-mask">M10</a>.</figcaption>
+  </figure>
+
+  <p>Karena bloknya sama, <code>torch.nn.TransformerEncoderLayer</code> dengan <code>norm_first=True</code> dan mask causal persis sama dengan blok decoder-only pre-LN buatan sendiri. Hati-hati dengan bawaannya: <code>norm_first=False</code> (post-LN), <code>activation=relu</code>, <code>dropout=0.1</code>, <code>dim_feedforward=2048</code>, dan <code>batch_first=False</code>. Skrip berikut membangun satu blok pre-LN dari nol dan mencocokkannya dengan tiga implementasi acuan:</p>
+  <div class="code" data-lang="python" data-file="code/blok_transformer.py (potongan)" data-verif="dijalankan">
+<script type="text/plain">
+class Block(nn.Module):                                 # x = x + attn(ln1(x)); x = x + mlp(ln2(x))
+    def __init__(self, d, h, dff, approx="tanh"):
+        super().__init__()
+        self.h = h
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.qkv, self.o, self.mlp = nn.Linear(d, 3 * d), nn.Linear(d, d), MLP(d, dff, approx)
+
+    def attn(self, x, causal=True):
+        B, T, d = x.shape
+        q, k, v = (t.view(B, T, self.h, d // self.h).transpose(1, 2) for t in self.qkv(x).split(d, -1))
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=causal)
+        return self.o(y.transpose(1, 2).reshape(B, T, d))
+
+    def forward(self, x, causal=True):
+        x = x + self.attn(self.ln1(x), causal)          # stream tidak diganti, hanya ditambahi
+        return x + self.mlp(self.ln2(x))
+...
+mask = torch.full((T, T), float("-inf")).triu(1)[None, None]          # mask aditif causal (1, 1, T, T)
+a = ref(x, attention_mask=mask)                                       # ref = GPT2Block, bobot disalin (Conv1D → .T)
+...
+enc = nn.TransformerEncoderLayer(d, h, dff, dropout=0.0, activation="gelu", norm_first=True, batch_first=True).eval()
+</script>
+    <ol class="ann">
+      <li data-lines="15-16">Dua baris inti blok pre-LN: baca lewat norm, hitung, tambahkan.</li>
+      <li data-lines="11">Isi attention diserahkan ke <code>F.scaled_dot_product_attention</code> (M10); fokus modul ini adalah yang mengelilinginya.</li>
+      <li data-lines="18-19"><code>GPT2Block</code> dipanggil sendiri butuh mask causal 4D. Tanpa itu, backend eager melakukan attention dua arah tanpa peringatan; pada backend <code>sdpa</code> ia justru causal karena <code>is_causal</code> dipasang otomatis bila mask kosong. Mask causal GPT-2 dibuat di level model.</li>
+      <li data-lines="21">Pre-LN, dropout 0, batch-first, dan GELU <b>eksak</b> (karena <code>activation="gelu"</code>); blok pembandingnya memakai <code>approx="none"</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">GPT2Block(+mask causal 4D) vs Block dari nol: max|diff| = 9.5367431640625e-07
+GPT2Block(tanpa attention_mask) vs Block dua arah: 9.5367431640625e-07 | vs Block causal: 1.7518808841705322
+TransformerEncoderLayer(norm_first=True, causal) vs Block dari nol: max|diff| = 4.76837158203125e-07
+LlamaMLP vs SwiGLU dari nol: 0.0 | LlamaRMSNorm vs RMSNorm dari nol: 4.76837158203125e-07 | nn.RMSNorm(eps=1e-5) vs dari nol: 2.384185791015625e-07
+params mine 49984 ref 49984 12d^2+13d (dff=4d) 49984</pre>
+  <p>Baris kedua adalah jebakan nyata: <code>GPT2Block</code> tanpa mask cocok dengan blok <b>dua arah</b> (selisih 9,5 × 10⁻⁷), bukan dengan blok causal (selisih 1,75). Bobotnya acak dengan σ 0,2, \(d = 64\), \(h = 4\), \(d_{ff} = 256\), \(T = 10\).</p>
+</section>
+
+<!-- =====================================================================
+     8. BLOK MODERN
+     ===================================================================== -->
+<section class="sec" id="s-blok-modern" data-title="Blok modern">
+  <h2>Blok modern: empat generasi dalam satu tabel</h2>
+  <p>Gambar 12.3 sudah memperlihatkan tiga generasi pertama sebagai diagram. Sekarang kamu bisa membacanya sebagai angka. Ringkasan evolusinya:</p>
+  <ol>
+    <li><b>Transformer 2017:</b> post-LN, ReLU, \(d_{ff} = 4d\), bias di mana-mana, posisi sinusoidal, dropout 0,1, satu matriks berbagi untuk dua embedding dan proyeksi keluaran.</li>
+    <li><b>GPT-2 2019:</b> pre-LN + norm akhir, GELU tanh, tabel posisi terlatih 1.024, inisialisasi residual \(1/\sqrt N\), dropout 0,1, tied.</li>
+    <li><b>Gaya Llama 2023–2025:</b> pre-RMSNorm (\(\epsilon\) 1e-5 atau 1e-6), RoPE (M11), SwiGLU atau GeGLU dengan rasio 2,67–4, GQA (M17), tanpa bias, dropout 0, tied hanya di model kecil. Kadang ditambah QK-norm (Qwen3, OLMo 2), norm di sekeliling sublayer (Gemma 3, OLMo 2), atau logit soft-capping (Gemma 4: <code>final_logit_softcapping</code> 30).</li>
+    <li><b>Flagship terbuka akhir 2026:</b> mixer urutan hibrida (linear attention seperti Gated DeltaNet atau KDA berselang dengan attention penuh, atau attention jarang terindeks; <a href="../m18-attention-sejuta-token/index.html#s-hibrida">M18</a>), MoE sangat jarang menggantikan FFN (<a href="../m19-mixture-of-experts/index.html#s-sangat-jarang">M19</a>), RMSNorm tetap, dan jalur residual yang tidak lagi polos (bagian berikut).</li>
+  </ol>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 520" role="img" aria-label="Tabel evolusi blok Transformer dari 2017 sampai 2026, baris per komponen, sel yang berubah dari generasi sebelumnya disorot">
+      <g class="f-muted" opacity="0.10"><rect x="4" y="4" width="952" height="42" rx="8"/></g>
+      <text class="t" x="14" y="30">Komponen</text>
+      <text class="t" x="250" y="24" text-anchor="middle">Transformer 2017</text><text class="s" x="250" y="40" text-anchor="middle">base</text>
+      <text class="t" x="450" y="24" text-anchor="middle">GPT-2 2019</text><text class="s" x="450" y="40" text-anchor="middle">small</text>
+      <text class="t" x="650" y="24" text-anchor="middle">Gaya Llama</text><text class="s" x="650" y="40" text-anchor="middle">2023–2025</text>
+      <text class="t" x="852" y="24" text-anchor="middle">Flagship terbuka</text><text class="s" x="852" y="40" text-anchor="middle">akhir 2026</text>
+      <!-- sorotan: sel yang berubah dari kolom sebelumnya -->
+      <g class="f-acc" opacity="0.13">
+        <rect x="352" y="52" width="196" height="34"/><rect x="552" y="52" width="196" height="34"/><rect x="752" y="52" width="200" height="34"/>
+        <rect x="352" y="88" width="196" height="34"/><rect x="552" y="88" width="196" height="34"/><rect x="752" y="88" width="200" height="34"/>
+        <rect x="352" y="124" width="196" height="34"/><rect x="552" y="124" width="196" height="34"/>
+        <rect x="552" y="160" width="196" height="34"/>
+        <rect x="552" y="196" width="196" height="34"/>
+        <rect x="352" y="232" width="196" height="34"/><rect x="552" y="232" width="196" height="34"/><rect x="752" y="232" width="200" height="34"/>
+        <rect x="552" y="268" width="196" height="34"/>
+        <rect x="552" y="304" width="196" height="34"/>
+        <rect x="552" y="340" width="196" height="34"/><rect x="752" y="340" width="200" height="34"/>
+        <rect x="352" y="376" width="196" height="50"/><rect x="752" y="376" width="200" height="50"/>
+        <rect x="552" y="428" width="196" height="34"/><rect x="752" y="428" width="200" height="34"/>
+        <rect x="352" y="464" width="196" height="34"/><rect x="552" y="464" width="196" height="34"/><rect x="752" y="464" width="200" height="34"/>
+      </g>
+      <g class="ln" opacity="0.5"><path d="M4 50H956M4 86H956M4 122H956M4 158H956M4 194H956M4 230H956M4 266H956M4 302H956M4 338H956M4 374H956M4 426H956M4 462H956M4 498H956"/></g>
+      <text class="t" x="14" y="73">Mixer urutan</text><text class="s" x="250" y="73" text-anchor="middle">MHA 8 head, enc–dec</text><text class="s" x="450" y="73" text-anchor="middle">MHA 12 head, causal</text><text class="s" x="650" y="73" text-anchor="middle">GQA (Llama-3.1-8B 32/8)</text><text class="s" x="852" y="67" text-anchor="middle">hibrida linear + penuh,</text><text class="s" x="852" y="81" text-anchor="middle">atau attention jarang (M18)</text>
+      <text class="t" x="14" y="109">Posisi</text><text class="s" x="250" y="109" text-anchor="middle">sinusoidal + embedding</text><text class="s" x="450" y="109" text-anchor="middle">tabel terlatih 1.024</text><text class="s" x="650" y="109" text-anchor="middle">RoPE di q, k (M11)</text><text class="s" x="852" y="109" text-anchor="middle">RoPE parsial (Qwen4: 0,25)</text>
+      <text class="t" x="14" y="145">Letak norm</text><text class="s" x="250" y="145" text-anchor="middle">post-LN</text><text class="s" x="450" y="145" text-anchor="middle">pre-LN + ln_f</text><text class="s" x="650" y="139" text-anchor="middle">pre-norm; Gemma 3 dan</text><text class="s" x="650" y="153" text-anchor="middle">OLMo 2 menambah norm</text><text class="s" x="852" y="145" text-anchor="middle">pre-norm</text>
+      <text class="t" x="14" y="181">Jenis norm (ε)</text><text class="s" x="250" y="181" text-anchor="middle">LayerNorm</text><text class="s" x="450" y="181" text-anchor="middle">LayerNorm 1e-5</text><text class="s" x="650" y="181" text-anchor="middle">RMSNorm 1e-5 / 1e-6</text><text class="s" x="852" y="175" text-anchor="middle">RMSNorm 1e-6 (V4-Flash,</text><text class="s" x="852" y="189" text-anchor="middle">Qwen4), 1e-5 (Kimi K3)</text>
+      <text class="t" x="14" y="217">QK-norm</text><text class="s" x="250" y="217" text-anchor="middle">—</text><text class="s" x="450" y="217" text-anchor="middle">—</text><text class="s" x="650" y="217" text-anchor="middle">Qwen3, OLMo 2, Gemma 3</text><text class="s" x="852" y="217" text-anchor="middle">sebagian model</text>
+      <text class="t" x="14" y="253">FFN</text><text class="s" x="250" y="253" text-anchor="middle">ReLU, 4d (2.048)</text><text class="s" x="450" y="253" text-anchor="middle">GELU tanh, 4d (3.072)</text><text class="s" x="650" y="253" text-anchor="middle">SwiGLU/GeGLU, 2,67–4d</text><text class="s" x="852" y="253" text-anchor="middle">MoE sangat jarang (M19)</text>
+      <text class="t" x="14" y="289">Bias</text><text class="s" x="250" y="289" text-anchor="middle">ya</text><text class="s" x="450" y="289" text-anchor="middle">ya</text><text class="s" x="650" y="289" text-anchor="middle">tidak</text><text class="s" x="852" y="289" text-anchor="middle">tidak</text>
+      <text class="t" x="14" y="325">Dropout</text><text class="s" x="250" y="325" text-anchor="middle">0,1</text><text class="s" x="450" y="325" text-anchor="middle">0,1</text><text class="s" x="650" y="325" text-anchor="middle">0</text><text class="s" x="852" y="325" text-anchor="middle">0</text>
+      <text class="t" x="14" y="361">Weight tying</text><text class="s" x="250" y="361" text-anchor="middle">ya (embedding × √d)</text><text class="s" x="450" y="361" text-anchor="middle">ya</text><text class="s" x="650" y="361" text-anchor="middle">model kecil ya, besar tidak</text><text class="s" x="852" y="361" text-anchor="middle">tidak (V4-Flash, K3, Qwen4)</text>
+      <text class="t" x="14" y="404">Jalur residual</text><text class="s" x="250" y="404" text-anchor="middle">x + F, lalu LN</text><text class="s" x="450" y="404" text-anchor="middle">x + F(LN(x))</text><text class="s" x="650" y="404" text-anchor="middle">sama</text>
+      <g data-tip="mHC (DeepSeek-V4): stream 4 cabang, matriks campur doubly stochastic"><rect class="box cyan" x="764" y="384" width="5" height="18"/><rect class="box cyan" x="771" y="384" width="5" height="18"/><rect class="box cyan" x="778" y="384" width="5" height="18"/><rect class="box cyan" x="785" y="384" width="5" height="18"/><text class="s" x="778" y="418" text-anchor="middle">mHC</text></g>
+      <g data-tip="Block AttnRes (Kimi K3): attention atas keluaran lapis-lapis sebelumnya"><path class="ln violet" d="M826 402Q846 378 866 402M836 402Q846 388 856 402"/><text class="s" x="846" y="418" text-anchor="middle">AttnRes</text></g>
+      <g data-tip="Gated Residual (Qwen4-35B-A3B): 4 cabang + gerbang elementwise"><rect class="box green" x="900" y="384" width="5" height="18"/><rect class="box green" x="907" y="384" width="5" height="18"/><rect class="box green" x="914" y="384" width="5" height="18"/><rect class="box green" x="921" y="384" width="5" height="18"/><circle cx="934" cy="393" r="5" class="box acc"/><text class="s" x="916" y="418" text-anchor="middle">GR</text></g>
+      <text class="t" x="14" y="449">Pengatur logit</text><text class="s" x="250" y="449" text-anchor="middle">—</text><text class="s" x="450" y="449" text-anchor="middle">—</text><text class="s" x="650" y="449" text-anchor="middle">soft-capping (Gemma 4: 30)</text><text class="s" x="852" y="449" text-anchor="middle">—</text>
+      <text class="t" x="14" y="485">Contoh total</text><text class="s m" x="250" y="485" text-anchor="middle">65M (base)</text><text class="s m" x="450" y="485" text-anchor="middle">124.439.808</text><text class="s m" x="650" y="485" text-anchor="middle">8.030.261.248</text><text class="s" x="852" y="485" text-anchor="middle">ratusan miliar–triliunan</text>
+      <text class="s" x="480" y="514" text-anchor="middle">sel bersorot = berubah dibanding kolom sebelumnya · sumber per sel: config.json dan paper di Referensi</text>
+    </svg>
+    <figcaption><b>Gambar 12.8.</b> Evolusi blok 2017 → 2026, baris demi baris. Kolom 2026 merangkum config DeepSeek-V4-Flash, Kimi K3, dan Qwen4-35B-A3B; baris "jalur residual" dirinci di bagian berikut. Data dibaca riset R12 pada 24 Des 2026.</figcaption>
+  </figure>
+  <p class="src-date" data-sumber="Vaswani dkk. 2017; paper + config GPT-2; LLaMA; config Llama-3.1-8B, Qwen3, Gemma 4, OLMo 2, DeepSeek-V4-Flash, Kimi-K3, Qwen4-35B-A3B" data-tanggal="24 Des 2026"></p>
+  <p>Dua catatan untuk membaca config model baru. Pertama, nama modul tidak selalu jujur: <code>post_attention_layernorm</code> di Llama adalah pre-norm untuk FFN. Kedua, aktivasi baru terus muncul di config. Kimi K3 menulis <code>hidden_act: situ</code>, yaitu SiTU-GLU dari laporan teknisnya: \(\big[\beta_1\tanh(W_gx/\beta_1) \odot \sigma(W_gx)\big] \odot \big[\beta_2\tanh(W_ux/\beta_2)\big]\) dengan \(\beta_1 = 4\) dan \(\beta_2 = 25\) (config <code>activation_situ_beta</code> 4,0 dan <code>activation_situ_linear_beta</code> 25,0). Keluarannya terbatas \(|f| \le \beta_1\beta_2 = 100\) untuk menekan ledakan aktivasi, sedangkan SwiGLU tidak terbatas.</p>
+  <div class="callout industry">
+    <p>Semua flagship terbuka 2026 yang config-nya dibuka riset ini memakai RMSNorm pre-norm, FFN bergerbang (sebagian besar di dalam expert MoE), tanpa bias, dropout 0, dan unembedding yang tidak tied. Yang masih aktif diteliti: letak norm tambahan, jalur residual, dan aktivasi baru. Membandingkan model kini lebih banyak berarti membaca baris-baris kecil di config daripada mencari arsitektur yang sama sekali berbeda. Latihan membedah config lengkap ada di <a href="../m20-bedah-model-terbuka/index.html#s-baca-config">M20</a>.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     9. JALUR RESIDUAL 2026
+     ===================================================================== -->
+<section class="sec" id="s-residual-2026" data-title="Residual 2026">
+  <h2>Jalur residual 2026: ketika \(x + f(x)\) tidak lagi polos</h2>
+  <p>Selama hampir sepuluh tahun, jalur residual hanyalah penjumlahan dengan bobot 1. Pada 2025–2026 tiga laboratorium mengubahnya. Masalah yang mereka sebut serupa dengan kutukan kedalaman di bagian normalisasi: menjumlahkan semua keluaran dengan bobot 1 membuat stream tumbuh dan sumbangan tiap lapis "terencerkan". Bagian ini cukup memberi gagasan, rumus inti, dan model pemakainya. Ini pengetahuan paling baru dan paling mudah berubah di modul ini; semua angka di bawah adalah <b>klaim penulis</b> pada kondisi eksperimen masing-masing.</p>
+
+  <h3>Hyper-Connections dan mHC</h3>
+  <p><b>Hyper-Connections</b> (HC; Zhu dkk., arXiv 2409.19606) melebarkan stream dari \(d\) menjadi \(n \times d\): \(n\) cabang (expansion rate) yang berjalan berdampingan. Satu lapis menjadi (pers. 3 di paper mHC):</p>
+  $$\mathbf{x}_{l+1} = \mathcal{H}^{res}_l\,\mathbf{x}_l + \mathcal{H}^{post\top}_l\,\mathcal{F}\big(\mathcal{H}^{pre}_l\,\mathbf{x}_l,\ \mathcal{W}_l\big).$$
+  <dl class="eq-explain">
+    <dt>\(\mathcal{H}^{res}_l \in \mathbb{R}^{n \times n}\)</dt><dd>mencampur \(n\) cabang stream satu sama lain</dd>
+    <dt>\(\mathcal{H}^{pre}_l \in \mathbb{R}^{1 \times n}\)</dt><dd>mengumpulkan \(n\) cabang menjadi input sublayer \(\mathcal{F}\) (bobot baca)</dd>
+    <dt>\(\mathcal{H}^{post}_l \in \mathbb{R}^{1 \times n}\)</dt><dd>menyebar keluaran sublayer kembali ke cabang (bobot tulis)</dd>
+  </dl>
+  <p>Residual biasa adalah kasus \(n = 1\) dengan semua \(\mathcal{H} = 1\). <b>mHC</b> (Xie dkk., DeepSeek; arXiv 2512.24880, v1 31 Des 2025) melihat masalah pada HC: perkalian \(\prod \mathcal{H}^{res}\) di sepanjang lapis tidak menjaga rata-rata fitur, sehingga sinyal bisa membesar atau mengecil tanpa batas. Solusinya: proyeksikan \(\mathcal{H}^{res}_l\) ke <b>Birkhoff polytope</b>, himpunan matriks <i>doubly stochastic</i> (entri non-negatif, tiap baris dan kolom berjumlah 1), dengan algoritma Sinkhorn–Knopp. Maka \(\mathcal{H}^{res}\mathbf{x}\) adalah kombinasi konveks, rata-rata fitur terjaga, dan hasil kali matriks doubly stochastic tetap doubly stochastic.</p>
+  <p><b>Sinkhorn–Knopp yang bisa dihitung tangan.</b> Mulai dari \(A = \begin{pmatrix} 2 &amp; 1 \\ 1 &amp; 1 \end{pmatrix}\). Normalkan baris: \(\begin{pmatrix} 2/3 &amp; 1/3 \\ 1/2 &amp; 1/2 \end{pmatrix}\). Normalkan kolom (jumlahnya 7/6 dan 5/6): \(\begin{pmatrix} 4/7 &amp; 2/5 \\ 3/7 &amp; 3/5 \end{pmatrix}\). Ulangi baris → kolom → baris…; hasilnya konvergen ke \(\begin{pmatrix} 0{,}5858 &amp; 0{,}4142 \\ 0{,}4142 &amp; 0{,}5858 \end{pmatrix}\). Mengapa angka itu? Penskalaan baris dan kolom tidak mengubah rasio silang \(A_{11}A_{22}/(A_{12}A_{21}) = 2\). Matriks doubly stochastic simetris \(\begin{pmatrix} p &amp; 1-p \\ 1-p &amp; p \end{pmatrix}\) dengan rasio silang 2 memenuhi \(p^2/(1-p)^2 = 2\), jadi \(p/(1-p) = \sqrt 2\) dan \(p = 0{,}585786\).</p>
+  <p>Klaim penulis: overhead waktu tambahan hanya 6,7% untuk \(n = 4\) (training internal skala besar). Pemakai: DeepSeek-V4; config <code>DeepSeek-V4-Flash</code> menulis <code>hc_mult: 4</code>, <code>hc_sinkhorn_iters: 20</code>, <code>hc_eps: 1e-06</code>.</p>
+
+  <h3>Attention Residuals</h3>
+  <p><b>AttnRes</b> (Kimi Team, arXiv 2603.15031, 16 Mar 2026) berangkat dari pengamatan bahwa jumlah berbobot 1 "causes uncontrolled hidden-state growth with depth, progressively diluting each layer's contribution". Mereka mengganti jumlah itu dengan <b>softmax attention di sepanjang kedalaman</b>. Untuk lapis \(l\), pseudo-query \(\mathbf{q}_l = \mathbf{w}_l \in \mathbb{R}^d\) adalah parameter terlatih (satu vektor per lapis); key = value = embedding token untuk \(i = 0\) dan keluaran lapis \(i\) untuk \(1 \le i \le l - 1\) (laporan teknis Kimi K3 §2.2, pers. 8–9):</p>
+  $$\phi(\mathbf{q}, \mathbf{k}) = \exp\big(\mathbf{q}^\top \mathrm{RMSNorm}(\mathbf{k})\big), \qquad \alpha_{i \to l} = \frac{\phi(\mathbf{q}_l, \mathbf{k}_i)}{\sum_{j=0}^{l-1}\phi(\mathbf{q}_l, \mathbf{k}_j)}, \qquad \mathbf{h}_l = \sum_{i=0}^{l-1}\alpha_{i \to l}\,\mathbf{v}_i.$$
+  <p>RMSNorm di dalam \(\phi\) mencegah lapis berkeluaran besar mendominasi bobot. Pada <b>Block AttnRes</b>, \(L\) lapis dibagi menjadi \(N\) blok; di dalam blok keluaran tetap dijumlahkan, dan attention hanya dilakukan atas \(N\) ringkasan blok, sehingga memori turun dari \(O(Ld)\) ke \(O(Nd)\). Klaim penulis: Block AttnRes menyamai loss baseline yang dilatih dengan compute 1,25× lebih besar, dengan overhead latensi inferensi di bawah 2%, diuji pada Kimi Linear 48B total / 3B aktif dengan 1,4T token. Pemakai: Kimi K3 (laporan teknis arXiv 2607.24653; config <code>attn_res_block_size: 12</code>). K3 mengklaim efisiensi scaling ±2,5× Kimi K2 dari gabungan beberapa perubahan; sumbangan AttnRes sendiri tidak dipisahkan dalam klaim itu.</p>
+
+  <h3>Gated Residual</h3>
+  <p><b>Gated Residual</b> (GR; Qiu dkk., Qwen, arXiv 2608.30320, 31 Agu 2026) dijelaskan dalam paper arsitektur Qwen3.8-Next: "The residual stream is widened to four branches and read through an elementwise gate". Dibanding HC/mHC, bobot baca diperhalus menjadi satu bobot per cabang <b>per kanal</b>, bobot tulis tetap skalar per cabang, dan operator pencampur \(\mathcal{H}^{res}\) dibuang demi efisiensi memori. Ablasi Tabel 5 mereka (MoE 25B-A3B, 560B token, 4 cabang) melaporkan loss pre-norm 1,617, mHC statis 1,596, mHC dinamis 1,594, dan GR 1,590, dengan rata-rata benchmark 50,91 / 52,49 / 54,47 / 54,66. Pemakai: Qwen4-35B-A3B; model card-nya menulis "Gated Residual: Number of Branches: 4, Bottleneck Rank: 256" (config <code>hc_count: 4</code>, <code>hc_lowrank: 256</code>).</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 290" role="img" aria-label="Tiga panel jalur residual: residual polos dengan bobot satu, stream lebar empat cabang untuk mHC dan Gated Residual, dan attention atas keluaran lapis sebelumnya untuk AttnRes">
+      <defs><marker id="ah-g9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t big" x="160" y="26" text-anchor="middle">(a) residual polos</text>
+      <text class="t big" x="480" y="26" text-anchor="middle">(b) mHC · Gated Residual</text>
+      <text class="t big" x="800" y="26" text-anchor="middle">(c) Attention Residuals</text>
+      <!-- (a) -->
+      <path class="ln cyan" d="M160 258V50" marker-end="url(#ah-g9)" style="stroke-width:4"/>
+      <rect class="box green" x="40" y="172" width="80" height="30" rx="7"/><text class="t" x="80" y="192" text-anchor="middle">F₁</text>
+      <rect class="box violet" x="40" y="104" width="80" height="30" rx="7"/><text class="t" x="80" y="124" text-anchor="middle">F₂</text>
+      <path class="ln" d="M160 230H80V204" marker-end="url(#ah-g9)"/><path class="ln" d="M120 182H150" marker-end="url(#ah-g9)"/>
+      <path class="ln" d="M160 160H80V136" marker-end="url(#ah-g9)"/><path class="ln" d="M120 114H150" marker-end="url(#ah-g9)"/>
+      <text class="s m" x="196" y="186">+1</text><text class="s m" x="196" y="118">+1</text>
+      <text class="s" x="160" y="278" text-anchor="middle">x_L = x₀ + Σ f_l (bobot 1)</text>
+      <!-- (b) -->
+      <path class="ln cyan" d="M444 258V50"/><path class="ln cyan" d="M464 258V50"/><path class="ln cyan" d="M484 258V50"/><path class="ln cyan" d="M504 258V50" marker-end="url(#ah-g9)"/>
+      <text class="s" x="474" y="44" text-anchor="middle">n = 4 cabang</text>
+      <rect class="box acc" x="430" y="206" width="88" height="20" rx="5"/><text class="s" x="474" y="220" text-anchor="middle">H_res: campur</text>
+      <rect class="box green" x="340" y="150" width="64" height="30" rx="7"/><text class="t" x="372" y="170" text-anchor="middle">F</text>
+      <path class="ln" d="M444 192H372V182" marker-end="url(#ah-g9)"/><text class="s" x="384" y="206">H_pre: baca</text>
+      <path class="ln" d="M404 165H440" marker-end="url(#ah-g9)"/><text class="s" x="380" y="140">H_post: tulis</text>
+      <text class="s" x="560" y="120">mHC: H_res doubly stochastic</text>
+      <text class="s" x="560" y="138">(Sinkhorn–Knopp; DeepSeek-V4)</text>
+      <text class="s" x="560" y="176">GR: baca lewat gerbang per kanal,</text>
+      <text class="s" x="560" y="194">tanpa H_res (Qwen4-35B-A3B)</text>
+      <text class="s" x="480" y="278" text-anchor="middle">stream n × d dengan bobot baca, tulis, campur</text>
+      <!-- (c) -->
+      <rect class="box cyan" x="700" y="226" width="64" height="24" rx="6"/><text class="s" x="732" y="242" text-anchor="middle">emb</text>
+      <rect class="box green" x="700" y="186" width="64" height="24" rx="6"/><text class="s" x="732" y="202" text-anchor="middle">f₁</text>
+      <rect class="box green" x="700" y="146" width="64" height="24" rx="6"/><text class="s" x="732" y="162" text-anchor="middle">f₂</text>
+      <rect class="box green" x="700" y="106" width="64" height="24" rx="6"/><text class="s" x="732" y="122" text-anchor="middle">f₃</text>
+      <rect class="box violet" x="840" y="60" width="92" height="30" rx="7"/><text class="t" x="886" y="80" text-anchor="middle">lapis l</text>
+      <path class="ln violet" d="M764 238Q860 200 880 92" style="stroke-width:1.2"/><path class="ln violet" d="M764 198Q850 170 878 92" style="stroke-width:2.2"/><path class="ln violet" d="M764 158Q840 140 876 92" style="stroke-width:1.6"/><path class="ln violet" d="M764 118Q830 110 874 92" style="stroke-width:3"/>
+      <text class="s" x="800" y="46" text-anchor="middle">α = softmax(w_lᵀ RMSNorm(k))</text>
+      <text class="s" x="800" y="278" text-anchor="middle">h_l = Σ α_i→l · v_i (Block AttnRes: Kimi K3)</text>
+    </svg>
+    <figcaption><b>Gambar 12.9.</b> Tiga bentuk jalur residual. (a) Jumlah dengan bobot 1. (b) Stream lebar \(n\) cabang dengan bobot baca, tulis, dan campur (mHC membatasi pencampur menjadi doubly stochastic; GR membuangnya dan membaca lewat gerbang per kanal). (c) Attention atas keluaran lapis-lapis sebelumnya dengan pseudo-query per lapis. Diringkas dari arXiv 2512.24880, 2603.15031, 2607.24653, dan 2608.30320.</figcaption>
+  </figure>
+
+  <div class="callout note">
+    <p><b>Kabar 2026, dibaca dengan hati-hati.</b> Angka efisiensi di atas (overhead mHC 6,7%; compute setara 1,25× untuk Block AttnRes; loss GR 1,590 vs mHC dinamis 1,594) berasal dari protokol, model, dan data yang berbeda, jadi <b>tidak boleh dibandingkan satu sama lain</b> dalam satu grafik. Yang bisa dipegang: tiga flagship terbuka akhir 2026 (DeepSeek-V4, Kimi K3, Qwen4-35B-A3B) memakai jalur residual yang tidak polos, sementara arsitektur blok lainnya tetap pre-RMSNorm. Detail yang belum terbaca dari sumber primer: persamaan lengkap gerbang GR, batasan \(\mathcal{H}^{pre}\) dan \(\mathcal{H}^{post}\) di mHC, dan arti persis satuan <code>attn_res_block_size</code>.</p>
+  </div>
+  <p class="src-date" data-sumber="arXiv 2409.19606, 2512.24880, 2603.15031, 2607.24653, 2608.30320; config.json DeepSeek-V4-Flash, Kimi-K3, Qwen4-35B-A3B; model card Qwen4-35B-A3B" data-tanggal="24 Des 2026"></p>
+</section>
+
+<!-- =====================================================================
+     10. SEPANJANG KEDALAMAN
+     ===================================================================== -->
+<section class="sec" id="s-sepanjang-kedalaman" data-title="Sepanjang kedalaman">
+  <h2>Apa yang berubah sepanjang kedalaman</h2>
+  <p>Bagian ini memakai semua konsep sebelumnya pada model sungguhan. Pertanyaannya: bila stream adalah jumlah, sublayer mana yang menulis jawaban, dan kapan jawaban itu muncul?</p>
+
+  <h3>Direct logit attribution</h3>
+  <p>Stories260K memakai RMSNorm akhir dan unembedding yang tied dengan embedding \(E\). Logit token \(t\) adalah</p>
+  $$\text{logit}_t = E[t] \cdot \Big(g_{final} \odot \frac{x_L}{s}\Big), \qquad s = \sqrt{\overline{x_L^2} + \epsilon}.$$
+  <p>Skala \(s\) dihitung dari stream lengkap. Bila \(s\) <b>dibekukan</b> pada nilai itu, logit menjadi fungsi linear dari \(x_L\). Substitusikan \(x_L = x_0 + \sum_\ell (a_\ell + m_\ell)\), lalu pecah perkalian titiknya:</p>
+  $$\text{logit}_t = \sum_{c\,\in\,\{x_0,\ a_0,\ m_0,\ \dots,\ a_4,\ m_4\}} \Big(\frac{g_{final} \odot c}{s}\Big) \cdot E[t].$$
+  <p>Setiap suku adalah <i>direct logit attribution</i> (DLA) satu komponen: seberapa besar komponen itu langsung mendorong token \(t\). Untuk model 5 lapis ada 11 suku, dan jumlahnya sama dengan logit asli (selisih 1,5 × 10⁻⁷ pada contoh di bawah). Untuk LayerNorm (GPT-2), tiap komponen juga dikurangi rata-ratanya sendiri dan \(\beta\) menjadi suku tetap; tetap linear bila \(\sigma\) dibekukan. Metode ini, beserta logit lens dan ablasi, dibahas tuntas di <a href="../m41-interp-dasar/index.html#s-logit-lens">M41</a>; di sini kita memakainya untuk melihat isi blok.</p>
+
+  <h3>stories260K pada 120 cerita korpus</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Komponen</th><th>emb</th><th>attn0</th><th>mlp0</th><th>attn1</th><th>mlp1</th><th>attn2</th><th>mlp2</th><th>attn3</th><th>mlp3</th><th>attn4</th><th>mlp4</th></tr></thead>
+      <tbody>
+        <tr><td>Norma keluaran rata-rata</td><td>1,99</td><td>1,29</td><td>1,67</td><td>1,17</td><td>2,20</td><td>1,32</td><td>2,86</td><td>2,03</td><td>4,06</td><td>2,59</td><td>6,18</td></tr>
+        <tr><td>DLA ke token benar</td><td>0,70</td><td>0,71</td><td>0,94</td><td>0,32</td><td>1,32</td><td>0,54</td><td>1,78</td><td>0,66</td><td>2,84</td><td>0,73</td><td>4,28</td></tr>
+        <tr><td>Loss bila dinolkan (dasar 1,2856)</td><td>—</td><td>1,602</td><td>1,989</td><td>1,718</td><td>2,089</td><td>1,436</td><td>1,826</td><td>1,509</td><td>1,903</td><td>1,506</td><td>2,029</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="code/residual_stream_stories.py --korpus 120: stories260K pada 120 cerita pertama korpus260k, 23.872 posisi, BOS dikecualikan" data-tanggal="25 Des 2026"></p>
+  <p>Kolom emb pada baris pertama adalah norma embedding. Dari total DLA rata-rata 14,81, FFN menyumbang 11,16 (75%), attention 2,96 (20%), dan embedding 0,70 (5%). Di setiap lapis, mematikan FFN merusak lebih banyak daripada mematikan attention. Sublayer paling penting menurut ablasi adalah mlp1, mlp4, dan mlp0; yang paling tidak penting attn2. Satu peringatan: DLA hanya mengukur efek <b>langsung</b>. Attention lapis awal bisa penting secara tidak langsung karena menyiapkan informasi untuk FFN sesudahnya; itulah sebabnya urutan ablasi tidak sama dengan urutan DLA. Ini pratinjau untuk M41, bukan klaim umum untuk semua LLM.</p>
+  <p><b>Satu prompt, satu token.</b> Untuk "Once upon a time" (ids [1, 403, 407, 261, 378]), P(<code>,</code>) = 0,9688 dan logit-nya 17,799 = emb 0,428 + attn0 0,513 + mlp0 1,387 + attn1 0,201 + mlp1 3,003 + attn2 0,786 + mlp2 1,965 + attn3 1,119 + mlp3 4,175 + attn4 −0,249 + mlp4 4,472. Ablasi: mematikan mlp0 menjatuhkan P(<code>,</code>) ke 0,039 (top-1 berganti ke <code>&nbsp;a</code> dengan 0,392); mlp3 ke 0,606; mlp4 ke 0,796. Sublayer lain mengubahnya kurang dari 0,06, dan attn1, attn2, serta attn4 justru sedikit menaikkannya. Norma stream di posisi terakhir: 2,736 → 4,019 → 5,484 → 7,332 → 10,628 → 12,686. Logit lens untuk <code>,</code>: praktis 0 sesudah embedding, lapis 0, dan lapis 1, lalu 0,664 sesudah lapis 2, 0,887 sesudah lapis 3, dan 0,969 di akhir.</p>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-perjalanan-token.png" src="../../videos/v-perjalanan-token.mp4" aria-label="Video: perjalanan satu token menembus stories260K, dari embedding sampai token berikutnya"></video>
+    <figcaption><b>Video 154 detik, bernarasi.</b> Prompt yang sama, dihitung dengan library LM yang sama dengan lab di bawah. Token "·time" (baris 378 E) masuk dengan norma 2,736. Blok 0 menambahkan attention (rata-rata 8 head) lalu FFN (neuron 34 paling aktif), sampai normanya 4,019. Lapis 1–4 membawanya ke 12,686, dan logit lens berpindah dari "·time" ke "," (0,66 → 0,89 → 0,97). Logit "," 17,799 dipecah menjadi 11 sumbangan, lalu unembedding memakai E yang sama dan "," menang dengan 0,9688. Penutupnya membandingkan stories260K (260.032 parameter) dengan Llama-3.1-8B (8.030.261.248). Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-residual-stream" data-tags="2D, model nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Menelusuri Residual Stream</h3></div>
+    <p class="lab-goal">Yang harus disadari: prediksi dibangun bertahap; stream adalah jumlah yang bisa dipecah menjadi 11 sumbangan; dan beberapa sublayer jauh lebih penting daripada yang lain. Semua angka dihitung langsung oleh model stories260K di browser.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="tok" aria-label="Token teks; klik token untuk memilih posisi yang dianalisis"></canvas>
+        <canvas data-role="heat" aria-label="Peta norma residual stream: baris = embedding dan sesudah tiap lapis, kolom = token"></canvas>
+        <div class="stage-grid">
+          <canvas data-role="dla" aria-label="Sumbangan langsung sebelas komponen ke logit token target"></canvas>
+          <canvas data-role="lens" aria-label="Peluang token target sesudah tiap lapis menurut logit lens"></canvas>
+        </div>
+        <p class="stage-cap"><b>Atas:</b> klik token (atau kolom peta) untuk memilih posisi. <b>Peta:</b> norma stream per lapis (kuning = besar, ungu = kecil). <b>Panel DLA:</b> 11 sumbangan langsung ke logit target; judul panel membandingkan jumlahnya dengan logit asli, batang abu = sublayer yang dimatikan. <b>Panel logit lens:</b> peluang target bila stream dibaca sesudah tiap lapis.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Teks (bahasa Inggris)</span><input type="text" data-c="text" value="Once upon a time" maxlength="240" aria-label="Teks untuk model"></label>
+        <label class="ctrl"><span>Token target di posisi terpilih</span><select data-c="target"></select></label>
+        <div class="ctrl"><span>Matikan sublayer (nolkan keluarannya)</span><div class="m12-abl" data-role="abl"></div></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="reset">Nyalakan semua</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="karpathy/tinyllamas stories260K, lisensi MIT (assets/models/stories260k.NOTICE.md), dijalankan library LM" data-tanggal="diunduh 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Default "Once upon a time", posisi terakhir (<code>&nbsp;time</code>): target <code>,</code> dengan peluang 0,9688. Batang terbesar mlp4, mlp3, lalu mlp1 (sekitar 4,5; 4,2; 3,0 pada sumbu; angka persisnya 4,472, 4,175, 3,003 ada di keluaran skrip di bawah lab); attn4 satu-satunya yang negatif. Jumlah 11 batang = 17,799 = logit asli (judul panel dan readout).</li>
+        <li>Matikan mlp0: peluang <code>,</code> jatuh ke 0,0392 dan top-1 berganti ke <code>&nbsp;a</code> (0,3918). Nyalakan lagi, lalu matikan attn1: peluang <code>,</code> justru naik ke 0,9868.</li>
+        <li>Lihat logit lens: <code>,</code> hampir 0 sampai lapis 1, lalu melompat ke sekitar 0,66 sesudah lapis 2 dan 0,89 sesudah lapis 3 (persisnya 0,6643 dan 0,8874 di keluaran skrip). Panel info: norma stream posisi terakhir naik 2,736 → 12,686; di peta, kolom BOS sudah 8,2 sesudah lapis 0 (posisi khusus).</li>
+        <li>Ketik "Tom had a red ball": target <code>.</code> dengan peluang 0,6127 (logit 12,218). Kata " red" ternyata dipotong tokenizer 512 token menjadi <code>&nbsp;r</code>·<code>ed</code>. Klik token <code>ed</code>: target berganti ke token berikutnya di teks, <code>&nbsp;b</code>.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="code" data-lang="python" data-file="code/residual_stream_stories.py (potongan)" data-verif="dijalankan">
+<script type="text/plain">
+def komponen(cap):
+    """Daftar 11 tensor (n, d): embedding lalu keluaran attention dan FFN tiap lapis, urut kedalaman."""
+    out = [cap["embed"]]
+    for l in range(len(cap["attn_out"])):
+        out += [cap["attn_out"][l], cap["mlp_out"][l]]
+    return out
+...
+    g, E, inv = m.T["rms_final"], m.T["cls"], cap["final_scale"][-1]
+    dla = [float(((g * c[-1] * inv) * E[t]).sum()) for c in komponen(cap)]
+    print(f"DLA ke {tok.piece(t)!r}: " + " · ".join(f"{n} {v:.3f}" for n, v in zip(NAMA, dla)))
+    print(f"  jumlah 11 suku {sum(dla):.4f} vs logit {float(logits[-1, t]):.4f} (selisih {abs(sum(dla) - float(logits[-1, t])):.1e})")
+</script>
+    <ol class="ann">
+      <li data-lines="3-5">Stream = embedding + 10 tulisan. Model mencatat setiap tulisan sebelum menambahkannya.</li>
+      <li data-lines="8">\(1/s\) (<code>final_scale</code>) dihitung sekali dari stream lengkap lalu dibekukan.</li>
+      <li data-lines="9">Satu suku DLA = \((g \odot c / s) \cdot E[t]\); karena tied, \(E\) juga matriks unembedding.</li>
+      <li data-lines="11">Cek wajib: jumlah semua suku harus sama dengan logit.</li>
+    </ol>
+  </div>
+  <pre class="code-out">stories260K: d 64, L 5, H 8/4 KV, d_ff 172, V 512, tied True
+prompt 'Once upon a time' → ids [1, 403, 407, 261, 378]
+top-5: ',' 0.9688 (logit 17.7994), ' there' 0.0287 (logit 14.2813), ' in' 0.0003 (logit 9.7097), ' on' 0.0003 (logit 9.5873), 'ut' 0.0002 (logit 9.1342)
+DLA ke ',': emb 0.428 · attn0 0.513 · mlp0 1.387 · attn1 0.201 · mlp1 3.003 · attn2 0.786 · mlp2 1.965 · attn3 1.119 · mlp3 4.175 · attn4 -0.249 · mlp4 4.472
+  jumlah 11 suku 17.7994 vs logit 17.7994 (selisih 1.5e-07)
+ablasi (nolkan satu sublayer) → P(target): attn0 0.9164 · mlp0 0.0392 · attn1 0.9868 · mlp1 0.9253 · attn2 0.9698 · mlp2 0.9460 · attn3 0.9188 · mlp3 0.6056 · attn4 0.9873 · mlp4 0.7958
+  tanpa mlp0: top-1 ' a' p 0.3918
+norma stream posisi terakhir: 2.736 → 4.019 → 5.484 → 7.332 → 10.628 → 12.686
+logit lens P(target): 0.0000 · 0.0000 · 0.0001 · 0.6643 · 0.8874 · 0.9688 | top-1: [' time', ' time', ' time', ',', ',', ',']</pre>
+
+  <h3>GPT-2 small: stream yang meledak, dan jawaban yang muncul di tengah</h3>
+  <p>Riset modul ini juga mengukur GPT-2 small dengan bobot resmi pada 4 kalimat bahasa Inggris (77 posisi selain posisi 0). Norma stream rata-rata: 5,06 untuk embedding, lalu 55,9 sesudah blok 0, 57,7 → 62,5 → 68,2 → 73,9 → 80,7 → 90,5 → 104,5 → 126,5 → 157,8 → 243,0, dan 438,4 sebelum <code>ln_f</code>. Posisi 0 berbeda jauh: 10,2 → 130,9 → 634 → 2.569 → … → 3.115 sesudah blok 10, lalu 376 di akhir. Ini mirip fenomena <i>massive activations</i> yang dilaporkan Sun dkk. (COLM 2024); dimensi mana yang membesar tidak diperiksa di sini, dan pembahasannya milik M41–M42. Norma keluaran FFN lebih besar dari attention di 10 dari 12 blok (blok 1–10); pengecualiannya blok 0 (attention 31,4 vs FFN 31,1) dan blok 11 (230,2 vs 83,1).</p>
+  <p>Logit lens pada "The capital of France is Paris. The capital of Japan is Tokyo. The capital of Italy is":</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sesudah blok</th><th>0</th><th>1–7</th><th>8</th><th>9</th><th>10</th><th>11</th><th>akhir (ln_f)</th></tr></thead>
+      <tbody>
+        <tr><td>Top-1</td><td><code>&nbsp;destro</code></td><td>kata fungsi (<code>&nbsp;not</code>, <code>&nbsp;also</code>, <code>&nbsp;now</code>)</td><td><code>&nbsp;Rome</code></td><td><code>&nbsp;Rome</code></td><td><code>&nbsp;Rome</code></td><td><code>&nbsp;Milan</code> 0,533</td><td><code>&nbsp;Rome</code></td></tr>
+        <tr><td>P(<code>&nbsp;Rome</code>)</td><td>0</td><td>0 → 0,009</td><td>0,158</td><td>0,764</td><td>0,561</td><td>0,346</td><td>0,443</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="riset R12: GPT-2 small bobot resmi (openai-community/gpt2), transformers 5.27.1 eager; sampel kecil, angka persis bergantung kalimat" data-tanggal="24 Des 2026"></p>
+  <p>Jawaban "ditemukan" di blok 8–9, lalu naik-turun sebelum dipoles di akhir. Tiga pesan dari bagian ini: (1) stream tumbuh, dan norm membuat setiap sublayer tetap membaca skala yang wajar; (2) kontribusi lapis tidak sama, beberapa sublayer jauh lebih penting; (3) prediksi dibangun bertahap dan bisa berubah arah, yang membuka jalan ke metode interpretability di M41.</p>
+</section>
+
+<!-- =====================================================================
+     KODE PENDAMPING DAN PROYEK
+     ===================================================================== -->
+<section class="sec" id="s-kode-proyek" data-title="Kode & proyek">
+  <h2>Kode pendamping dan proyek <code>llm_mini</code></h2>
+  <p>Semua skrip ada di <code>modules/m12-blok-transformer/code/</code>, dijalankan dari folder modul dengan Python venv kursus. Keluaran nyata setiap skrip tercatat di <code>code/README.md</code>. Tidak ada training sungguhan: satu-satunya langkah optimasi adalah smoke test 40 langkah pada model mainan.</p>
+  <div class="verif-legend">
+    <span class="verif v-dijalankan">dijalankan</span><span>kode dan keluaran nyata dari mesin pembuat kursus</span>
+    <span class="verif v-smoke">smoke ≤ 60 dtk</span><span>uji singkat pada model mainan, membuktikan kode tidak rusak</span>
+    <span class="verif v-introspeksi">introspeksi</span><span>impor dan signature dicek di venv</span>
+    <span class="verif v-tidak-dijalankan">tidak dijalankan</span><span>butuh GPU, bobot besar, atau API berbayar</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Berkas</th><th>Isi</th><th>Tingkat</th><th>Waktu</th></tr></thead>
+      <tbody>
+        <tr><td><code>norm_dari_rumus.py</code></td><td>LayerNorm/RMSNorm dari rumus vs PyTorch, invarian, efek ε</td><td>dijalankan</td><td>&lt; 5 dtk</td></tr>
+        <tr><td><code>blok_transformer.py</code></td><td>blok pre-LN dari nol vs GPT2Block, TransformerEncoderLayer, LlamaMLP/LlamaRMSNorm</td><td>dijalankan</td><td>&lt; 10 dtk</td></tr>
+        <tr><td><code>tying_gpt2.py</code></td><td>tensor tied dan jebakan <code>state_dict</code></td><td>dijalankan</td><td>&lt; 10 dtk</td></tr>
+        <tr><td><code>hitung_parameter.py</code></td><td>rumus vs berkas, config, dan API untuk 8 model; FLOPs vs <code>FlopCounterMode</code></td><td>dijalankan</td><td>±8 dtk</td></tr>
+        <tr><td><code>residual_stream_stories.py</code></td><td>norma, DLA, ablasi, logit lens stories260K; <code>--korpus 120</code></td><td>dijalankan</td><td>±35 dtk</td></tr>
+        <tr><td><code>statistik_neuron_ffn.py</code></td><td>agree10 seluruh 860 neuron + data lab FFN</td><td>dijalankan</td><td>±31 dtk</td></tr>
+        <tr><td><code>uji_blocks.py</code></td><td>smoke test <code>project/llm_mini/blocks.py</code></td><td>smoke</td><td>3,2 dtk</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small muted">Waktu: satu mesin (i7-12700H, CPU, 4 thread torch), beban paralel dengan agent lain. <code>stories260k.py</code> adalah pemuat bersama (aset kursus atau <code>hf_hub_download</code>).</p>
+  <p>Berkas proyek milik modul ini adalah <code>project/llm_mini/blocks.py</code>: <code>RMSNorm</code>, <code>MLP</code> (gaya GPT-2), <code>SwiGLU</code> (gaya Llama), dan <code>Block</code> pre-norm yang dirakit dari <code>GPTConfig</code> (milik M13) dan <code>CausalSelfAttention</code> (milik M10). M13 menumpuk blok ini menjadi GPT utuh; M19 menukar <code>mlp</code> dengan MoE; M23 menempelkan LoRA ke <code>c_fc</code>, <code>w1</code>, <code>w2</code>, <code>w3</code>.</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/blocks.py" data-verif="smoke" data-verif-note="code/uji_blocks.py: 15/15 lolos, 3,2 detik">
+<script type="text/plain">
+class RMSNorm(nn.Module):
+    """weight = ones(dim); dihitung dalam float32 lalu di-cast kembali, dikalikan weight."""
+
+    def __init__(self, dim: int, eps: float = 1e-5):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(dim))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # y = x / sqrt(mean(x²) + eps) · weight. eps berada DI DALAM akar (sama dengan llama2.c, HF Llama, torch.nn.RMSNorm).
+        # Statistik dihitung di float32 agar stabil untuk input bf16/fp16; hasil di-cast ke dtype input SEBELUM dikali
+        # weight (urutan HF LlamaRMSNorm dan llama2.c). Tidak ada pengurangan rata-rata dan tidak ada bias: d parameter.
+        xf = x.float()
+        y = xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + self.eps)
+        return y.type_as(x) * self.weight
+...
+class Block(nn.Module):
+    """Pre-norm: x = x + attn(ln_1(x)); x = x + mlp(ln_2(x)). config: GPTConfig (model.py); attn boleh diinjeksi."""
+
+    def __init__(self, config, attn: nn.Module | None = None):
+        super().__init__()
+        d, eps = config.n_embd, getattr(config, "norm_eps", 1e-5)
+        style = getattr(config, "style", "gpt2")
+        if style == "gpt2":
+            # LayerNorm dengan γ dan β (2d parameter); bias=False → hanya γ.
+            self.ln_1 = nn.LayerNorm(d, eps=eps, bias=config.bias)
+            self.ln_2 = nn.LayerNorm(d, eps=eps, bias=config.bias)
+            self.mlp = MLP(d, getattr(config, "d_ff", None), bias=config.bias, dropout=config.dropout)
+        elif style == "llama":
+            self.ln_1 = RMSNorm(d, eps)
+            self.ln_2 = RMSNorm(d, eps)
+            self.mlp = SwiGLU(d, getattr(config, "d_ff", None), dropout=config.dropout)
+        else:
+            raise ValueError(f"style tidak dikenal: {style!r} (pilih 'gpt2' atau 'llama')")
+        # Attention milik M10 (attention.py). Modul pengganti harus menerima (x, rope=, cache=, start_pos=).
+        self.attn = attn if attn is not None else CausalSelfAttention(config)
+
+    def forward(self, x: torch.Tensor, rope=None, cache=None, start_pos: int = 0) -> torch.Tensor:
+        """x (B, T, d) → (B, T, d). rope = (cos, sin) untuk posisi start_pos…; cache = (k_buf, v_buf) lapis ini."""
+        x = x + self.attn(self.ln_1(x), rope=rope, cache=cache, start_pos=start_pos)   # sublayer 1: baca → hitung → tambah
+        x = x + self.mlp(self.ln_2(x))                                                  # sublayer 2: baca → hitung → tambah
+        return x
+</script>
+    <ol class="ann">
+      <li data-lines="13-15">\(\epsilon\) di dalam akar; <code>rsqrt</code> = \(1/\sqrt{\cdot}\). Cast ke dtype input sebelum dikali <code>weight</code>.</li>
+      <li data-lines="24-28">Preset GPT-2: LayerNorm dengan \(\beta\) dan MLP GELU(tanh) \(4d\): 12d² + 13d = 7.087.872 untuk \(d = 768\) (dicek smoke test).</li>
+      <li data-lines="29-32">Preset Llama: RMSNorm dan SwiGLU. Nama atribut mengikuti nanoGPT/llama2.c (<code>ln_1</code>, <code>attn</code>, <code>ln_2</code>, <code>mlp</code>) supaya pemuatan bobot dan target LoRA seragam.</li>
+      <li data-lines="40-41">Inti modul dalam dua baris. Smoke test membuktikan bahwa bila proyeksi keluaran attention dan FFN nol, <code>Block(x) == x</code> persis.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[LOLOS] Block llama: bentuk (2, 10, 64) dipertahankan — (2, 10, 64)
+[LOLOS] Block llama tanpa attention = 33.024 + 128 — 33,152
+[LOLOS] attention GQA 8/4 head (d 64) = 12.288 parameter (stories260K) — 12,288
+[LOLOS] RMSNorm = F.rms_norm dan nn.RMSNorm(eps=1e-5) — max|selisih| 0.0e+00
+[LOLOS] RMSNorm bf16 → bf16, nilai ≈ [0,3651; 0,7303; 1,0954; 1,4606] — [0.3652, 0.7305, 1.0938, 1.4609]
+[LOLOS] SwiGLU(64).w1.weight.shape == (172, 64)
+[LOLOS] SwiGLU(768, multiple_of=256): d_ff = 2.048 (8d/3 tepat)
+[LOLOS] SwiGLU(4096, multiple_of=256): d_ff = 11.008
+[LOLOS] Block gpt2 d=768 = 12d² + 13d = 7.087.872 — 7,087,872
+[LOLOS] MLP(768) = 8d² + 5d = 4.722.432
+[LOLOS] x + SwiGLU(RMSNorm(x)) = resid_post lapis 0 stories260K — max|selisih| 4.8e-07
+[LOLOS] proyeksi keluaran nol → Block(x) == x (jalur identitas)
+[LOLOS] causal: posisi 0..T−2 tidak berubah saat token terakhir diubah — 0.0
+[LOLOS] loss awal ≈ ln V = 3.466 — 3.475
+[LOLOS] loss turun setelah 40 langkah Adam (model mainan) — 3.475 → 0.264 · 58,944 parameter
+15/15 lolos · 3.2 s (satu mesin, beban paralel)</pre>
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.nn.LayerNorm,torch.nn.RMSNorm,torch.nn.TransformerEncoderLayer,torch.utils.flop_counter.FlopCounterMode,transformers.GPT2LMHeadModel,transformers.PreTrainedModel.num_parameters,safetensors.torch.load_file,huggingface_hub.get_safetensors_metadata,transformers.GPT2Config,torch.nn.Linear,torch.nn.functional.scaled_dot_product_attention,torch.nn.functional.gelu,torch.nn.functional.silu"></div>
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 12.1 — Cocokkan angka resmi Qwen3-0.6B</h3>
+    <div class="meta">±30 menit · kertas, kalkulator, atau Python</div>
+    <p>Ambil nilai dari <code>config.json</code> Qwen3-0.6B (\(V\) 151.936, \(d\) 1.024, \(L\) 28, \(h\) 16, \(h_{kv}\) 8, <code>head_dim</code> 128, \(d_{ff}\) 3.072, tied, QK-norm per head). Hitung parameternya dengan rumus gaya Llama, termasuk <code>q_norm</code> dan <code>k_norm</code>. Lalu jelaskan mengapa <code>safetensors.total</code> di API Hugging Face menulis 751.632.384, sedangkan rumusmu memberi 596.049.920.</p>
+    <div class="accept"><b>Kriteria selesai:</b> total rumus 596.049.920 tepat; selisihnya 155.582.464 = \(V \cdot d\), dan kamu bisa menyebut penyebabnya (<code>lm_head</code> tersimpan terpisah walau tied). Cek dengan lab Kalkulator Parameter.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 12.2 — Invarian norm dan letak ε</h3>
+    <div class="meta">±25 menit · Python</div>
+    <p>Implementasikan LayerNorm dan RMSNorm dari rumus. Buktikan secara numerik invarian skala keduanya dan invarian geser LayerNorm dengan vektor [1, 2, 3, 4], [10, 20, 30, 40], dan [11, 12, 13, 14]. Lalu pindahkan \(\epsilon\) ke luar akar (<code>x / (sqrt(var) + eps)</code>) dan bandingkan hasilnya pada vektor kecil [1e-4, −2e-4, 3e-4, 0].</p>
+    <div class="accept"><b>Kriteria selesai:</b> [1, 2, 3, 4] memberi ±1,341635 dan ±0,447212 (LayerNorm) serta [0,365148; 0,730296; 1,095444; 1,460593] (RMSNorm), sama dengan <code>nn.LayerNorm</code>/<code>nn.RMSNorm(eps=1e-5)</code> sampai 1e-12 di float64; kamu bisa menunjukkan bahwa versi ε-di-luar-akar memberi angka berbeda pada vektor kecil.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 12.3 — Siapa yang paling penting?</h3>
+    <div class="meta">±40 menit · Python (inferensi CPU, ±1 menit)</div>
+    <p>Jalankan <code>python code/residual_stream_stories.py --korpus 120</code>. Urutkan kesepuluh sublayer menurut kenaikan loss saat dinolkan, lalu bandingkan dengan urutan DLA rata-rata. Jelaskan mengapa keduanya tidak harus sama: DLA mengukur efek langsung ke logit, ablasi mengukur efek total termasuk lewat lapis sesudahnya.</p>
+    <div class="accept"><b>Kriteria selesai:</b> urutan ablasi teratas mlp1, mlp4, mlp0 dan terbawah attn2 sesuai keluaran skrip; kamu menemukan minimal satu sublayer yang DLA-nya kecil tetapi ablasinya merusak (petunjuk: lihat attn1), dan menjelaskannya dengan efek tidak langsung.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Satu blok = dua kali "baca lewat norm → hitung → tambahkan": \(x \leftarrow x + \mathrm{Attn}(\mathrm{Norm}(x))\), lalu \(x \leftarrow x + \mathrm{FFN}(\mathrm{Norm}(x))\). Stream tidak pernah diganti.</li>
+      <li>Keluaran akhir = embedding + jumlah semua keluaran sublayer. Karena itu logit bisa dipecah persis menjadi sumbangan per komponen (stories260K: 11 suku = 17,799).</li>
+      <li>LayerNorm memusatkan dan menskalakan per token (\(2d\) parameter); RMSNorm hanya menskalakan (\(d\)). Keduanya invarian skala, hanya LayerNorm invarian geser, dan bukan BatchNorm. \(\epsilon\) di dalam akar; isi <code>eps</code> dari config.</li>
+      <li>Pre-LN menggantikan post-LN karena gradien saat inisialisasi lebih rata dan warmup tidak wajib; pre-LN butuh norm akhir dan membuat stream tumbuh dengan kedalaman.</li>
+      <li>FFN memegang mayoritas parameter. SwiGLU memakai tiga matriks; \(d_{ff} = \tfrac83 d\) menyamakan parameternya dengan FFN rasio 4, tetapi model nyata memakai rasio 2,67–4. Lensa key → value berguna, bukan bukti satu neuron = satu fakta.</li>
+      <li>GPT-2 small: \(12d^2 + 13d\) per blok, total 124.439.808 (bukan 117M). Rumus gaya Llama (dengan saklar bias, tabel posisi, dan LayerNorm untuk GPT-2) cocok persis untuk delapan model; selisih dengan angka "resmi" selalu punya penjelasan: buffer, salinan tied, definisi tanpa embedding.</li>
+      <li>Forward ≈ 2 FLOPs per parameter matriks per token + suku attention + \(2dV\) unembedding. Tying menghemat parameter, bukan FLOPs.</li>
+      <li>Dropout 0 dan tanpa bias kini standar untuk pretraining besar; weight tying hanya lazim di model kecil.</li>
+    </ul>
+  </div>
+  <p>Kini kamu bisa mengambil <code>config.json</code> model apa pun, menggambar bloknya, dan menghitung parameternya. Langkah berikutnya: menumpuk blok ini menjadi GPT utuh dan melatihnya (<a href="../m13-gpt-dari-nol/index.html#s-rakit-model">M13</a>), membuat attention lebih murah dengan GQA dan KV cache (<a href="../m17-efisiensi-attention/index.html#s-mqa-gqa">M17</a>), mengganti FFN dengan MoE (<a href="../m19-mixture-of-experts/index.html#s-gagasan">M19</a>), membedah config model terbuka (<a href="../m20-bedah-model-terbuka/index.html#s-hitung-persis">M20</a>), dan membuka residual stream dengan logit lens dan patching (<a href="../m41-interp-dasar/index.html#s-ruang-residual">M41</a>).</p>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Enam soal pertama adalah soal hitungan. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Enam video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, durasi, dan status embed dicek dengan <code>tools/yt-verify.mjs</code> pada 24 dan 25 Des 2026. Video penjelasan kursus sendiri, "perjalanan satu token menembus LLM", dibuat dari storyboard modul ini dengan angka stories260K yang sama dengan lab, dan ada di <a href="#s-sepanjang-kedalaman">bagian Sepanjang kedalaman</a>.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Lima rujukan pertama diberi catatan cara membaca. Metadata arXiv dicek pada 24 Des 2026; rujukan berlabel "dicek metadata" hanya dicocokkan judul, penulis, dan tanggalnya.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/nn.js"></script>
+<script src="../../assets/js/lib/lm.js"></script>
+<script src="../../assets/models/stories260k.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

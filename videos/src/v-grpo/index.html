@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<!-- v-grpo (M24): satu langkah GRPO dalam 90 detik, tanpa suara. Storyboard: research/R24-preferensi-rl.md §8.
+     Simulasi dijalankan di halaman dengan SIM.grpo dari assets/js/lib/sim.js, setelan yang sama dengan Lab 24.4
+     (6 soal, G = 8, lr 0,5, seed 24, advantage gaya trl: std sampel n − 1 + 1e−4). CEK di bawah melempar error bila hasil
+     menyimpang dari selftest M24 (jawaban [8,7,6,3,0,4,6,3], advantage 2,474174, gradien θ₇ 0,309272, akurasi 0,834999 /
+     0,9814 di langkah 20 / 60, 181 dari 360 kelompok tanpa sinyal). -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Satu langkah GRPO dalam 90 detik</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; } .eq { font-size: 40px; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-grpo" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M24</b><span>RLHF, DPO &amp; GRPO</span></div>
+  <div class="foot clip" data-start="0" data-duration="90">simulasi Lab 24.4 · seed 24</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/sim.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, ribu, seg } = K;
+
+/* ---------- simulasi Lab 24.4 ---------- */
+const SOAL = ['1 + 2', '3 + 4', '2 + 5', '4 + 4', '6 + 3', '0 + 7'], JAWAB = [3, 7, 7, 8, 9, 7];
+const Q = SIM.grpo({ answers: JAWAB, G: 8, lr: 0.5, seed: 24, adv: 'trl' });
+const before = Q.theta.map((t) => SIM.softmax(t)), st1 = Q.step(), after = Q.theta.map((t) => SIM.softmax(t)), noSig1 = Q.noSignal;
+const acc = [0.1]; acc.push(st1.accuracy); for (let s = 2; s <= 60; s++) acc.push(Q.step().accuracy);
+const QI = 1, GR = st1.groups[QI], FLAT = st1.groups.find((gr) => gr.r.every((v) => v === gr.r[0]));
+const mean = GR.r.reduce((a, b) => a + b, 0) / GR.r.length, sd = Math.sqrt(GR.r.reduce((a, v) => a + (v - mean) ** 2, 0) / (GR.r.length - 1));
+const P_FLAT = 0.1 ** 8 + 0.9 ** 8;
+const near = (a, b, e) => Math.abs(a - b) < e;
+const CEK = GR.outs.join(',') === '8,7,6,3,0,4,6,3' && near(GR.A[1], 2.474174, 1e-6) && near(GR.grad[7], 0.309272, 1e-6)
+  && near(acc[20], 0.834999, 1e-6) && near(acc[60], 0.9814, 1e-4) && Q.noSignal === 181 && Q.groups === 360 && noSig1 === 1 && FLAT
+  && near(P_FLAT, 0.430467, 1e-6) && near(mean, 0.125, 1e-12) && near(before[QI][7], 0.1, 1e-12);
+if (!CEK) throw new Error('angka tidak cocok dengan selftest Lab 24.4');
+const W7 = GR.A[1], WX = GR.A[0];
+
+/* ---------- teks layar ---------- */
+Kit.title('Model tidak diberi jawaban', 0.2, 9.6);
+Kit.sub('Soal "3 + 4 = ?". Model tidak pernah diberi tahu bahwa jawabannya 7. Ia hanya akan dinilai, dan belajar dari nilai itu.', 0.9, 9.6);
+Kit.title('Langkah 1: ambil sekelompok jawaban', 10.1, 24.6);
+Kit.sub('Model menjawab soal yang sama G = 8 kali. Awalnya ia menebak acak: setiap angka 0–9 berpeluang 0,1.', 10.6, 24.6);
+Kit.title('Langkah 2: pemeriksa memberi reward', 25.1, 37.6);
+Kit.sub('Program pemeriksa membandingkan tiap jawaban dengan a + b: 1 bila benar, 0 bila salah. Tidak ada reward model, tidak ada manusia.', 25.6, 37.6);
+Kit.title('Langkah 3: bandingkan dengan teman sekelompok', 38.1, 54.6);
+Kit.sub(`Rata-rata reward kelompok ${fx(mean, 3)}, simpangan baku ${fx(sd, 3)}. Advantage = (r − rata-rata) / (std + 10⁻⁴): jawaban benar +${fx(W7, 2)}, yang salah ${fx(WX, 2)}.`, 38.6, 54.6);
+Kit.title('Langkah 4: geser peluang', 55.1, 69.6);
+Kit.sub(`Jawaban di atas rata-rata dinaikkan, yang di bawahnya diturunkan. Gradien logit untuk 7 = +${fx(GR.grad[7], 3)}; peluangnya naik dari ${fx(before[QI][7], 3)} ke ${fx(after[QI][7], 3)} dalam satu langkah.`, 55.6, 69.6);
+Kit.title('Kelompok seragam: tanpa sinyal', 70.1, 81.6);
+Kit.sub(`Bila semua jawaban sama-sama salah, semua advantage 0 dan langkah itu terbuang. Pada peluang benar 0,1 dan G = 8, ini terjadi pada ${fx(100 * P_FLAT, 0)}% kelompok. Pilih soal yang pas sulitnya.`, 70.6, 81.6);
+Kit.title('Tanpa critic, tanpa reward model', 82.1, 90);
+Kit.sub(`Akurasi rata-rata 6 soal naik dari ${fx(acc[0], 2)} ke ${fx(acc[60], 2)} dalam 60 langkah; ${Q.noSignal} dari ${Q.groups} kelompok tidak memberi sinyal. Coba sendiri di Lab 24.4.`, 82.6, 90);
+
+/* ---------- pembantu ---------- */
+const chipX = (i) => 640 + i * 140, CHIP_Y = 420;
+function check(x, y, ok, a) { alpha(a, () => { dot(x, y, 22, ok ? 'rgba(63,208,147,.2)' : 'rgba(255,107,107,.18)', ok ? C.gre : C.red, 3); if (ok) { g.save(); g.strokeStyle = C.gre; g.lineWidth = 5; g.beginPath(); g.moveTo(x - 10, y); g.lineTo(x - 2, y + 9); g.lineTo(x + 12, y - 9); g.stroke(); g.restore(); } else { line(x - 9, y - 9, x + 9, y + 9, C.red, 4); line(x - 9, y + 9, x + 9, y - 9, C.red, 4); } }); }
+
+/* ---------- adegan 1–4: soal, kelompok, reward, advantage ---------- */
+function group(t) {
+  const A = fade(t, 0.4, 55.0, 0.5, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    // soal + model
+    box(150, 360, 330, 120, 18, 'rgba(62,199,233,.10)', C.cyan, 2.5); T('model', 315, 395, { size: 22, w: 800, color: C.cyan, align: 'center' }); T('kebijakan softmax 0–9', 315, 430, { size: 17, w: 700, color: C.ink2, align: 'center' });
+    box(150, 260, 330, 70, 14, C.panel2, C.line2, 2); T('3 + 4 = ?', 315, 296, { mono: true, size: 34, w: 800, color: C.ink, align: 'center' });
+    // adegan 1: pemeriksa (tampil lebih dulu sebagai pengantar)
+    alpha(fade(t, 3.5, 10.4, 0.6, 0.5), () => { box(1150, 300, 520, 150, 18, 'rgba(63,208,147,.08)', C.gre, 2.5); T('pemeriksa otomatis', 1410, 336, { size: 24, w: 800, color: C.gre, align: 'center' }); T('r = 1 bila jawaban = a + b, selain itu 0', 1410, 378, { mono: true, size: 19, w: 700, color: C.ink2, align: 'center' }); T('model tidak pernah melihat isinya', 1410, 414, { size: 18, w: 700, color: C.mut, align: 'center' }); line(490, 420, 1140, 375, 'rgba(195,202,215,.35)', 2, [8, 6]); T('jawaban →', 815, 380, { size: 19, w: 700, color: C.mut, align: 'center' }); });
+    // jawaban
+    GR.outs.forEach((o, i) => {
+      const a = seg(t, 11.5 + i * 0.9, 12.1 + i * 0.9), x = chipX(i);
+      alpha(a, () => { box(x - 46, CHIP_Y - 40, 92, 80, 14, C.panel2, i === 1 && t > 26.5 ? C.gre : C.line2, 2.5); T(String(o), x, CHIP_Y + 2, { mono: true, size: 40, w: 800, color: C.ink, align: 'center' }); });
+      // reward
+      const ar = seg(t, 26.5 + i * 0.35, 27.0 + i * 0.35);
+      if (ar > 0) { check(x, CHIP_Y - 76, GR.r[i] === 1, ar); alpha(ar, () => T(`r = ${GR.r[i]}`, x, CHIP_Y + 64, { mono: true, size: 22, w: 800, color: GR.r[i] ? C.gre : C.mut, align: 'center' })); }
+    });
+    // advantage
+    const aa = seg(t, 40.0, 41.0), grow = seg(t, 43.0, 46.0), base = 720, scl = 52;
+    if (aa > 0) alpha(aa, () => {
+      line(chipX(0) - 60, base, chipX(7) + 60, base, C.line2, 2);
+      T('advantage', chipX(0) - 70, base - 60, { size: 19, w: 750, color: C.mut, align: 'right' });
+      GR.outs.forEach((o, i) => { const v = GR.A[i] * grow, h = v * scl, x = chipX(i); box(x - 34, Math.min(base, base - h), 68, Math.max(2, Math.abs(h)), 6, v >= 0 ? C.gre : C.red, null); if (grow > 0.6) T((GR.A[i] >= 0 ? '+' : '') + fx(GR.A[i], 2), x, v >= 0 ? base - h - 16 : base - h + 18, { mono: true, size: 18, w: 800, color: v >= 0 ? C.gre : C.red, align: 'center' }); });
+      alpha(seg(t, 47.0, 47.8), () => { box(1500, 600, 300, 112, 12, 'rgba(20,24,33,.95)', C.line2, 1.5); T(`rata-rata r = ${fx(mean, 3)}`, 1520, 628, { mono: true, size: 19, w: 800, color: C.ink2 }); T(`std (n − 1) = ${fx(sd, 4)}`, 1520, 660, { mono: true, size: 19, w: 800, color: C.ink2 }); T(`(1 − ${fx(mean, 3)}) / ${fx(sd + 1e-4, 4)}`, 1520, 692, { mono: true, size: 17, w: 700, color: C.gre }); });
+    });
+  });
+}
+
+/* ---------- adegan 5: peluang sebelum vs sesudah ---------- */
+function probs(t) {
+  const A = fade(t, 55.4, 70.0, 0.5, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    const x0 = 360, base = 760, bw = 100, scl = 2600, mv = seg(t, 58.0, 61.0);
+    T('soal 3 + 4 · peluang tiap jawaban 0–9', x0, 300, { size: 21, w: 750, color: C.mut });
+    box(x0, 330, 22, 14, 3, '#5d6678', null); T('sebelum', x0 + 32, 338, { size: 17, w: 700, color: C.ink2 }); box(x0 + 150, 330, 22, 14, 3, C.acc, null); T('sesudah 1 langkah', x0 + 182, 338, { size: 17, w: 700, color: C.ink2 });
+    line(x0 - 10, base, x0 + 10 * bw + 10, base, C.line2, 2);
+    for (let k = 0; k < 10; k++) {
+      const x = x0 + k * bw, pb = before[QI][k], pa = lerp(pb, after[QI][k], mv);
+      box(x + 8, base - pb * scl, 38, pb * scl, 4, '#5d6678', null); box(x + 50, base - pa * scl, 38, pa * scl, 4, k === 7 ? C.gre : C.acc, null);
+      T(String(k), x + 48, base + 24, { mono: true, size: 20, w: 800, color: k === 7 ? C.gre : C.mut, align: 'center' });
+      if (k === 7 && mv > 0.5) T(fx(after[QI][k], 3), x + 69, base - pa * scl - 16, { mono: true, size: 18, w: 800, color: C.gre, align: 'center' });
+    }
+    alpha(seg(t, 62.0, 62.8), () => { T(`gradien logit 7 = +${fx(GR.grad[7], 3)}`, 1420, 470, { mono: true, size: 22, w: 800, color: C.gre }); T('jawaban lain: sedikit negatif', 1420, 506, { size: 20, w: 700, color: C.ink2 }); T(`akurasi 6 soal: ${fx(acc[0], 3)} → ${fx(acc[1], 3)}`, 1420, 560, { mono: true, size: 19, w: 700, color: C.mut }); });
+  });
+}
+
+/* ---------- adegan 6: kelompok seragam ---------- */
+function flat(t) {
+  const A = fade(t, 70.4, 82.0, 0.5, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    box(150, 300, 330, 70, 14, C.panel2, C.line2, 2); T(`${SOAL[FLAT.q]} = ?`, 315, 336, { mono: true, size: 34, w: 800, color: C.ink, align: 'center' });
+    T(`langkah 1 · soal ${FLAT.q + 1} dari 6`, 315, 400, { size: 18, w: 700, color: C.mut, align: 'center' });
+    FLAT.outs.forEach((o, i) => { const a = seg(t, 71.0 + i * 0.25, 71.5 + i * 0.25), x = chipX(i); alpha(a, () => { box(x - 46, 300, 92, 80, 14, C.panel2, C.line2, 2.5); T(String(o), x, 342, { mono: true, size: 40, w: 800, color: C.ink, align: 'center' }); }); check(x, 432, FLAT.r[i] === 1, a); alpha(seg(t, 74.0, 74.8), () => T('A = 0', x, 496, { mono: true, size: 20, w: 800, color: C.mut, align: 'center' })); });
+    alpha(seg(t, 75.5, 76.3), () => { T('semua reward sama → semua advantage 0 → gradien 0', 640 - 46, 590, { size: 26, w: 800, color: C.yel }); T(`P(kelompok seragam) = 0,1⁸ + 0,9⁸ = ${fx(P_FLAT, 3)} pada peluang benar 0,1`, 640 - 46, 640, { mono: true, size: 21, w: 700, color: C.ink2 }); });
+  });
+}
+
+/* ---------- adegan 7: kurva akurasi ---------- */
+function curve(t) {
+  const A = seg(t, 82.4, 83.2); if (A <= 0) return;
+  alpha(A, () => {
+    const x0 = 300, y0 = 800, w = 1200, h = 460, lx = (s) => x0 + w * s / 60, ly = (v) => y0 - h * v, pr = seg(t, 83.0, 87.0);
+    line(x0, y0, x0 + w, y0, C.line2, 2); line(x0, y0, x0, y0 - h, C.line2, 2);
+    [0, 20, 40, 60].forEach((s) => T(String(s), lx(s), y0 + 24, { mono: true, size: 17, w: 700, color: C.mut, align: 'center' }));
+    [0, 0.5, 1].forEach((v) => T(fx(v, 1), x0 - 14, ly(v), { mono: true, size: 17, w: 700, color: C.mut, align: 'right' }));
+    T('langkah GRPO', x0 + w / 2, y0 + 52, { size: 18, w: 650, color: C.mut, align: 'center' });
+    T('akurasi rata-rata 6 soal (G = 8)', x0, ly(1) - 30, { size: 20, w: 750, color: C.mut });
+    g.save(); g.strokeStyle = C.acc; g.lineWidth = 4; g.beginPath(); const n = Math.max(2, Math.round(61 * pr)); for (let s = 0; s < n; s++) { const X1 = lx(s), Y1 = ly(acc[s]); s ? g.lineTo(X1, Y1) : g.moveTo(X1, Y1); } g.stroke(); g.restore();
+    alpha(seg(t, 87.0, 87.6), () => { dot(lx(0), ly(acc[0]), 7, C.ink, null); T(fx(acc[0], 2), lx(0) + 16, ly(acc[0]) + 26, { mono: true, size: 20, w: 800, color: C.ink }); dot(lx(60), ly(acc[60]), 7, C.acc, null); T(fx(acc[60], 2), lx(60) - 12, ly(acc[60]) + 30, { mono: true, size: 20, w: 800, color: C.acc, align: 'right' }); });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); group(t); probs(t); flat(t); curve(t); });
+Kit.done();
+</script>
+</body>
+</html>

@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Perplexity 4,66: sebingung apa modelnya?</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-cross-entropy" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M03</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/txt.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, kotak, garis, bulat, alur, panah, pil, campur, kurung, grafik, penutup, seg, lerp, clamp, id, lebar } = Papan;
+/* Warna tetap: merah muda = rasa kaget (bit), biru muda = peluang, kuning = pintu dan perplexity, abu-abu perak = koin, hijau = pasti, merah = tak terhingga. */
+const KAGET = C.acc, PELUANG = C.cyan, PINTU = C.yel, KOIN = '#c3cad7', PASTI = C.gre, SALAH = C.red;
+
+/* ---------- hitungan (sekali saja): peluang eksak Bahasa Mini v1, sama dengan tabel chain rule dan "Contoh hitung: satu kalimat" di M03 ---------- */
+const M = TXT.mini, AKHIR = '</s>', RATA = M.exact();
+const nilai = (kalimat) => { const pre = [], q = [...kalimat.split(' '), AKHIR].map((t) => { const v = M.nextDist(pre)[M.VOCAB.indexOf(t)]; pre.push(t); return { t, p: v, bit: v > 0 ? Math.abs(Math.log2(v)) : Infinity }; }), total = q.reduce((a, v) => a + v.bit, 0); return { q, total, rata: total / q.length, ppl: 2 ** (total / q.length) }; };
+const K = nilai('budi makan nasi .'), GANTI = nilai('budi makan buku .'), HITUNG = nilai('dua tambah tiga sama dengan lima .'), TIDUR = nilai('kucing tidur di rumah .'), COBA = nilai('hewan budi adalah anjing .');
+const Q = K.q, N = Q.length, V_MINI = M.VOCAB.length - 1, V_GPT2 = 50257, PPL_SEMPURNA = 2 ** RATA.bits, SESUDAH_MAKAN = M.nextDistMap(['budi', 'makan']), ribu = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'), persen = (v) => Math.round(100 * v) + '%';
+window.UJI = { peluang: Q.map((q) => q.p), bit: Q.map((q) => q.bit), totalBit: K.total, crossEntropyBit: K.rata, perplexity: K.ppl, koin: [1, 2, 3].map((n) => [n, 2 ** -n, 2 ** n]), sesudahMakan: SESUDAH_MAKAN, peluangBuku: GANTI.q[2].p, perplexityGanti: String(GANTI.ppl), tebakAsal: V_MINI, sempurnaRataRata: PPL_SEMPURNA, kalimatLain: { 'dua tambah tiga ...': HITUNG.ppl, 'kucing tidur di rumah': TIDUR.ppl }, gpt2: { token: V_GPT2, lossAwalNat: Math.log(V_GPT2) }, untukLab: { 'hewan budi adalah anjing .': COBA.ppl } };
+
+/* ---------- alat gambar ---------- */
+const KX = (i) => 246 + 357 * i; // pusat kolom token ke-i
+const tulisan = (t) => (t === '.' ? ['.', 'titik'] : t === AKHIR ? ['selesai', AKHIR] : [t, '']);
+/** kartu token; b = 0 tertutup .. 1 terbuka, berbalik di tengah jalan */
+const kartu = (t, cx, cy, { w = 300, h = 96, b = 1, tepi = C.line, isi = C.panel, col = C.ink, sz = 46, al = 1, lw = 3 } = {}) => redup(al, () => { const buka = b > 0.5, [s, ket] = tulisan(t), pipih = Math.abs(Math.cos(Math.PI * b)), jelas = seg(pipih, 0.55, 0.8); g.save(); g.translate(cx, cy); g.scale(Math.max(0.03, pipih), 1); kotak(-w / 2, -h / 2, w, h, { isi: buka ? isi : '#1b2130', tepi: buka ? tepi : C.line, r: 18, lw });
+  if (!buka) txt('?', 0, sz * 0.36, { sz, w: 800, a: 'center', col: C.mut, al: jelas }); else if (!ket) txt(s, 0, sz * 0.34, { sz, w: 750, a: 'center', col, al: jelas }); else { txt(s, 0, s === '.' ? -2 : 4, { sz: s === '.' ? sz * 1.5 : sz * 0.86, w: 800, a: 'center', col, al: jelas }); txt(ket, 0, h / 2 - 14, { sz: Math.max(22, sz * 0.52), a: 'center', col: C.mut, mono: ket === AKHIR ? 1 : 0, al: seg(pipih, 0.97, 1) }); } g.restore(); });
+/** 100 kotak kecil; n yang pertama (dari bawah) berwarna */
+const seratus = (x, y, n, { s = 22, sela = 4, col = PELUANG } = {}) => { for (let k = 0; k < 100; k++) { g.fillStyle = k < n - 1e-6 ? col : '#1c2333'; g.beginPath(); g.roundRect(x + (k % 10) * (s + sela), y + (9 - Math.floor(k / 10)) * (s + sela), s, s, 4); g.fill(); } };
+/** satu pintu; bagian < 1 = pintu pecahan, hanya sebagian lebarnya yang ada */
+const pintu = (x, y, w, h, { bagian = 1, col = PINTU, al = 1 } = {}) => redup(al, () => { if (w * bagian < 0.5) return; const tebal = Math.max(1.2, w * 0.05); if (w < 20) { g.fillStyle = campur('#141821', col, 0.36); g.strokeStyle = col; g.lineWidth = tebal; g.beginPath(); g.rect(x, y, w * bagian, h); g.fill(); g.stroke(); return; } g.save(); g.beginPath(); g.rect(x - tebal, y - tebal, w * bagian + (bagian < 1 ? tebal : 2 * tebal), h + 2 * tebal); g.clip(); kotak(x, y, w, h, { isi: campur('#141821', col, 0.36), tepi: col, lw: tebal, r: w * 0.14 }); if (w > 26) { kotak(x + w * 0.2, y + h * 0.13, w * 0.6, h * 0.28, { tepi: col, lw: tebal * 0.8, r: w * 0.07, al: 0.55 }); bulat(x + w * 0.79, y + h * 0.55, w * 0.07, { isi: col }); } g.restore(); if (bagian < 1) garis(x + w * bagian, y, x + w * bagian, y + h, { col, lw: 3, putus: [7, 8] }); });
+/** n pintu berjajar (n boleh pecahan); u = 0..1 muncul satu per satu */
+const jajar = (n, x, y, w, h, jarak, { u = 1, col = PINTU, al = 1 } = {}) => { const m = Math.ceil(n - 1e-9); for (let k = 0; k < m; k++) { const v = clamp(u * m - k); if (v > 0) pintu(x + k * jarak, y + 16 * (1 - v), w, h, { bagian: Math.min(1, n - k), col, al: v * al }); } };
+/** koin perak; putar = kosinus sudutnya: positif sisi A, negatif sisi G */
+const koin = (x, y, r, putar = 1, { al = 1, col = KOIN } = {}) => redup(al, () => { g.save(); g.translate(x, y); g.scale(1, Math.max(0.05, Math.abs(putar))); bulat(0, 0, r, { isi: '#2b3346', tepi: col, lw: r * 0.1 }); bulat(0, 0, r * 0.74, { isi: null, tepi: col, lw: 2, al: 0.5 }); txt(putar >= 0 ? 'A' : 'G', 0, r * 0.35, { sz: r, w: 800, a: 'center', col }); g.restore(); });
+const centang = (x, y, u = 1, k = 1, col = PASTI) => alur([[x - 15 * k, y], [x - 4 * k, y + 12 * k], [x + 17 * k, y - 14 * k]], { col, lw: 7 * k, al: u });
+const cincin = (x, y, t, a, col, r = 60) => { const u = clamp((t - a) / 0.9); if (u > 0 && u < 1) bulat(x, y, r + 70 * u, { isi: null, tepi: col, lw: 7 * (1 - u) + 1, al: 1 - u }); };
+
+/* ---------- 0–16 nilainya: kartu besar yang mengecil jadi pertanyaan di pojok, sampai terjawab di adegan 6 ---------- */
+judul('Nilainya 4,66. Bagus?', 0, 2);
+lapis(0, 16, (t) => {
+  const besar = 1 - seg(t, S(2) - 0.1, S(2) + 0.35), kecil = seg(t, S(2) + 0.15, S(2) + 0.7), n = pada(0, 'empat', 0.6), nm = pada(1, 'perplexity', 0.5);
+  redup(besar, () => { kotak(620, 420, 680, 340, { isi: C.panel, tepi: PINTU, r: 30, lw: 3 }); txt('nilai', 960, 482, { sz: 36, a: 'center', col: C.mut }); redup(1 - n, () => { for (let k = 0; k < 3; k++) bulat(910 + 50 * k, 610, 11, { isi: C.mut, al: 0.35 + 0.65 * Math.max(0, Math.sin(5 * t - 0.9 * k)) }); }); txt(id(K.ppl, 2), 960, 648, { sz: 190 * (0.7 + 0.3 * n), w: 800, a: 'center', col: PINTU, al: n }); txt('perplexity', 960, 736, { sz: 46, w: 700, a: 'center', col: PINTU, al: nm }); });
+  redup(kecil, () => { const y = 172 + 30 * (1 - kecil); kotak(1326, y - 46, 498, 68, { isi: C.panel, tepi: PINTU, r: 34, lw: 3 }); txt('perplexity', 1466, y, { sz: 34, w: 700, a: 'center', col: PINTU }); txt(id(K.ppl, 2), 1652, y + 2, { sz: 42, w: 800, a: 'center', col: PINTU }); txt('= ?', 1758, y + 1, { sz: 36, w: 800, a: 'center' }); });
+  redup(besar, () => { pil('bagus?', 380, 590, { sz: 46, col: PASTI, tepi: PASTI, pad: 40, al: pada(1, 'Bagus', 0.4) }); pil('jelek?', 1540, 590, { sz: 46, col: SALAH, tepi: SALAH, pad: 40, al: pada(1, 'jelek', 0.4) }); });
+});
+
+/* ---------- 0–6 lima kartu token yang sama: dibaca, ditutup, lalu dibuka satu per satu ---------- */
+judul('Menebak dulu, baru melihat', 3, 6);
+const BUKA = [saat(4, 'budi'), saat(5, 'Makan'), saat(5, 'Nasi'), saat(6, 'Titik'), saat(6, 'selesai')];
+lapis(0, 6, (t) => {
+  const baca = lerp(-0.6, N - 0.3, clamp((t - S(0)) / (saat(0, 'pendek') + 0.4 - S(0)))), rasa = Math.max(0.45 * seg(t, S(2) + 0.35, S(2) + 0.9), pada(2, 'rasa', 0.5)) * (1 - seg(t, S(3) - 0.45, S(3) - 0.1));
+  Q.forEach((q, i) => {
+    const b = t < S(3) + 1.2 ? 1 - seg(t, S(3) - 0.35 + 0.08 * i, S(3) + 0.15 + 0.08 * i) : seg(t, BUKA[i] - 0.2, BUKA[i] + 0.3), dibaca = t < S(1) ? clamp(1.4 - Math.abs(baca - i) * 1.6) : 0, kaget = i === 0 ? pada(4, 'Kaget', 0.4) : 0, tunjuk = t > S(3) + 0.6 && t < S(4) - 0.2 ? clamp(1.3 - Math.abs(lerp(-0.5, N + 0.2, clamp((t - saat(3, 'sepotong')) / (saat(3, 'Potongan') - saat(3, 'sepotong')))) - i) * 1.5) : 0;
+    kartu(q.t, KX(i), 290, { b, tepi: kaget ? KAGET : dibaca > 0.05 || tunjuk > 0.05 ? PINTU : b > 0.5 && t > S(3) + 1.2 ? PELUANG : C.line, al: seg(t, S(0) - 0.5 + 0.1 * i, S(0) - 0.1 + 0.1 * i) });
+    redup(rasa, () => { kotak(KX(i) - 100, 420, 200, 330, { isi: '#1a1420', tepi: KAGET, r: 18, lw: 3, putus: true }); txt('?', KX(i), 612, { sz: 92, w: 800, a: 'center', col: KAGET }); }); if (rasa > 0) txt('kaget', KX(i), 790, { sz: 28, w: 650, a: 'center', col: KAGET, al: pada(2, 'kaget', 0.4) * rasa });
+    if (kaget) { cincin(KX(0) + 138, 250, t, saat(4, 'Kaget'), KAGET, 30); bulat(KX(0) + 138, 250, 32, { isi: KAGET, al: kaget }); txt('!', KX(0) + 138, 268, { sz: 52, w: 800, a: 'center', col: C.bg, al: kaget }); }
+  });
+});
+// peluang yang diberikan model kepada token yang ternyata keluar: 100 kotak kecil per token
+lapis(3, 6, (t) => {
+  const isi = [pada(4, 'tujuh', 0.6), pada(5, 'delapan', 0.6), pada(5, 'dua', 0.7), pada(6, 'tiga', 0.8), pada(6, 'seratus', 0.9)], ganti = seg(t, S(4) - 0.2, S(4) + 0.3), makanan = pada(5, 'lima', 0.6);
+  redup(1 - ganti, () => kurung(96, 1824, 366, `${N} token`, { col: C.ink2, sz: 32, al: pada(3, 'token', 0.5) })); txt('satu kotak = peluang 1% menurut model', 960, 398, { sz: 30, w: 650, a: 'center', col: PELUANG, al: ganti });
+  Q.forEach((q, i) => {
+    const x = KX(i) - 128, aktif = t > BUKA[i] - 0.2 ? 1 : 0.45, bar = i === 2 ? makanan : 0; redup(aktif * (1 - bar), () => seratus(x, 426, Math.round(100 * q.p * isi[i])));
+    if (bar > 0) redup(bar, () => Object.keys(SESUDAH_MAKAN).sort((a, b) => (b === 'nasi') - (a === 'nasi')).forEach((s, k) => { const y = 426 + (4 - k) * 52; kotak(x, y, 256, 48, { isi: campur('#141821', PELUANG, k ? 0.2 : 0.78), tepi: PELUANG, lw: 2, r: 8 }); txt(s, x + 18, y + 34, { sz: 28, w: 700, col: k ? C.ink2 : '#06222b' }); txt(persen(SESUDAH_MAKAN[s]), x + 238, y + 34, { sz: 26, w: 700, a: 'right', col: k ? C.ink2 : '#06222b' }); }));
+    txt(persen(q.p), KX(i), 744, { sz: 58, w: 800, a: 'center', col: PELUANG, al: isi[i] }); txt(id(q.p, q.p < 0.1 ? 4 : q.p === 1 ? 0 : Math.abs(q.p - 0.2) < 1e-9 ? 1 : 3), KX(i), 786, { sz: 27, mono: 1, a: 'center', col: C.mut, al: isi[i] });
+  });
+  centang(KX(4) + 104, 726, pada(6, 'pasti', 0.4), 1.1);
+});
+
+/* ---------- 7–13 grafik kaget terhadap peluang, dipakai koin lalu dipakai kelima token ---------- */
+judul('Rasa kaget diukur dengan koin', 7, 10);
+judul('Kaget di tiap token', 11, 13);
+const GP = { x: 1190, y: 262, w: 590, h: 460, xr: [0, 1], yr: [0, 4.4], xt: [[0, '0'], [0.25, '25%'], [0.5, '50%'], [1, '100%']], yt: [[0, '0'], [1, '1'], [2, '2'], [3, '3'], [4, '4']], xl: 'peluang', yl: 'kaget (bit)', sz: 24 }, BARIS_KOIN = [324, 496, 668];
+const MUNCUL = [[S(8) - 0.1, saat(8, 'peluangnya'), saat(8, 'satu', 2)], [S(9) - 0.1, saat(9, 'seperempat'), saat(9, 'dua', 2)], [saat(9, 'Tiga'), saat(9, 'seperdelapan'), saat(9, 'tiga', 2)]], NILAI_T = [saat(12, 'tiga', 2), saat(12, 'tiga'), saat(11, 'dua', 2), saat(13, 'satu'), saat(13, 'nol')];
+lapis(7, 13, (t) => {
+  const G = grafik({ ...GP, al: Math.max(0.45, seg(t, S(8), S(8) + 0.6)) }), kurvaAda = p(10, 0, 0.55), token = seg(t, S(11) - 0.3, S(11) + 0.2);
+  redup(pada(11, 'antara', 0.5) * (1 - seg(t, E(11), E(11) + 0.4)), () => G.dalam(() => { g.fillStyle = KAGET; g.globalAlpha *= 0.16; g.fillRect(GP.x, G.Y(3), GP.w, G.Y(2) - G.Y(3)); }));
+  G.kurva((v) => (v > 0.01 ? -Math.log2(v) : 9), { col: campur('#141821', KAGET, 0.62), lw: 5, u: kurvaAda });
+  MUNCUL.forEach(([, , a], k) => { const u = seg(t, a - 0.08, a + 0.4), x = G.X(2 ** -(k + 1)), y = G.Y(k + 1); redup(u * (1 - 0.72 * token), () => { garis(x, y, x, G.Y(0), { col: KOIN, lw: 2.5, putus: [7, 8], al: 0.6 }); garis(GP.x, y, x, y, { col: KOIN, lw: 2.5, putus: [7, 8], al: 0.6 }); bulat(x, y, 13, { isi: KOIN }); }); cincin(x, y, t, a, KOIN, 14); });
+  { const u = pada(11, 'seperlima', 0.5) * (1 - seg(t, NILAI_T[2] - 0.1, NILAI_T[2] + 0.3)), x = G.X(Q[2].p); redup(u, () => { garis(x, G.Y(0), x, lerp(G.Y(0), G.Y(Q[2].bit), u), { col: PELUANG, lw: 5 }); bulat(x, G.Y(0), 9, { isi: PELUANG }); txt('20% = 1/5', x + 16, G.Y(0) - 16, { sz: 30, w: 750, col: PELUANG }); }); }
+  redup(pada(10, 'surprisal', 0.5) * (1 - token), () => { pil('surprisal', 1560, 318, { sz: 42, col: KAGET, tepi: KAGET, pad: 30 }); txt('= −log₂(peluang)', 1560, 388, { sz: 28, a: 'center', col: C.ink2 }); });
+  Q.forEach((q, i) => { const u = seg(t, NILAI_T[i] - 0.08, NILAI_T[i] + 0.4); if (u <= 0) return; const x = G.X(q.p), y = G.Y(q.bit), baru = 1 - seg(t, NILAI_T[i] + 1.6, NILAI_T[i] + 2.4), [s, ket] = tulisan(q.t); redup(u, () => { garis(x, y, x, G.Y(0), { col: KAGET, lw: 3, al: 0.25 + 0.6 * baru }); bulat(x, y, 15, { isi: KAGET, tepi: C.bg, lw: 4 }); const [dx, dy, a] = [[22, -10, 'left'], [24, 30, 'left'], [22, -14, 'left'], [20, -16, 'left'], [-20, -22, 'right']][i]; txt(ket === 'titik' ? ket : s, x + dx, y + dy, { sz: 30, w: 700, a, col: C.ink }); }); cincin(x, y, t, NILAI_T[i], KAGET, 14); });
+});
+// kiri 7–10: koin
+lapis(7, 10, (t) => {
+  const turun = seg(t, S(8) - 0.55, S(8) + 0.15), sudut = (a, lama, n) => { const u = clamp((t - a) / lama); return Math.cos(Math.PI * 2 * n * (1 - (1 - u) ** 2)); };
+  if (turun < 1) { const x = lerp(520, 150, turun), y = lerp(470, BARIS_KOIN[0], turun) - 60 * Math.abs(Math.sin(2.2 * (t - S(7)))) * (1 - turun); koin(x, y, lerp(130, 48, turun), Math.cos(5 * (t - S(7)) * (1 - turun)), {}); txt('A = angka, G = gambar', 520, 690, { sz: 30, a: 'center', col: C.mut, al: 1 - turun }); }
+  BARIS_KOIN.forEach((y, k) => {
+    const [a, b, c] = MUNCUL[k], ada = seg(t, a - 0.1, a + 0.3), pl = seg(t, b - 0.08, b + 0.35), bt = seg(t, c - 0.08, c + 0.45);
+    redup(seg(t, S(8) - 0.4, S(8)), () => kotak(84, y - 74, 1030, 148, { isi: '#10141d', tepi: ada > 0.5 ? C.line : '#1b2130', r: 22, al: Math.max(0.5, ada) }));
+    for (let j = 0; j <= k; j++) if (k || turun >= 1) { koin(150 + 112 * j, y, 48, k ? sudut(a + 0.12 * j, 0.9, 2) : 1, { al: ada }); centang(150 + 112 * j + 34, y + 34, seg(t, a + 0.95 + 0.12 * j, a + 1.2 + 0.12 * j), 0.8); }
+    redup(pl, () => { txt(`1 dari ${2 ** (k + 1)}`, 470, y + 6, { sz: 48, w: 800, col: PELUANG }); txt(`peluang ${id(100 / 2 ** (k + 1), k === 2 ? 1 : 0)}%`, 470, y + 46, { sz: 28, col: C.ink2 }); });
+    for (let j = 0; j <= k; j++) redup(clamp(bt * (k + 1) - j), () => kotak(734 + 91 * j, y - 34, 81, 68, { isi: KAGET, r: 12 })); txt(`${k + 1} bit`, 734 + 91 * (k + 1) + 6, y + 14, { sz: 38, w: 800, col: KAGET, al: bt });
+  });
+  const u = pada(10, 'separuh', 0.5), w = pada(10, 'tambah', 0.5); [410, 582].forEach((y) => { pil('separuhnya', 560, y, { sz: 27, col: PELUANG, tepi: PELUANG, isi: C.bg, al: u }); pil('+ 1 bit', 800, y, { sz: 27, col: KAGET, tepi: KAGET, isi: C.bg, al: w }); });
+});
+
+/* ---------- 11–16 batang kaget: berbaris per token, lalu disambung, lalu dibagi rata ---------- */
+judul('Dirata-ratakan: cross-entropy', 14, 16);
+const RY = (i) => 268 + 112 * i, WARNA_T = [0.95, 0.74, 0.56, 0.4, 0.3].map((u) => campur('#141821', KAGET, u)), SKALA = 1728 / K.total, AWAL_T = Q.map((_, i) => Q.slice(0, i).reduce((a, q) => a + q.bit, 0));
+lapis(11, 16, (t) => {
+  const kumpul = seg(t, S(14) - 0.45, S(14) + 0.75), pergi = 1 - seg(t, S(14) - 0.5, S(14) - 0.15), potong = saat(15, 'dibagi');
+  const giliran = [saat(12, 'Budi'), saat(12, 'Makan'), saat(11, 'Nasi'), saat(13, 'Titik'), saat(13, 'selesai')];
+  redup(pergi, () => Q.forEach((q, i) => { const a = Math.max(0.35, seg(t, giliran[i] - 0.15, giliran[i] + 0.25)); kartu(q.t, 196, RY(i), { w: 200, h: 88, sz: 38, al: a }); txt(persen(q.p), 418, RY(i) + 13, { sz: 36, w: 750, a: 'right', col: PELUANG, al: a }); kotak(440, RY(i) - 26, 500, 52, { isi: '#151a26', r: 8, al: a }); }));
+  // batangnya sendiri
+  if (t < potong) Q.forEach((q, i) => { const u = seg(t, NILAI_T[i] - 0.1, NILAI_T[i] + 0.7); if (u <= 0) return; const x = lerp(440, 96 + AWAL_T[i] * SKALA, kumpul), y = lerp(RY(i) - 26, 262, kumpul), w = q.bit * lerp(125, SKALA, kumpul) * u, h = lerp(52, 92, kumpul); if (q.bit > 0) { kotak(x, y, w, h, { isi: WARNA_T[i], r: lerp(8, 2, kumpul) }); const [s, ket] = tulisan(q.t); txt(ket === 'titik' ? ket : s, x + w / 2, y + 38, { sz: 28, w: 700, a: 'center', al: seg(kumpul, 0.7, 1) }); txt(id(q.bit, 2), x + w / 2, y + 76, { sz: 32, w: 800, a: 'center', al: seg(kumpul, 0.7, 1) }); } txt(id(q.bit, 2), 440 + q.bit * 125 * u + 18, RY(i) + 15, { sz: 42, w: 800, col: q.bit ? KAGET : PASTI, al: u * pergi }); if (!q.bit) centang(596, RY(i), u * pergi, 1); });
+  if (kumpul <= 0) return;
+  // tempat bagiannya, supaya terlihat ke mana potongannya jatuh
+  redup(seg(kumpul, 0.4, 1), () => Q.forEach((q, k) => { kotak(KX(k) - 150, 512, 300, 92, { isi: null, tepi: C.line, r: 10, putus: true, al: 1 - seg(t, potong + 0.6, potong + 1.1) }); kartu(q.t, KX(k), 672, { w: 220, h: 88, sz: 38, al: Math.max(0.4, seg(t, potong, potong + 0.6)) }); }));
+  redup(0.3 * seg(t, potong + 0.2, potong + 0.8), () => { Q.forEach((q, i) => { g.fillStyle = WARNA_T[i]; g.fillRect(96 + AWAL_T[i] * SKALA, 262, q.bit * SKALA, 92); }); }); if (t >= potong) for (let k = 1; k < N; k++) garis(96 + k * K.rata * SKALA, 250, 96 + k * K.rata * SKALA, 366, { col: C.ink, lw: 3, putus: [8, 8], al: 0.55 * seg(t, potong + 0.2, potong + 0.8) });
+  if (t >= potong) for (let k = 0; k < N; k++) { // potongan ke-k = seperlima dari sambungan tadi, warnanya ikut terbawa
+    const u = seg(t, potong + 0.05 + 0.1 * k, potong + 0.75 + 0.1 * k), a = k * K.rata, x = lerp(96 + a * SKALA, KX(k) - 150, u), y = lerp(262, 512, u), sk = lerp(SKALA, 300 / K.rata, u); Q.forEach((q, i) => { const l = Math.max(a, AWAL_T[i]), r = Math.min(a + K.rata, AWAL_T[i] + q.bit); if (r > l) { g.fillStyle = WARNA_T[i]; g.fillRect(x + (l - a) * sk, y, (r - l) * sk + 0.6, 92); } }); kotak(x, y, K.rata * sk, 92, { tepi: C.bg, lw: 4, r: 4 }); txt(id(K.rata, 2), x + (K.rata * sk) / 2, y + 63, { sz: 48, w: 800, a: 'center', al: pada(15, 'dua', 0.4) }); }
+  redup(1 - 0.55 * seg(t, potong + 0.3, potong + 1), () => kurung(96, 1824, 388, `jumlah kaget: ${id(K.total, 2)} bit`, { col: C.ink, sz: 40, al: pada(14, 'sebelas', 0.4) }));
+  txt2([['cross-entropy', KAGET], [` = ${id(K.total, 2)} ÷ ${N} = `, C.ink], [`${id(K.rata, 2)} bit`, KAGET], [' per token', C.ink]], 960, 784, { sz: 48, w: 800, a: 'center', al: pada(16, 'cross-entropy', 0.5) });
+});
+
+/* ---------- 17–20 dari bit ke pintu ---------- */
+judul('Dari bit ke jumlah pintu: perplexity', 17, 20);
+const BARIS = [{ bit: 1, y: 290, a: () => saat(18, 'Satu'), d: () => saat(18, 'dua') }, { bit: 2, y: 426, a: () => saat(18, 'Dua', 2), d: () => saat(18, 'empat') }, { bit: 3, y: 740, a: () => saat(18, 'Tiga'), d: () => saat(18, 'delapan') }], YP = 583;
+lapis(17, 20, (t) => {
+  const v = seg(t, S(20) - 0.3, S(20) + 0.9), pudar1 = 1 - seg(v, 0, 0.35), jatuh = pada(19, 'antaranya', 0.5), dapat = pada(19, 'empat', 0.9);
+  redup(pudar1, () => BARIS.forEach(({ bit, y, a, d }) => { const u = seg(t, a() - 0.1, a() + 0.35), w = seg(t, d() - 0.1, d() + 0.7), sorot = 1 - 0.45 * seg(t, S(19) - 0.2, S(19) + 0.3); redup(Math.max(0.22, u) * sorot, () => { kotak(96, y - 30, 120 * bit, 60, { isi: KAGET, r: 10 }); txt(`${bit} bit`, 96 + 60 * bit, y + 12, { sz: 34, w: 800, a: 'center', col: C.bg }); }); redup(w * sorot, () => { panah(486, y, 552, y, { col: C.mut, lw: 5 }); txt(String(2 ** bit), 1440, y + 24, { sz: 68, w: 800, col: PINTU }); txt(Array(bit).fill('2').join(' × '), 1560, y + 14, { sz: 32, mono: 1, col: C.mut }); }); jajar(2 ** bit, 590, y - 52, 76, 104, 98, { u: Math.max(0, w), al: sorot }); if (w < 1) redup(0.1 * (1 - w), () => jajar(2 ** bit, 590, y - 52, 76, 104, 98)); }));
+  // baris 2,22 bit
+  redup(pudar1, () => { kotak(72, YP - 74, 1776, 148, { isi: '#19170f', tepi: PINTU, r: 22, lw: 4, al: Math.max(0.35, jatuh) }); kotak(96, YP - 34, 120 * K.rata, 68, { isi: KAGET, r: 10 }); txt(`${id(K.rata, 2)} bit`, 96 + 60 * K.rata, YP + 13, { sz: 38, w: 800, a: 'center', col: C.bg }); panah(486, YP, 552, YP, { col: PINTU, lw: 5, u: dapat }); txt('berapa pintu?', 600, YP + 13, { sz: 38, w: 700, col: PINTU, al: pada(17, 'pintu', 0.4) * (1 - seg(t, saat(19, 'empat') - 0.5, saat(19, 'empat') - 0.1)) }); txt('2', 1640, YP + 20, { sz: 44, mono: 1, col: C.ink2, al: dapat }); txt(id(K.rata, 2), 1668, YP - 6, { sz: 28, mono: 1, col: C.ink2, al: dapat }); });
+  if (dapat > 0) for (let c = 0; c < N; c++) if (c === 0 || v > 0) for (let d = 0; d < 5; d++) { const m = clamp(dapat * 5 - d); pintu(lerp(590 + 98 * d, KX(c) - 140 + 60 * d, v), lerp(YP - 52, 384, v), lerp(76, 50, v), lerp(104, 88, v), { bagian: Math.min(1, K.ppl - d), al: m }); }
+  txt(id(K.ppl, 2), lerp(1440, 960, v), lerp(YP + lerp(28, 14, pada(19, 'perplexity', 0.4)), 660, v), { sz: lerp(80, 190, v), w: 800, a: v > 0 ? 'center' : 'left', col: PINTU, al: dapat * (v > 0 && v < 0.12 ? 0 : 1) }); txt('perplexity', lerp(1440, 960, v), lerp(YP + 56, 746, v), { sz: lerp(34, 48, v), w: 750, a: v > 0 ? 'center' : 'left', col: PINTU, al: pada(19, 'perplexity', 0.4) * (v > 0 && v < 0.12 ? 0 : 1) });
+  redup(seg(v, 0.4, 1), () => Q.forEach((q, i) => kartu(q.t, KX(i), 290, { tepi: PINTU, al: clamp(pada(20, 'token', 1) * 5 - i + 0.35) }))); txt('rata-rata di tiap token: memilih satu dari hampir 5 pintu', 960, 796, { sz: 34, w: 650, a: 'center', al: pada(20, 'hampir', 0.5) });
+});
+
+/* ---------- 21–23 satu kata diganti ---------- */
+judul('Satu kata diganti: nasi jadi buku', 21, 23);
+lapis(21, 23, (t) => {
+  const tukar = seg(t, saat(21, 'buku') - 0.3, saat(21, 'buku') + 0.3), nol = pada(22, 'nol', 0.4), naik = seg(t, saat(22, 'kagetnya') - 0.1, saat(22, 'terhingga') + 0.4), banyak = seg(t, saat(23, 'perplexity') - 0.1, saat(23, 'terhingga') + 0.9), DASAR = 762, PX = 76;
+  Q.forEach((q, i) => {
+    const ganti = i === 2, sudah = ganti && tukar > 0.5; if (i < 3) kartu(sudah ? 'buku' : q.t, KX(i), 290, { b: ganti ? (tukar > 0.5 ? tukar : 1 - tukar) : 1, tepi: sudah ? SALAH : C.line, col: sudah ? '#ffc4cb' : C.ink });
+    if (i > 2) return; const h = ganti ? lerp(lerp(q.bit * PX, 0, tukar), 330, naik) : q.bit * PX, col = ganti && tukar > 0.5 ? SALAH : KAGET;
+    txt(sudah ? persen(GANTI.q[2].p) : persen(q.p), KX(i), 386, { sz: 40, w: 800, a: 'center', col: sudah ? SALAH : PELUANG, al: ganti ? (tukar > 0.5 ? nol : 1 - tukar) : 1 }); garis(KX(i) - 110, DASAR, KX(i) + 110, DASAR, { col: C.line, lw: 3 }); if (h > 1) kotak(KX(i) - 80, DASAR - h, 160, h, { isi: col, r: 10 });
+    if (!ganti || tukar < 0.5) txt(id(q.bit, 2), KX(i), DASAR - h - 16, { sz: 38, w: 800, a: 'center', col: KAGET, al: ganti ? 1 - 2 * tukar : 1 }); else if (naik > 0) { for (let k = 0; k < 3; k++) { const u = (t * 0.9 + k / 3) % 1; alur([[KX(i) - 34, DASAR - h + 60 + 70 * (1 - u)], [KX(i), DASAR - h + 26 + 70 * (1 - u)], [KX(i) + 34, DASAR - h + 60 + 70 * (1 - u)]], { col: '#ffc4cb', lw: 8, al: naik * Math.sin(Math.PI * u) }); } txt('∞', KX(i), DASAR - 60, { sz: 130, w: 800, a: 'center', col: C.bg, al: seg(naik, 0.6, 1) }); }
+  }); txt('kaget (bit)', KX(0), 800, { sz: 27, a: 'center', col: C.mut });
+  // kanan: apa saja yang boleh sesudah "makan", lalu pintunya yang beranak tanpa henti
+  redup(1 - seg(banyak, 0, 0.12), () => { kotak(1150, 242, 674, 548, { isi: C.panel, tepi: C.line, r: 22 }); txt('sesudah "makan", menurut model', 1182, 296, { sz: 32, w: 700, col: C.ink2 }); [...Object.keys(SESUDAH_MAKAN), 'buku'].forEach((s, k) => { const y = 350 + 72 * k, buku = s === 'buku', a = buku ? pada(22, 'buku', 0.4) : Math.max(0.35, clamp(pada(22, 'makanan', 0.8) * 5 - k)); redup(a, () => { txt(s, 1182, y + 34, { sz: 36, w: 700, col: buku ? SALAH : C.ink }); kotak(1340, y + 4, 330, 42, { isi: '#1c2333', r: 8 }); if (!buku) kotak(1340, y + 4, 330 * 0.6, 42, { isi: PELUANG, r: 8 }); txt(buku ? '0%' : persen(SESUDAH_MAKAN[s]), 1700, y + 36, { sz: 36, w: 800, col: buku ? SALAH : PELUANG, al: buku ? nol : 1 }); }); }); });
+  if (banyak > 0) { const X = 1160, Y = 242, W = 654, H = 400, lipat = banyak * 9, n = Math.min(1300, K.ppl * 2 ** lipat), kol = Math.max(5, Math.ceil(Math.sqrt((n * W) / (H * 0.62)))), pw = W / kol, ph = Math.min(pw * 1.55, H), terang = 1 - 0.5 * seg(banyak, 0.8, 1); redup(seg(banyak, 0, 0.1) * terang, () => { for (let k = 0; k < Math.ceil(n); k++) { const r = Math.floor(k / kol), y = Y + r * ph; if (y + ph > Y + H + 4) break; pintu(X + (k % kol) * pw, y + ph * 0.08, pw * 0.8, ph * 0.84, { bagian: Math.min(1, n - k), col: SALAH }); } }); txt('perplexity = ∞', 1487, 740, { sz: 74, w: 800, a: 'center', col: SALAH, al: seg(banyak, 0.55, 0.9) }); }
+});
+
+/* ---------- 24–27 pembanding ---------- */
+judul('Jadi, 4,66 itu bagus?', 24, 27);
+lapis(24, 27, (t) => {
+  const Y = 226, H = 372, a1 = pada(25, 'Menebak', 0.4), a3 = pada(26, 'sempurna', 0.4), sama = pada(27, 'memang', 0.6), sulit = pada(27, 'Kalimatnya', 0.6);
+  [[96, 640, 'menebak asal', V_MINI, Math.max(0.3, a1), C.mut, pada(25, 'delapan', 0.4, 2), 0], [776, 508, 'kalimat tadi', K.ppl, 1 - 0.4 * a1 * (1 - sama), PINTU, 1, 2], [1324, 500, 'model sempurna, rata-rata', PPL_SEMPURNA, Math.max(0.3, a3), PASTI, pada(26, 'dua', 0.4), 2]].forEach(([x, w, s, n, al, col, u, d], k) => redup(al, () => { kotak(x, Y, w, H, { isi: C.panel, tepi: col, r: 24, lw: 4 }); txt(s, x + 28, Y + 52, { sz: 33, w: 700, col: C.ink2 }); txt(id(n, d), x + 28, Y + 142, { sz: 88, w: 800, col, al: u }); if (k) txt('pintu', x + 44 + lebar(id(n, d), 88, 800), Y + 142, { sz: 36, w: 700, col: C.ink2, al: u });
+    if (!k) { const m = p(25, 0.15, 0.75) * n; for (let i = 0; i < n; i++) redup(i < m ? 1 : 0.18, () => pintu(x + 268 + (i % 10) * 35, Y + 28 + Math.floor(i / 10) * 36.5, 22, 31, { col: C.ink2 })); txt('pintu', x + 28, Y + 194, { sz: 36, w: 700, col: C.ink2, al: u }); } else jajar(n, x + 28, Y + 186, 78, 150, 96, { col, u: k === 1 ? 1 : seg(t, saat(26, 'dua') - 0.4, saat(26, 'dua') + 0.6) }); }));
+  // satu penggaris untuk semuanya: jumlah pintu dari 1 sampai 100 (skala log)
+  const X = (v) => 130 + Math.log10(v) * 830, y = 722, lantai = pada(26, 'rendah', 0.5) * (1 - sulit), titik = (v, col, u, s, a, dx) => redup(u, () => { bulat(X(v), y, 15, { isi: col, tepi: C.bg, lw: 4 }); txt(s, X(v) + dx, y - 30, { sz: 34, w: 800, a, col }); });
+  redup(lantai, () => { kotak(X(1), y - 56, X(PPL_SEMPURNA) - X(1), 56, { isi: '#2a1218', r: 6 }); txt('mustahil', X(1) + 24, y - 18, { sz: 30, w: 700, col: SALAH }); });
+  garis(X(1), y, X(100), y, { col: C.mut, lw: 4 }); [1, 2, 5, 10, 20, 50, 100].forEach((v) => { garis(X(v), y - 9, X(v), y + 9, { col: C.mut, lw: 3 }); txt(String(v), X(v), y + 42, { sz: 26, mono: 1, a: 'center', col: C.mut }); }); txt('makin yakin', X(1) - 34, y + 78, { sz: 26, col: C.mut }); txt('makin bingung', X(100) + 34, y + 78, { sz: 26, a: 'right', col: C.mut });
+  titik(V_MINI, C.ink2, pada(25, 'delapan', 0.4, 2), String(V_MINI), 'center', 0); titik(PPL_SEMPURNA, PASTI, pada(26, 'dua', 0.4), id(PPL_SEMPURNA, 2), 'center', 0); titik(K.ppl, PINTU, 1, id(K.ppl, 2), 'left', 12);
+  redup(sulit, () => { [[HITUNG.ppl, 'dua tambah tiga …', 'right', 24], [TIDUR.ppl, 'kucing tidur …', 'left', -12]].forEach(([v, s, a, dx]) => { garis(X(v), y - 62, X(v), y, { col: C.ink2, lw: 3, putus: [6, 6] }); bulat(X(v), y, 11, { isi: C.ink2, tepi: C.bg, lw: 4 }); txt(`${s} ${id(v, 2)}`, X(v) + dx, y - 74, { sz: 29, w: 650, a, col: C.ink2 }); }); });
+  redup(sama, () => { panah(1574, Y + H + 44, 1080, Y + H + 44, { col: PASTI, lw: 5, u: 1, al: 1 - sulit }); pil('model yang sama', 1327, Y + H + 44, { sz: 30, col: PASTI, tepi: PASTI, isi: C.bg, pad: 26 }); });
+});
+
+/* ---------- 28–29 angka yang sama di LLM ---------- */
+judul('Angka yang sama di LLM', 28, 29);
+const KISI = (() => { const c = document.createElement('canvas'), kol = 285, sel = 3; c.width = kol * sel; c.height = Math.ceil(V_GPT2 / kol) * sel; const q = c.getContext('2d'); q.fillStyle = PINTU; for (const [al, w] of [[0.6, sel], [1, 2]]) { q.globalAlpha = al; for (let k = 0; k < V_GPT2; k++) q.fillRect((k % kol) * sel, Math.floor(k / kol) * sel, w, w); } return c; })(); // satu titik = satu pintu, 50.257 titik; jarak bulat dan sela yang redup, supaya tidak muncul pola kotak palsu saat videonya diperkecil
+lapis(28, 29, (t) => {
+  // kiri: kaget tiap token dengan garis rata-ratanya
+  const X = 96, W = 760, DASAR = 690, PX = 82, r = pada(28, 'rata-rata', 0.9), ls = pada(28, 'loss', 0.5); Q.forEach((q, i) => { const x = X + 20 + 148 * i, [s, ket] = tulisan(q.t); kotak(x, DASAR - Math.max(3, q.bit * PX), 116, Math.max(3, q.bit * PX), { isi: campur('#141821', KAGET, 0.62), r: 10 }); txt(ket === 'titik' ? ket : s, x + 58, DASAR + 40, { sz: 29, w: 650, a: 'center', col: C.ink2 }); }); garis(X, DASAR, X + W, DASAR, { col: C.line, lw: 3 });
+  const y = DASAR - K.rata * PX; garis(X, y, X + W * r, y, { col: C.ink, lw: 6, putus: [16, 12] }); redup(r, () => { txt('rata-rata kaget', X + W - 6, 312, { sz: 40, w: 750, a: 'right' }); panah(790, 392, 790, y - 8, { col: C.ink, lw: 5, u: r }); }); redup(ls, () => txt2([['= cross-entropy = ', C.ink], ['loss', KAGET]], X + W - 6, 368, { sz: 40, w: 800, a: 'right' })); txt('di LLM satuannya nat, bukan bit (1 nat = 1,44 bit)', X, 784, { sz: 27, col: C.mut, al: pada(28, 'latihan', 0.5) });
+  // kanan: 50.257 pintu, lalu menyempit
+  const nyala = pada(29, 'lima', 0.9), sempit = seg(t, saat(29, 'Latihan') - 0.1, E(29) - 0.15), KX0 = 972, KY0 = 292; redup(lerp(0.16, 0.95, nyala) * lerp(1, 0.2, sempit), () => g.drawImage(KISI, KX0, KY0)); if (sempit > 0) { g.save(); g.beginPath(); g.arc(KX0 + KISI.width / 2, KY0 + KISI.height / 2, lerp(520, 46, sempit), 0, 7); g.clip(); g.drawImage(KISI, KX0, KY0); g.restore(); bulat(KX0 + KISI.width / 2, KY0 + KISI.height / 2, lerp(520, 46, sempit) + 6, { isi: null, tepi: PASTI, lw: 5, al: seg(sempit, 0.6, 0.72) }); }
+  txt2([['GPT-2 sebelum dilatih: ', C.ink2], [`${ribu(V_GPT2)} pintu`, PINTU]], KX0, 274, { sz: 38, w: 750, al: Math.max(0.35, nyala) }); redup(seg(sempit, 0.62, 0.85), () => { pil('latihan menyempitkannya (skema)', KX0 + KISI.width / 2, 760, { sz: 30, col: PASTI, tepi: PASTI, isi: C.bg }); });
+});
+
+penutup(30, [[30, 'Peluang kecil, kagetnya besar (surprisal, dalam bit)', 'Peluang'], [30, 'Cross-entropy = rata-rata kaget per token', 'Cross-entropy'], [30, 'Perplexity = jumlah pintu yang setara dengan kebingungannya', 'Perplexity']], 'Coba di M03: Pohon Probabilitas Kalimat');
+lapis(31, 32, () => { const u = pada(31, 'ketik', 0.5); txt2([['ketik:  ', C.mut], ['hewan budi adalah anjing .', C.ink]], 960, 792, { sz: 36, w: 700, mono: 1, a: 'center', al: u }); });
+Kit.done();
+</script>
+</body>
+</html>

@@ -1,0 +1,1343 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M18 · Attention untuk Konteks Sejuta Token: Sparse, Linear &amp; Compressed — Generative AI Engineering</title>
+<meta name="description" content="Bagaimana model terbuka 2026 melayani konteks sejuta token: attention jarang dengan indexer (DSA, MSA, QSA), KV terkompresi di sumbu urutan (CSA, HCA), dan linear attention delta rule (Gated DeltaNet, KDA) yang dipasang hibrida dengan attention penuh. Dengan hitungan biaya, lab, dan cek klaim vendor.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  .m18-num td, .m18-num th { font-variant-numeric: tabular-nums; }
+  .m18-num td.r, .m18-num th.r { text-align: right; }
+  .m18-num tr.hl td { background: var(--accent-soft); }
+  .lab .stage-cap { font-size: 13.5px; color: var(--muted); margin: 8px 0 0; }
+  .lab > .src-date { margin: 0 18px 14px; }
+  .lab .info-panel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .lab .info-panel td { padding: 2px 4px; vertical-align: top; }
+  .lab .info-panel code { font-size: 12px; overflow-wrap: anywhere; }
+  .m18-honest { margin: 10px 18px 0; padding: 8px 12px; border-left: 3px solid var(--yellow); background: var(--yellow-soft); border-radius: 6px; font-size: 13.5px; color: var(--ink-2); }
+  .m18-honest:empty { display: none; }
+  .m18-claims { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin: 0 18px 14px; }
+  .m18-claim { border: 1px dashed var(--orange); border-radius: 10px; padding: 9px 11px; background: var(--orange-soft); font-size: 13px; color: var(--ink-2); }
+  .m18-claim b.k { display: inline-block; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--orange); margin-bottom: 3px; }
+  .m18-claim q { font-style: italic; color: var(--ink); }
+  .m18-claim .c { display: block; margin-top: 4px; color: var(--muted); font-size: 12.5px; }
+  .m18-claim .cek { display: block; margin-top: 4px; font-size: 12.5px; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 4px; }
+  .m18-kv { font-size: 13px; color: var(--ink-2); margin: 0 0 6px; }
+  .m18-kv > span { display: block; font-size: 11.5px; color: var(--muted); }
+  .m18-kv code { font-size: 12px; overflow-wrap: anywhere; }
+  #lab-pola-sparsity-3d .info-panel code { overflow-wrap: normal; white-space: nowrap; }
+  .m18-band-key { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--ink-2); margin: 6px 0 0; }
+  .m18-band-key i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -2px; }
+  .m18-formula { font: 500 13px/1.7 var(--font-mono); color: var(--ink-2); border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 12px; margin: 10px 0 0; overflow-wrap: anywhere; }
+  .m18-steps-t td, .m18-steps-t th { font: 500 12.5px var(--font-mono); padding: 3px 6px; text-align: right; }
+  .m18-steps-t td:first-child, .m18-steps-t th:first-child { text-align: left; }
+  #lab-pola-sparsity-3d .v3-host { height: 500px; }
+  @media (max-width: 760px) { #lab-pola-sparsity-3d .v3-host { height: 400px; } }
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .box.gray { fill: var(--panel-3); stroke: var(--line-2); }
+  .dg .ln.red { stroke: var(--red); } .dg .ln.orange { stroke: var(--orange); } .dg .ln.thick { stroke-width: 2.4; }
+  .dg .ah.green { fill: var(--green); } .dg .ah.violet { fill: var(--violet); } .dg .ah.orange { fill: var(--orange); } .dg .ah.cyan { fill: var(--cyan); }
+  .dg .f-orange { fill: var(--orange); }
+  .dg .t.sm { font-size: 12px; } .dg .s.ink { fill: var(--ink-2); } .dg .s.lg { font-size: 12.5px; }
+  .dg .tok { fill: var(--yellow-soft); stroke: var(--yellow); stroke-width: 1; }
+  .dg .tok.q { fill: var(--accent-soft); stroke: var(--accent); }
+  .dg .tok.sel { fill: var(--green-soft); stroke: var(--green); }
+  .dg .tok.loc { fill: var(--cyan-soft); stroke: var(--cyan); }
+  .dg .tok.dim { fill: var(--panel-2); stroke: var(--line-2); }
+  .dg .cell { fill: var(--panel-2); stroke: var(--line-2); stroke-width: .8; }
+  .dg .cell.on { fill: var(--violet-soft); stroke: var(--violet); }
+</style>
+</head>
+<body class="course" data-module="m18" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M18</span><span data-mod-part></span></div>
+      <h1>Attention untuk Konteks Sejuta Token: Sparse, Linear &amp; Compressed</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> attention penuh atas sejuta token berarti \(10^{12}\) pasangan per head per layer. Bagaimana model 2026 menghindarinya tanpa kehilangan kemampuan? Jawabannya bukan satu trik, melainkan tiga gagasan yang disusun per layer: <b>memilih sebagian</b> token dengan indexer (<span data-g="Sparse attention">attention jarang</span>), <b>memampatkan</b> banyak token menjadi satu entri (<span data-g="Compressed attention">attention terkompresi</span>), dan <b>mengganti</b> seluruh masa lalu dengan state berukuran tetap (<span data-g="Linear attention">linear attention</span> berbasis delta rule). Grafik pembuka menghitung berapa entri yang benar-benar dilihat satu query di setiap skema.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-kenapa-sejuta">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-pola-sparsity-3d">Langsung ke lab 3D</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m18"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>7 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan mengapa konteks sejuta token memaksa perubahan mixer urutan, dengan hitungan memori dan komputasi.</li>
+            <li>Menjelaskan attention jarang dengan indexer: skor murah memilih top-k blok atau token, lalu attention penuh hanya atas yang terpilih.</li>
+            <li>Menjelaskan attention terkompresi: key dan value dimampatkan beberapa kali lipat di sumbu urutan sebelum dicari.</li>
+            <li>Menjelaskan linear attention berbasis delta rule sebagai RNN berstate matriks: aturan update, gating, kapasitas, dan interferensi.</li>
+            <li>Menjelaskan mengapa layer linear dipasang berselang dengan attention penuh (pola hibrida) dan membaca pola itu dari konfigurasi.</li>
+            <li>Menghitung biaya per skema dan membaca klaim efisiensi vendor dengan kritis.</li>
+            <li>Menyebut apa yang belum dibuktikan pihak independen.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-mixer ring-inferensi"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<section class="sec" id="s-kenapa-sejuta" data-title="Mengapa sejuta token">
+  <h2>Mengapa sejuta token memaksa perubahan</h2>
+  <p>Di <a href="../m17-efisiensi-attention/index.html#s-biaya-attention">M17</a> kamu melihat cara model 2019–2025 melayani konteks sampai sekitar seratus ribu token: GQA dan MLA mengecilkan <span data-g="KV cache">KV cache</span>, FlashAttention menghemat lalu lintas memori, dan jendela geser membatasi jangkauan sebagian layer. Pada akhir 2026, config resmi DeepSeek-V4, Kimi K3, Qwen4-35B-A3B, MiniMax-M3, Mistral Large 4, dan GLM-5.4 menulis <code>max_position_embeddings</code> = 1.048.576. Modul ini bertanya apa yang berubah di <b>mixer urutan</b> (bagian blok yang mencampur informasi antar-token) supaya angka itu masuk akal.</p>
+  <p>Mulai dari hitungan. <span data-g="Self-attention">Self-attention</span> penuh membandingkan setiap token dengan setiap token sebelumnya. Melipatgandakan konteks 10× melipatgandakan pasangan 100×. Pada sejuta token, bahkan menyimpan <i>satu</i> matriks skor saja sudah mustahil.</p>
+
+  <h3>Hitungan 1: pasangan dan memori satu matriks skor</h3>
+  <p>Untuk konteks sepanjang T token, satu head di satu layer:</p>
+  $$ \text{pasangan penuh} = T^2,\qquad \text{pasangan causal} = \frac{T(T+1)}{2},\qquad \text{memori matriks fp16} = 2\,T^2\ \text{byte}. $$
+  <dl class="eq-explain">
+    <dt>\(T\)</dt><dd>panjang konteks dalam token</dd>
+    <dt>causal</dt><dd>token ke-i hanya boleh melihat token 1 sampai i (<span data-g="Causal mask">causal mask</span>), jadi baris ke-i berisi i pasangan; jumlahnya \(1 + 2 + \dots + T = T(T+1)/2\)</dd>
+    <dt>2 byte</dt><dd>satu skor dalam fp16 atau bf16</dd>
+  </dl>
+  <div class="table-wrap">
+    <table class="m18-num">
+      <thead><tr><th class="r">T</th><th class="r">\(T^2\)</th><th class="r">causal</th><th class="r">matriks fp16 per head per layer</th></tr></thead>
+      <tbody>
+        <tr><td class="r">10.000</td><td class="r">1,0·10⁸</td><td class="r">5,0·10⁷</td><td class="r">200 MB (190,7 MiB)</td></tr>
+        <tr><td class="r">100.000</td><td class="r">1,0·10¹⁰</td><td class="r">5,0·10⁹</td><td class="r">20 GB (18,6 GiB)</td></tr>
+        <tr class="hl"><td class="r">1.000.000</td><td class="r">1,0·10¹²</td><td class="r">5,0·10¹¹</td><td class="r">2 TB (1.862,6 GiB)</td></tr>
+        <tr><td class="r">1.048.576 (2²⁰)</td><td class="r">1,1·10¹²</td><td class="r">5,5·10¹¹</td><td class="r">2 TiB (2.048 GiB)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cek satu baris: \(T = 10^5\) memberi \(10^{10}\) skor × 2 byte = \(2\cdot10^{10}\) byte = 20 GB, dan 20 GB / 1,0737 = 18,6 GiB. Itu untuk satu head di satu layer; model nyata punya puluhan head dan puluhan layer.</p>
+
+  <h3>Hitungan 2: FLOPs attention melampaui FLOPs seluruh parameter</h3>
+  <p>FlashAttention (<a href="../m17-efisiensi-attention/index.html#s-flash">M17</a>) menghindari <i>menyimpan</i> matriks itu, tetapi tidak menghindari <i>menghitungnya</i>. Saat prefill (memproses seluruh prompt sekaligus), satu layer dengan \(n_h\) head berdimensi \(d_h\) mengerjakan dua perkalian matriks berukuran \(T \times T\): skor \(QK^\top\) dan campuran value. Bandingkan dengan biaya semua parameter model:</p>
+  $$ F_{\text{attn}} = 4\,n_h d_h\,T^2 \cdot L, \qquad F_{\text{param}} = 2\,N_{\text{aktif}}\,T, \qquad \frac{F_{\text{attn}}}{F_{\text{param}}} = \frac{2\,n_h d_h L}{N_{\text{aktif}}}\;T. $$
+  <dl class="eq-explain">
+    <dt>\(4\,n_h d_h T^2\)</dt><dd>dua matmul \(T\times d_h\times T\) per head, masing-masing \(2 d_h T^2\) <span data-g="FLOPs">FLOPs</span> (satu kali-tambah = 2 FLOPs); implementasi causal kira-kira separuhnya</dd>
+    <dt>\(L\)</dt><dd>jumlah layer</dd>
+    <dt>\(N_{\text{aktif}}\)</dt><dd>parameter yang dipakai per token (untuk model Mixture of Experts atau MoE, <a href="../m19-mixture-of-experts/index.html#s-total-vs-aktif">M19</a>: hanya expert yang aktif); setiap parameter = satu kali-tambah per token</dd>
+  </dl>
+  <p>Rasionya <b>naik linear dengan T</b>. Ambil model hipotetis 60 layer dengan \(n_h d_h = 4096\) dan 17 miliar parameter aktif (attention penuh di semua layer, tanpa causal): \(2 \cdot 4096 \cdot 60 / (17\cdot10^9) = 2{,}89\cdot10^{-5}\) per token konteks.</p>
+  <div class="table-wrap">
+    <table class="m18-num">
+      <thead><tr><th class="r">T</th><th class="r">FLOPs attention prefill (60 layer)</th><th class="r">FLOPs parameter \(2NT\)</th><th class="r">rasio</th></tr></thead>
+      <tbody>
+        <tr><td class="r">10⁴</td><td class="r">9,83·10¹³</td><td class="r">3,40·10¹⁴</td><td class="r">0,29</td></tr>
+        <tr><td class="r">10⁵</td><td class="r">9,83·10¹⁵</td><td class="r">3,40·10¹⁵</td><td class="r">2,89</td></tr>
+        <tr class="hl"><td class="r">10⁶</td><td class="r">9,83·10¹⁷</td><td class="r">3,40·10¹⁶</td><td class="r">28,9</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Rasio menyentuh 1 pada \(T = 2\cdot17\cdot10^9 / (4\cdot4096\cdot60) \approx 34.600\) token. Di bawah titik itu biaya per token didominasi parameter; di atasnya didominasi attention. Pada sejuta token, attention hampir 29 kali lebih mahal daripada <i>seluruh</i> parameter model. Saat decode, satu token baru di posisi \(10^6\) butuh \(9{,}83\cdot10^{11}\) FLOPs attention dibanding \(3{,}4\cdot10^{10}\) FLOPs parameter: rasio yang sama.</p>
+  <p>Ada tagihan ketiga: decode harus membaca seluruh KV cache setiap langkah (<a href="../m17-efisiensi-attention/index.html#s-kv-cache-memori">M17</a>). Llama 3.1 8B menyimpan \(2 \cdot 8 \cdot 128 \cdot 2\) byte × 32 layer = 128 KiB per token, jadi sejuta token (2²⁰) = 128 GiB untuk satu sekuens. Angka ini hipotetis, karena konteks resmi Llama 3.1 adalah 131.072 token.</p>
+
+  <h3>Untuk apa konteks sepanjang itu?</h3>
+  <p>Ini kata vendor, bukan bukti kegunaan. Abstrak MiniMax Sparse Attention menyebut "agentic workflows, repository-scale code reasoning, and persistent memory". Laporan DeepSeek-V4 menulis konteks 1M membuat "long-horizon tasks and further test-time scaling more feasible". Kimi K3 menyebut "million-token agentic RL with persistent rollout and sandbox states". Isi konteksnya: riwayat agent yang bekerja berjam-jam, satu repositori kode, dokumen panjang, dan rantai penalaran panjang. Mengelola isi konteks itu dibahas di <a href="../m27-prompting-konteks/index.html#s-anggaran-konteks">M27</a>; modul ini membahas mesin yang membacanya.</p>
+
+  <h3>Tiga gagasan yang tahan lama</h3>
+  <p>Nama teknik di modul ini berganti dalam hitungan bulan. Yang bertahan adalah tiga jawaban atas satu pertanyaan: <i>bagaimana tidak menghitung semua \(T^2\) pasangan, tetapi tetap membiarkan token mana pun berpengaruh?</i></p>
+  <figure class="fig wide" id="g1">
+    <svg class="dg" viewBox="0 0 960 342" role="img" aria-label="Tiga gagasan untuk konteks sejuta token: pilih sebagian dengan indexer, mampatkan kelompok token menjadi satu entri, atau ganti masa lalu dengan state berukuran tetap">
+      <defs><marker id="g1-ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker><marker id="g1-aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah orange"/></marker></defs>
+      <rect class="box" x="10" y="6" width="300" height="330" rx="12"/>
+      <text class="t big" x="24" y="30">1 · Pilih sebagian</text>
+      <text class="s lg" x="24" y="48">indexer: skor murah per blok → top-k</text>
+      <rect class="box" x="330" y="6" width="300" height="330" rx="12"/>
+      <text class="t big" x="344" y="30">2 · Mampatkan</text>
+      <text class="s lg" x="344" y="48">4 token → 1 entri KV (bobot terpelajar)</text>
+      <rect class="box" x="650" y="6" width="300" height="330" rx="12"/>
+      <text class="t big" x="664" y="30">3 · Ganti dengan state</text>
+      <text class="s lg" x="664" y="48">state berukuran tetap d × d</text>
+      <g data-tip="&lt;b&gt;Indexer&lt;/b&gt;: skor murah untuk setiap blok (DSA: per token). Blok dengan skor tertinggi dipilih; blok lokal (biru) selalu ikut."><rect class="box gray" x="24" y="103.8" width="32.5" height="18.2" rx="1.5"/><rect class="box gray" x="58" y="96" width="32.5" height="26" rx="1.5"/><rect class="box green" x="92" y="74.2" width="32.5" height="47.8" rx="1.5"/><rect class="box gray" x="126" y="106.4" width="32.5" height="15.6" rx="1.5"/><rect class="box gray" x="160" y="100.2" width="32.5" height="21.8" rx="1.5"/><rect class="box green" x="194" y="77.8" width="32.5" height="44.2" rx="1.5"/><rect class="box gray" x="228" y="109" width="32.5" height="13" rx="1.5"/><rect class="box cyan" x="262" y="90.8" width="32.5" height="31.2" rx="1.5"/><text class="s" x="24" y="136">skor blok (indexer)</text></g>
+      <g data-tip="&lt;b&gt;Token&lt;/b&gt;: hanya blok terpilih (hijau) dan blok lokal yang dihitung attention penuh. Token lain tidak terlihat di layer ini."><rect class="tok dim" x="24" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="32.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="41" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="49.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="58" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="66.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="75" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="83.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok sel" x="92" y="150" width="7" height="22" rx="1.5"/><rect class="tok sel" x="100.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok sel" x="109" y="150" width="7" height="22" rx="1.5"/><rect class="tok sel" x="117.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="126" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="134.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="143" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="151.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="160" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="168.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="177" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="185.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok sel" x="194" y="150" width="7" height="22" rx="1.5"/><rect class="tok sel" x="202.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok sel" x="211" y="150" width="7" height="22" rx="1.5"/><rect class="tok sel" x="219.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="228" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="236.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="245" y="150" width="7" height="22" rx="1.5"/><rect class="tok dim" x="253.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok loc" x="262" y="150" width="7" height="22" rx="1.5"/><rect class="tok loc" x="270.5" y="150" width="7" height="22" rx="1.5"/><rect class="tok loc" x="279" y="150" width="7" height="22" rx="1.5"/><rect class="tok q" x="287.5" y="150" width="7" height="22" rx="1.5"/></g>
+      <path class="ln green thick" d="M291 174C291 220 109 220 109 176" marker-end="url(#g1-ahg)"/>
+      <path class="ln green thick" d="M291 174C291 220 211 220 211 176" marker-end="url(#g1-ahg)"/>
+      <text class="s" x="24" y="232">query (merah muda) → hanya blok hijau + lokal</text>
+      <text class="s" x="24" y="268">per query pada 1M token:</text>
+      <text class="t" x="24" y="288">2.048 token</text>
+      <text class="s m" x="24" y="316">DeepSeek-V3.2 · MiniMax-M3 · Qwen4</text>
+      <g data-tip="&lt;b&gt;Token mentah&lt;/b&gt;. Empat token terakhir (kuning terang) juga dilihat langsung lewat jendela 128 token."><rect class="tok dim" x="344" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="352.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="361" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="369.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="378" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="386.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="395" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="403.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="412" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="420.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="429" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="437.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="446" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="454.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="463" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="471.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="480" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="488.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="497" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="505.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="514" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="522.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="531" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="539.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="548" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="556.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="565" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="573.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok" x="582" y="84" width="7" height="22" rx="1.5"/><rect class="tok" x="590.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok" x="599" y="84" width="7" height="22" rx="1.5"/><rect class="tok q" x="607.5" y="84" width="7" height="22" rx="1.5"/></g>
+      <g data-tip="&lt;b&gt;Entri terkompresi&lt;/b&gt;: setiap kelompok 4 token diringkas menjadi satu entri KV, C&lt;sub&gt;g&lt;/sub&gt; = Σ&lt;sub&gt;j&lt;/sub&gt; softmax(Z&lt;sub&gt;j&lt;/sub&gt; + B&lt;sub&gt;j&lt;/sub&gt;) ⊙ C&lt;sub&gt;j&lt;/sub&gt;. Semua token ikut menyumbang."><path class="ln orange" d="M360.25 108V146" marker-end="url(#g1-aho)"/><rect class="box orange" x="344" y="150" width="32.5" height="22" rx="3"/><path class="ln orange" d="M394.25 108V146" marker-end="url(#g1-aho)"/><rect class="box orange" x="378" y="150" width="32.5" height="22" rx="3"/><path class="ln orange" d="M428.25 108V146" marker-end="url(#g1-aho)"/><rect class="box orange" x="412" y="150" width="32.5" height="22" rx="3"/><path class="ln orange" d="M462.25 108V146" marker-end="url(#g1-aho)"/><rect class="box orange" x="446" y="150" width="32.5" height="22" rx="3"/><path class="ln orange" d="M496.25 108V146" marker-end="url(#g1-aho)"/><rect class="box orange" x="480" y="150" width="32.5" height="22" rx="3"/><path class="ln orange" d="M530.25 108V146" marker-end="url(#g1-aho)"/><rect class="box orange" x="514" y="150" width="32.5" height="22" rx="3"/><path class="ln orange" d="M564.25 108V146" marker-end="url(#g1-aho)"/><rect class="box orange" x="548" y="150" width="32.5" height="22" rx="3"/><path class="ln orange" d="M598.25 108V146" marker-end="url(#g1-aho)"/><rect class="box orange" x="582" y="150" width="32.5" height="22" rx="3"/></g>
+      <text class="s" x="344" y="192">softmax per kanal di dalam kelompok</text>
+      <text class="s" x="344" y="232">query → entri oranye + jendela token mentah</text>
+      <text class="s" x="344" y="268">per query pada 1M token:</text>
+      <text class="t" x="344" y="288">1.152 entri (CSA) · 8.320 (HCA)</text>
+      <text class="s m" x="344" y="316">DeepSeek-V4 (CSA m 4, HCA m′ 128)</text>
+      <g data-tip="&lt;b&gt;Token&lt;/b&gt; datang satu per satu; tidak satu pun disimpan."><rect class="tok dim" x="664" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="672.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="681" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="689.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="698" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="706.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="715" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="723.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="732" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="740.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="749" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="757.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="766" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="774.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="783" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="791.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="800" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="808.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="817" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="825.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="834" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="842.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="851" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="859.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="868" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="876.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="885" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="893.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="902" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="910.5" y="84" width="7" height="22" rx="1.5"/><rect class="tok dim" x="919" y="84" width="7" height="22" rx="1.5"/><rect class="tok q" x="927.5" y="84" width="7" height="22" rx="1.5"/></g>
+      <g data-tip="&lt;b&gt;State berukuran tetap&lt;/b&gt;: setiap token menulis β&lt;sub&gt;t&lt;/sub&gt;(v&lt;sub&gt;t&lt;/sub&gt; − S k&lt;sub&gt;t&lt;/sub&gt;) k&lt;sub&gt;t&lt;/sub&gt;ᵀ ke matriks yang sama (delta rule). Ukurannya tidak bergantung pada T."><rect class="box green" x="846" y="142" width="14" height="14" rx="2"/><rect class="box" x="862" y="142" width="14" height="14" rx="2"/><rect class="box" x="878" y="142" width="14" height="14" rx="2"/><rect class="box green" x="894" y="142" width="14" height="14" rx="2"/><rect class="box" x="846" y="158" width="14" height="14" rx="2"/><rect class="box" x="862" y="158" width="14" height="14" rx="2"/><rect class="box green" x="878" y="158" width="14" height="14" rx="2"/><rect class="box" x="894" y="158" width="14" height="14" rx="2"/><rect class="box" x="846" y="174" width="14" height="14" rx="2"/><rect class="box green" x="862" y="174" width="14" height="14" rx="2"/><rect class="box" x="878" y="174" width="14" height="14" rx="2"/><rect class="box" x="894" y="174" width="14" height="14" rx="2"/><rect class="box green" x="846" y="190" width="14" height="14" rx="2"/><rect class="box" x="862" y="190" width="14" height="14" rx="2"/><rect class="box" x="878" y="190" width="14" height="14" rx="2"/><rect class="box green" x="894" y="190" width="14" height="14" rx="2"/><path class="ln green" d="M684.5 108C684.5 152 816 172 842 172" marker-end="url(#g1-ahg)"/><path class="ln green" d="M744 108C744 152 816 172 842 172" marker-end="url(#g1-ahg)"/><path class="ln green" d="M803.5 108C803.5 152 816 172 842 172" marker-end="url(#g1-ahg)"/><path class="ln green" d="M863 108C863 152 816 172 842 172" marker-end="url(#g1-ahg)"/><path class="ln green" d="M922.5 108C922.5 152 816 172 842 172" marker-end="url(#g1-ahg)"/></g>
+      <text class="s" x="878" y="224" text-anchor="middle">state S (d × d)</text>
+      <text class="s" x="664" y="232">query membaca o = S q</text>
+      <text class="s" x="664" y="268">per query pada 1M token:</text>
+      <text class="t" x="664" y="288">0 token, 1 state</text>
+      <text class="s m" x="664" y="316">Qwen3.5 · Kimi K3 · Qwen4 (layer linear)</text>
+    </svg>
+    <figcaption><b>Gambar 18.1.</b> Tiga gagasan tahan lama. Kiri: indexer memberi skor murah lalu attention penuh hanya atas blok terpilih. Tengah: setiap 4 token diringkas menjadi satu entri KV. Kanan: semua token menulis ke satu state berukuran tetap. Angka bawah: entri yang dilihat satu query per layer pada sejuta token (hitungan modul dari config resmi, 24 Des 2026).</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Gagasan</th><th>Pertanyaan yang dijawab</th><th>Teknik 2025–2026</th><th>Yang dikorbankan</th></tr></thead>
+      <tbody>
+        <tr><td><b>Pilih sebagian</b></td><td>token mana yang layak dihitung penuh?</td><td>DSA, MSA, QSA, <code>indexed_attention</code></td><td>token yang tidak terpilih tidak terlihat sama sekali di layer itu</td></tr>
+        <tr><td><b>Mampatkan</b></td><td>bisakah banyak token diringkas jadi satu entri?</td><td>CSA (4×), HCA (128×)</td><td>detail di dalam satu entri melebur</td></tr>
+        <tr><td><b>Ganti dengan state tetap</b></td><td>bisakah masa lalu diringkas jadi matriks berukuran tetap?</td><td>Gated DeltaNet, KDA, lightning attention (dan SSM, <a href="../m21-arsitektur-alternatif/index.html#s-ssm">M21</a>)</td><td>kapasitas terbatas, interferensi</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Model 2026 tidak memilih satu gagasan. Mereka menyusunnya per layer: DeepSeek-V4 memadukan kompresi, pemilihan, dan jendela; Qwen4 memadukan state tetap dengan pemilihan. Bagian 2–4 membahas tiap gagasan, bagian 5–6 cara menyusun dan membacanya, bagian 7–8 berapa biayanya dan apa yang belum terbukti.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan mencari satu kalimat di arsip sejuta halaman. Kamu bisa membaca katalog yang murah lalu membuka beberapa map saja (pilih sebagian), membaca ringkasan tiap bab (mampatkan), atau hanya mengandalkan buku catatan satu halaman yang terus kamu tulis ulang sambil membaca (state tetap). Ketiganya jauh lebih murah daripada membaca ulang semua halaman untuk setiap kalimat baru, dan masing-masing gagal dengan cara yang berbeda.</p>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Konteks sejuta token berarti model memperhatikan semua token."</b> Di DeepSeek-V3.2, setiap query di setiap layer hanya melihat 2.048 token. Di MiniMax-M3, 16 blok × 128 = 2.048 token per grup head. Di layer HCA DeepSeek-V4, sejuta token (2²⁰) dilebur menjadi 8.192 entri. Di layer linear tidak ada token yang disimpan sama sekali, hanya state. "Konteks 1M" adalah janji bahwa token mana pun <i>bisa</i> memengaruhi keluaran, bukan bahwa semua pasangan dihitung.</p>
+  </div>
+
+  <p>Lab berikut menggambar kelima pola itu pada matriks attention yang sama. Tinggi balok = pasangan yang benar-benar dihitung; lantai yang kosong = pasangan yang dibuang.</p>
+  <div class="lab" id="lab-pola-sparsity-3d" data-tags="3D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Pola Attention: Penuh, Jarang, Terkompresi</h3></div>
+    <p class="lab-goal">Yang harus disadari: semua skema membuang sebagian besar pasangan; bedanya pada <b>cara memilih</b> yang dipertahankan: menurut posisi (jendela dan blok lokal, biru), menurut isi (blok pilihan indexer, hijau), atau sebagai ringkasan (entri terkompresi, oranye).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <p class="stage-cap">Kiri–kanan = posisi key j; belakang–depan = posisi query i. Balok = pasangan yang dihitung (ungu: penuh); lantai abu-abu = pasangan yang dibuang; lantai sewarna latar = masa depan (mask causal). Skor indexer di grid memakai bilangan acak Rng(18): <b>pola pemilihan ilustratif, jumlah pasangan eksak</b>. Arahkan kursor ke balok untuk alasannya.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Skema</span><div class="seg" data-c="skema"><button type="button" data-value="penuh">penuh</button><button type="button" data-value="jendela">jendela</button><button type="button" class="on" data-value="topk">top-k blok</button><button type="button" data-value="hca">terkompresi</button><button type="button" data-value="csa">terkompresi + top-k</button></div></div>
+        <label class="ctrl"><span>Grid T (visual)</span><select data-c="tv"><option value="64" selected>64</option><option value="128">128</option><option value="256">256</option></select></label>
+        <label class="ctrl"><span>Jendela W</span><output></output><input type="range" data-c="W" min="4" max="64" step="4" value="8"></label>
+        <label class="ctrl"><span>Ukuran blok B</span><select data-c="B"><option value="4">4</option><option value="8" selected>8</option><option value="16">16</option><option value="32">32</option></select></label>
+        <label class="ctrl"><span>Blok per query k (termasuk lokal)</span><output></output><input type="range" data-c="k" min="1" max="8" step="1" value="2"></label>
+        <label class="ctrl"><span>Rasio kompresi m</span><select data-c="m"><option value="2">2</option><option value="4" selected>4</option><option value="8">8</option><option value="16">16</option></select></label>
+        <label class="ctrl"><span>Entri terpilih k_c</span><output></output><input type="range" data-c="kc" min="1" max="16" step="1" value="4"></label>
+        <label class="ctrl"><span>T nyata untuk readout</span><output></output><input type="range" data-c="te" min="10" max="20" step="1" value="20"></label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (top-k blok, grid 64, B 8, k 2): 736 dari 2.080 pasangan dihitung (35,4%). Ganti ke "jendela" (W 8): 484 (23,3%). Ganti ke "terkompresi" (m 4, W 8): 980 (47,1%), karena setiap grup lengkap dihitung sebagai 1 entri dan semua grup dipakai. "Terkompresi + top-k" (k<sub>c</sub> 4): 704 (33,8%).</li>
+        <li>Lihat panel kanan pada T nyata 1.048.576: penuh 1.048.576 entri per query; jendela 128 (8.192× lebih sedikit); top-k 2.048 (512×); CSA 1.152 (910×); HCA 8.320 (126×). Semua membuang lebih dari 99%.</li>
+        <li>Geser "T nyata" ke 4.096: HCA hanya 160 entri (32 grup + 128 jendela), lebih sedikit daripada CSA (1.152). Rasio kompresi besar paling hemat pada konteks pendek; pada sejuta token urutannya terbalik.</li>
+        <li>Pilih top-k blok dan naikkan k ke 4: 1.440 dari 2.080 (69,2%), dan 32 query pertama (baris belakang) sudah melihat semua key-nya, karena k·B = 32 ≥ i. Pada k = 8 seluruh grid penuh (100%). Attention jarang baru jarang bila konteks jauh lebih panjang dari anggarannya.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<section class="sec" id="s-sparse-indexed" data-title="Attention jarang ber-indexer">
+  <h2>Pilih sebagian: attention jarang dengan indexer</h2>
+  <p>Gagasan pertama: jangan hitung semua pasangan; hitung hanya yang penting. Dua pertanyaan langsung muncul. Siapa yang memutuskan mana yang penting? Dan berapa biaya memutuskannya?</p>
+
+  <h3>Dari sparsity tetap ke sparsity terpelajar</h3>
+  <p>Jendela geser (<a href="../m17-efisiensi-attention/index.html#s-sliding-window">M17</a>) sudah merupakan <span data-g="Sparse attention">attention jarang</span>: setiap query hanya melihat W token terakhir. Polanya <b>geometris</b>, ditentukan posisi, sama untuk semua query, dan buta terhadap apa pun di luar jendela. Attention jarang ber-indexer membuat polanya <b>terpelajar</b>: ditentukan isi, berbeda untuk setiap query. Dua pendahulu dari Februari 2025: NSA (Yuan dkk., arXiv 2502.11089, ACL 2025) dengan tiga cabang, yaitu "coarse-grained token compression", "fine-grained token selection", dan jendela; serta MoBA (Moonshot, arXiv 2502.13189) yang memilih blok token seperti router MoE memilih expert.</p>
+
+  <h3>Definisi: lightning indexer DeepSeek</h3>
+  <p>DeepSeek Sparse Attention (DSA) di DeepSeek-V3.2 (arXiv 2512.02556 §2.1) memakai <span data-g="Indexer">indexer</span> kecil yang memberi skor setiap pasangan (query t, token s), lalu attention utama hanya berjalan atas token dengan skor tertinggi:</p>
+  $$ I_{t,s}=\sum_{j=1}^{H^I} w^I_{t,j}\cdot \mathrm{ReLU}\!\left(q^I_{t,j}\cdot k^I_s\right),\qquad u_t=\mathrm{Attn}\Big(h_t,\ \big\{c_s \;\big|\; I_{t,s}\in \mathrm{Top\text{-}k}(I_{t,:})\big\}\Big). $$
+  <dl class="eq-explain">
+    <dt>\(H^I,\ d^I\)</dt><dd>jumlah head indexer dan dimensinya. V3.2: 64 head × 128 dimensi, jauh lebih murah daripada attention utama</dd>
+    <dt>\(q^I_{t,j}\)</dt><dd>query indexer head j untuk token t</dd>
+    <dt>\(k^I_s\)</dt><dd><b>satu</b> key indexer per token, dipakai bersama semua head (gaya MQA), jadi yang disimpan per token hanya 128 angka</dd>
+    <dt>\(w^I_{t,j}\)</dt><dd>bobot per head yang bergantung pada query</dd>
+    <dt>ReLU</dt><dd>dipilih "for throughput consideration"; paper juga menulis indexer "can be implemented in FP8"</dd>
+    <dt>Top-k</dt><dd>2.048 token per query (field config <code>index_topk</code> = 2048)</dd>
+    <dt>\(c_s\)</dt><dd>entri cache attention utama; di V3.2 itu laten MLA (<a href="../m17-efisiensi-attention/index.html#s-mla">M17</a>)</dd>
+  </dl>
+  <p>Cek kecil dengan dua head indexer berdimensi 2: \(q^I_{t,1}=[1,0]\), \(q^I_{t,2}=[0,1]\), \(w^I_t=[0{,}5;\,1]\). Untuk token dengan \(k^I_s=[2,-1]\): \(0{,}5\cdot\mathrm{ReLU}(2) + 1\cdot\mathrm{ReLU}(-1) = 1\). Untuk token lain dengan \(k^I_{s'}=[-1,3]\): \(0 + 3 = 3\). Token \(s'\) menang, walaupun head pertama menilainya negatif: ReLU membuang suara negatif, bukan menguranginya.</p>
+  <p>Kode transformers 5.27.1 (<code>DeepseekV32Indexer</code>) menulis rumus yang sama dengan skala eksplisit: skor head dikali \(d_I^{-1/2}\) sebelum ReLU dan bobot dikali \(H_I^{-1/2}\). Transform Hadamard dan kernel FP8 versi referensi dilewati karena tidak mengubah hasil kali titik (komentar kode: "Hq·Hk = q·k").</p>
+
+  <h3>Apa yang dilatih, dan bagaimana</h3>
+  <p>Top-k tidak terdiferensialkan: token yang tidak terpilih tidak menerima gradien, jadi indexer tidak bisa belajar dari loss bahasa. DeepSeek melatihnya dengan meniru attention utama, dalam dua tahap (paper §2.1.1):</p>
+  <ol class="steps">
+    <li><b>Dense warm-up.</b> Attention utama tetap padat; semua parameter dibekukan kecuali indexer. Target \(p_{t,:}\) = skor attention utama yang dijumlah atas semua head lalu dinormalisasi L1. Loss \(\mathcal{L}^I=\sum_t D_{\mathrm{KL}}\big(p_{t,:}\,\|\,\mathrm{Softmax}(I_{t,:})\big)\) (<span data-g="KL divergence">KL divergence</span>, M03). Learning rate \(10^{-3}\), 1.000 langkah × 16 sekuens × 128K token = <b>2,1 miliar token</b>.</li>
+    <li><b>Sparse training.</b> Pemilihan top-k aktif dan semua parameter dilatih. KL kini hanya dihitung atas himpunan terpilih \(\mathcal{S}_t\). Indexer hanya menerima gradien dari \(\mathcal{L}^I\); model utama hanya dari loss bahasa. Learning rate \(7{,}3\cdot10^{-6}\), 15.000 langkah × 480 × 128K = <b>943,7 miliar token</b>.</li>
+  </ol>
+  <p>Cek: \(1.000 \cdot 16 \cdot 131.072 = 2{,}097\cdot10^9\) dan \(15.000 \cdot 480 \cdot 131.072 = 9{,}437\cdot10^{11}\). Titik awalnya DeepSeek-V3.1-Terminus, dan satu-satunya perubahan arsitektur adalah DSA. MiniMax Sparse Attention (arXiv 2606.13392) memakai resep serupa: KL dengan teacher yang di-<i>stopgrad</i>, pemanasan indexer saat attention masih penuh, dan blok lokal yang <b>selalu</b> dipilih demi stabilitas.</p>
+  <div class="code" data-lang="python" data-file="indexer_warmup.py" data-verif="tidak-dijalankan" data-verif-note="langkah training skala nyata: butuh model 671B, konteks 128K, dan GPU; ditulis dari deskripsi paper DeepSeek-V3.2 §2.1.1">
+<script type="text/plain">
+# [tidak dijalankan: training skala nyata; butuh model besar, konteks 128K, dan GPU. Dari deskripsi arXiv 2512.02556 §2.1.1]
+def indexer_kl_loss(attn_probs, index_scores, selected=None):
+    """attn_probs: (B, H, T, T) peluang attention utama; index_scores: (B, T, T) skor I_{t,s} (mask causal sudah -inf)."""
+    p = attn_probs.detach().sum(dim=1)                    # jumlah atas head; teacher tidak menerima gradien
+    if selected is not None:                              # tahap 2: hanya token terpilih S_t
+        p = p * selected
+        index_scores = index_scores.masked_fill(~selected, float("-inf"))
+    p = p / p.sum(dim=-1, keepdim=True)                   # normalisasi L1 per query
+    log_q = torch.log_softmax(index_scores, dim=-1)
+    kl = torch.where(p > 0, p * (torch.log(p.clamp_min(1e-12)) - log_q), torch.zeros_like(p))
+    kl = kl.sum(dim=-1)                                   # D_KL(p || softmax(I)) per query; 0·log 0 = 0
+    return kl.mean()
+
+# tahap 1: semua parameter dibekukan kecuali indexer; attention tetap padat
+for prm in model.parameters():
+    prm.requires_grad_(False)
+for prm in indexer.parameters():
+    prm.requires_grad_(True)
+loss = indexer_kl_loss(attn_probs, indexer(hidden.detach()))   # lr 1e-3, 1.000 langkah x 16 x 128K token
+</script>
+    <ol class="ann">
+      <li data-lines="4">Teacher = attention utama yang <code>detach()</code>: indexer meniru, model utama tidak ikut berubah karena loss ini.</li>
+      <li data-lines="5-7">Tahap 2: KL hanya atas himpunan terpilih \(\mathcal S_t\).</li>
+      <li data-lines="10-11">Suku dengan \(p = 0\) (token tak terpilih atau masa depan) dibuat 0, bukan \(0\cdot\infty\) = NaN.</li>
+      <li data-lines="19">Masukan indexer di-<code>detach()</code> agar indexer hanya belajar dari \(\mathcal L^I\), sesuai paper ("separate optimization").</li>
+    </ol>
+  </div>
+
+  <h3>Varian di model rilis</h3>
+  <p>Gagasan "skor murah lalu top-k" muncul dengan unit pemilihan yang berbeda-beda. Semuanya terbaca di config resmi (24 Des 2026):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Varian</th><th>Unit yang dipilih</th><th>Parameter (config)</th><th>Model</th></tr></thead>
+      <tbody>
+        <tr><td>DSA</td><td>token</td><td>indexer 64 × 128, top-2.048</td><td>DeepSeek-V3.2; GLM-5 ("adopts DSA", abstrak arXiv 2602.15763)</td></tr>
+        <tr><td><code>indexed_attention</code> + indexer bersama</td><td>token</td><td>indexer 32 × 128, top-2.048; <code>indexer_types</code> full / shared</td><td>Mistral Large 4 (44 full / 28 shared), GLM-5.4 (21 / 57)</td></tr>
+        <tr><td>MSA (MiniMax Sparse Attention)</td><td>blok 128 token, per grup GQA</td><td>4 head indexer × 128, top-16 blok, 1 blok lokal, skor blok = max</td><td>MiniMax-M3 (57 dari 60 layer)</td></tr>
+        <tr><td>QSA (Qwen Sparse Attention)</td><td>micro-blok 4 token (key indexer dirata-rata)</td><td>4 head × 128, 1 key head, anggaran 2.048 token = 512 blok</td><td>Qwen4-35B-A3B (10 layer), Qwen3.8-Flash-Next</td></tr>
+        <tr><td>CSA</td><td>entri KV terkompresi (4 token)</td><td>64 × 128, top-512 / 1.024</td><td>DeepSeek-V4 (bagian 3)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Mistral Large 4 dan GLM-5.4 menamai layer jenis ini terang-terangan di config sebagai <code>indexed_attention</code> (<span data-g="Indexed attention">indexed attention</span>), dan transformers 5.27.1 memakai nama yang sama saat menafsirkan config DeepSeek-V3.2, MiniMax-M3, dan Qwen4 (bagian 6).</p>
+  <p>"Shared" berarti layer itu tidak menghitung indexer sendiri: ia memakai ulang top-k dari layer <code>full</code> sebelumnya (kode transformers <code>MistralLarge4TextAttention</code>, <code>skip_topk</code>). Alasannya terlihat di hitungan biaya berikut.</p>
+  <p>Dua varian lain memilih unit yang berbeda dengan alasan yang berlawanan. <b>MSA</b> memilih blok 128 token, dan skor blok adalah <i>maksimum</i> skor token di dalamnya (<code>sparse_score_type</code> "max"): satu token yang sangat relevan cukup untuk menyelamatkan seluruh bloknya. Config MiniMax-M3 menulis 4 head indexer, sama dengan jumlah KV head-nya; tafsiran kami, sesuai kode transformers yang memilih blok per head indexer lalu mengulangnya ke query head, adalah bahwa setiap grup GQA memilih 16 bloknya sendiri. Paper MSA menulis Index Branch memakai "a single lightweight head", jadi rincian ini belum sepenuhnya pasti. <b>QSA</b> justru merata-rata key indexer per micro-blok 4 token, sehingga indexer hanya menilai T/4 entri per query; anggaran 2.048 token = 512 micro-blok. MSA mengejar ketepatan pemilihan, QSA mengejar murahnya indexer.</p>
+
+  <h3>Biaya: inti attention menjadi murah, pemilihannya masih kuadratik</h3>
+  <p>Misalkan setiap query memilih k blok berukuran B token. Ia menghitung \(\min(T, kB)\) pasangan, bukan T:</p>
+  $$ \text{pasangan jarang} = T\cdot\min(T,\,kB)\quad\text{vs}\quad T^2,\qquad \text{penghematan} = \frac{T}{\min(T,\,kB)}. $$
+  <p>Untuk kB = 2.048 (MiniMax-M3 16 × 128, juga DSA top-2.048): 4,9× lebih sedikit pada \(10^4\) token, 48,8× pada \(10^5\), dan <b>488×</b> pada \(10^6\). Tetapi indexer harus menilai <i>semua</i> token supaya bisa memilih: \(2H_I d_I T\) FLOPs per query, jadi \(O(T^2)\) untuk seluruh sekuens. Paper DSA menulisnya terang: "Although the lightning indexer still has a complexity of \(\mathcal{O}(L^2)\), it requires much less computation compared with MLA in DeepSeek-V3.1-Terminus."</p>
+  <p><b>Cek klaim 28,4×.</b> FLOPs per query di posisi \(t = 10^6\), satu layer, dimensi MiniMax-M3 (64 head × 128; indexer 4 head × 128; 2.048 kunci):</p>
+  <div class="table-wrap">
+    <table class="m18-num">
+      <thead><tr><th>Komponen</th><th>Rumus</th><th class="r">FLOPs</th></tr></thead>
+      <tbody>
+        <tr><td>attention penuh</td><td>\(4\cdot64\cdot128\cdot10^6\)</td><td class="r">3,28·10¹⁰</td></tr>
+        <tr><td>attention utama atas 2.048 kunci</td><td>\(4\cdot64\cdot128\cdot2.048\)</td><td class="r">6,71·10⁷</td></tr>
+        <tr><td>indexer atas semua token</td><td>\(2\cdot4\cdot128\cdot10^6\)</td><td class="r">1,02·10⁹</td></tr>
+        <tr class="hl"><td colspan="2">penuh / (utama + indexer)</td><td class="r">30,0×</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Dirata-rata atas semua posisi prefill (query awal masih pendek), rasionya 28,3× untuk \(T = 10^6\) dan 28,4× untuk \(T = 2^{20}\). Pembandingnya tanpa indexer juga harus dirata-rata dengan cara yang sama: \(\sum_t t \,/\, \sum_t \min(t, 2.048)\) = 244× (\(2^{20}\): 256×), bukan 488×. Angka 488× adalah rasio satu query di posisi terakhir, dan padanannya dengan indexer adalah 30,0× di tabel atas. Paper MSA mengklaim "reducing per-token attention compute by 28.4x at 1M context" untuk model 109B yang konfigurasinya tidak kami cek, jadi kecocokan ini indikatif. Untuk DSA (MLA 128 head, mode <i>absorbed</i>) per query pada 128K: padat 3,65·10¹⁰, utama 5,70·10⁸, indexer 2,15·10⁹, sehingga 13,4×, atau 22,2× bila FLOPs FP8 indexer dihitung separuh.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Indexer membuat attention linear."</b> Inti attention memang menjadi \(O(Tk)\), tetapi pemilihan tetap \(O(T^2)\) dengan konstanta kecil. Pada sejuta token, indexer MiniMax-M3 sudah memakan ±94% FLOPs attention per query (1,02·10⁹ dari 1,09·10⁹). Per query di posisi \(10^6\) penghematannya 30×, bukan 488×; dirata-rata atas prefill, 28× bukan 244×.</p>
+  </div>
+  <figure class="fig wide" id="g2">
+    <svg class="dg" viewBox="0 0 960 326" role="img" aria-label="Indexer memberi skor murah ke setiap blok, memilih top-k, lalu attention utama hanya membaca K dan V dari blok terpilih dan blok lokal">
+      <defs><marker id="g2-ahv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah violet"/></marker><marker id="g2-ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker><marker id="g2-aha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah acc"/></marker></defs>
+      <g data-tip="&lt;b&gt;Hidden state&lt;/b&gt; token t, masukan layer."><rect class="box cyan" x="14" y="130" width="120" height="60" rx="10"/><text class="t" x="74" y="156" text-anchor="middle">hidden h_t</text><text class="s m" x="74" y="174" text-anchor="middle">(B, T, d)</text></g>
+      <path class="ln violet" d="M134 150C170 150 170 74 206 74" marker-end="url(#g2-ahv)"/>
+      <g data-tip="&lt;b&gt;Lightning indexer&lt;/b&gt;: proyeksi kecil q&lt;sup&gt;I&lt;/sup&gt; dan satu k&lt;sup&gt;I&lt;/sup&gt; per token (gaya MQA), ReLU, bobot per head w&lt;sup&gt;I&lt;/sup&gt;. DeepSeek-V3.2: 64 head × 128, bisa FP8."><rect class="box violet dash" x="208" y="44" width="196" height="60" rx="10"/><text class="t" x="306" y="68" text-anchor="middle">indexer (64 × 128)</text><text class="s" x="306" y="88" text-anchor="middle">ReLU · FP8 · satu key/token</text></g>
+      <path class="ln violet" d="M404 74H434" marker-end="url(#g2-ahv)"/>
+      <g data-tip="&lt;b&gt;Skor per blok&lt;/b&gt; (MSA: maksimum skor token di blok; DSA: per token). Top-k hijau; blok lokal biru selalu dipilih."><rect class="box gray" x="440" y="88.8" width="13" height="19.2" rx="1.5"/><rect class="box gray" x="457" y="72.8" width="13" height="35.2" rx="1.5"/><rect class="box gray" x="474" y="95.2" width="13" height="12.8" rx="1.5"/><rect class="box green" x="491" y="50.4" width="13" height="57.6" rx="1.5"/><rect class="box gray" x="508" y="85.6" width="13" height="22.4" rx="1.5"/><rect class="box gray" x="525" y="82.4" width="13" height="25.6" rx="1.5"/><rect class="box green" x="542" y="55.5" width="13" height="52.5" rx="1.5"/><rect class="box gray" x="559" y="92" width="13" height="16" rx="1.5"/><rect class="box gray" x="576" y="88.8" width="13" height="19.2" rx="1.5"/><rect class="box gray" x="593" y="69.6" width="13" height="38.4" rx="1.5"/><rect class="box gray" x="610" y="79.2" width="13" height="28.8" rx="1.5"/><rect class="box gray" x="627" y="95.2" width="13" height="12.8" rx="1.5"/><rect class="box green" x="644" y="53" width="13" height="55" rx="1.5"/><rect class="box gray" x="661" y="88.8" width="13" height="19.2" rx="1.5"/><rect class="box gray" x="678" y="82.4" width="13" height="25.6" rx="1.5"/><rect class="box cyan" x="695" y="76" width="13" height="32" rx="1.5"/><text class="s" x="440" y="124">skor 16 blok → top-k</text></g>
+      <text class="s lg" x="716" y="64">I(t,s) = Σⱼ wⱼ · ReLU(qⱼ · kₛ)</text>
+      <text class="s lg" x="716" y="84">biaya: O(T) per query</text>
+      <text class="s lg" x="716" y="102">→ masih O(T²) per sekuens</text>
+      <path class="ln green thick" d="M576 112V150" marker-end="url(#g2-ahg)"/>
+      <text class="s lg" x="584" y="136" style="fill:var(--green)">top-k</text>
+      <path class="ln acc thick" d="M134 172C190 172 190 236 236 236" marker-end="url(#g2-aha)"/>
+      <g data-tip="&lt;b&gt;K, V di cache&lt;/b&gt;: semua blok tetap tersimpan; hanya blok terpilih yang dibaca dan dihitung."><rect class="box" x="440" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box" x="457" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box" x="474" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box green" x="491" y="160" width="13" height="30" rx="1.5"/><rect class="box" x="508" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box" x="525" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box green" x="542" y="160" width="13" height="30" rx="1.5"/><rect class="box" x="559" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box" x="576" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box" x="593" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box" x="610" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box" x="627" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box green" x="644" y="160" width="13" height="30" rx="1.5"/><rect class="box" x="661" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box" x="678" y="160" width="13" height="30" rx="1.5" opacity=".35"/><rect class="box cyan" x="695" y="160" width="13" height="30" rx="1.5"/><text class="s lg" x="432" y="180" text-anchor="end">K, V</text></g>
+      <g data-tip="&lt;b&gt;Attention utama&lt;/b&gt; (MLA di DSA, GQA di MSA) hanya atas kB entri terpilih: O(k) per query."><rect class="box acc" x="238" y="210" width="166" height="54" rx="10"/><text class="t" x="321" y="233" text-anchor="middle">attention utama</text><text class="s" x="321" y="251" text-anchor="middle">hanya kB entri</text></g>
+      <path class="ln green" d="M497.5 192C497.5 236 420 237 406 237"/>
+      <path class="ln green" d="M548.5 192C548.5 236 420 237 406 237"/>
+      <path class="ln green" d="M650.5 192C650.5 236 420 237 406 237"/>
+      <path class="ln green" d="M701.5 192C701.5 236 420 237 406 237"/>
+      <path class="ln acc thick" d="M404 237H452"/>
+      <path class="ln acc thick" d="M321 264V292H700" marker-end="url(#g2-aha)"/>
+      <g data-tip="&lt;b&gt;Keluaran&lt;/b&gt; u&lt;sub&gt;t&lt;/sub&gt; = attention atas {c&lt;sub&gt;s&lt;/sub&gt; : I(t,s) termasuk top-k}."><rect class="box acc" x="704" y="270" width="110" height="44" rx="10"/><text class="t" x="759" y="297" text-anchor="middle">keluaran u_t</text></g>
+      <path class="ln dash violet" d="M330 210C330 150 300 130 306 106" marker-end="url(#g2-ahv)"/>
+      <g data-tip="&lt;b&gt;Training indexer&lt;/b&gt;: top-k tidak terdiferensialkan, jadi indexer dilatih dengan KL ke distribusi attention utama (dijumlah atas head, dinormalisasi L1). Warm-up 2,1 miliar token, lalu 943,7 miliar token sparse."><text class="s lg" x="178" y="126" style="fill:var(--violet)">KL ke attention utama</text><text class="s" x="178" y="142" style="fill:var(--violet)">(hanya melatih indexer)</text></g>
+      <text class="s lg" x="716" y="150">inti attention: O(k) per query</text>
+      <text class="s lg" x="716" y="170">k·B = 2.048 di DSA dan MSA</text>
+      <text class="s lg ink" x="716" y="206">cache tidak mengecil:</text>
+      <text class="s lg ink" x="716" y="224">DSA menambah key indexer</text>
+      <text class="s lg ink" x="716" y="242">128 angka per token</text>
+    </svg>
+    <figcaption><b>Gambar 18.2.</b> Attention jarang ber-indexer. Cabang atas yang tipis menilai semua token dengan murah dan memilih top-k; cabang bawah yang tebal menghitung attention penuh hanya atas blok terpilih. Garis putus: indexer dilatih dengan KL ke attention utama. Diadaptasi dari arXiv 2512.02556 (Gambar 2) dan arXiv 2606.13392 (Gambar 1).</figcaption>
+  </figure>
+  <div class="callout industry">
+    <p>Respons rekayasa terhadap biaya indexer: <b>indexer bersama</b>. Di Mistral Large 4, 28 dari 72 layer bertipe <code>shared</code> dan memakai ulang top-k layer sebelumnya; di GLM-5.4, 57 dari 78. QSA menilai micro-blok 4 token (key indexer dirata-rata), jadi skornya \(T/4\) per query, dan CSA menilai entri yang sudah dimampatkan 4×. Indexer yang lebih murah adalah garis depan berikutnya (bagian 8).</p>
+  </div>
+
+  <h3>Indexer pada tugas jarum sintetis</h3>
+  <p>Kode pendamping berikut membangun tugas pencarian kecil: satu query, T key acak berdimensi 32, dan satu "jarum" di posisi \(p = \lfloor 0{,}3T\rfloor\) yang key-nya dekat dengan query dan value-nya \([3, 0, \dots, 0]\). Attention penuh (skala 16) memberi bobot 0,962 pada jarum (seed 7). Indexer hanya melihat proyeksi \(d_I\) dimensi; makin kecil \(d_I\), makin kasar skornya, seperti indexer yang belum terlatih baik.</p>
+  <div class="code" data-lang="python" data-file="code/sparse_attention_mini.py" data-verif="dijalankan">
+<script type="text/plain">
+def run(task, B=64, k=4, dI=4, pool="max", local=True, s=16.0):
+    q, K, V, p, T = task["q"], task["K"], task["V"], task["p"], task["T"]
+    P = task["P"][:dI]                                     # indexer murah: proyeksi d_I dimensi
+    o_full, w_full = attend(q, K, V, np.arange(T), s)      # acuan: attention penuh atas semua T key
+    sc = (K @ P.T) @ (P @ q)                               # skor indexer per token: (P k_j)·(P q)
+    nb = math.ceil(T / B)
+    blocks = [sc[b * B:(b + 1) * B] for b in range(nb)]
+    bs = np.array([blk.max() if pool == "max" else blk.mean() for blk in blocks])   # skor blok (MSA: max)
+    if local:
+        bs[nb - 1] = np.inf                                # blok berisi query selalu dipilih
+    sel = np.argsort(-bs, kind="stable")[:k]               # top-k blok (urut stabil)
+    idx = np.concatenate([np.arange(b * B, min((b + 1) * B, T)) for b in sorted(sel)])
+    o_sp, _ = attend(q, K, V, idx, s)                      # attention penuh hanya di dalam blok terpilih
+</script>
+    <ol class="ann">
+      <li data-lines="5">Skor indexer untuk <b>semua</b> T token: inilah suku \(O(T)\) per query yang tidak hilang.</li>
+      <li data-lines="8">Skor blok = maksimum skor token di dalamnya, seperti MSA. Rata-rata (<code>mean</code>) melemahkan jarum tunggal (Latihan 18.3).</li>
+      <li data-lines="9-10">Blok lokal dipaksa terpilih, seperti MSA, jadi k = 1 berarti "hanya jendela blok".</li>
+      <li data-lines="13">Attention penuh, tetapi hanya atas kB key terpilih.</li>
+    </ol>
+  </div>
+  <pre class="code-out">seed    T    B   k  dI pool | blok jarum | terpilih                         | kena | galat relatif | bobot jarum (penuh) | kunci (fraksi)
+   7  4096   64   4   4 max  |         19 | [29, 31, 44, 63]                 | tidak | 1.302099      | 0.962406            | 256 (0.0625)
+   7  4096   64   4  16 max  |         19 | [19, 23, 30, 63]                 | ya   | 0.036203      | 0.962406            | 256 (0.0625)
+   7  4096   64  64   4 max  |         19 | 64 blok                          | ya   | 0.000000      | 0.962406            | 4096 (1.0000)
+  11  4096  128  16   2 max  |          9 | 16 blok                          | tidak | 1.123301      | 0.934220            | 2048 (0.5000)
+Peluang blok jarum terpilih (100 seed 1000..1099, T 2048, B 64, skor blok max, blok lokal dipaksa):
+  dI  4: k 1 / 2 / 4 / 8 / 16 = 0.00 / 0.04 / 0.12 / 0.28 / 0.61
+  dI 16: k 1 / 2 / 4 / 8 / 16 = 0.00 / 0.49 / 0.78 / 0.90 / 0.99
+  dI 32: k 1 / 2 / 4 / 8 / 16 = 0.00 / 0.95 / 0.99 / 1.00 / 1.00</pre>
+  <p>Baris kedua adalah inti gagasan ini: dengan indexer yang cukup baik, hanya 6,25% kunci dihitung dan galat keluarannya 0,036. Baris pertama adalah harganya: indexer kasar melewatkan blok jarum, dan galat melonjak ke 1,30, karena komponen value jarum (3 di dimensi pertama) hilang sama sekali. Tidak ada "sedikit lebih buruk"; informasinya lenyap. Keluaran lengkap ada di <code>code/README.md</code>.</p>
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-attention-jarang.png" src="../../videos/v-attention-jarang.mp4" aria-label="Video: dari attention penuh ke indexer dan blok terpilih"></video>
+    <figcaption><b>Video 94 detik, bernarasi.</b> Pada sejuta token, matriks skor satu head di satu layer berukuran 10⁶ × 10⁶ (2 TB dalam fp16). Jendela W = 8 memangkas pasangan T = 64 dari 2.080 menjadi 484, tetapi buta pada token yang jauh. Indexer lalu menilai 64 blok tugas jarum Lab 18.2 (seed 7, T 4.096, B 64, k 4). Dengan d<sub>I</sub> = 16, blok jarum ikut terpilih ([19, 23, 30, 63]) dan galat relatifnya 0,036. Dengan d<sub>I</sub> = 4, jarum jatuh ke peringkat 34, tidak terpilih, dan galatnya 1,30. Per query di posisi 10⁶ (dimensi MiniMax-M3), penghematan 488× tanpa biaya indexer menjadi 30,0× setelah indexer dihitung, karena indexer memakan 94% FLOPs; dirata-rata atas prefill, 244× menjadi 28,3×. Angka dihitung dengan kode Lab 18.1 dan 18.2. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-indexer" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Indexer Memilih Blok</h3></div>
+    <p class="lab-goal">Yang harus disadari: selama indexer menemukan blok yang benar, keluaran hampir sama dengan attention penuh dengan biaya jauh lebih kecil; bila meleset, informasinya hilang, tidak "sedikit lebih buruk". Tugas dan angka identik dengan <code>code/sparse_attention_mini.py</code>.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="strip" aria-label="Skor indexer per blok; blok terpilih hijau, blok lokal biru, blok jarum bertanda titik merah"></canvas>
+        <div class="stage-grid"><canvas data-role="vec" aria-label="Delapan dimensi keluaran attention penuh dan attention jarang"></canvas><canvas data-role="heat" aria-label="Peluang blok jarum terpilih menurut dimensi indexer dan jumlah blok, seratus seed"></canvas></div>
+        <p class="stage-cap">Satu query, T key acak berdimensi 32, satu jarum di posisi ⌊0,3 T⌋ dengan value [3, 0, …, 0]. Indexer hanya melihat proyeksi d<sub>I</sub> dimensi; indexer nyata dilatih dengan KL agar meniru attention utama, di sini kualitasnya diwakili d<sub>I</sub>. Blok terakhir (berisi query) selalu dipilih, seperti MSA.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Seed tugas</span><output></output><input type="range" data-c="seed" min="1" max="999" step="1" value="7"></label>
+        <div class="ctrl"><span>Panjang konteks T</span><div class="seg" data-c="T"><button type="button" data-value="1024">1.024</button><button type="button" data-value="2048">2.048</button><button type="button" class="on" data-value="4096">4.096</button></div></div>
+        <label class="ctrl"><span>Ukuran blok B</span><select data-c="B"><option value="1">1 (token)</option><option value="4">4</option><option value="16">16</option><option value="32">32</option><option value="64" selected>64</option><option value="128">128</option></select></label>
+        <label class="ctrl"><span>Blok terpilih k</span><output></output><input type="range" data-c="k" min="0" max="68" step="1" value="3"></label>
+        <div class="ctrl"><span>Dimensi indexer d<sub>I</sub></span><div class="seg" data-c="dI"><button type="button" data-value="1">1</button><button type="button" data-value="2">2</button><button type="button" class="on" data-value="4">4</button><button type="button" data-value="8">8</button><button type="button" data-value="16">16</button><button type="button" data-value="32">32</button></div></div>
+        <div class="ctrl"><span>Skor blok</span><div class="seg" data-c="pool"><button type="button" class="on" data-value="max">maksimum</button><button type="button" data-value="mean">rata-rata</button></div></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="pDef">B 64 · k 4</button><button class="btn sm" type="button" data-c="pMsa">MiniMax-M3: 128 × 16</button><button class="btn sm" type="button" data-c="pDsa">DSA: token × 2.048</button><button class="btn sm" type="button" data-c="pQsa">QSA: 4 × 512</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="tugas sintetis R18 §7.2, dihitung di browser (VEC.rng = Rng Python); heatmap: praterhitung code/sparse_attention_mini.py, 100 seed" data-tanggal="dijalankan 25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (seed 7, T 4.096, B 64, k 4, d<sub>I</sub> 4): blok terpilih [29, 31, 44, 63], jarum di blok 19 terlewat. Galat 1,302, dan dimensi 0 (tempat value jarum bernilai 3) berubah dari 2,889 menjadi −0,485: informasi jarum hilang, bukan berkurang.</li>
+        <li>Klik d<sub>I</sub> 16: terpilih [19, 23, 30, 63], jarum kena, galat 0,036, padahal hanya 256 dari 4.096 kunci (6,25%) yang dihitung.</li>
+        <li>Kembali ke d<sub>I</sub> 4 dan geser k ke 64: semua blok terpilih, galat 0, tetapi tidak ada penghematan. Geser ke k 1: hanya blok lokal, galat 1,116.</li>
+        <li>Klik "MiniMax-M3: 128 × 16": 2.048 kunci = 50% dari T 4.096, jadi pada panjang ini sama sekali tidak jarang. Panel kanan menghitung bahwa anggaran yang sama hanya 0,2% dari sejuta token.</li>
+        <li>Heatmap kanan bawah (100 seed, selalu dengan skor blok maksimum): d<sub>I</sub> 32 sudah 0,95 pada k 2, sedangkan d<sub>I</sub> 4 hanya 0,61 pada k 16. Tombol "rata-rata" mengubah hitungan seed yang sedang dipilih (pita atas dan readout), bukan heatmap; peluang untuk skor rata-rata (d<sub>I</sub> 16, k 4: 0,78 → 0,15) ada di Latihan 18.3.</li>
+      </ul>
+    </details>
+  </div>
+
+</section>
+
+<section class="sec" id="s-compressed" data-title="Attention terkompresi">
+  <h2>Mampatkan: attention terkompresi di sumbu urutan</h2>
+  <p>Gagasan kedua: daripada memilih token, ringkas setiap kelompok m token berturut-turut menjadi <b>satu</b> entri KV. Pada m = 4, cache dan pasangan tinggal seperempat. Pada m = 128, sejuta token (2²⁰ = 1.048.576) tinggal 8.192 entri. Inilah <span data-g="Compressed attention">attention terkompresi</span> DeepSeek-V4 (arXiv 2606.19348 §2.3; kode transformers <code>DeepseekV4Compressor</code>).</p>
+
+  <h3>Definisi: ringkasan berbobot per kelompok</h3>
+  <p>Dari hidden state \(H\), proyeksikan dua hal per token: calon entri KV \(C = HW^{KV}\) dan bobot kompresi \(Z = HW^{Z}\), keduanya berdimensi c = 512. Untuk kelompok g berisi m token berturut-turut:</p>
+  $$ C^{\text{Comp}}_g=\sum_{j\in g}\mathrm{softmax}_{j\in g}\big(Z_j+B_{j \bmod m}\big)\odot C_j . $$
+  <dl class="eq-explain">
+    <dt>\(C_j\)</dt><dd>calon entri KV token j (satu vektor yang nanti menjadi key <b>dan</b> value sekaligus, gaya MQA)</dd>
+    <dt>\(Z_j\)</dt><dd>skor terpelajar: seberapa besar token j menyumbang ke ringkasan, <b>per kanal</b></dd>
+    <dt>\(B_{j \bmod m}\)</dt><dd>bias posisi terlatih di dalam kelompok (<code>position_bias</code>, berbentuk m × dimensi)</dd>
+    <dt>\(\odot\)</dt><dd>perkalian per elemen; softmax dihitung terpisah untuk setiap kanal atas m token di kelompok itu</dd>
+  </dl>
+  <p>Kode transformers menulisnya satu baris: <code>compressed = (kv * gate.softmax(dim=2)).sum(dim=2)</code>, lalu RMSNorm dan RoPE pada posisi awal kelompok. Cek kecil untuk m = 2 dan satu kanal: \(C_1 = 2\), \(C_2 = 4\), \(Z + B = [0;\ \ln 3]\). Softmax-nya \([0{,}25;\ 0{,}75]\), jadi entri ringkasan \(= 0{,}25\cdot2 + 0{,}75\cdot4 = 3{,}5\). Kanal lain bisa memberi bobot yang berbeda, misalnya condong ke token pertama.</p>
+  <p>Karena entri terkompresi mewakili satu kelompok, ia diberi RoPE pada posisi awal kelompoknya, dan config DeepSeek-V4 menyimpan pengaturan RoPE terpisah untuk jalur ini (<code>compress_rope_theta</code> = 160.000, di samping <code>rope_theta</code> = 10.000 untuk jalur utama). transformers 5.27.1 menormalkannya menjadi <code>rope_parameters</code> bersarang <code>{main, compress}</code> (lihat tabel <a href="../m11-posisi/index.html#s-posisi-nyata">M11</a>).</p>
+
+  <h3>Dua tingkat: CSA dan HCA</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>CSA (Compressed Sparse Attention)</th><th>HCA (Heavily Compressed Attention)</th></tr></thead>
+      <tbody>
+        <tr><td>rasio</td><td>m = 4</td><td>m′ = 128</td></tr>
+        <tr><td>tumpang-tindih</td><td>ya: dua deret \(C^a, C^b\); entri g menggabungkan \(C^a\) jendela sebelumnya dan \(C^b\) jendela sekarang</td><td>tidak</td></tr>
+        <tr><td>pemilihan</td><td>lightning indexer (64 × 128) atas key indexer yang juga dimampatkan; top-k entri (Flash 512, Pro 1.024)</td><td>tidak ada: attention atas semua entri yang sudah lengkap</td></tr>
+        <tr><td>inti attention</td><td>satu entri menjadi K dan V sekaligus</td><td>sama</td></tr>
+        <tr><td>tambahan</td><td>jendela geser 128 token mentah; <span data-g="Attention sink">attention sink</span>; RoPE parsial (64 dimensi terakhir); RMSNorm per head</td><td>sama</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Satu entri dipakai sebagai key <b>dan</b> value sekaligus, dan satu entri itu dibagi oleh semua 128 query head (gaya MQA, <a href="../m17-efisiensi-attention/index.html#s-mqa-gqa">M17</a>). Dibanding menyimpan K dan V terpisah per KV head, ini sudah memangkas cache sebelum kompresi urutan dimulai.</p>
+  <p>Kata paper: "CSA … first compresses the KV cache of every m tokens into one entry, and then applies DeepSeek Sparse Attention … HCA … consolidating the KV cache of every m′ (≫ m) tokens into a single entry." Jadi CSA = kompresi ringan lalu <b>pilih</b>; HCA = kompresi berat lalu <b>pakai semua</b>. Yang dipilih CSA adalah entri terkompresi, masing-masing merangkum 4 token dengan jendela bertumpuk, bukan blok token mentah.</p>
+  <p>Kausalitas dijaga dengan hati-hati: "In order to strictly preserve causality in CSA and HCA, each query attends to only preceding compressed KV blocks." Kelompok yang belum lengkap (query ada di tengahnya) belum punya entri; token-token itu dilihat lewat cabang jendela 128 token mentah. Jendela itu juga mengembalikan detail yang melebur di dalam entri.</p>
+  <figure class="fig wide" id="g3">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Attention terkompresi dua tingkat DeepSeek-V4: CSA meringkas setiap 4 token dengan jendela bertumpuk lalu memilih top-k entri; HCA meringkas setiap 128 token dan memakai semua entri; keduanya ditambah jendela 128 token mentah">
+      <defs><marker id="g3-aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah orange"/></marker><marker id="g3-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah "/></marker></defs>
+      <text class="s lg" x="14" y="55">token mentah</text>
+      <g data-tip="&lt;b&gt;32 token mentah&lt;/b&gt;; yang terakhir (merah muda) adalah query."><rect class="tok" x="150" y="40" width="14" height="22" rx="2"/><rect class="tok" x="166" y="40" width="14" height="22" rx="2"/><rect class="tok" x="182" y="40" width="14" height="22" rx="2"/><rect class="tok" x="198" y="40" width="14" height="22" rx="2"/><rect class="tok" x="214" y="40" width="14" height="22" rx="2"/><rect class="tok" x="230" y="40" width="14" height="22" rx="2"/><rect class="tok" x="246" y="40" width="14" height="22" rx="2"/><rect class="tok" x="262" y="40" width="14" height="22" rx="2"/><rect class="tok" x="278" y="40" width="14" height="22" rx="2"/><rect class="tok" x="294" y="40" width="14" height="22" rx="2"/><rect class="tok" x="310" y="40" width="14" height="22" rx="2"/><rect class="tok" x="326" y="40" width="14" height="22" rx="2"/><rect class="tok" x="342" y="40" width="14" height="22" rx="2"/><rect class="tok" x="358" y="40" width="14" height="22" rx="2"/><rect class="tok" x="374" y="40" width="14" height="22" rx="2"/><rect class="tok" x="390" y="40" width="14" height="22" rx="2"/><rect class="tok" x="406" y="40" width="14" height="22" rx="2"/><rect class="tok" x="422" y="40" width="14" height="22" rx="2"/><rect class="tok" x="438" y="40" width="14" height="22" rx="2"/><rect class="tok" x="454" y="40" width="14" height="22" rx="2"/><rect class="tok" x="470" y="40" width="14" height="22" rx="2"/><rect class="tok" x="486" y="40" width="14" height="22" rx="2"/><rect class="tok" x="502" y="40" width="14" height="22" rx="2"/><rect class="tok" x="518" y="40" width="14" height="22" rx="2"/><rect class="tok" x="534" y="40" width="14" height="22" rx="2"/><rect class="tok" x="550" y="40" width="14" height="22" rx="2"/><rect class="tok" x="566" y="40" width="14" height="22" rx="2"/><rect class="tok" x="582" y="40" width="14" height="22" rx="2"/><rect class="tok" x="598" y="40" width="14" height="22" rx="2"/><rect class="tok" x="614" y="40" width="14" height="22" rx="2"/><rect class="tok" x="630" y="40" width="14" height="22" rx="2"/><rect class="tok q" x="646" y="40" width="14" height="22" rx="2"/></g>
+      <text class="t" x="14" y="128">CSA, m = 4</text>
+      <text class="s" x="14" y="146">jendela bertumpuk</text>
+      <text class="s" x="14" y="162">+ indexer top-k</text>
+      <g data-tip="&lt;b&gt;CSA&lt;/b&gt;: setiap 4 token menjadi satu entri; dua deret C&lt;sup&gt;a&lt;/sup&gt;, C&lt;sup&gt;b&lt;/sup&gt; membuat jendela bertumpuk (entri g juga melihat separuh jendela sebelumnya). Indexer 64 × 128 memilih top-k entri (Flash 512, Pro 1.024); bingkai hijau = terpilih."><path class="ln orange" d="M150 70H212"/><path class="ln orange" d="M181 74V118" marker-end="url(#g3-aho)"/><rect class="box orange" x="151" y="122" width="60" height="26" rx="4" opacity=".55"/><path class="ln orange" d="M150 76H276"/><path class="ln orange" d="M245 80V118" marker-end="url(#g3-aho)"/><rect class="box orange" x="215" y="122" width="60" height="26" rx="4" style="stroke:var(--green);stroke-width:2.6"/><path class="ln orange" d="M214 70H340"/><path class="ln orange" d="M309 74V118" marker-end="url(#g3-aho)"/><rect class="box orange" x="279" y="122" width="60" height="26" rx="4" opacity=".55"/><path class="ln orange" d="M278 76H404"/><path class="ln orange" d="M373 80V118" marker-end="url(#g3-aho)"/><rect class="box orange" x="343" y="122" width="60" height="26" rx="4" opacity=".55"/><path class="ln orange" d="M342 70H468"/><path class="ln orange" d="M437 74V118" marker-end="url(#g3-aho)"/><rect class="box orange" x="407" y="122" width="60" height="26" rx="4" style="stroke:var(--green);stroke-width:2.6"/><path class="ln orange" d="M406 76H532"/><path class="ln orange" d="M501 80V118" marker-end="url(#g3-aho)"/><rect class="box orange" x="471" y="122" width="60" height="26" rx="4" opacity=".55"/><path class="ln orange" d="M470 70H596"/><path class="ln orange" d="M565 74V118" marker-end="url(#g3-aho)"/><rect class="box orange" x="535" y="122" width="60" height="26" rx="4" style="stroke:var(--green);stroke-width:2.6"/><path class="ln orange" d="M534 76H660"/><path class="ln orange" d="M629 80V118" marker-end="url(#g3-aho)"/><rect class="box orange" x="599" y="122" width="60" height="26" rx="4" opacity=".55"/></g>
+      <text class="t" x="14" y="206">HCA, m′ = 128</text>
+      <text class="s" x="14" y="224">semua entri dipakai</text>
+      <g data-tip="&lt;b&gt;HCA&lt;/b&gt;: setiap 128 token menjadi satu entri (di gambar dipadatkan: 32 token ≈ 128), semua entri lengkap dipakai tanpa indexer."><path class="ln red" d="M150 90H660"/><rect class="box red" x="150" y="196" width="510" height="30" rx="5"/><text class="s lg" x="405" y="216" text-anchor="middle">1 entri ≈ 128 token (dipadatkan)</text></g>
+      <g data-tip="&lt;b&gt;Jendela geser 128 token mentah&lt;/b&gt; di kedua jenis layer: melihat token di kelompok yang belum lengkap dan detail yang melebur."><rect class="box cyan dash" x="596" y="36" width="66" height="30" rx="4"/><text class="s" x="628" y="30" text-anchor="middle" style="fill:var(--cyan)">jendela 128</text></g>
+      <g data-tip="&lt;b&gt;Query di layer CSA&lt;/b&gt; melihat entri terpilih + jendela."><rect class="box" x="690" y="112" width="252" height="46" rx="8"/><text class="s lg ink" x="702" y="132">layer CSA: 1.024 entri terpilih</text><text class="s lg ink" x="702" y="149">+ 128 token jendela = 1.152</text></g>
+      <g data-tip="&lt;b&gt;Query di layer HCA&lt;/b&gt; melihat semua entri + jendela."><rect class="box" x="690" y="186" width="252" height="46" rx="8"/><text class="s lg ink" x="702" y="206">layer HCA: 8.192 entri (semua)</text><text class="s lg ink" x="702" y="223">+ 128 token jendela = 8.320</text></g>
+      <path class="ln dash" d="M668 135H684" marker-end="url(#g3-ah)"/>
+      <path class="ln dash" d="M668 211H684" marker-end="url(#g3-ah)"/>
+      <g data-tip="&lt;b&gt;Pada T = 2²⁰&lt;/b&gt;, DeepSeek-V4-Pro. Entri disimpan BF16 untuk 64 dimensi RoPE dan FP8 untuk 448 sisanya."><rect class="box" x="14" y="250" width="600" height="70" rx="8"/><text class="s lg ink" x="28" y="272">pada 1M token (V4-Pro):  CSA menyimpan 262.144 entri, memakai 1.024;</text><text class="s lg ink" x="28" y="290">HCA menyimpan 8.192, memakai semuanya;  1 entri = 64·2 + 448·1 = 576 byte</text><text class="s lg ink" x="28" y="308">cache satu sekuens ±5,3 GiB (GQA 8 KV × 128 bf16: 244 GiB untuk 61 layer)</text></g>
+      <g data-tip="&lt;b&gt;Susunan layer DeepSeek-V4-Pro&lt;/b&gt; dari &lt;code&gt;compress_ratios&lt;/code&gt;: 2 HCA, lalu CSA dan HCA berselang (30 CSA + 31 HCA)."><rect class="box red" x="640" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="645" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="650" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="655" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="660" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="665" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="670" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="675" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="680" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="685" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="690" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="695" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="700" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="705" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="710" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="715" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="720" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="725" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="730" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="735" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="740" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="745" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="750" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="755" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="760" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="765" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="770" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="775" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="780" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="785" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="790" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="795" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="800" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="805" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="810" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="815" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="820" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="825" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="830" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="835" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="840" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="845" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="850" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="855" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="860" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="865" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="870" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="875" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="880" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="885" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="890" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="895" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="900" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="905" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="910" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="915" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="920" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="925" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="930" y="280" width="4" height="20" rx="0.8"/><rect class="box red" x="935" y="280" width="4" height="20" rx="0.8"/><rect class="box orange" x="940" y="280" width="4" height="20" rx="0.8"/><text class="s" x="640" y="272">V4-Pro: HHCHCH… (61 layer)</text></g>
+    </svg>
+    <figcaption><b>Gambar 18.3.</b> Attention terkompresi dua tingkat. CSA (oranye) meringkas setiap 4 token dengan jendela bertumpuk, lalu indexer memilih entri (bingkai hijau). HCA (merah) meringkas setiap 128 token dan memakai semuanya. Keduanya menambahkan jendela 128 token mentah (biru putus). Kanan bawah: pita layer V4-Pro dari config. Diadaptasi dari arXiv 2606.19348 (Gambar 3–4); angka hitungan modul.</figcaption>
+  </figure>
+
+  <h3>Susunan layer dan angka pada sejuta token</h3>
+  <p>Field <code>compress_ratios</code> di config menyebut rasio per layer: 0 = jendela saja, 4 = CSA, 128 = HCA. Isinya satu entri lebih banyak dari jumlah layer, karena entri terakhir (0) untuk layer MTP (multi-token prediction: layer tambahan yang menebak token berikutnya lagi, dibahas di M20). V4-Flash (43 layer): 2 layer jendela murni, lalu CSA dan HCA berselang, total 21 CSA + 20 HCA. V4-Pro (61 layer): 2 layer HCA, lalu berselang, total 30 CSA + 31 HCA.</p>
+  <p>Pada \(T = 2^{20}\) = 1.048.576 token, satu layer CSA V4-Pro menyimpan 262.144 entri dan setiap query memakai 1.024 terpilih + 128 token jendela = 1.152 entri. Satu layer HCA menyimpan 8.192 entri dan memakai semuanya + 128 = 8.320. Format simpannya: "BF16 precision is used for the rotary positional embedding (RoPE) dimensions, while FP8 precision is applied to the remaining dimensions", yaitu \(64\cdot2 + 448\cdot1 = 576\) byte per entri, kira-kira separuh bf16 murni.</p>
+  <div class="table-wrap">
+    <table class="m18-num">
+      <thead><tr><th>Layer V4-Pro, T = 2²⁰</th><th class="r">entri tersimpan</th><th class="r">dipakai per query</th><th class="r">cache per layer</th></tr></thead>
+      <tbody>
+        <tr><td>CSA (m 4, top-1.024)</td><td class="r">262.144</td><td class="r">1.152</td><td class="r">176,1 MiB</td></tr>
+        <tr><td>HCA (m′ 128)</td><td class="r">8.192</td><td class="r">8.320</td><td class="r">4,6 MiB</td></tr>
+        <tr><td>pembanding: GQA 8 KV head × 128, bf16</td><td class="r">1.048.576</td><td class="r">1.048.576</td><td class="r">4.096 MiB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cache CSA dihitung \(262.144\cdot(576 + 128) + 128\cdot576\) byte; 128 byte per entri untuk key indexer adalah asumsi 1 byte per dimensi. Paper V4 menulis jalur QK indexer CSA "cached, loaded, and multiplied entirely in FP4", jadi asumsi ini sedikit melebihkan (bagian 7). Total 30 CSA + 31 HCA: ±5,3 GiB untuk satu sekuens sejuta token.</p>
+
+  <h3>Tiga hal berbeda yang sama-sama disebut "kompresi KV"</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Teknik</th><th>Sumbu yang dimampatkan</th><th>Jumlah entri cache</th><th>Modul</th></tr></thead>
+      <tbody>
+        <tr><td>MLA</td><td>fitur: per token disimpan laten 512 + 64</td><td>T</td><td><a href="../m17-efisiensi-attention/index.html#s-mla">M17</a></td></tr>
+        <tr><td>CSA / HCA</td><td>urutan: m token → 1 entri</td><td>T/4 atau T/128</td><td>M18</td></tr>
+        <tr><td>QSA</td><td>hanya key <b>indexer</b> (rata-rata 4 token); KV utama utuh</td><td>T (+ T/4 key indexer)</td><td>M18</td></tr>
+        <tr><td>kuantisasi cache</td><td>bit per angka</td><td>T</td><td><a href="../m38-kuantisasi-distilasi/index.html#s-ptq">M38</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Hanya baris kedua yang disebut <span data-g="Kompresi KV">kompresi KV</span> dalam arti modul ini. MLA dan CSA keduanya mengecilkan cache, tetapi MLA tetap menyimpan satu entri per token; CSA dan HCA mengurangi <i>jumlah</i> entri. Keduanya bisa digabung.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Kompresi = membuang token."</b> CSA dan HCA tidak membuang token; semua token ikut menyumbang ke ringkasan dengan bobot terpelajar. Yang hilang adalah kemampuan membedakan token di <i>dalam</i> satu kelompok. Karena itu DeepSeek tetap memasang jendela 128 token mentah dan menyelang layer CSA (rasio kecil, dipilih) dengan HCA (rasio besar, padat).</p>
+  </div>
+  <p>Di lab 3D bagian 1, pilih "terkompresi" lalu "terkompresi + top-k": balok oranye selebar m kolom adalah entri ringkasan, balok biru adalah jendela token mentah.</p>
+
+</section>
+
+<section class="sec" id="s-linear-delta" data-title="Linear attention dan delta rule">
+  <h2>Ganti dengan state: linear attention dan delta rule</h2>
+  <p>Gagasan ketiga paling asing: jangan simpan token sama sekali. Simpan satu ringkasan berukuran tetap, dan perbarui ringkasan itu setiap kali token baru datang. Attention berubah menjadi <span data-g="RNN">RNN</span> dengan state berupa matriks. Bagian ini menurunkannya dalam enam langkah, dari rumus attention biasa sampai layer yang dipakai Qwen3.5 dan Kimi.</p>
+
+  <h3>Langkah 1: attention sebagai memori asosiatif</h3>
+  <p>Softmax attention bisa dibaca sebagai memori: setiap token menulis pasangan (key, value), dan query membaca dengan mencocokkan key. Katharopoulos dkk. ("Transformers are RNNs", arXiv 2006.16236, ICML 2020) mengganti \(\exp(q\cdot k)\) dengan hasil kali fitur \(\phi(q)^\top\phi(k)\). Akibatnya jumlah atas masa lalu bisa dikelompokkan ulang:</p>
+  $$ o_t=\sum_{i\le t} v_i\,\phi(k_i)^\top\phi(q_t)=\Big(\underbrace{\sum_{i\le t} v_i\,\phi(k_i)^\top}_{S_t}\Big)\phi(q_t),\qquad S_t=S_{t-1}+v_t\,\phi(k_t)^\top . $$
+  <dl class="eq-explain">
+    <dt>\(S_t\)</dt><dd>matriks state berukuran \(d_v\times d_k\): jumlah semua hasil kali luar \(v_i\phi(k_i)^\top\) sampai token t</dd>
+    <dt>\(\phi\)</dt><dd>peta fitur; model 2025–2026 cukup memakai q dan k yang dinormalisasi L2 (\(\phi\) = identitas pada vektor panjang 1), dan penyebut normalisasi di paper asli tidak dipakai</dd>
+    <dt>\(v\,k^\top\)</dt><dd>hasil kali luar: matriks yang, bila dikalikan dengan k, mengembalikan v (untuk \(\lVert k\rVert = 1\))</dd>
+  </dl>
+  <p>Yang penting: \(S_t\) <b>tidak tumbuh</b> dengan t. Setiap token baru menambah satu hasil kali luar ke matriks yang sama. Biaya per token dan memori konstan; inilah <span data-g="Linear attention">linear attention</span>, dan inilah "Transformer sebagai RNN": <span data-g="Hidden state">hidden state</span>-nya adalah matriks S. Linear attention yang terlihat di config 2025–2026 adalah keluarga delta rule (Gated DeltaNet, KDA) dan lightning attention MiniMax-M1, bukan aproksimasi kernel 2020 seperti Performer (<a href="../m17-efisiensi-attention/index.html#s-tak-diadopsi">M17</a>).</p>
+
+  <h3>Langkah 2: kapasitas, diturunkan</h3>
+  <p>Baca memori dengan key \(k_j\) milik pasangan yang pernah ditulis:</p>
+  $$ S\,k_j=\sum_i v_i\,(k_i^\top k_j)= v_j\lVert k_j\rVert^2+\underbrace{\sum_{i\ne j} v_i\,(k_i^\top k_j)}_{\text{crosstalk}} . $$
+  <p>Suku pertama adalah jawaban yang benar. Suku kedua, <i>crosstalk</i>, adalah sumbangan semua pasangan lain. Ia nol hanya bila semua key saling ortogonal, dan di ruang \(\mathbb{R}^{d}\) paling banyak ada <b>d</b> vektor saling ortogonal. Jadi state \(d\times d\) menyimpan paling banyak sekitar d pasangan tanpa interferensi. Schlag, Irie &amp; Schmidhuber (arXiv 2102.11174, ICML 2021) menurunkan batas ini lewat kesetaraan linear attention dengan <i>fast weight memories</i>; paper Gated DeltaNet merangkumnya: "the number of orthogonal key-value pairs they can store is bounded by the model's dimensionality … 'memory collisions' become inevitable."</p>
+
+  <h3>Langkah 3: delta rule, tulis hanya koreksinya</h3>
+  <p>Linear attention polos menambah secara buta: menulis value baru untuk key lama tidak menghapus value lama, malah menjumlahkannya. <span data-g="Delta rule">Delta rule</span> memperbaikinya: baca dulu apa yang sudah diingat untuk key ini, lalu tulis hanya selisihnya.</p>
+  $$ S_t=S_{t-1}-\beta_t\,(S_{t-1}k_t-v_t)\,k_t^\top=S_{t-1}\big(I-\beta_t k_t k_t^\top\big)+\beta_t v_t k_t^\top,\qquad o_t=S_t q_t . $$
+  <dl class="eq-explain">
+    <dt>\(S_{t-1}k_t\)</dt><dd>prediksi: apa yang memori ingat untuk key \(k_t\) sebelum menulis</dd>
+    <dt>\(S_{t-1}k_t - v_t\)</dt><dd>galat prediksi ("delta")</dd>
+    <dt>\(\beta_t\in(0,1]\)</dt><dd>kekuatan tulis per token; di model nyata \(\beta_t = \sigma(b_t)\) dipelajari</dd>
+  </dl>
+  <p><b>Penurunan sebagai SGD.</b> Anggap setiap token adalah satu contoh regresi daring: kita ingin \(S k_t \approx v_t\). Loss-nya \(\mathcal{L}(S)=\tfrac12\lVert S k_t-v_t\rVert^2\), dan gradiennya terhadap S adalah \(\nabla_S\mathcal{L}=(S k_t-v_t)\,k_t^\top\). Satu langkah <span data-g="SGD">SGD</span> dengan laju \(\beta_t\), \(S_t = S_{t-1} - \beta_t\nabla_S\mathcal{L}(S_{t-1})\), memberi persis rumus di atas. Paper GDN menyebutnya "the delta rule optimizing the online regression objective … via test-time stochastic gradient descent": layer ini belajar sambil membaca.</p>
+  <p><b>Sifat kunci.</b> Kalikan rumus dengan \(k_t\) dan pakai \(k_t^\top k_t = 1\):</p>
+  $$ S_t k_t = S_{t-1}k_t-\beta_t\,(S_{t-1}k_t-v_t)\,(k_t^\top k_t) = (1-\beta_t)\,S_{t-1}k_t+\beta_t\,v_t . $$
+  <p>Dengan \(\beta_t = 1\), key yang baru ditulis diambil kembali <b>eksak</b>, berapa pun isi memori sebelumnya. Dengan \(\beta_t &lt; 1\), prediksi lama dan nilai baru diinterpolasi.</p>
+  <div class="callout intuition">
+    <p>Delta rule seperti memperbarui buku alamat: sebelum mencatat alamat baru seseorang, kamu membaca dulu alamat yang sudah tercatat untuk nama itu, lalu hanya menulis perbaikannya. Linear attention polos menulis alamat baru di atas alamat lama tanpa menghapus, sehingga yang terbaca kemudian adalah campuran keduanya. Masalah kapasitas tetap ada: bila nama-namanya mirip (key tidak ortogonal), memperbaiki satu catatan ikut menggeser catatan lain.</p>
+  </div>
+
+  <h3>Contoh angka: dua pasangan, simpan lalu ambil</h3>
+  <p>Mulai dari \(S_0 = 0\) dan \(\beta = 1\). Setiap baris bisa dihitung ulang dengan tangan dalam semenit.</p>
+  <div class="table-wrap">
+    <table class="m18-steps-t">
+      <thead><tr><th>Langkah</th><th>Operasi</th><th>Hasil</th></tr></thead>
+      <tbody>
+        <tr><td>1. simpan \(k_1=[1,0]\), \(v_1=[1,2]\)</td><td>\(S_1 = v_1k_1^\top\)</td><td>[[1, 0], [2, 0]]</td></tr>
+        <tr><td>2. simpan \(k_2=[0,1]\), \(v_2=[3,-1]\)</td><td>prediksi \(S_1k_2 = [0,0]\); koreksi [3, −1]</td><td>\(S_2\) = [[1, 3], [2, −1]]</td></tr>
+        <tr><td>3. ambil</td><td>\(S_2k_1\), \(S_2k_2\)</td><td>[1, 2] = \(v_1\) ✓; [3, −1] = \(v_2\) ✓</td></tr>
+        <tr><td>4a. \(k_2=[0{,}6;\,0{,}8]\), linear polos</td><td>\(S = v_1k_1^\top + v_2k_2^\top\)</td><td>ambil \(k_1\) → [2,8; 1,4] ✗, \(k_2\) → [3,6; 0,2] ✗</td></tr>
+        <tr><td>4b. \(k_2=[0{,}6;\,0{,}8]\), delta</td><td>prediksi [0,6; 1,2]; koreksi [2,4; −2,2]</td><td>ambil \(k_2\) → [3; −1] ✓, \(k_1\) → [2,44; 0,68]</td></tr>
+        <tr><td>5. timpa \(v_1\) menjadi [−2; 5]</td><td>delta dari \(S_2\) vs linear polos</td><td>delta [−2; 5], \(k_2\) tetap [3; −1]; linear [−1; 7]</td></tr>
+        <tr><td>6. timpa dengan \(\beta = 0{,}5\)</td><td>\((1-\beta)[1;2]+\beta[-2;5]\)</td><td>[−0,5; 3,5]</td></tr>
+        <tr><td>7. gerbang \(\alpha = 0{,}5\) saat menulis \(k_2\)</td><td>\(S_1\alpha(I-k_2k_2^\top)+v_2k_2^\top\)</td><td>\(k_1\) → [0,5; 1], \(k_2\) → [3; −1]</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Baca tabelnya baris demi baris. Untuk key ortogonal (langkah 3), delta rule dan linear polos sama-sama eksak. Untuk key yang tidak ortogonal (langkah 4), linear polos salah pada kedua key, sedangkan delta rule mengambil key terbaru dengan tepat dan hanya menimpa sebagian key lama, sebanyak \(k_1\cdot k_2 = 0{,}6\). Saat menimpa (langkah 5), delta rule mengganti; linear polos menjumlah. Langkah 6 adalah sifat kunci dengan \(\beta = 0{,}5\), dan langkah 7 memperkenalkan gerbang lupa yang dibahas di langkah 4 berikutnya.</p>
+  <div class="code" data-lang="python" data-file="code/delta_rule.py" data-verif="dijalankan" data-verif-note="versi ringkas yang berdiri sendiri, dijalankan apa adanya (keluaran di bawah); code/delta_rule.py memuat versi lengkap dengan angka yang sama, bagian &quot;Contoh dua pasangan&quot;">
+<script type="text/plain">
+import numpy as np
+
+def delta_step(S, k, v, beta=1.0, alpha=1.0):
+    """Satu langkah gated delta rule: lupa (alpha), lalu tulis koreksi beta (v - S k) kᵀ."""
+    return S @ (alpha * (np.eye(len(k)) - beta * np.outer(k, k))) + beta * np.outer(v, k)
+
+k1, v1 = np.array([1.0, 0.0]), np.array([1.0, 2.0])
+k2, v2 = np.array([0.0, 1.0]), np.array([3.0, -1.0])
+S2 = delta_step(delta_step(np.zeros((2, 2)), k1, v1), k2, v2)
+print("S2 =", S2.tolist(), " S2 k1 =", S2 @ k1, " S2 k2 =", S2 @ k2)
+v1b = np.array([-2.0, 5.0])
+print("timpa k1: delta", delta_step(S2, k1, v1b) @ k1, "| linear", (S2 + np.outer(v1b, k1)) @ k1)
+print("beta = 0.5:", delta_step(S2, k1, v1b, beta=0.5) @ k1)
+</script>
+    <ol class="ann">
+      <li data-lines="5">\(S(\alpha(I-\beta kk^\top)) + \beta vk^\top\): rumus gated delta rule dalam konvensi paper (S berbentuk \(d_v\times d_k\)). Dengan \(\alpha = 1\) menjadi delta rule murni.</li>
+      <li data-lines="12">Linear attention polos hanya menambah \(v k^\top\), jadi value lama dan baru terjumlah.</li>
+    </ol>
+  </div>
+  <pre class="code-out">S2 = [[1.0, 3.0], [2.0, -1.0]]  S2 k1 = [1. 2.]  S2 k2 = [ 3. -1.]
+timpa k1: delta [-2.  5.] | linear [-1.  7.]
+beta = 0.5: [-0.5  3.5]</pre>
+  <figure class="fig wide" id="g4">
+    <svg class="dg" viewBox="0 0 960 372" role="img" aria-label="Delta rule sebagai tulis-hapus pada memori asosiatif: menulis pasangan pertama, membaca prediksi, menulis koreksi, lalu mengambil kembali kedua value dengan tepat; dibandingkan dengan linear attention polos pada key yang tidak ortogonal">
+      <defs><marker id="g4-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah "/></marker></defs>
+      <text class="t" x="20" y="26">1 · tulis (k₁, v₁)</text>
+      <text class="t" x="255" y="26">2 · baca prediksi S₁k₂</text>
+      <text class="t" x="490" y="26">3 · tulis koreksi</text>
+      <text class="t" x="725" y="26">4 · ambil kembali</text>
+      <g data-tip="&lt;b&gt;Langkah 1&lt;/b&gt;: S₁ = v₁k₁ᵀ dengan k₁ = [1, 0], v₁ = [1, 2]."><rect class="box green" x="40" y="46" width="34" height="34" rx="3"/><text class="t sm" x="57" y="68" text-anchor="middle">1</text><rect class="box" x="77" y="46" width="34" height="34" rx="3"/><text class="t sm" x="94" y="68" text-anchor="middle">0</text><rect class="box green" x="40" y="83" width="34" height="34" rx="3"/><text class="t sm" x="57" y="105" text-anchor="middle">2</text><rect class="box" x="77" y="83" width="34" height="34" rx="3"/><text class="t sm" x="94" y="105" text-anchor="middle">0</text><text class="s lg" x="20" y="140">S₁ = v₁k₁ᵀ</text><text class="s" x="20" y="158">k₁ = [1, 0], v₁ = [1, 2]</text></g>
+      <g data-tip="&lt;b&gt;Langkah 2&lt;/b&gt;: sebelum menulis, baca apa yang diingat untuk k₂ = [0, 1]: prediksi S₁k₂ = [0, 0]."><rect class="box gray" x="275" y="46" width="30" height="30" rx="3"/><text class="t sm" x="290" y="66" text-anchor="middle">0</text><rect class="box gray" x="275" y="79" width="30" height="30" rx="3"/><text class="t sm" x="290" y="99" text-anchor="middle">0</text><text class="s lg" x="319" y="70">prediksi</text><text class="s" x="319" y="88">S₁k₂ = [0, 0]</text><text class="s" x="255" y="140">k₂ = [0, 1], v₂ = [3, −1]</text></g>
+      <g data-tip="&lt;b&gt;Langkah 3&lt;/b&gt;: koreksi β(v₂ − S₁k₂) = [3, −1] ditulis sepanjang arah k₂: S₂ = S₁ + [3, −1] k₂ᵀ."><rect class="box red" x="500" y="46" width="30" height="30" rx="3"/><text class="t sm" x="515" y="66" text-anchor="middle">3</text><rect class="box red" x="500" y="79" width="30" height="30" rx="3"/><text class="t sm" x="515" y="99" text-anchor="middle">-1</text><text class="s lg" x="540" y="70" style="fill:var(--red)">koreksi</text><text class="s" x="540" y="88">β(v₂ − S₁k₂)</text><text class="s" x="490" y="140">ditulis searah k₂ (kolom 2)</text></g>
+      <g data-tip="&lt;b&gt;Langkah 4&lt;/b&gt;: S₂ = [[1, 3], [2, −1]]. Ambil k₁ → [1, 2] dan k₂ → [3, −1]: keduanya eksak."><rect class="box green" x="745" y="46" width="34" height="34" rx="3"/><text class="t sm" x="762" y="68" text-anchor="middle">1</text><rect class="box green" x="782" y="46" width="34" height="34" rx="3"/><text class="t sm" x="799" y="68" text-anchor="middle">3</text><rect class="box green" x="745" y="83" width="34" height="34" rx="3"/><text class="t sm" x="762" y="105" text-anchor="middle">2</text><rect class="box red" x="782" y="83" width="34" height="34" rx="3"/><text class="t sm" x="799" y="105" text-anchor="middle">-1</text><text class="s lg" x="725" y="140" style="fill:var(--green)">S₂k₁ = [1, 2] ✓</text><text class="s lg" x="725" y="158" style="fill:var(--green)">S₂k₂ = [3, −1] ✓</text></g>
+      <path class="ln" d="M120 82H247" marker-end="url(#g4-ah)"/>
+      <path class="ln" d="M415 82H482" marker-end="url(#g4-ah)"/>
+      <path class="ln" d="M650 82H717" marker-end="url(#g4-ah)"/>
+      <path class="ln dash" d="M20 178H940"/>
+      <text class="t" x="20" y="204">Key tidak ortogonal, k₂ = [0,6; 0,8] (k₁ · k₂ = 0,6):</text>
+      <g data-tip="&lt;b&gt;Linear attention polos&lt;/b&gt; menambah v₂k₂ᵀ tanpa membaca dulu: crosstalk merusak kedua pembacaan."><rect class="box yellow" x="20" y="216" width="440" height="64" rx="8"/><text class="s lg ink" x="34" y="238">linear polos: S = v₁k₁ᵀ + v₂k₂ᵀ (tambah buta)</text><text class="s lg" x="34" y="258">ambil k₁ → [2,8; 1,4] ✗ · ambil k₂ → [3,6; 0,2] ✗</text><text class="s" x="34" y="274">menimpa v₁ dengan [−2; 5] memberi [−1; 7]: dijumlah</text></g>
+      <g data-tip="&lt;b&gt;Delta rule&lt;/b&gt; membaca prediksi [0,6; 1,2], lalu hanya menulis koreksi [2,4; −2,2]: key terbaru eksak, key lama tertimpa sebagian."><rect class="box green" x="490" y="216" width="450" height="64" rx="8"/><text class="s lg ink" x="504" y="238">delta rule: tulis koreksi β(v − S k) kᵀ</text><text class="s lg" x="504" y="258">ambil k₂ → [3; −1] ✓ · ambil k₁ → [2,44; 0,68]</text><text class="s" x="504" y="274">menimpa v₁ dengan [−2; 5] memberi [−2; 5]: diganti</text></g>
+      <g data-tip="&lt;b&gt;Gerbang lupa&lt;/b&gt; α: seluruh state dikali α sebelum menulis. Dengan α = 0,5 saat menulis k₂: k₁ → [0,5; 1], k₂ → [3; −1]."><rect class="box cyan" x="20" y="296" width="920" height="40" rx="8"/><text class="s lg ink" x="34" y="321">gating α (Gated DeltaNet): S ← α·S dulu, baru tulis koreksi. α = 0,5 saat menulis k₂ → ambil k₁ = [0,5; 1] (melemah separuh), k₂ = [3; −1]</text></g>
+      <text class="t" x="20" y="360">Sₜ = Sₜ₋₁ · αₜ (I − βₜ kₜ kₜᵀ) + βₜ vₜ kₜᵀ</text>
+      <text class="t" x="420" y="360">oₜ = Sₜ qₜ</text>
+      <text class="s lg" x="560" y="360">α = 1: delta rule murni · β = 1: key baru diambil eksak</text>
+    </svg>
+    <figcaption><b>Gambar 18.4.</b> Delta rule sebagai tulis–hapus. Atas: empat langkah contoh dua pasangan (angka sama dengan tabel di atas dan <code>code/delta_rule.py</code>). Bawah: pada key yang tidak ortogonal, linear polos menjumlah, delta rule mengoreksi; gerbang α mengecilkan seluruh state lebih dulu. Hijau = positif, merah = negatif. Diadaptasi dari arXiv 2412.06464 (Tabel 1, sudut pandang online learning).</figcaption>
+  </figure>
+
+  <h3>Langkah 4: gating, lupa yang cepat</h3>
+  <p>Delta rule menimpa satu asosiasi dengan tepat, tetapi tidak bisa cepat "mengosongkan" memori ketika topik berganti. Mamba-2 (Dao &amp; Gu, arXiv 2405.21060) memakai kebalikannya: \(S_t=\alpha_tS_{t-1}+v_tk_t^\top\), satu faktor yang melupakan semua asosiasi sekaligus. <span data-g="Gated DeltaNet">Gated DeltaNet</span> (Yang, Kautz &amp; Hatamizadeh, arXiv 2412.06464, ICLR 2025) menggabungkan keduanya:</p>
+  $$ S_t=S_{t-1}\Big(\alpha_t\big(I-\beta_t k_t k_t^\top\big)\Big)+\beta_t v_t k_t^\top,\qquad \alpha_t\in(0,1). $$
+  <p>Kata paper: "gating enables rapid memory erasure while the delta rule facilitates targeted updates". \(\alpha_t \to 0\) mengosongkan memori; \(\alpha_t \to 1\) kembali ke delta rule murni. Langkah 7 di tabel adalah contohnya: dengan \(\alpha = 0{,}5\), isi lama untuk \(k_1\) melemah separuh menjadi [0,5; 1], sedangkan \(k_2\) yang baru ditulis tetap eksak.</p>
+  <p><b>KDA</b> (Kimi Delta Attention, arXiv 2510.26692) memakai konvensi transpos, \(S\in\mathbb{R}^{d_k\times d_v}\):</p>
+  $$ S_t=\big(I-\beta_tk_tk_t^\top\big)\,\mathrm{Diag}(\boldsymbol\alpha_t)\,S_{t-1}+\beta_tk_tv_t^\top,\qquad o_t=S_t^\top q_t . $$
+  <p>Bedanya: \(\boldsymbol\alpha_t\in\mathbb{R}^{d_k}\) adalah laju lupa per kanal fitur ("each feature dimension maintains an independent forgetting rate"), bukan satu skalar per head.</p>
+
+  <h3>Parametrisasi nyata: layer Gated DeltaNet Qwen3.5</h3>
+  <p>Kode <code>Qwen3_5GatedDeltaNet</code> di transformers 5.27.1 menyusun layer ini sebagai berikut: proyeksi <code>in_proj_qkv</code> → konvolusi kausal depthwise kernel 4 + SiLU → pecah q, k, v → normalisasi L2 untuk q dan k → q dikali \(d_k^{-1/2}\). Kekuatan tulis \(\beta_t=\sigma(b_t)\). Gerbang lupa dihitung di ruang log, \(\log\alpha_t=-\exp(A_{\log})\cdot\mathrm{softplus}(a_t+\text{dt\_bias})\), gaya diskretisasi Mamba, sehingga \(\alpha_t\) selalu di (0, 1). Keluarannya lewat RMSNorm bergerbang \(z_t\) lalu <code>out_proj</code>. Head key boleh lebih sedikit daripada head value: Qwen3.5-397B memakai 16 head key dan 64 head value (gaya GQA terbalik).</p>
+  <div class="table-wrap">
+    <table class="m18-num">
+      <thead><tr><th>Bagian (Qwen3.5-397B, masukan (B, T, 4096))</th><th>Operasi</th><th class="r">Parameter</th></tr></thead>
+      <tbody>
+        <tr><td><code>in_proj_qkv</code></td><td>4096 → 2·(16 × 128) + 64 × 128 = 12.288</td><td class="r">50.331.648</td></tr>
+        <tr><td><code>conv1d</code></td><td>kausal depthwise, kernel 4, tanpa bias</td><td class="r">49.152</td></tr>
+        <tr><td><code>in_proj_b</code> → β, <code>in_proj_a</code> → α</td><td>4096 → 64 masing-masing; <code>A_log</code>, <code>dt_bias</code> 64 + 64</td><td class="r">524.416</td></tr>
+        <tr><td><code>in_proj_z</code> + <code>norm</code></td><td>RMSNorm bergerbang, 4096 → 8192; norm 128</td><td class="r">33.554.560</td></tr>
+        <tr><td><code>out_proj</code></td><td>8192 → 4096</td><td class="r">33.554.432</td></tr>
+        <tr class="hl"><td colspan="2">Total satu layer (dihitung di <code>torch.device("meta")</code>)</td><td class="r">118.014.208</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Yang tidak ada di tabel: KV cache. Sebagai gantinya ada state 64 × 128 × 128 angka fp32 = 4 MiB per layer per sekuens (<span data-g="State berukuran tetap">state berukuran tetap</span>), ditambah state konvolusi 12.288 × 3. Ukurannya sama pada 1.000 maupun 1.000.000 token.</p>
+  <p>Proyek benang merah <code>project/llm_mini/linear_attention.py</code> berisi versi mini layer ini (tanpa kernel khusus). Potongan <code>forward</code>-nya:</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/linear_attention.py" data-verif="smoke" data-verif-note="TinyLM 2 layer GatedDeltaNet (19.096 parameter) dilatih 600 langkah pada tugas menyalin, ±8–17 detik CPU (satu mesin, beban paralel); code/uji_linear_attention.py">
+<script type="text/plain">
+def forward(self, x: torch.Tensor, mode: str = "parallel", state=None):
+    Bz, T, _ = x.shape
+    u = self.qkv(x)                                                      # (B, T, 3·H·d)
+    conv_state = None
+    if self.conv is not None:
+        u, conv_state = self._short_conv(u, None if state is None else state.get("conv"))
+    q, k, v = u.view(Bz, T, 3, self.h, self.dh).permute(2, 0, 3, 1, 4)   # masing-masing (B, H, T, d)
+    q = F.normalize(q, dim=-1) / math.sqrt(self.dh)                      # L2-norm lalu skala d^(−1/2), seperti kode HF
+    k = F.normalize(k, dim=-1)
+    log_a = (-self.A_log.exp() * F.softplus(self.a(x) + self.dt_bias)).transpose(1, 2)   # log α ≤ 0, (B, H, T)
+    beta = torch.sigmoid(self.b(x)).transpose(1, 2)                      # (B, H, T)
+    if mode == "parallel" and state is None:
+        o, S = gated_delta_parallel(q, k, v, None, beta, log_alpha=log_a, return_state=True)
+    elif mode in ("parallel", "recurrent"):
+        o, S = gated_delta_recurrent(q, k, v, log_a.exp(), beta, None if state is None else state["S"])
+</script>
+    <ol class="ann">
+      <li data-lines="8-9">Normalisasi L2: syarat \(k^\top k = 1\) untuk sifat kunci delta rule, dan menjaga state tetap terbatas.</li>
+      <li data-lines="10">Gerbang lupa di ruang log; \(\alpha = e^{\log\alpha} \in (0,1)\) untuk parameter apa pun.</li>
+      <li data-lines="12-15">Training dan prefill memakai bentuk paralel; decode melanjutkan dari state dengan bentuk rekuren. Uji modul memastikan keduanya identik.</li>
+    </ol>
+  </div>
+  <pre class="code-out">      TinyLM: 19,096 parameter; lantai tanpa menyalin = ln 15 = 2.708
+      langkah   1: loss 2.917 (rata-rata 20 terakhir 2.917)  0.0 s
+      langkah 100: loss 2.588 (rata-rata 20 terakhir 2.661)  1.2 s
+      langkah 300: loss 1.433 (rata-rata 20 terakhir 1.481)  4.0 s
+      langkah 600: loss 1.100 (rata-rata 20 terakhir 1.128)  7.8 s
+OK    smoke: loss akhir (rata-rata 20) &lt; ln 15: 1.13 (batas 2.70805)</pre>
+  <p>Ini smoke test, bukan training sungguhan: dua layer Gated DeltaNet tanpa FFN, tugas menyalin 8 token acak dari kosakata 15. Tanpa menyalin, model terbaik hanya bisa menebak seragam (ln 15 = 2,708). Loss turun di bawah lantai itu, jadi mixer benar-benar memindahkan informasi antar-posisi. Waktu ±8–17 detik di satu mesin dengan beban paralel.</p>
+
+  <h3>Langkah 5: bentuk rekuren sama dengan bentuk paralel</h3>
+  <p>Bentuk rekuren memproses token satu per satu: ideal untuk decode, buruk untuk training di GPU. Untuk training, seluruh sekuens perlu dihitung sekaligus. Tulis update sebagai \(S_t=\alpha_tS_{t-1}+u_tk_t^\top\) dengan \(u_t=\beta_t(v_t-\alpha_tS_{t-1}k_t)\). Dengan \(\gamma_t=\prod_{j\le t}\alpha_j\), state terbuka menjadi \(S_t=\sum_{i\le t}\frac{\gamma_t}{\gamma_i}\,u_ik_i^\top\). Substitusikan ke definisi \(u_t\):</p>
+  $$ u_t+\beta_t\sum_{i&lt;t}\frac{\gamma_t}{\gamma_i}\,(k_t^\top k_i)\,u_i=\beta_tv_t \;\;\Longrightarrow\;\; (I+\mathrm{diag}(\beta)A)\,U=\mathrm{diag}(\beta)V,\quad A_{ti}=\tfrac{\gamma_t}{\gamma_i}\,k_t^\top k_i\ \ (i&lt;t), $$
+  $$ O=\big((QK^\top)\odot\Gamma\odot M\big)\,U,\qquad \Gamma_{ti}=\gamma_t/\gamma_i,\ \ M=\text{mask kausal termasuk diagonal}. $$
+  <p>Matriks \(I + \mathrm{diag}(\beta)A\) segitiga bawah dengan diagonal 1, jadi U didapat dengan substitusi maju, tanpa invers. Versi produksinya (bentuk chunk) menyelesaikan sistem ini per potongan 64 token ("UT transform", representasi WY; Yang dkk., arXiv 2406.06484) dan meneruskan state antar-potongan. Kode proyek memakai bentuk \(T\times T\) penuh, cukup untuk membuktikan kesetaraan pada sekuens pendek:</p>
+  <div class="code" data-lang="python" data-file="project/llm_mini/linear_attention.py" data-verif="dijalankan" data-verif-note="uji kesetaraan di code/uji_linear_attention.py, ±2 detik CPU">
+<script type="text/plain">
+def gated_delta_recurrent(q, k, v, alpha, beta, S0=None):
+    B, H, T, dk = k.shape
+    dv = v.shape[-1]
+    S = torch.zeros(B, H, dv, dk, dtype=q.dtype, device=q.device) if S0 is None else S0.clone()
+    outs = []
+    for t in range(T):
+        kt, vt, qt = k[:, :, t], v[:, :, t], q[:, :, t]
+        S = alpha[:, :, t, None, None] * S                                   # 1) lupa: kecilkan semua isi state
+        pred = torch.einsum("bhvk,bhk->bhv", S, kt)                          # 2) baca: apa yang diingat untuk k_t
+        S = S + beta[:, :, t, None, None] * torch.einsum("bhv,bhk->bhvk", vt - pred, kt)   # 3) tulis koreksinya
+        outs.append(torch.einsum("bhvk,bhk->bhv", S, qt))                    # 4) keluaran o_t = S_t q_t
+    return torch.stack(outs, dim=2), S
+
+def gated_delta_parallel(q, k, v, alpha, beta, log_alpha=None, return_state=False):
+    T = k.shape[2]
+    la = torch.log(alpha) if log_alpha is None else log_alpha
+    logg = torch.cumsum(la, dim=-1)                                          # log γ_t, (B, H, T)
+    diff = logg[..., :, None] - logg[..., None, :]                           # log(γ_t/γ_i), (B, H, T, T)
+    incl = torch.tril(torch.ones(T, T, dtype=torch.bool, device=q.device))
+    strict = torch.tril(torch.ones(T, T, dtype=torch.bool, device=q.device), diagonal=-1)
+    G = torch.exp(diff.masked_fill(~incl, float("-inf")))                    # mask dulu: exp(+besar) tidak boleh meluap
+    A = (k @ k.transpose(-1, -2)) * G * strict
+    M = torch.eye(T, dtype=q.dtype, device=q.device) + beta[..., :, None] * A   # diagonal = 1
+    U = torch.linalg.solve_triangular(M, beta[..., None] * v, upper=False)   # substitusi maju, tanpa invers
+    o = ((q @ k.transpose(-1, -2)) * G) @ U                                  # G sudah nol di atas diagonal
+</script>
+    <ol class="ann">
+      <li data-lines="8-11">Empat langkah rekuren: lupa, baca, tulis koreksi, keluarkan. Biaya per token \(O(H d_v d_k)\), tidak bergantung pada t.</li>
+      <li data-lines="16-17">\(\log\gamma\) dengan <code>cumsum</code> di ruang log, supaya hasil kali α yang panjang tidak underflow.</li>
+      <li data-lines="21">Mask sebelum exp: \(\gamma_t/\gamma_i\) untuk \(i &gt; t\) bisa meluap ke ∞, dan ∞ · 0 = NaN.</li>
+      <li data-lines="24">Sistem segitiga \((I+\mathrm{diag}(\beta)A)U=\mathrm{diag}(\beta)V\).</li>
+    </ol>
+  </div>
+  <pre class="code-out">OK    float64 max|rekuren - paralel|: 7.77e-16 (batas 1e-12)
+OK    float32 max|rekuren - paralel|: 2.98e-07 (batas 1e-05)
+      transformers 5.27.1
+OK    max|kita - HF rekuren|: 5.96e-08 (batas 1e-06)
+OK    max|kita - HF chunk(16)|: 7.45e-08 (batas 1e-06)
+OK    max|state kita^T - state HF|: 1.19e-07 (batas 1e-05)
+OK    prefill paralel + decode rekuren = penuh: 4.44e-16 (batas 1e-12)</pre>
+  <p>Kedua bentuk identik sampai pembulatan (B 2, H 3, T 37, \(d_k\) 16, \(d_v\) 8). Fungsi acuan transformers (<code>torch_recurrent_gated_delta_rule</code>, <code>torch_chunk_gated_delta_rule</code>) memberi hasil yang sama setelah dua penyesuaian konvensi: state HF adalah transpos state kita, dan HF mengalikan q dengan \(d_k^{-1/2}\) di dalam fungsinya. Baris terakhir menguji pola produksi: prefill 12 token dalam bentuk paralel, lalu 8 token decode dalam bentuk rekuren dengan state hasil prefill, sama dengan forward penuh.</p>
+  <div class="fn-ref" data-fns="transformers.models.qwen3_5.modeling_qwen3_5.torch_recurrent_gated_delta_rule,transformers.models.qwen3_5.modeling_qwen3_5.torch_chunk_gated_delta_rule,torch.linalg.solve_triangular,torch.cumsum,torch.nn.functional.softplus,torch.einsum,torch.nn.functional.normalize,torch.tril"></div>
+
+  <h3>Langkah 6: kapasitas, diukur</h3>
+  <p>Teori di langkah 2 mengatakan ±d pasangan ortogonal. Percobaan berikut (<code>code/delta_rule.py</code>, d = d<sub>v</sub> = 16, seed 18) menyimpan N pasangan acak lalu mengukur galat relatif rata-rata \(\lVert Sk_i-v_i\rVert^2/\lVert v_i\rVert^2\). Kolom terakhir adalah softmax attention yang <b>menyimpan semua</b> N pasangan, sebagai pembanding.</p>
+  <div class="table-wrap">
+    <table class="m18-num">
+      <thead><tr><th class="r">N</th><th class="r">linear polos</th><th class="r">delta (β 1)</th><th class="r">delta, key ortogonal</th><th class="r">gated (α 0,95)</th><th class="r">softmax (s 8)</th></tr></thead>
+      <tbody>
+        <tr><td class="r">4</td><td class="r">0,143</td><td class="r">0,071</td><td class="r">0,000</td><td class="r">0,079</td><td class="r">0,000</td></tr>
+        <tr><td class="r">8</td><td class="r">0,434</td><td class="r">0,407</td><td class="r">0,000</td><td class="r">0,423</td><td class="r">0,001</td></tr>
+        <tr class="hl"><td class="r">16</td><td class="r">1,145</td><td class="r">0,733</td><td class="r">0,000</td><td class="r">0,736</td><td class="r">0,003</td></tr>
+        <tr><td class="r">20</td><td class="r">1,314</td><td class="r">0,772</td><td class="r">0,381</td><td class="r">0,756</td><td class="r">0,003</td></tr>
+        <tr><td class="r">32</td><td class="r">2,523</td><td class="r">1,069</td><td class="r">1,007</td><td class="r">0,884</td><td class="r">0,006</td></tr>
+        <tr><td class="r">64</td><td class="r">3,998</td><td class="r">1,723</td><td class="r">1,659</td><td class="r">1,269</td><td class="r">0,017</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Tiga hal terbaca. Pertama, dengan key ortogonal galatnya tepat 0 sampai N = d = 16, lalu muncul begitu key ke-17 tidak bisa lagi ortogonal (N = 17: 0,064). Kedua, dengan key acak, interferensi sudah ada sejak N = 2 (0,009 untuk delta), jauh sebelum N = d. Ketiga, softmax hampir sempurna untuk semua N karena ia menyimpan N vektor: memorinya tumbuh, kapasitasnya tidak dibatasi d.</p>
+  <p>Detail lain dari skrip yang sama. Pada N = 24, galat delta per posisi: empat pasangan terakhir di bawah 0,1 (0,046; 0,091; 0,087; 0), sedangkan tujuh pasangan pertama 1,09–1,90, karena yang lama tertimpa. Metrik "dikenali" (apakah \(Sk_i\) paling mirip ke \(v_i\) yang benar) pada N = 32: linear 0,69, delta 0,44, delta-ortogonal 0,59, gated 0,34, softmax 1,00. Jadi delta rule dengan \(\beta = 1\) terlalu agresif menimpa untuk key acak; \(\beta\) terpelajar per token yang membuatnya berguna. Pada N = 16, galat delta untuk \(\beta\) = 0,25 / 0,5 / 1 adalah 0,689 / 0,561 / 0,733.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Delta rule menjamin tanpa interferensi selama N ≤ d."</b> Itu hanya benar untuk key yang ortogonal. Dengan key acak dan \(\beta = 1\), galatnya sudah 0,41 pada N = 8 (d = 16), dan pada metrik "dikenali" delta rule bahkan kalah dari linear polos (N = 32: 0,44 vs 0,69).</p>
+  </div>
+  <div class="lab" id="lab-linear-attention" data-tags="2D, simulasi">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Linear Attention sebagai Memori Berukuran Tetap</h3></div>
+    <p class="lab-goal">Yang harus disadari: memori tetap berarti kapasitas terbatas (±d pasangan ortogonal); delta rule bisa menimpa dengan tepat; gating melupakan yang lama; softmax mengingat semuanya tetapi memorinya tumbuh. Karena itu layer linear tidak berdiri sendiri. Angka identik dengan <code>code/delta_rule.py</code> (seed 18).</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="state" aria-label="Heatmap state S dan tulisan terakhir ke state"></canvas>
+        <canvas data-role="curve" aria-label="Galat relatif rata-rata terhadap jumlah pasangan tersimpan untuk empat mode, dengan garis kapasitas d"></canvas>
+        <canvas data-role="per" aria-label="Galat per pasangan dari yang paling lama sampai paling baru"></canvas>
+        <p class="stage-cap">Garis tebal = mode terpilih dengan parameter slider; garis putus = mode lain dengan parameter bawaan (β 1, α 0,95, s 8). Galat = rata-rata ‖S k<sub>i</sub> − v<sub>i</sub>‖² / ‖v<sub>i</sub>‖². Key dan value dibangkitkan bergantian dari Rng(18); menambah N tidak mengubah pasangan lama.</p>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Dimensi d = d<sub>v</sub></span><div class="seg" data-c="d"><button type="button" data-value="4">4</button><button type="button" data-value="8">8</button><button type="button" class="on" data-value="16">16</button><button type="button" data-value="32">32</button></div></div>
+        <label class="ctrl"><span>Pasangan tersimpan N</span><output></output><input type="range" data-c="N" min="1" max="64" step="1" value="16"></label>
+        <div class="btn-row"><button class="btn sm primary" type="button" data-c="plus">Simpan satu lagi</button><button class="btn sm" type="button" data-c="reset">Kembali ke N = 1</button></div>
+        <div class="ctrl"><span>Mode</span><div class="seg" data-c="mode"><button type="button" data-value="linear">linear polos</button><button type="button" class="on" data-value="delta">delta</button><button type="button" data-value="gated">gated</button><button type="button" data-value="softmax">softmax</button></div></div>
+        <label class="ctrl"><span>Kekuatan tulis β</span><output></output><input type="range" data-c="beta" min="0.1" max="1" step="0.05" value="1" data-fmt="f2"></label>
+        <label class="ctrl"><span>Gerbang lupa α</span><output></output><input type="range" data-c="alpha" min="0.8" max="1" step="0.01" value="0.95" data-fmt="f2"></label>
+        <label class="ctrl"><span>Ketajaman softmax s</span><output></output><input type="range" data-c="s" min="1" max="16" step="1" value="8"></label>
+        <div class="ctrl"><span>Key</span><div class="seg" data-c="keys"><button type="button" class="on" data-value="acak">acak</button><button type="button" data-value="orto">ortogonal</button></div></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (delta, key acak, d 16, N 16): galat 0,733. Klik key "ortogonal": galat 0,000. Klik "Simpan satu lagi" (N 17): 0,064; geser ke N 20: 0,381. Kapasitas habis tepat setelah d pasangan.</li>
+        <li>Kembali ke key acak dan pilih "linear polos": N 16 → 1,145, lebih buruk dari delta (0,733), karena value terjumlah alih-alih ditimpa.</li>
+        <li>Pilih "softmax" dan geser N ke 64: galat 0,017 dan semua dikenali, tetapi angka disimpan 2.048 dan terus tumbuh; state delta tetap 256 angka. Itulah tukar-tambahnya.</li>
+        <li>Delta, N 24: di grafik bawah, empat pasangan terbaru hijau (di bawah 0,1) dan pasangan paling lama merah (posisi 1: 1,205): yang lama tertimpa. Turunkan β ke 0,5 pada N 16: galat 0,561, lebih baik dari β 1. Delta dengan β = 1 terlalu agresif untuk key acak.</li>
+        <li>Mode "gated" (α 0,95) pada N 64: 1,269, lebih rendah dari delta murni (1,723), karena memori yang terlalu penuh lebih baik dilupakan perlahan.</li>
+      </ul>
+    </details>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Linear attention adalah attention yang dipercepat."</b> Ia bukan aproksimasi softmax yang makin tepat bila dihitung lebih cepat. Ia memori berukuran tetap yang <i>meringkas</i> masa lalu dengan kapasitas sekitar d pasangan per head (tabel di atas: N = 64 → delta 1,72 vs softmax 0,017). Karena itu layer linear dipasang bersama layer attention penuh (bagian 5).</p>
+  </div>
+  <p><b>Hubungan dengan state-space model.</b> Mamba-2 adalah linear attention dengan peluruhan skalar (\(S_t=\alpha_tS_{t-1}+v_tk_t^\top\)), dan Gated DeltaNet adalah aturan Mamba-2 ditambah koreksi delta; judul papernya pun "Improving Mamba2 with Delta Rule". Mamba (Gu &amp; Dao, arXiv 2312.00752) dan state-space model lain dibahas di <a href="../m21-arsitektur-alternatif/index.html#s-ssm">M21</a>.</p>
+
+</section>
+
+<section class="sec" id="s-hibrida" data-title="Pola hibrida 3 : 1">
+  <h2>Pola hibrida tiga banding satu</h2>
+  <p>Layer linear murah dan menyimpan ringkasan; layer attention penuh mahal, tetapi bisa mengambil token mana pun dengan tepat. Bagian 4 menunjukkan bahwa ringkasan berukuran tetap pasti kehilangan sesuatu bila konteksnya jauh lebih panjang dari kapasitasnya. Jawaban industri: pasang sedikit layer penuh di sela banyak layer linear, sehingga ada "jalur pencarian eksak" berkala. Inilah <span data-g="Mixer urutan hibrida">mixer urutan hibrida</span>.</p>
+
+  <h3>Pola yang terbaca di config resmi</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model (repo dibuat)</th><th>Pola</th><th>Layer penuh berupa</th></tr></thead>
+      <tbody>
+        <tr><td>MiniMax-M1 (2025-06)</td><td>7 lightning : 1 softmax (80 = 70 + 10)</td><td>softmax GQA</td></tr>
+        <tr><td>Qwen3-Next-80B-A3B (2025-09)</td><td>3 GDN : 1 (48 = 36 + 12)</td><td>gated attention, 2 KV head × 256</td></tr>
+        <tr><td>Kimi-Linear-48B-A3B (2025-10)</td><td>3 KDA : 1 (27 = 20 + 7)</td><td>MLA tanpa RoPE</td></tr>
+        <tr><td>Qwen3.5-397B-A17B (2026-02)</td><td>3 GDN : 1 (60 = 45 + 15)</td><td>gated attention</td></tr>
+        <tr><td>Kimi K3 (2026-06)</td><td>69 KDA + 24 MLA</td><td>MLA tanpa RoPE (<code>mla_use_nope</code>)</td></tr>
+        <tr class="hl"><td>Qwen4-35B-A3B (2026-12)</td><td>3 GDN : 1 (40 = 30 + 10)</td><td><b>QSA</b>, attention jarang: hibrida ganda</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="config.json resmi Hugging Face (sha di code/config_resmi/SUMBER.md dan konfig-model.NOTICE.md)" data-tanggal="dibaca 24 Des 2026"></p>
+  <figure class="fig wide" id="g5">
+    <svg class="dg" viewBox="0 0 960 404" role="img" aria-label="Pola hibrida tiga banding satu: tiga layer linear berstate tetap lalu satu layer attention penuh, dan perbandingan cache pada sejuta token antara semua penuh dan hibrida">
+      <defs></defs>
+      <g data-tip="&lt;b&gt;Pola 3 : 1&lt;/b&gt; (dari bawah): tiga layer linear lalu satu layer attention penuh, berulang. Setiap blok mixer diikuti FFN/MoE (garis abu-abu tipis)."><rect class="box green" x="40" y="352" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="366">layer 0: Gated DeltaNet / KDA · state tetap</text><rect class="box gray" x="60" y="346" width="260" height="4" rx="2"/><rect class="box green" x="40" y="324" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="338">layer 1: Gated DeltaNet / KDA · state tetap</text><rect class="box gray" x="60" y="318" width="260" height="4" rx="2"/><rect class="box green" x="40" y="296" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="310">layer 2: Gated DeltaNet / KDA · state tetap</text><rect class="box gray" x="60" y="290" width="260" height="4" rx="2"/><rect class="box violet" x="40" y="268" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="282">layer 3: attention penuh · KV cache tumbuh</text><rect class="box gray" x="60" y="262" width="260" height="4" rx="2"/><rect class="box green" x="40" y="240" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="254">layer 4: Gated DeltaNet / KDA · state tetap</text><rect class="box gray" x="60" y="234" width="260" height="4" rx="2"/><rect class="box green" x="40" y="212" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="226">layer 5: Gated DeltaNet / KDA · state tetap</text><rect class="box gray" x="60" y="206" width="260" height="4" rx="2"/><rect class="box green" x="40" y="184" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="198">layer 6: Gated DeltaNet / KDA · state tetap</text><rect class="box gray" x="60" y="178" width="260" height="4" rx="2"/><rect class="box violet" x="40" y="156" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="170">layer 7: attention penuh · KV cache tumbuh</text><rect class="box gray" x="60" y="150" width="260" height="4" rx="2"/><rect class="box green" x="40" y="128" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="142">layer 8: Gated DeltaNet / KDA · state tetap</text><rect class="box gray" x="60" y="122" width="260" height="4" rx="2"/><rect class="box green" x="40" y="100" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="114">layer 9: Gated DeltaNet / KDA · state tetap</text><rect class="box gray" x="60" y="94" width="260" height="4" rx="2"/><rect class="box green" x="40" y="72" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="86">layer 10: Gated DeltaNet / KDA · state tetap</text><rect class="box gray" x="60" y="66" width="260" height="4" rx="2"/><rect class="box violet" x="40" y="44" width="300" height="20" rx="5"/><text class="s lg ink" x="50" y="58">layer 11: attention penuh · KV cache tumbuh</text><rect class="box gray" x="60" y="38" width="260" height="4" rx="2"/></g>
+      <text class="t" x="40" y="20">menara 12 layer, dari bawah ke atas</text>
+      <text class="s" x="354" y="367">← layer 0</text>
+      <text class="t" x="450" y="40">Cache satu sekuens pada 1M token (60 layer, dimensi Qwen3.5)</text>
+      <g data-tip="&lt;b&gt;Semua 60 layer attention penuh&lt;/b&gt; (2 KV head × 256, bf16): ±120 GiB."><rect class="box violet" x="450" y="66" width="120" height="264" rx="6"/><text class="t" x="510" y="56" text-anchor="middle">≈ 120 GiB</text><text class="s lg" x="510" y="350" text-anchor="middle">semua penuh</text></g>
+      <g data-tip="&lt;b&gt;Hibrida 3 : 1&lt;/b&gt; (45 GDN + 15 penuh, Qwen3.5-397B): ±30 GiB KV + 180 MiB state tetap."><rect class="box violet" x="630" y="264" width="120" height="66" rx="6"/><rect class="box green" x="630" y="261" width="120" height="3" rx="1"/><text class="t" x="690" y="252" text-anchor="middle">≈ 30 GiB + 180 MiB</text><text class="s lg" x="690" y="350" text-anchor="middle">hibrida 3 : 1</text></g>
+      <path class="ln" d="M440 330H770"/>
+      <text class="s lg ink" x="790" y="120">Variasi pada layer penuh:</text>
+      <text class="s lg" x="790" y="140">· Qwen4: diganti QSA (jarang)</text>
+      <text class="s lg" x="790" y="158">· Kimi: MLA tanpa RoPE (NoPE)</text>
+      <text class="s lg" x="790" y="176">· MiniMax-M1: 7 : 1, softmax</text>
+      <text class="s lg ink" x="790" y="210">FLOPs pada 1M tetap</text>
+      <text class="s lg ink" x="790" y="228">didominasi layer penuh:</text>
+      <text class="s lg m" x="790" y="246">Qwen3.5 5,2·10¹¹/token</text>
+      <text class="s lg m" x="790" y="264">Qwen4 (QSA) 3,1·10⁹</text>
+      <text class="s" x="40" y="394">Sumber: config resmi Qwen3.5-397B-A17B, Kimi-Linear-48B-A3B, Qwen4-35B-A3B (dibuka 24 Des 2026); hitungan modul.</text>
+    </svg>
+    <figcaption><b>Gambar 18.5.</b> Pola hibrida 3 : 1. Kiri: menara layer dari bawah; layer linear (hijau) menyimpan state tetap, layer penuh (ungu) menyimpan KV cache yang tumbuh. Kanan: cache satu sekuens sejuta token untuk 60 layer berdimensi Qwen3.5: hibrida memangkas memori ±4×, tetapi FLOPs konteks panjang tetap datang dari layer penuh yang tersisa.</figcaption>
+  </figure>
+
+  <h3>Bukti untuk rasio tiga banding satu</h3>
+  <ul>
+    <li><b>Ablasi penulis Kimi Linear</b> (arXiv 2510.26692 §5.2): rasio 3:1 memberi loss training dan validasi terendah; 7:1 memberi loss training serupa tetapi validasi jauh lebih buruk; 1:1 memberi validasi serupa dengan biaya inferensi lebih besar; attention penuh murni (0:1) buruk. Ini eksperimen vendor atas modelnya sendiri.</li>
+    <li><b>Studi sistematis pihak ketiga</b> (arXiv 2507.06457): 72 model, 36 berukuran 340M dilatih 20B token dan 36 berukuran 1,3B dilatih 100B token, enam varian linear × lima rasio. Kesimpulannya: "While language modeling remains stable across linear-to-full attention ratios, recall significantly improves with increased full attention layers, particularly below a 3:1 ratio". Rekomendasinya: "HGRN-2 or GatedDeltaNet with a linear-to-full ratio between 3:1 and 6:1".</li>
+  </ul>
+  <p>Perhatikan apa yang diukur studi itu: <i>language modeling</i> (perplexity) hampir tidak peduli rasio; yang peduli adalah <i>recall</i>, kemampuan mengambil kembali informasi tertentu dari konteks. Itu persis kelemahan memori tetap yang diturunkan di bagian 4. Skalanya ≤ 1,3B parameter; apakah angkanya bergeser pada model ratusan miliar belum ada yang menguji secara terbuka.</p>
+
+  <h3>Peran layer penuh yang tersisa</h3>
+  <p>Kimi Linear menulis alasannya terang-terangan: "Long-context retrieval remains the primary bottleneck for pure linear attention, we therefore hybridize KDA with a small number of full global-attention (Full MLA) layers." Layer MLA itu tanpa RoPE (<span data-g="NoPE">NoPE</span>, <a href="../m11-posisi/index.html#s-posisi-nyata">M11</a>): informasi posisi diserahkan ke layer KDA, yang memang membaca token berurutan. NoPE juga memungkinkan konversi ke MQA murni saat inferensi.</p>
+  <p>Arah 2026 adalah membuat layer "penuh" itu sendiri jarang. Desain Qwen3.8-Flash-Next (arXiv 2608.30320, Agustus 2026): "at continued-pretraining time those full-attention layers are replaced by Qwen Sparse Attention (QSA)". Qwen4-35B-A3B (Desember 2026) menunjukkan hasilnya di config: <code>layer_types</code> mentahnya menulis 10 <code>full_attention</code>, tetapi field <code>indexer_*</code> (anggaran 2.048 token, micro-blok 4) membuat layer itu menjadi QSA. Jadi model itu memakai dua gagasan sekaligus: state tetap di 30 layer dan pemilihan di 10 layer.</p>
+
+  <h3>Berapa yang dihemat</h3>
+  <p>Cache hanya tumbuh di layer penuh. Qwen3.5-397B pada \(T = 2^{20}\): \(15 \cdot 2 \cdot 2 \cdot 256 \cdot 2\ \text{byte} \cdot T \approx 30\) GiB, ditambah state tetap \(45 \cdot (64\cdot128\cdot128\cdot4\ \text{byte}) \approx 180\) MiB. Bila ke-60 layer berupa attention penuh berdimensi sama: ±120 GiB. Hemat empat kali di memori.</p>
+  <p>Yang <b>tidak</b> dihemat hibrida adalah parameter. Di Qwen3.5-397B, satu layer Gated DeltaNet berisi 118.014.208 parameter, sedikit lebih banyak daripada satu layer gated attention (104.858.112; dihitung di perangkat <code>meta</code>, bagian 6). Penghematan hibrida ada di bagian yang tumbuh bersama T: cache dan FLOPs mixer. Bobot model tetap sama besarnya.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Hibrida 3:1 berarti 25% biaya."</b> Cache memang turun ke sekitar seperempat bila dimensi layer penuhnya sama. Tetapi FLOPs pada konteks panjang tetap didominasi layer penuh yang tersisa: Kimi-Linear-48B masih butuh 5,1·10¹¹ FLOPs mixer per token pada sejuta token, hampir semuanya dari 7 layer MLA, dan Qwen3.5-397B 5,2·10¹¹. Qwen4 menurunkan angka itu ke 3,1·10⁹ justru karena layer penuhnya dibuat jarang (tabel bagian 7).</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Hibrida = kompromi yang selalu lebih buruk daripada attention penuh."</b> Menurut penulis Kimi Linear, hibrida 3:1 mereka melampaui MLA penuh pada resep training identik (1,4T token). Itu klaim penulis atas pembanding yang mereka latih sendiri; belum direplikasi pihak ketiga (bagian 8). Yang aman ditulis: hibrida bukan otomatis lebih buruk, dan kelemahannya terkonsentrasi pada recall.</p>
+  </div>
+
+</section>
+
+<section class="sec" id="s-pola-layer" data-title="Membaca pola layer">
+  <h2>Membaca pola layer dari konfigurasi</h2>
+  <p>Teknik di bagian 2–5 tidak datang dengan nama field standar. Setiap vendor menulis pola layernya dengan caranya sendiri, dan pustaka menerjemahkannya lagi. Membaca pola itu dari <code>config.json</code> adalah keterampilan bedah model yang paling cepat terbayar; rincian membaca config secara umum ada di <a href="../m20-bedah-model-terbuka/index.html#s-baca-config">M20</a>.</p>
+
+  <h3>Field yang ditemukan di 16 config resmi</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Field</th><th>Arti</th><th>Model</th></tr></thead>
+      <tbody>
+        <tr><td><code>layer_types</code></td><td>daftar jenis per layer: <code>sliding_attention</code>, <code>full_attention</code>, <code>linear_attention</code>, <code>indexed_attention</code></td><td>gpt-oss, Gemma 4, Qwen3.5, Qwen4, Mistral Large 4, GLM-5.4</td></tr>
+        <tr><td><code>full_attention_interval</code></td><td>tiap layer ke-n penuh, sisanya linear</td><td>Qwen3-Next (4); ada juga di Qwen3.5 dan Qwen4</td></tr>
+        <tr><td><code>linear_attn_config</code>.<wbr><code>kda_layers</code> / <code>full_attn_layers</code></td><td>nomor layer <b>berbasis 1</b></td><td>Kimi Linear, Kimi K3</td></tr>
+        <tr><td><code>compress_ratios</code></td><td>0 = jendela saja, 4 = CSA, 128 = HCA; entri terakhir untuk layer MTP</td><td>DeepSeek-V4</td></tr>
+        <tr><td><code>index_topk</code>, <code>index_n_heads</code>, <code>index_head_dim</code></td><td>ukuran indexer</td><td>DeepSeek-V3.2 dan V4, Mistral Large 4, GLM-5.4</td></tr>
+        <tr><td><code>indexer_types</code></td><td><code>full</code> menghitung indexer, <code>shared</code> memakai ulang top-k layer full sebelumnya</td><td>Mistral Large 4, GLM-5.4</td></tr>
+        <tr><td><code>sparse_attention_config</code></td><td><code>sparse_block_size</code> 128, <code>sparse_topk_blocks</code> 16, <code>sparse_num_index_heads</code> 4, <code>sparse_local_block</code> 1, <code>sparse_attention_freq</code> per layer</td><td>MiniMax-M3</td></tr>
+        <tr><td><code>indexer_budget</code>, <code>indexer_compress_ratio</code></td><td>anggaran token (2.048) dan ukuran micro-blok (4)</td><td>Qwen4</td></tr>
+        <tr><td><code>attn_type_list</code></td><td>0 = lightning (linear), 1 = softmax</td><td>MiniMax-M1, M2</td></tr>
+        <tr><td><code>hybrid_override_pattern</code></td><td>string huruf: M = Mamba-2, E = MoE, * = attention</td><td>Nemotron-H (<a href="../m21-arsitektur-alternatif/index.html#s-ssm">M21</a>)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="16 config.json resmi Hugging Face (riset M18, sidecar peta_layer)" data-tanggal="dibuka 24 Des 2026"></p>
+  <p>Tiga jebakan yang pernah menjebak pembaca config. (1) Indeks Kimi berbasis 1: <code>full_attn_layers</code> Kimi-Linear-48B berisi [4, 8, 12, 16, 20, 24, 27], jadi dalam indeks Python layer penuh terakhir adalah 26. (2) <code>compress_ratios</code> DeepSeek-V4 berisi L + 1 entri; memotong entri pertama alih-alih terakhir menggeser seluruh pola. (3) Step-5-Preview menulis 95 entri <code>layer_types</code> untuk <code>num_hidden_layers</code> 92; arti selisihnya belum dibaca dari kodenya, jadi model itu tidak dimasukkan ke lab.</p>
+
+  <h3>Pustaka menerjemahkan ulang</h3>
+  <p>transformers 5.27.1 menormalkan banyak field lama menjadi <code>layer_types</code> saat config dimuat. <code>compress_ratios</code> DeepSeek-V4 menjadi <code>sliding_attention</code> / <code>compressed_sparse_attention</code> / <code>heavily_compressed_attention</code> plus <code>compress_rates</code> {csa: 4, hca: 128}. MiniMax-M3 menjadi 3 <code>full_attention</code> + 57 <code>indexed_attention</code>. Qwen4 menjadi 30 <code>linear_attention</code> + 10 <code>indexed_attention</code>, padahal config mentahnya menulis <code>full_attention</code>. Jadi membaca <code>cfg.layer_types</code> sesudah memuat config tidak sama dengan membaca berkasnya. Lab di bawah memakai config mentah, dengan tombol untuk menampilkan tafsiran pustaka.</p>
+
+  <p>Pustaka juga membawa kelas cache khusus untuk mixer baru. Introspeksi <code>transformers.cache_utils</code> 5.27.1 menemukan <code>DynamicCompressedLayer</code>, <code>StaticCompressedLayer</code>, <code>DynamicSlidingWindowCompressedLayer</code>, <code>LinearAttentionLayer</code>, <code>LinearAttentionAndFullAttentionLayer</code>, dan beberapa varian statisnya. Docstring <code>DeepseekV32Indexer</code> menyebut key indexer DSA disimpan di <code>DynamicCompressedLayer</code>: "With a group size of 1, each valid token is stored without compression." Pemetaan lengkap model ke kelas cache belum diperiksa satu per satu.</p>
+
+  <h3>Pola "model mini acak dari konfigurasi"</h3>
+  <p>Cara paling murah untuk melihat kelas mixer yang benar-benar dipakai: buat config kecil dengan field pola yang sama, bangun model berbobot acak (tanpa mengunduh apa pun), lalu cetak kelas modul per layer. Semuanya selesai dalam hitungan detik di CPU.</p>
+  <div class="code" data-lang="python" data-file="code/introspeksi_arsitektur.py" data-verif="dijalankan" data-verif-note="bagian A: model mini berbobot acak, satu forward, bukan training; ±5 detik CPU termasuk impor">
+<script type="text/plain">
+SMALL = dict(hidden_size=64, intermediate_size=128, vocab_size=256, max_position_embeddings=4096)
+SPECS = {   # potongan: 2 dari 6 tipe di berkas
+    "qwen3_5_text": dict(num_hidden_layers=8, num_attention_heads=4, num_key_value_heads=2, head_dim=16,
+                         linear_num_key_heads=2, linear_num_value_heads=4, linear_key_head_dim=16, linear_value_head_dim=16,
+                         layer_types=(["linear_attention"] * 3 + ["full_attention"]) * 2),
+    "deepseek_v4": dict(num_hidden_layers=6, num_attention_heads=4, num_key_value_heads=1, head_dim=32, qk_rope_head_dim=8,
+                        q_lora_rank=32, o_lora_rank=16, o_groups=2, moe_intermediate_size=32, n_routed_experts=4, num_experts_per_tok=2,
+                        index_n_heads=2, index_head_dim=16, index_topk=4, sliding_window=8, num_hash_layers=0,
+                        compress_ratios=[0, 0, 4, 128, 4, 128, 0]),                    # 7 entri untuk 6 layer: terakhir = MTP
+}
+for mt, kw in SPECS.items():
+    t0 = time.time()
+    cfg = AutoConfig.for_model(mt, **SMALL, **kw)
+    model = AutoModelForCausalLM.from_config(cfg)                # bobot ACAK; tidak ada unduhan
+    with torch.no_grad():
+        logits = model(torch.randint(0, 256, (1, 24))).logits
+    n = sum(p.numel() for p in model.parameters())
+    print(f"[{mt}] {type(model).__name__}: {n:,} parameter, logits {tuple(logits.shape)}, {time.time() - t0:.2f} s")
+    lt = getattr(cfg, "layer_types", None)
+    if lt is not None:
+        print("    layer_types:", lt)
+    print("    mixer per layer:", [mixer_of(layer) for layer in model.model.layers])
+    extra = {k: getattr(cfg, k) for k in ("compress_rates", "index_topk") if getattr(cfg, k, None) is not None}
+    if extra:
+        print("    field lain:", extra)
+</script>
+    <ol class="ann">
+      <li data-lines="5">Pola 3 : 1 ditulis langsung sebagai <code>layer_types</code>.</li>
+      <li data-lines="9">Pola DeepSeek-V4 ditulis sebagai rasio kompresi; pustaka menerjemahkannya sendiri menjadi <code>layer_types</code>.</li>
+      <li data-lines="13-14"><code>for_model</code> membuat config tanpa berkas; <code>from_config</code> membangun model berbobot acak.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[qwen3_5_text] Qwen3_5ForCausalLM: 367,888 parameter, logits (1, 24, 256), 0.07 s
+    layer_types: ['linear_attention', 'linear_attention', 'linear_attention', 'full_attention', 'linear_attention', 'linear_attention', 'linear_attention', 'full_attention']
+    mixer per layer: ['Qwen3_5GatedDeltaNet', 'Qwen3_5GatedDeltaNet', 'Qwen3_5GatedDeltaNet', 'Qwen3_5Attention', 'Qwen3_5GatedDeltaNet', 'Qwen3_5GatedDeltaNet', 'Qwen3_5GatedDeltaNet', 'Qwen3_5Attention']
+[deepseek_v4] DeepseekV4ForCausalLM: 965,825 parameter, logits (1, 24, 256), 0.07 s
+    layer_types: ['sliding_attention', 'sliding_attention', 'compressed_sparse_attention', 'heavily_compressed_attention', 'compressed_sparse_attention', 'heavily_compressed_attention']
+    mixer per layer: ['DeepseekV4Attention', 'DeepseekV4Attention', 'DeepseekV4Attention', 'DeepseekV4Attention', 'DeepseekV4Attention', 'DeepseekV4Attention']
+    field lain: {'compress_rates': {'compressed_sparse_attention': 4, 'heavily_compressed_attention': 128}, 'index_topk': 4}</pre>
+  <p>Model Qwen3.5 mini memakai dua kelas berbeda per layer (<code>Qwen3_5GatedDeltaNet</code> dan <code>Qwen3_5Attention</code>), sedangkan DeepSeek-V4 memakai satu kelas <code>DeepseekV4Attention</code> yang perilakunya berubah menurut <code>layer_types</code>. Dua cara berbeda untuk menyimpan informasi yang sama; hanya pola layernya yang bisa dibandingkan.</p>
+  <p>Langkah kedua: tafsirkan config.json <b>resmi</b> ukuran asli tanpa membangun model. Untuk sembilan model, config dibaca dari aset kursus <code>konfig-model</code>; tujuh lainnya dari salinan lokal di <code>code/config_resmi/</code>.</p>
+  <div class="code" data-lang="python" data-file="code/introspeksi_arsitektur.py" data-verif="introspeksi" data-verif-note="bagian B: hanya objek config ukuran asli yang dibuat; tidak ada model atau bobot">
+<script type="text/plain">
+for label, sumber, kunci, sub, mt in ITEMS:
+    d = {k: v for k, v in raw_config(sumber, kunci, sub).items() if k not in SKIP}
+    try:
+        cfg = for_model_toleran(mt, d)
+    except Exception as e:                                       # mis. model_type belum terdaftar di versi ini
+        print(f"{label:20s} [{mt}] GAGAL: {type(e).__name__}: {str(e)[:70]}")
+        continue
+    lt = getattr(cfg, "layer_types", None)
+    if not lt:
+        print(f"{label:20s} [{mt}] tanpa layer_types (semua layer sejenis)")
+        continue
+    extra = [f"{k}={getattr(cfg, k)}" for k in ("compress_rates", "index_topk", "index_block_size", "index_topk_blocks")
+             if getattr(cfg, k, None) is not None]
+    print(f"{label:20s} [{mt}] {len(lt)} layer: {ringkas(lt)}" + (f" | {'; '.join(extra)}" if extra else ""))
+</script>
+    <ol class="ann">
+      <li data-lines="4"><code>for_model_toleran</code> memanggil <code>AutoConfig.for_model</code> dan mengubah field float yang tersimpan sebagai int (mis. <code>routed_scaling_factor</code> = 2) bila validasi ketat menolaknya.</li>
+      <li data-lines="5-6">GLM-5.4 (<code>glm_loop</code>) dan MiniMax-M1 (<code>minimax_m1</code>) belum terdaftar di transformers 5.27.1.</li>
+    </ol>
+  </div>
+  <pre class="code-out">gpt-oss-20b          [gpt_oss] 24 layer: 12x sliding_attention, 12x full_attention
+Gemma 4 31B          [gemma4_text] 60 layer: 50x sliding_attention, 10x full_attention
+Qwen3-Next-80B-A3B   [qwen3_next] 48 layer: 36x linear_attention, 12x full_attention
+Qwen3.5-397B-A17B    [qwen3_5_moe_text] 60 layer: 45x linear_attention, 15x full_attention
+Qwen4-35B-A3B        [qwen4_moe_text] 40 layer: 30x linear_attention, 10x indexed_attention
+Kimi-Linear-48B-A3B  [kimi_linear] 27 layer: 20x linear_attention, 7x full_attention
+Kimi K3              [kimi_linear] 93 layer: 69x linear_attention, 24x full_attention
+DeepSeek-V3.2        [deepseek_v32] 61 layer: 61x indexed_attention | index_topk=2048
+DeepSeek-V4-Pro      [deepseek_v4] 61 layer: 31x heavily_compressed_attention, 30x compressed_sparse_attention | compress_rates={'compressed_sparse_attention': 4, 'heavily_compressed_attention': 128}; index_topk=1024
+DeepSeek-V4-Flash    [deepseek_v4] 43 layer: 2x sliding_attention, 21x compressed_sparse_attention, 20x heavily_compressed_attention | compress_rates={'compressed_sparse_attention': 4, 'heavily_compressed_attention': 128}; index_topk=512
+MiniMax-M1-80k       [minimax_m1] GAGAL: ValueError: Unrecognized model identifier: minimax_m1. Should contain one of gpt-s
+MiniMax-M2           [minimax_m2] tanpa layer_types (semua layer sejenis)
+MiniMax-M3           [minimax_m3_vl_text] 60 layer: 3x full_attention, 57x indexed_attention | index_block_size=128; index_topk_blocks=16
+Mistral-Large-4      [mistral_large4_text] 72 layer: 72x indexed_attention | index_topk=2048
+GLM-5.4              [glm_loop_text] GAGAL: ValueError: Unrecognized model identifier: glm_loop_text. Should contain one of gp
+Nemotron-Cascade-3   [nemotron_h] 52 layer: 23x linear_attention, 23x moe, 6x full_attention</pre>
+  <p>Bagian C skrip yang sama menghitung parameter satu layer ukuran asli di <code>torch.device("meta")</code>, yang hanya mencatat shape tanpa mengalokasikan memori: Gated DeltaNet Qwen3.5-397B 118.014.208 dan gated attention-nya 104.858.112; KDA Kimi-Linear 39.514.272; indexer DSA V3.2 13.959.424 dari 201.066.752 parameter attention satu layer (indexer termasuk; ±6,9%); indexer MSA MiniMax-M3 3.932.416 dari 110.887.424 (±3,5%). Indexer sangat ramping dalam parameter; biayanya ada di komputasi \(O(T)\) per query.</p>
+  <div class="fn-ref" data-fns="transformers.AutoConfig.for_model,transformers.AutoModelForCausalLM.from_config"></div>
+
+  <div class="lab" id="lab-peta-layer" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Peta Jenis Layer dari Konfigurasi</h3></div>
+    <p class="lab-goal">Yang harus disadari: model 2026 adalah susunan beberapa jenis layer, bukan tumpukan blok yang seragam, dan setiap vendor menulis polanya dengan field yang berbeda. Satu baris = satu model; satu sel = satu layer, dari layer 0 (kiri) ke layer terakhir (kanan).</p>
+    <div class="lab-body">
+      <div class="lab-stage" style="position:relative">
+        <canvas data-role="peta" aria-label="Pita jenis layer per model dari config resmi"></canvas>
+        <div data-role="tip" class="v3-tip" style="display:none;position:absolute;pointer-events:none"></div>
+        <div class="m18-band-key" data-role="key">
+          <span><i style="background:var(--violet)"></i>attention penuh</span><span><i style="background:var(--cyan)"></i>jendela geser</span><span><i style="background:repeating-linear-gradient(135deg,var(--cyan) 0 3px,rgb(0 0 0 / .4) 3px 5px)"></i>jendela 128 saja</span><span><i style="background:var(--green)"></i>Gated DeltaNet</span><span><i style="background:repeating-linear-gradient(135deg,var(--green) 0 3px,rgb(0 0 0 / .4) 3px 5px)"></i>KDA</span><span><i style="background:radial-gradient(circle,rgb(0 0 0 / .45) 30%,var(--green) 34%)"></i>lightning</span><span><i style="background:var(--yellow)"></i>ber-indexer (setengah gelap = indexer bersama)</span><span><i style="background:var(--orange)"></i>CSA</span><span><i style="background:var(--red)"></i>HCA</span><span><i style="background:var(--accent)"></i>Mamba-2</span><span><i style="background:var(--muted)"></i>MoE tanpa mixer</span>
+        </div>
+        <p class="stage-cap">Arahkan kursor ke sel untuk nomor layer (berbasis 0; catatan bila config aslinya berbasis 1), jenis, dan field sumber. Klik baris untuk detail dan potongan config mentah.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Urutkan</span><select data-c="urut"><option value="tanggal" selected>tanggal repo dibuat</option><option value="layer">jumlah layer</option><option value="vendor">vendor</option></select></label>
+        <div><label class="toggle"><input type="checkbox" data-c="only1m"> Hanya max_position_embeddings ≥ 1.048.576</label></div>
+        <div><label class="toggle"><input type="checkbox" data-c="hf"> Tafsiran transformers 5.27.1</label></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="16 config.json resmi Hugging Face (repo, sha, lisensi di panel detail); 9 di antaranya dibaca langsung dari aset konfig-model, 7 dari sidecar riset R18; tafsiran pustaka: code/introspeksi_arsitektur.py" data-tanggal="config dibuka 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Readout "seluruhnya attention penuh" = 1: hanya MiniMax-M2 (Oktober 2025) yang semua layernya attention penuh biasa. Model sebelum dan sesudahnya dari vendor yang sama (M1, M3) tidak.</li>
+        <li>Klik baris Kimi-Linear-48B: config menulis layer penuh terakhir sebagai 27 (berbasis 1); sel terakhir di pita adalah layer 26. Arahkan kursor ke sel itu.</li>
+        <li>Nyalakan "Tafsiran transformers 5.27.1" lalu klik baris Qwen4-35B-A3B: config mentah menulis <code>full_attention</code>, pustaka menyebutnya <code>indexed_attention</code>. GLM-5.4 dan MiniMax-M1 tertutup tanda "tidak terdaftar": versi pustaka belum mengenalnya.</li>
+        <li>Nyalakan "Hanya max_position_embeddings ≥ 1.048.576": 9 model tersisa, dan tidak satu pun berupa tumpukan attention penuh biasa. MiniMax-M1-80k ikut tersaring karena config-nya menulis 10.240.000; angka config bukan bukti konteks efektif.</li>
+        <li>Readout terakhir memeriksa bahwa pola sembilan model yang dibaca dari aset <code>konfig-model</code> sama dengan pola di catatan riset: harus 9/9.</li>
+      </ul>
+    </details>
+  </div>
+  <div class="callout industry">
+    <p>Membedah mixer model baru dalam lima menit: (1) buka <code>config.json</code> mentah dan cari field di tabel di atas; (2) hitung jenis layer dan catat apakah indeksnya berbasis 0 atau 1; (3) buat config mini dengan field yang sama lewat <code>AutoConfig.for_model</code> dan cetak kelas mixer per layer; (4) hitung parameter satu layer ukuran asli di perangkat <code>meta</code>; (5) bandingkan dengan laporan teknisnya. Langkah (3) gagal dengan jelas bila <code>model_type</code> belum didukung versi pustakamu, dan itu sendiri informasi.</p>
+  </div>
+
+</section>
+
+<section class="sec" id="s-biaya-nyata" data-title="Biaya nyata per skema">
+  <h2>Biaya nyata per skema, dan klaim vendor</h2>
+  <p>Sekarang semua gagasan bisa dibandingkan dengan satu penggaris: untuk satu sekuens sepanjang T, berapa byte cache yang harus disimpan, dan berapa FLOPs mixer yang dibutuhkan untuk menghasilkan satu token baru? Model biaya di bawah sengaja kasar. Ia mengabaikan proyeksi Q/K/V/O, softmax, seleksi top-k, MTP, dan presisi FP8/FP4 bobot. Tujuannya membaca orde besaran dan memeriksa apakah klaim vendor konsisten dengan arsitektur yang diumumkan, bukan meniru pengukuran GPU.</p>
+
+  <h3>Rumus per layer</h3>
+  <p>Untuk satu layer, satu sekuens, decode satu token di posisi T, dan b byte per angka:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Skema</th><th>Cache</th><th>FLOPs mixer per token</th></tr></thead>
+      <tbody>
+        <tr><td>penuh (GQA)</td><td>\(2n_{kv}d_hb\,T\)</td><td>\(4n_hd_h\,T\)</td></tr>
+        <tr><td>jendela W</td><td>\(2n_{kv}d_hb\min(T,W)\)</td><td>\(4n_hd_h\min(T,W)\)</td></tr>
+        <tr><td>MLA (absorbed)</td><td>\((d_c+d_r)\,b\,T\)</td><td>\(2n_h(2d_c+d_r)\,T\)</td></tr>
+        <tr><td>DSA</td><td>MLA + \(d_I b_I T\)</td><td>\(2n_h(2d_c+d_r)\min(T,k)+2H_Id_IT\)</td></tr>
+        <tr><td>CSA</td><td>\(\frac{T}{m}(576+d_Ib_I)+576\min(T,128)\) byte</td><td>\(4n_hc\,\big(\min(\tfrac{T}{m},k)+\min(T,128)\big)+2H_Id_I\tfrac{T}{m}\)</td></tr>
+        <tr><td>HCA</td><td>\(576\,\big(\tfrac{T}{m'}+\min(T,128)\big)\) byte</td><td>\(4n_hc\,\big(\tfrac{T}{m'}+\min(T,128)\big)\)</td></tr>
+        <tr><td>MSA</td><td>penuh + \(d_I b\,T\)</td><td>\(4n_hd_h\min(T,kB)+2H_Id_IT\)</td></tr>
+        <tr><td>QSA</td><td>penuh + \(d_I b\,\tfrac{T}{m}\)</td><td>\(4n_hd_h\min(T,\text{anggaran})+2H_Id_I\tfrac{T}{m}\)</td></tr>
+        <tr><td>linear (GDN / KDA)</td><td>\(H_vd_kd_v\cdot4\) byte (fp32), <b>tetap</b></td><td>\(\approx7H_vd_kd_v\), <b>tetap</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <dl class="eq-explain">
+    <dt>\(n_h,\ n_{kv},\ d_h\)</dt><dd>query head, KV head, dimensi head</dd>
+    <dt>\(d_c,\ d_r\)</dt><dd>laten MLA (512) dan bagian RoPE (64)</dd>
+    <dt>\(H_I,\ d_I,\ b_I\)</dt><dd>head indexer, dimensinya, byte per angka key indexer (asumsi 1 untuk FP8)</dd>
+    <dt>\(c,\ m,\ m'\)</dt><dd>dimensi entri DeepSeek-V4 (512) dan rasio kompresi CSA (4) dan HCA (128); 576 byte per entri</dd>
+    <dt>\(H_v,\ d_k,\ d_v\)</dt><dd>head value dan dimensi state layer linear; ±7 kali-tambah per elemen state per token</dd>
+  </dl>
+  <p>Perhatikan kolom cache. Baris DSA, MSA, dan QSA berisi "MLA +" atau "penuh +": attention jarang <b>tidak mengurangi</b> apa yang disimpan, malah menambah key indexer. Yang mengecilkan cache hanya dua: kompresi (T/m) dan state tetap.</p>
+
+  <h3>Preset dari config resmi</h3>
+  <div class="table-wrap">
+    <table class="m18-num">
+      <thead><tr><th>Preset (config resmi)</th><th class="r">cache 4K</th><th class="r">cache 128K</th><th class="r">cache 1M</th><th class="r">FLOPs mixer/token 1M</th><th class="r">total FLOPs/token 1M</th></tr></thead>
+      <tbody>
+        <tr><td>Llama 3.1 8B, GQA penuh (acuan)</td><td class="r">0,50 GiB</td><td class="r">16,0</td><td class="r">128,0</td><td class="r">5,50·10¹¹</td><td class="r">5,66·10¹¹</td></tr>
+        <tr><td>Gemma 4 31B, 50 jendela + 10 penuh</td><td class="r">1,09</td><td class="r">10,78</td><td class="r">80,78</td><td class="r">6,89·10¹¹</td><td class="r">—</td></tr>
+        <tr><td>Qwen3.5-397B-A17B, 45 GDN + 15 penuh</td><td class="r">0,30</td><td class="r">3,93</td><td class="r">30,18</td><td class="r">5,16·10¹¹</td><td class="r">5,50·10¹¹</td></tr>
+        <tr><td>Qwen4-35B-A3B, 30 GDN + 10 QSA</td><td class="r">0,14</td><td class="r">2,64</td><td class="r">20,68</td><td class="r">3,13·10⁹</td><td class="r">9,13·10⁹</td></tr>
+        <tr><td>Kimi-Linear-48B-A3B, 20 KDA + 7 MLA</td><td class="r">0,07</td><td class="r">1,02</td><td class="r">7,92</td><td class="r">5,11·10¹¹</td><td class="r">5,17·10¹¹</td></tr>
+        <tr><td>DeepSeek-V3.2, 61 DSA</td><td class="r">0,30</td><td class="r">9,53</td><td class="r">76,25</td><td class="r">1,08·10¹²</td><td class="r">1,16·10¹²</td></tr>
+        <tr class="hl"><td>DeepSeek-V4-Pro, 30 CSA + 31 HCA</td><td class="r">0,025</td><td class="r">0,67</td><td class="r">5,30</td><td class="r">2,06·10¹¹</td><td class="r">3,04·10¹¹</td></tr>
+        <tr><td>DeepSeek-V4-Flash, 2 jendela + 21 CSA + 20 HCA</td><td class="r">0,017</td><td class="r">0,47</td><td class="r">3,70</td><td class="r">1,14·10¹¹</td><td class="r">1,40·10¹¹</td></tr>
+        <tr><td>MiniMax-M3, 3 penuh + 57 MSA</td><td class="r">0,52</td><td class="r">16,78</td><td class="r">134,25</td><td class="r">1,68·10¹¹</td><td class="r">—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="hitungan modul (code/biaya_sejuta.py) dari config.json resmi; T 4K = 4.096, 128K = 131.072, 1M = 1.048.576; satu sekuens, cache dalam GiB" data-tanggal="24–25 Des 2026"></p>
+  <p>Asumsi: KV bf16; state linear fp32 (<code>mamba_ssm_dtype</code> float32 di config Qwen); key indexer DSA/CSA 1 byte per dimensi; entri DeepSeek-V4 576 byte (paper). Parameter aktif: 8,03B; 17B; 3B; 3B; 37B; 49B; 13B. Gemma 4 dan MiniMax-M3 tidak punya angka parameter aktif yang kami cek, jadi total FLOPs-nya dikosongkan. Kimi-Linear masih mahal di FLOPs pada 1M karena 7 layer MLA penuh (32 head); cache-nya kecil karena laten MLA.</p>
+  <div class="code" data-lang="python" data-file="code/biaya_sejuta.py" data-verif="dijalankan">
+<script type="text/plain">
+def csa_layer(T, nh, c=512, m=4, k=1024, win=128, Hi=64, di=128, bentry=576, bidx=1):
+    ncomp = T // m                                         # hanya kelompok yang sudah lengkap
+    return dict(cache=ncomp * (bentry + di * bidx) + min(T, win) * bentry,
+                flops=4 * nh * c * (min(ncomp, k) + min(T, win)) + 2 * Hi * di * ncomp)
+
+
+def hca_layer(T, nh, c=512, m=128, win=128, bentry=576):
+    ncomp = T // m
+    return dict(cache=ncomp * bentry + min(T, win) * bentry, flops=4 * nh * c * (ncomp + min(T, win)))
+</script>
+    <ol class="ann">
+      <li data-lines="2">Pembulatan ke bawah: kelompok yang belum lengkap belum punya entri (kausalitas, bagian 3).</li>
+      <li data-lines="4">Indexer CSA menilai semua entri terkompresi: \(2H_Id_I\cdot T/4\), suku yang tetap tumbuh dengan T.</li>
+      <li data-lines="9">HCA tanpa indexer: semua entri dipakai.</li>
+    </ol>
+  </div>
+  <pre class="code-out">-- T = 4,096
+   deepseek_v4_pro    L=61 cache=   0.0249 GiB  mixer/token=1.086e+10  total/token=1.089e+11
+-- T = 131,072
+   deepseek_v4_pro    L=61 cache=   0.6657 GiB  mixer/token=3.453e+10  total/token=1.325e+11
+-- T = 1,048,576
+   deepseek_v4_pro    L=61 cache=   5.2967 GiB  mixer/token=2.055e+11  total/token=3.035e+11
+== 5. Cek klaim DeepSeek-V4 terhadap V3.2 (hitungan kasar, bukan FLOPs FP8 setara versi paper)
+T =     4,096: V4-Pro/V3.2 FLOPs 0.964  cache 0.083 | V4-Flash/V3.2 FLOPs 0.253  cache 0.058
+T =   131,072: V4-Pro/V3.2 FLOPs 0.553  cache 0.070 | V4-Flash/V3.2 FLOPs 0.176  cache 0.049
+T = 1,048,576: V4-Pro/V3.2 FLOPs 0.262  cache 0.069 | V4-Flash/V3.2 FLOPs 0.121  cache 0.049
+cache V4-Pro / V3.2 (FP8) @1M = 0.116; V4-Flash = 0.081
+cache V4-Pro / GQA 8 KV x 128 bf16 (61 layer) @1M = 0.0217
+Qwen3.5-397B @1M: 30.18 GiB; bila 60 layer penuh berdimensi sama: 120.0 GiB; state linear 45 layer: 180 MiB</pre>
+
+  <h3>Byte yang dibaca per langkah decode</h3>
+  <p>Ingat dari <a href="../m17-efisiensi-attention/index.html#s-biaya-attention">M17</a>: saat decode, yang membatasi kecepatan sering kali bukan FLOPs, melainkan byte cache yang harus dibaca untuk setiap token baru. Setiap skema membaca hal yang berbeda:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Skema</th><th>Dibaca dari cache per token baru</th><th>Ditulis ke cache</th></tr></thead>
+      <tbody>
+        <tr><td>penuh</td><td>K, V semua T token</td><td>1 pasang K, V</td></tr>
+        <tr><td>DSA / <code>indexed_attention</code></td><td>key indexer semua T token (128 dimensi) + 2.048 entri MLA terpilih</td><td>1 laten MLA + 1 key indexer</td></tr>
+        <tr><td>MSA</td><td>key indexer semua T token + 16 blok × 128 token K, V</td><td>1 pasang K, V + 1 key indexer</td></tr>
+        <tr><td>CSA</td><td>T/4 key indexer + k entri terkompresi + 128 entri jendela</td><td>ke "ekor" kelompok; 1 entri terkompresi tiap 4 token</td></tr>
+        <tr><td>HCA</td><td>T/128 entri + 128 entri jendela</td><td>1 entri tiap 128 token</td></tr>
+        <tr><td>linear (GDN / KDA)</td><td>state \(H_v\times d_k\times d_v\)</td><td>state yang sama, ditimpa</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Dengan asumsi byte yang sama seperti tabel preset, satu langkah decode di posisi \(2^{20}\) membaca: 61 layer MLA penuh tanpa indexer 68,6 GiB; DeepSeek-V3.2 dengan DSA 7,8 GiB (8,8× lebih sedikit, dan hampir semuanya key indexer); MiniMax-M3 20,5 GiB walaupun cache-nya 134 GiB; DeepSeek-V4-Pro ±1,1 GiB; Llama 3.1 8B 128 GiB. Jadi attention jarang memang mengurangi byte yang <i>dibaca</i>, tetapi key indexer semua token tetap dibaca setiap langkah: suku \(O(T)\) yang sama dengan biaya FLOPs indexer.</p>
+
+  <h3>Klaim vendor, diuji dengan model ini</h3>
+  <p>Laporan DeepSeek-V4 menulis: <q>In the one-million-token context setting, DeepSeek-V4-Pro requires only 27% of single-token inference FLOPs and 10% of KV cache compared with DeepSeek-V3.2.</q> <span class="claim" data-claim="resmi"></span> Untuk V4-Flash: 10% FLOPs dan 7% KV cache. Satuannya "equivalent FP8 FLOPs", yang konversinya tidak kami tiru.</p>
+  <div class="table-wrap">
+    <table class="m18-num">
+      <thead><tr><th class="r">T</th><th class="r">V4-Pro / V3.2 FLOPs</th><th class="r">V4-Pro / V3.2 cache</th><th class="r">V4-Flash / V3.2 FLOPs</th><th class="r">V4-Flash / V3.2 cache</th></tr></thead>
+      <tbody>
+        <tr><td class="r">4.096</td><td class="r">0,96</td><td class="r">0,08</td><td class="r">0,25</td><td class="r">0,06</td></tr>
+        <tr><td class="r">131.072</td><td class="r">0,55</td><td class="r">0,07</td><td class="r">0,18</td><td class="r">0,05</td></tr>
+        <tr class="hl"><td class="r">1.048.576</td><td class="r">0,26 (klaim 0,27)</td><td class="r">0,07; 0,12 bila cache V3.2 FP8</td><td class="r">0,12 (klaim 0,10)</td><td class="r">0,05; 0,08 bila FP8 (klaim 0,07)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Pada sejuta token, model kasar memberi angka yang dekat dengan klaim. Itu hanya menunjukkan klaimnya <b>konsisten</b> dengan arsitektur yang diumumkan; tidak ada pengukuran pihak ketiga yang kami temukan. Klaim kedua juga konsisten: V4-Pro vs cache GQA 8 KV head × 128 bf16 dengan 61 layer pada 1M = 2,17% (paper: "approximately 2%"). Bila key indexer CSA disimpan FP4 seperti tulisan paper ("cached, loaded, and multiplied entirely in FP4"), cache V4-Pro pada 1M menjadi ±4,83 GiB, bukan 5,30.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Kalau vendor bilang 27% biaya, pasti berlaku di semua beban kerja."</b> Kutipan aslinya "27% of single-token inference FLOPs", bukan biaya, dan hanya untuk konteks satu juta token. Pada prompt 4K, model kasar memberi rasio 0,96: hampir tidak hemat, karena parameter aktif V4-Pro (49B) lebih besar daripada V3.2 (37B) dan biaya attention di konteks pendek kecil. Harga API pun keputusan bisnis: DeepSeek memotong harga "50%+" saat V3.2-Exp rilis (29 Sep 2025), angka yang tidak sama dengan rasio FLOPs mana pun.</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Sparse attention mengecilkan KV cache."</b> MSA dan QSA menyimpan semua K dan V; cache MiniMax-M3 pada sejuta token ±134 GiB (bf16), lebih besar daripada Llama 3.1 8B. Yang mengecil adalah komputasi dan byte yang <i>dibaca</i> per token. Kompresi (CSA/HCA: 5,3 GiB) dan state tetap (layer linear) yang mengecilkan cache.</p>
+  </div>
+  <div class="lab" id="lab-biaya-sejuta" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Biaya Sejuta Token</h3></div>
+    <p class="lab-goal">Yang harus disadari: attention jarang menghemat komputasi tetapi belum tentu memori; kompresi dan state tetap yang menghemat memori; dan setiap klaim efisiensi vendor punya kondisi (panjang konteks, pembanding, satuan) yang harus dibaca. Rumus sama dengan <code>code/biaya_sejuta.py</code>.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="stage-grid"><canvas data-role="cache" aria-label="Cache satu batch terhadap panjang konteks untuk semua preset, skala log"></canvas><canvas data-role="flops" aria-label="FLOPs mixer per token terhadap panjang konteks untuk semua preset, skala log"></canvas></div>
+        <p class="stage-cap">Hitungan kasar dari config resmi: hanya mixer urutan (plus 2·N aktif untuk total), satu token decode di posisi T. Bukan pengukuran GPU; mengabaikan proyeksi, softmax, seleksi top-k, dan MTP.</p>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset A</span><select data-c="pa"></select></label>
+        <label class="ctrl"><span>Preset B</span><select data-c="pb"></select></label>
+        <label class="ctrl"><span>Panjang konteks T</span><output></output><input type="range" data-c="T" min="10" max="20" step="1" value="20"></label>
+        <label class="ctrl"><span>Batch (sekuens)</span><output></output><input type="range" data-c="batch" min="1" max="64" step="1" value="1"></label>
+        <div class="ctrl"><span>Byte per angka KV</span><div class="seg" data-c="byte"><button type="button" class="on" data-value="bf16">bf16 (2)</button><button type="button" data-value="fp8">fp8 (1)</button></div></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="m18-honest" data-role="honest"></p>
+    <p class="src-date" data-sumber="hitungan modul dari config.json resmi (R18 §2.7); N aktif dari laporan resmi: Llama 3.1 8B 8,03B, Qwen3.5 17B, Qwen4 3B, Kimi-Linear 3B, V3.2 37B, V4-Pro 49B, V4-Flash 13B" data-tanggal="24–25 Des 2026"></p>
+    <div class="m18-claims" data-role="klaim"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bawaan (A = DeepSeek-V4-Pro, B = DeepSeek-V3.2, T 1.048.576): rasio total FLOPs 0,26 dan rasio cache 0,07. Geser T ke 4.096: rasio total naik ke 0,96. Klaim "27%" hanya berlaku di ujung kanan grafik.</li>
+        <li>Pilih A = MiniMax-M3: cache 134,25 GiB pada 1M, lebih besar dari Llama 3.1 8B (128 GiB), walaupun FLOPs mixernya 1,68·10¹¹. Attention jarang tidak mengecilkan cache.</li>
+        <li>Pilih A = Qwen3.5-397B dan B = Qwen4-35B-A3B pada 1M: cache 30,18 vs 20,68 GiB, tetapi FLOPs mixer 5,16·10¹¹ vs 3,13·10⁹: layer penuh yang dibuat jarang (QSA) memangkas komputasi, bukan memori.</li>
+        <li>Naikkan batch ke 64 dengan A = DeepSeek-V4-Pro: cache 64 sekuens sejuta token ±339 GiB. Untuk Llama 3.1 8B jumlah yang sama: 8.192 GiB.</li>
+        <li>Ganti byte KV ke fp8: cache Llama 3.1 8B pada 1M turun dari 128 ke 64 GiB; entri DeepSeek-V4 tidak berubah karena sudah campuran BF16 + FP8.</li>
+      </ul>
+    </details>
+  </div>
+
+</section>
+
+<section class="sec" id="s-batas-klaim" data-title="Batas klaim">
+  <h2>Yang sudah dan belum terbukti</h2>
+  <p>Hampir semua angka efisiensi dan semua klaim "setara attention penuh" di modul ini berasal dari vendor yang membuat modelnya. Itu tidak membuatnya salah, tetapi membuatnya belum terbukti. Bagian penutup ini memisahkan yang sudah terverifikasi dari yang belum.</p>
+
+  <h3>Status verifikasi per jenis klaim</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Klaim</th><th>Status (24 Des 2026)</th></tr></thead>
+      <tbody>
+        <tr><td>Rumus dan susunan layer (DSA, CSA/HCA, MSA, QSA, GDN, KDA)</td><td>terbaca di paper, config, dan kode inferensi publik (transformers 5.27.1); konsisten satu sama lain. Kode M18 mereproduksi fungsi acuan gated delta rule sampai 10⁻⁷.</td></tr>
+        <tr><td>Rasio efisiensi (27%, 10%, 28,4×, 75%, 6×, 10×)</td><td>klaim vendor; konsisten dengan hitungan kasar bagian 7; pengukuran independen tidak ditemukan</td></tr>
+        <tr><td>"Setara / lebih baik dari attention penuh"</td><td>hanya dari penulis (DeepSeek, MiniMax, Moonshot, Qwen). Kimi Linear menyebut "fair comparisons" dengan resep identik 1,4T token, tetapi pembandingnya dilatih penulis sendiri</td></tr>
+        <tr><td>Rasio hibrida 3:1–6:1 untuk recall</td><td>studi pihak ketiga pada model ≤ 1,3B (arXiv 2507.06457)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Bukti dan kritik terhadap linear attention</h3>
+  <p><b>Teori dan tugas sintetis.</b> Batas kapasitas ±d diturunkan Schlag dkk. (2021) dan diukur di bagian 4. Zoology (arXiv 2312.04927, 2023) mengukur kelemahan recall model efisien. "Repeat After Me" (arXiv 2402.01032, 2024) sudah menyatakannya di judul: "Transformers are Better than State Space Models at Copying".</p>
+  <p><b>Studi kasus vendor: MiniMax M1 → M2 → M3.</b> MiniMax-M1 (Juni 2025) adalah hibrida linear 7 : 1. Empat bulan kemudian MiniMax-M2 kembali ke attention penuh di semua 62 layer, dan blog MiniMax (29 Okt 2025, "Why Did M2 End Up as a Full Attention Model?") menjelaskan alasannya. Hibrida lightning mereka tampak setara di MMLU, BBH, MATH, dan LongBench, tetapi: "The price paid became obvious at a larger scale: the model had clear deficits in complex, multi-hop reasoning tasks." Selain itu: "Compared to full attention, the infrastructure for linear and sparse attention is much less mature", dan "Linear attention is currently far more sensitive to numerical precision than full attention". Percobaan mengubah model menjadi hibrida jendela geser lewat continued pretraining juga gagal ("Performance degraded noticeably as context length grew"), karena "many global attention patterns (like retrieval head and induction head) were already established early during pre-training." Tujuh bulan setelah blog itu, MiniMax-M3 (Juni 2026) memakai attention <b>jarang</b> (MSA), bukan linear.</p>
+  <p><b>Studi akademik skala kecil.</b> Selain studi 72 model di bagian 5, Cerruti dkk. (arXiv 2607.07953, 2026) membandingkan arsitektur linear attention pada model 350M yang dilatih 15B token dan melaporkan KDA dengan optimizer Muon memberi loss validasi terendah (dicek dari abstraknya). Skala seperti ini cukup untuk membandingkan mekanisme, belum cukup untuk menyimpulkan perilaku model ratusan miliar parameter.</p>
+  <p><b>Bukti pendukung (semua klaim penulis).</b> Kimi Linear (1,4T token): MMLU-Pro 51,0 pada konteks 4K dan RULER 84,3 pada 128K, dengan percepatan 3,98×, serta TPOT 1,84 ms vs 11,48 ms (MLA) pada 1M token. DeepSeek-V3.2 dinyatakan "on par" dengan V3.1-Terminus (paper V3.2 §2.2, evaluasi paritas). MSA "performs on par with GQA" pada model 109B yang dilatih dari nol dengan 3T token.</p>
+  <p class="src-date" data-sumber="arXiv 2510.26692, 2512.02556, 2606.13392; minimax.io/news (blog 29 Okt 2025)" data-tanggal="dibuka riset M18, 24 Des 2026"></p>
+
+  <h3>Konteks yang diiklankan bukan konteks yang terpakai</h3>
+  <p><code>max_position_embeddings</code> = 1.048.576 adalah batas yang diterima model, bukan jaminan bahwa informasi di token ke-900.000 benar-benar dipakai dengan baik. Satu-satunya angka "recall indexer" yang kami temukan dari vendor adalah 99,7% di laporan DeepSeek-V4, dan itu recall atas entri KV <i>setelah</i> skor indexer dikuantisasi ke BF16, relatif terhadap indexer FP32, bukan relatif terhadap token yang sebenarnya penting. Cara mengukur dan mengelola kegagalan konteks panjang dibahas di <a href="../m27-prompting-konteks/index.html#s-kegagalan-konteks">M27</a>.</p>
+
+  <h3>Pertanyaan terbuka</h3>
+  <ol>
+    <li>Apakah kesetaraan di benchmark bertahan pada tugas agent berjam-jam dan penalaran multi-langkah? Ini persis kekhawatiran MiniMax, dan belum ada uji independen skala besar yang kami temukan.</li>
+    <li>Seberapa sering indexer melewatkan token yang penting? Lab bagian 2 menunjukkan akibatnya bila meleset; angka di model nyata belum dipublikasikan dalam bentuk itu.</li>
+    <li>Biaya indexer \(O(T^2)\) menjadi hambatan berikutnya. Apakah akan muncul indexer hierarkis atau berbasis kompresi? QSA dan CSA sudah menilai entri yang dimampatkan, dan Mistral Large 4 serta GLM-5.4 berbagi indexer antar-layer.</li>
+    <li>Bagaimana presisi numerik state linear berperilaku saat RL dan inferensi berpresisi rendah?</li>
+    <li>Model tertutup: arsitektur GPT-6.x, Claude, dan Gemini tidak dipublikasikan. Kalimat apa pun bahwa salah satunya memakai teknik di modul ini adalah dugaan <span class="claim" data-claim="spekulasi"></span>.</li>
+  </ol>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "Transformer murni masih merupakan arsitektur semua LLM terbaik."</b> Untuk model terbuka teratas 2026, tidak benar. Dari 16 config resmi yang dibaca (lab di bagian 6), hanya MiniMax-M2 yang seluruh layernya attention penuh biasa. DeepSeek-V4 memakai CSA/HCA, Kimi K3 KDA + MLA, Qwen4 GDN + QSA, MiniMax-M3 MSA, Mistral Large 4 dan GLM-5.4 <code>indexed_attention</code>. Tetapi semuanya masih <i>keluarga Transformer</i>: blok <span data-g="Residual stream">residual</span>, attention softmax di sebagian layer, FFN atau MoE. Yang berubah adalah mixer urutannya. Untuk model tertutup jawabannya tidak diketahui.</p>
+  </div>
+  <figure class="fig wide" id="g6">
+    <svg class="dg" viewBox="0 0 960 458" role="img" aria-label="Garis waktu teknik attention untuk konteks panjang dari Februari 2025 sampai Desember 2026 dalam empat jalur: attention jarang, terkompresi, linear atau hibrida, serta kritik dan studi">
+      <defs></defs>
+      <text class="t sm" x="14" y="96">jarang (indexer)</text>
+      <path class="ln dash" d="M150 92H930"/>
+      <text class="t sm" x="14" y="190">terkompresi</text>
+      <path class="ln dash" d="M150 186H930"/>
+      <text class="t sm" x="14" y="274">linear / hibrida</text>
+      <path class="ln dash" d="M150 270H930"/>
+      <text class="t sm" x="14" y="360">kritik & studi</text>
+      <path class="ln dash" d="M150 356H930"/>
+      <path class="ln" d="M150 404H930"/><path class="ln" d="M150 404V410"/><text class="s m" x="150" y="426" text-anchor="middle">Feb 25</text><path class="ln" d="M185.45454545454544 404V410"/><path class="ln" d="M220.9090909090909 404V410"/><text class="s m" x="220.9" y="426" text-anchor="middle">Apr 25</text><path class="ln" d="M256.3636363636364 404V410"/><path class="ln" d="M291.8181818181818 404V410"/><path class="ln" d="M327.27272727272725 404V410"/><text class="s m" x="327.3" y="426" text-anchor="middle">Jul 25</text><path class="ln" d="M362.72727272727275 404V410"/><path class="ln" d="M398.1818181818182 404V410"/><path class="ln" d="M433.6363636363636 404V410"/><text class="s m" x="433.6" y="426" text-anchor="middle">Okt 25</text><path class="ln" d="M469.0909090909091 404V410"/><path class="ln" d="M504.54545454545456 404V410"/><path class="ln" d="M540 404V410"/><text class="s m" x="540" y="426" text-anchor="middle">Jan 26</text><path class="ln" d="M575.4545454545455 404V410"/><path class="ln" d="M610.909090909091 404V410"/><path class="ln" d="M646.3636363636364 404V410"/><text class="s m" x="646.4" y="426" text-anchor="middle">Apr 26</text><path class="ln" d="M681.8181818181818 404V410"/><path class="ln" d="M717.2727272727273 404V410"/><path class="ln" d="M752.7272727272727 404V410"/><text class="s m" x="752.7" y="426" text-anchor="middle">Jul 26</text><path class="ln" d="M788.1818181818182 404V410"/><path class="ln" d="M823.6363636363636 404V410"/><path class="ln" d="M859.0909090909091 404V410"/><text class="s m" x="859.1" y="426" text-anchor="middle">Okt 26</text><path class="ln" d="M894.5454545454546 404V410"/><path class="ln" d="M930 404V410"/>
+      <g data-tip="&lt;b&gt;NSA&lt;/b&gt;&lt;br&gt;16 Feb 2025 · 2502.11089"><circle class="f-green" cx="167.7" cy="92" r="5.5"/><text class="s lg" x="167.7" y="70" text-anchor="middle" style="fill:var(--ink-2)">NSA</text><text class="s m" x="167.7" y="83" text-anchor="middle">2502.11089</text></g>
+      <g data-tip="&lt;b&gt;MoBA&lt;/b&gt;&lt;br&gt;18 Feb 2025 · 2502.13189"><circle class="f-green" cx="170.1" cy="92" r="5.5"/><text class="s lg" x="170.1" y="112" text-anchor="middle" style="fill:var(--ink-2)">MoBA</text><text class="s m" x="170.1" y="125" text-anchor="middle">2502.13189</text></g>
+      <g data-tip="&lt;b&gt;V3.2-Exp: DSA&lt;/b&gt;&lt;br&gt;29 Sep 2025 · news250929"><circle class="f-green" cx="431.3" cy="92" r="5.5"/><text class="s lg" x="431.3" y="70" text-anchor="middle" style="fill:var(--ink-2)">V3.2-Exp: DSA</text><text class="s m" x="431.3" y="83" text-anchor="middle">news250929</text></g>
+      <g data-tip="&lt;b&gt;GLM-5 &quot;adopts DSA&quot;&lt;/b&gt;&lt;br&gt;17 Feb 2026 · 2602.15763"><circle class="f-green" cx="594.4" cy="92" r="5.5"/><text class="s lg" x="594.4" y="112" text-anchor="middle" style="fill:var(--ink-2)">GLM-5 "adopts DSA"</text><text class="s m" x="594.4" y="125" text-anchor="middle">2602.15763</text></g>
+      <g data-tip="&lt;b&gt;MSA · MiniMax-M3&lt;/b&gt;&lt;br&gt;11 Jun 2026 · 2606.13392"><circle class="f-green" cx="729.1" cy="92" r="5.5"/><text class="s lg" x="729.1" y="70" text-anchor="middle" style="fill:var(--ink-2)">MSA · MiniMax-M3</text><text class="s m" x="729.1" y="83" text-anchor="middle">2606.13392</text></g>
+      <g data-tip="&lt;b&gt;QSA (Qwen3.8-Next)&lt;/b&gt;&lt;br&gt;31 Agu 2026 · 2608.30320"><circle class="f-green" cx="823.6" cy="92" r="5.5"/><text class="s lg" x="823.6" y="112" text-anchor="middle" style="fill:var(--ink-2)">QSA (Qwen3.8-Next)</text><text class="s m" x="823.6" y="125" text-anchor="middle">2608.30320</text></g>
+      <g data-tip="&lt;b&gt;Mistral Large 4: indexer bersama&lt;/b&gt;&lt;br&gt;30 Sep 2026 · repo HF"><circle class="f-green" cx="857.9" cy="92" r="5.5"/><path class="ln dash" d="M857.909090909108 86V60"/><text class="s lg" x="853.9" y="44" text-anchor="end" style="fill:var(--ink-2)">Mistral Large 4: indexer bersama</text><text class="s m" x="853.9" y="57" text-anchor="end">repo HF</text></g>
+      <g data-tip="&lt;b&gt;GLM-5.4&lt;/b&gt;&lt;br&gt;1 Des 2026 · repo HF"><circle class="f-green" cx="930.0" cy="92" r="5.5"/><path class="ln dash" d="M930 98V124"/><text class="s lg" x="926" y="136" text-anchor="end" style="fill:var(--ink-2)">GLM-5.4</text><text class="s m" x="926" y="149" text-anchor="end">repo HF</text></g>
+      <g data-tip="&lt;b&gt;DeepSeek-V4: CSA + HCA&lt;/b&gt;&lt;br&gt;26 Apr 2026 · 2606.19348"><circle class="f-orange" cx="675.9" cy="186" r="5.5"/><text class="s lg" x="675.9" y="164" text-anchor="middle" style="fill:var(--ink-2)">DeepSeek-V4: CSA + HCA</text><text class="s m" x="675.9" y="177" text-anchor="middle">2606.19348</text></g>
+      <g data-tip="&lt;b&gt;MiniMax-M1 7 : 1&lt;/b&gt;&lt;br&gt;16 Jun 2025 · 2506.13585"><circle class="f-violet" cx="309.5" cy="270" r="5.5"/><text class="s lg" x="309.5" y="248" text-anchor="middle" style="fill:var(--ink-2)">MiniMax-M1 7 : 1</text><text class="s m" x="309.5" y="261" text-anchor="middle">2506.13585</text></g>
+      <g data-tip="&lt;b&gt;Qwen3-Next 3 : 1&lt;/b&gt;&lt;br&gt;9 Sep 2025 · repo HF"><circle class="f-violet" cx="407.6" cy="270" r="5.5"/><text class="s lg" x="407.6" y="290" text-anchor="middle" style="fill:var(--ink-2)">Qwen3-Next 3 : 1</text><text class="s m" x="407.6" y="303" text-anchor="middle">repo HF</text></g>
+      <g data-tip="&lt;b&gt;Kimi Linear (KDA)&lt;/b&gt;&lt;br&gt;30 Okt 2025 · 2510.26692"><circle class="f-violet" cx="467.9" cy="270" r="5.5"/><text class="s lg" x="467.9" y="248" text-anchor="middle" style="fill:var(--ink-2)">Kimi Linear (KDA)</text><text class="s m" x="467.9" y="261" text-anchor="middle">2510.26692</text></g>
+      <g data-tip="&lt;b&gt;Qwen3.5 3 : 1&lt;/b&gt;&lt;br&gt;16 Feb 2026 · repo HF"><circle class="f-violet" cx="593.2" cy="270" r="5.5"/><text class="s lg" x="593.2" y="290" text-anchor="middle" style="fill:var(--ink-2)">Qwen3.5 3 : 1</text><text class="s m" x="593.2" y="303" text-anchor="middle">repo HF</text></g>
+      <g data-tip="&lt;b&gt;Kimi K3&lt;/b&gt;&lt;br&gt;13 Jun 2026 · repo HF · 2607.24653"><circle class="f-violet" cx="731.5" cy="270" r="5.5"/><text class="s lg" x="731.5" y="248" text-anchor="middle" style="fill:var(--ink-2)">Kimi K3</text><text class="s m" x="731.5" y="261" text-anchor="middle">repo HF · 2607.24653</text></g>
+      <g data-tip="&lt;b&gt;Qwen4: GDN + QSA&lt;/b&gt;&lt;br&gt;3 Des 2026 · repo HF"><circle class="f-violet" cx="932.4" cy="270" r="5.5"/><text class="s lg" x="928.4" y="290" text-anchor="end" style="fill:var(--ink-2)">Qwen4: GDN + QSA</text><text class="s m" x="928.4" y="303" text-anchor="end">repo HF</text></g>
+      <g data-tip="&lt;b&gt;studi 72 model hibrida&lt;/b&gt;&lt;br&gt;8 Jul 2025 · 2507.06457"><circle class="f-cyan" cx="335.5" cy="356" r="5.5"/><text class="s lg" x="331.5" y="334" text-anchor="end" style="fill:var(--ink-2)">studi 72 model hibrida</text><text class="s m" x="331.5" y="347" text-anchor="end">2507.06457</text></g>
+      <g data-tip="&lt;b&gt;blog MiniMax: M2 penuh&lt;/b&gt;&lt;br&gt;29 Okt 2025 · minimax.io"><circle class="f-cyan" cx="466.7" cy="356" r="5.5"/><text class="s lg" x="470.7" y="334" style="fill:var(--ink-2)">blog MiniMax: M2 penuh</text><text class="s m" x="470.7" y="347">minimax.io</text></g>
+      <g data-tip="&lt;b&gt;survei evolusi attention&lt;/b&gt;&lt;br&gt;30 Sep 2026 · 2609.39661"><circle class="f-cyan" cx="857.9" cy="356" r="5.5"/><text class="s lg" x="857.9" y="334" text-anchor="middle" style="fill:var(--ink-2)">survei evolusi attention</text><text class="s m" x="857.9" y="347" text-anchor="middle">2609.39661</text></g>
+      <text class="s" x="150" y="448">Tanggal repo HF = tanggal repo dibuat, bukan pengumuman. arXiv 2606.19348: v1 dikirim 26 Apr 2026 walaupun awalan ID 2606 (anomali belum terjelaskan).</text>
+    </svg>
+    <figcaption><b>Gambar 18.6.</b> Garis waktu teknik 2025–2026 dengan sumber primer (ID arXiv atau repo Hugging Face). Arahkan kursor ke titik untuk tanggal lengkap. Hijau: attention jarang; oranye: terkompresi; ungu: linear dan hibrida; biru: kritik dan studi. Data dari riset M18 §6, dibuka 24 Des 2026.</figcaption>
+  </figure>
+  <div class="callout industry">
+    <p>Aturan praktis yang aman ditulis per Desember 2026: (1) model terbuka teratas menyimpan attention softmax di sebagian layer; tidak ada flagship yang seluruhnya linear (dari 16 config, bukan sensus); (2) vendor memadukan teknik, misalnya DeepSeek-V4 = kompresi + pemilihan + jendela + sink, Qwen4 = linear + pemilihan; (3) di bawah ±35 ribu token (titik silang model hipotetis bagian 1), biaya per token didominasi parameter (MoE, <a href="../m19-mixture-of-experts/index.html#s-total-vs-aktif">M19</a>), jadi penghematan mixer baru terasa pada konteks panjang; (4) serving model-model ini butuh mesin seperti SGLang atau vLLM, yang tidak punya wheel Windows (<a href="../m39-inference-serving/index.html#s-mesin-inferensi">M39</a>); model card Qwen3-Next mengingatkan "The efficiency or throughput improvement depends highly on the implementation."</p>
+  </div>
+
+</section>
+
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 18.1 — Cache Qwen4 dengan tangan</h3>
+    <div class="meta">±20 menit · kertas, lalu cocokkan dengan <code>code/biaya_sejuta.py</code></div>
+    <p>Dari config Qwen4-35B-A3B (10 layer QSA dengan 2 KV head × 256; 30 layer GDN dengan 32 head value × 128 × 128; key indexer 128 dimensi atas micro-blok 4 token), hitung cache satu sekuens pada T = 262.144 dan T = 1.048.576: \(10 \cdot 2 \cdot 2 \cdot 256 \cdot 2\ \text{byte}\cdot T\) + \(10 \cdot 128 \cdot 2\ \text{byte} \cdot T/4\) + \(30 \cdot 32 \cdot 128 \cdot 128 \cdot 4\) byte. Lalu jelaskan dalam dua kalimat mengapa QSA tidak mengecilkan cache, padahal hanya 2.048 token yang dihitung per query.</p>
+    <div class="accept"><b>Kriteria selesai:</b> 5,21 GiB dan 20,68 GiB (skrip memberi 5,216 dan 20,685 karena ikut menghitung state konvolusi bf16), dan penjelasanmu menyebut bahwa K dan V semua token tetap disimpan.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 18.2 — Di mana kapasitas habis?</h3>
+    <div class="meta">±15 menit · <code>code/delta_rule.py --d 8</code> dan <code>--d 32</code></div>
+    <p>Jalankan skrip dengan d = 8 dan d = 32. Untuk mode key ortogonal, temukan N terkecil yang galatnya lebih dari 0, lalu bandingkan dengan kolom softmax. Tulis satu paragraf: apa arti "memori tetap" bagi dokumen sejuta token yang dibaca oleh satu head linear berdimensi 128?</p>
+    <div class="accept"><b>Kriteria selesai:</b> galat ortogonal pertama kali di atas 0 pada N = d + 1 (d = 8: N = 9, galat 0,2005; d = 32: N = 33, galat 0,0581), dan paragrafmu membedakan "jumlah token yang dibaca" dari "jumlah pasangan yang bisa diambil kembali".</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 18.3 — Max atau rata-rata?</h3>
+    <div class="meta">±15 menit · <code>code/sparse_attention_mini.py --pool mean</code>, ±15 detik</div>
+    <p>Ubah skor blok dari maksimum (gaya MSA) ke rata-rata, lalu ukur peluang blok jarum terpilih untuk \(d_I\) = 16 dan k = 4 atas 100 seed. Jelaskan mengapa maksimum cocok untuk "jarum" tunggal. Petunjuk: satu token istimewa di antara 64 token biasa.</p>
+    <div class="accept"><b>Kriteria selesai:</b> peluang turun dari 0,78 (max) ke 0,15 (mean); bahkan \(d_I\) = 32 hanya 0,17. Penjelasanmu menyebut bahwa rata-rata atas 64 token mengencerkan skor satu token sampai tenggelam di antara blok lain.</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Attention penuh pada \(10^6\) token: \(10^{12}\) pasangan per head per layer, 2 TB per matriks skor fp16, dan FLOPs ±29× FLOPs seluruh parameter pada model hipotetis 60 layer. Titik silangnya sekitar 35 ribu token.</li>
+      <li>Tiga gagasan tahan lama: <b>pilih sebagian</b> (indexer + top-k), <b>mampatkan</b> (m token → 1 entri), <b>ganti dengan state tetap</b> (delta rule). Model 2026 menyusunnya per layer.</li>
+      <li>Attention jarang ber-indexer: inti attention \(O(Tk)\), pemilihan tetap \(O(T^2)\). MSA per query di posisi \(10^6\): teori 488×, nyata 30× (dirata-rata atas prefill: 244× → 28×), karena indexer memakan ±94% FLOPs attention. Indexer dilatih dengan KL ke attention utama, bukan dengan loss bahasa.</li>
+      <li>Sparse ≠ hemat memori: DSA, MSA, dan QSA tetap menyimpan semua K, V. Yang mengecilkan cache adalah kompresi di sumbu urutan (CSA m = 4 + top-k, HCA m′ = 128 padat; DeepSeek-V4-Pro ±5,3 GiB pada 1M) dan state tetap.</li>
+      <li>Delta rule \(S_t=S_{t-1}(I-\beta_tk_tk_t^\top)+\beta_tv_tk_t^\top\) adalah satu langkah SGD; ia menimpa, bukan menjumlah. Kapasitasnya ±d pasangan ortogonal; key acak berinterferensi sejak N = 2. Gerbang \(\alpha_t\) melupakan semua, \(\beta_t\) menulis satu.</li>
+      <li>Bentuk rekuren (decode) = bentuk paralel/chunk (training): terbukti di kode proyek sampai \(10^{-16}\) (float64) dan sama dengan fungsi acuan transformers.</li>
+      <li>Hibrida 3 : 1 (Qwen3-Next, Qwen3.5, Kimi Linear, Qwen4) karena recall adalah titik lemah memori tetap; Qwen4 membuat layer penuhnya pun jarang. Cache turun ±4×, tetapi FLOPs konteks panjang tetap didominasi layer penuh yang tersisa.</li>
+      <li>Pola layer tidak punya nama field standar: <code>layer_types</code>, <code>linear_attn_config</code> (berbasis 1), <code>compress_ratios</code> (L + 1 entri), <code>sparse_attention_config</code>, <code>attn_type_list</code>. Pustaka menormalkannya ulang.</li>
+      <li>Klaim vendor dibaca dengan kondisinya: "27% of single-token inference FLOPs" berlaku pada 1M token; pada 4K rasionya ±0,96. Hampir semua klaim kualitas belum diuji pihak independen, dan arsitektur model tertutup tidak diketahui.</li>
+    </ul>
+  </div>
+  <p>Langkah berikutnya: Mixture of Experts, yang menentukan biaya parameter per token (<a href="../m19-mixture-of-experts/index.html#s-gagasan">M19</a>); membedah config model terbuka sampai angka persis (<a href="../m20-bedah-model-terbuka/index.html#s-baca-config">M20</a>); state-space model dan arsitektur non-attention lain (<a href="../m21-arsitektur-alternatif/index.html#s-ssm">M21</a>); dan serving konteks panjang (<a href="../m39-inference-serving/index.html#s-kv-berhalaman">M39</a>).</p>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Tujuh dari tiga belas soal adalah soal hitungan.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena chapter dan deskripsinya sesuai dengan bagian modul yang disebut. Judul, kanal, durasi, dan izin pemutaran dicek dengan <code>tools/yt-verify.mjs</code> pada 25 Des 2026. Transkrip tidak tersedia, jadi isinya dinilai dari chapter, bukan ditonton.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <p class="muted">Lima paper pertama diberi catatan cara membaca. Angka dan kutipan di modul ini berasal dari sumber primer yang dibuka riset M18 pada 24 Des 2026; sumber sekunder (Raschka, The Batch) hanya penunjuk jalan.</p>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/vec.js"></script>
+<script src="../../assets/models/konfig-model.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

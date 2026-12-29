@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M29 · Retrieval-Augmented Generation — Generative AI Engineering</title>
+<meta name="description" content="Memberi model pengetahuan yang tidak ada di bobotnya: pipeline RAG dari chunking sampai jawaban bersitasi, query rewriting, reranking, contextual retrieval, RAG agentic, evaluasi RAG, perbandingan biaya dengan konteks panjang, dan tujuh titik gagal, diukur pada korpus fiktif berbahasa Indonesia.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  /* warna "data eksternal" (MEDIA-PLAN §2: biru keabu-abuan untuk dokumen RAG dan hasil tool) */
+  :root { --m29-ext: #8da6d8; --m29-ext-soft: rgb(141 166 216 / .14); }
+  :root[data-theme=light] { --m29-ext: #3f5f99; --m29-ext-soft: rgb(63 95 153 / .10); }
+  .dg .box.ext { fill: var(--m29-ext-soft); stroke: var(--m29-ext); }
+  .dg .box.orange { fill: var(--orange-soft); stroke: var(--orange); }
+  .dg .ln.red { stroke: var(--red); } .dg .ln.ext { stroke: var(--m29-ext); } .dg .ln.yellow { stroke: var(--yellow); }
+  .dg .ah.red { fill: var(--red); } .dg .ah.green { fill: var(--green); } .dg .ah.ext { fill: var(--m29-ext); }
+  .dg .f-ext { fill: var(--m29-ext); } .dg .f-orange { fill: var(--orange); }
+  .m29-doc { font-size: 13.5px; line-height: 1.55; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .m29-doc b.h { color: var(--ink); }
+  .m29-chip { display: inline-block; font: 600 11.5px var(--font-mono); padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-3); color: var(--ink-2); white-space: nowrap; }
+  .m29-chip.ok { border-color: var(--green); color: var(--green); background: var(--green-soft); }
+  .m29-chip.bad { border-color: var(--red); color: var(--red); background: var(--red-soft); }
+  .m29-chip.mid { border-color: var(--yellow); color: var(--yellow); background: var(--yellow-soft); }
+  .m29-chip.ext { border-color: var(--m29-ext); color: var(--m29-ext); background: var(--m29-ext-soft); }
+  .m29-chip.acc { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .m29-sent { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); cursor: pointer; margin-bottom: 6px; }
+  .m29-sent.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .m29-sent .k { font-size: 14px; line-height: 1.5; }
+  .m29-sent .lbl { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-start; }
+  .m29-sent .meta { grid-column: 1 / -1; font: 12px var(--font-mono); color: var(--muted); }
+  .m29-tok-ok { background: var(--green-soft); color: var(--ink); border-radius: 3px; box-shadow: 0 0 0 1px var(--green) inset; }
+  .m29-tok-no { background: var(--red-soft); color: var(--ink); border-radius: 3px; box-shadow: 0 0 0 1px var(--red) inset; }
+  .m29-num { outline: 1.5px solid var(--yellow); outline-offset: 1px; border-radius: 2px; }
+  .m29-ans { font-size: 14px; line-height: 1.5; }
+  .m29-prompt { font: 12px/1.45 var(--font-mono); white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; background: var(--code-bg); color: var(--code-ink); border-radius: 8px; padding: 8px 10px; margin: 6px 0 0; }
+  .m29-st td { vertical-align: top; } .m29-st td.n { white-space: nowrap; }
+  .m29-st tr.on td { background: var(--accent-soft); }
+  .m29-st .bad { color: var(--red); font-weight: 650; } .m29-st .ok { color: var(--green); font-weight: 650; } .m29-st .mid { color: var(--yellow); font-weight: 650; }
+  .m29-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  @media (max-width: 760px) { .m29-two { grid-template-columns: minmax(0, 1fr); } }
+  .ctrl > .out { font: 600 13px var(--font-mono); color: var(--accent); text-align: right; min-width: 3ch; }
+  .m29-hint { font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
+  .lab .m29-adv summary { cursor: pointer; font-weight: 600; color: var(--ink-2); font-size: 14px; }
+  .lab .m29-adv[open] { display: grid; gap: 10px; }
+</style>
+</head>
+<body class="course" data-module="m29" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M29</span><span data-mod-part></span></div>
+      <h1>Retrieval-Augmented Generation</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> model tidak tahu isi dokumen kantormu, dan pengetahuannya berhenti di tanggal tertentu. Bagaimana membuatnya menjawab dari sumber yang benar dan menunjukkan sumbernya? Jawabannya: cari dulu potongan teks yang relevan, taruh di prompt, minta model menjawab hanya dari potongan itu sambil menyebut sumbernya. Modul ini membangun rantai itu stasiun demi stasiun pada korpus fiktif berbahasa Indonesia, lalu mengukur di mana rantainya putus.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-kenapa-rag">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-pipeline-rag-3d">Langsung ke lab pipeline</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m29"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>8 tujuan</small></h3>
+          <ol>
+            <li>Menjelaskan mengapa retrieval diperlukan: pengetahuan pribadi, kebaruan, sitasi, dan biaya.</li>
+            <li>Membangun pipeline RAG: pecah dokumen, indeks, cari, urutkan ulang, susun prompt, jawab dengan sitasi.</li>
+            <li>Memilih strategi chunking dan mengukur akibatnya pada temuan dan jumlah token.</li>
+            <li>Menjelaskan perbaikan di sisi query (rewriting, HyDE, multi-query) dan di sisi indeks (contextual retrieval, metadata).</li>
+            <li>Menjelaskan RAG agentic: model memutuskan kapan dan apa yang dicari.</li>
+            <li>Mengevaluasi RAG pada dua tingkat: retrieval (precision dan recall konteks) dan jawaban (faithfulness, relevansi).</li>
+            <li>Membandingkan RAG dengan memasukkan seluruh korpus ke konteks panjang dari sisi biaya, latensi, dan mutu.</li>
+            <li>Mengenali pola kegagalan dan letaknya di pipeline.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-teks seg-tokenizer ring-pemakaian"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- =====================================================================
+     1. KENAPA RAG
+     ===================================================================== -->
+<section class="sec" id="s-kenapa-rag" data-title="Kenapa retrieval">
+  <h2>Kenapa retrieval: batas pengetahuan di dalam bobot</h2>
+  <p>Bobot LLM adalah ringkasan yang sangat terkompresi dari data training. Ringkasan itu berhenti di <span data-g="Knowledge cutoff">knowledge cutoff</span>, tanggal terakhir data yang dilihat model. Tiga hal tidak pernah ada di sana. Pertama, dokumen pribadi: SOP kantor, kontrak, tiket internal. Kedua, kejadian sesudah cutoff. Ketiga, alamat sumber untuk tiap fakta: model tahu "sesuatu", tetapi tidak tahu dari halaman mana ia mengetahuinya.</p>
+  <p><span data-g="RAG">Retrieval-Augmented Generation (RAG)</span> menambal ketiganya dengan cara yang sederhana. Sebelum menjawab, sistem mencari potongan teks yang relevan dari kumpulan dokumen, lalu menaruh potongan itu di prompt. Model menjawab dari teks yang ada di depannya, bukan dari ingatan.</p>
+
+  <div class="callout intuition">
+    <p>Bayangkan ujian buku terbuka. Ingatan peserta (bobot model) tetap berguna untuk memahami soal dan merangkai kalimat. Fakta spesifik diambil dari buku yang boleh dibuka (dokumen), dan jawaban yang baik menyebut halaman bukunya. Peserta yang salah membuka halaman tetap akan menjawab salah, sepandai apa pun ia.</p>
+  </div>
+
+  <h3>Empat alasan memakai retrieval</h3>
+  <ol class="steps">
+    <li><b>Pengetahuan pribadi.</b> Isi dokumen yang tidak pernah masuk data training. Korpus lab modul ini contohnya: fiktif, jadi tidak mungkin ada di bobot model mana pun.</li>
+    <li><b>Kebaruan.</b> Dokumen bisa diperbarui hari ini tanpa melatih ulang model. Pengumuman fiktif bertanggal 15 November 2026 di korpus lab terbit sesudah cutoff resmi GPT-6.3 Astra (18 Mei 2026) dan Claude Opus 5.6 (Oktober 2026) <span class="claim" data-claim="resmi"></span>.</li>
+    <li><b>Sitasi dan audit.</b> Setiap kalimat jawaban bisa ditautkan ke potongan sumber yang bisa diperiksa manusia.</li>
+    <li><b>Biaya dan kendali akses.</b> Hanya potongan yang relevan yang dikirim, jadi token lebih sedikit. Dokumen juga bisa disaring per pengguna sebelum masuk prompt, sesuatu yang mustahil bila pengetahuan tertanam di bobot.</li>
+  </ol>
+  <p class="src-date" data-sumber="cutoff resmi: halaman model OpenAI dan system card Claude Opus 5.6 &amp; Sonnet 5.6 (via R00, R29)" data-tanggal="dicek 24 Des 2026"></p>
+
+  <h3>Korpus lab: Perpustakaan Kota Arunika</h3>
+  <p>Semua angka di modul ini diukur pada satu korpus kecil yang ditulis khusus untuk kursus: sepuluh dokumen tentang perpustakaan umum fiktif di Kota Arunika, dunia yang sama dengan korpus paragraf pendek di <a href="../m28-embedding-vector-search/index.html#s-hybrid">M28</a>. Panjangnya 1.701 kata, atau 2.988 <span data-g="Token">token</span> tokenizer o200k (1,757 token per kata). Ada 50 pertanyaan uji: 44 bisa dijawab dari dokumen, 6 sengaja tidak. Setiap pertanyaan terjawab membawa <span data-g="Span bukti">span bukti</span>, kalimat persis di dokumen yang memuat jawabannya.</p>
+  <p>Korpus ini sengaja memuat jebakan yang nyata di kantor mana pun. Peraturan peminjaman tahun 2024 menyebut denda Rp1.000 per buku per hari. Pengumuman 15 November 2026 menggantinya menjadi Rp500 mulai 1 Desember 2026, plus pembebasan denda bagi pelajar sepanjang Desember. Dua dokumen yang bertentangan seperti ini disebut <span data-g="Konflik versi">konflik versi</span>, dan kita akan melihat bagian pipeline mana yang tersandung olehnya.</p>
+  <div class="m29-doc" aria-label="Dua potongan dokumen yang bertentangan">
+    <b class="h">[D03-02] 2024-07-01 · Peraturan Peminjaman, Perpanjangan, dan Denda</b> — Keterlambatan pengembalian dikenai denda Rp1.000 per buku per hari. Denda untuk satu buku paling banyak Rp30.000. …<br>
+    <b class="h">[D09-00] 2026-11-15 · Pengumuman Perubahan Layanan</b> — Mulai 1 Desember 2026, denda keterlambatan pengembalian buku menjadi Rp500 per buku per hari, dengan batas paling banyak Rp20.000 per buku. Ketentuan ini menggantikan besaran denda dalam peraturan peminjaman tahun 2024. …
+  </div>
+
+  <h3>Rumus asli: retrieval sebagai variabel laten</h3>
+  <p>Istilah RAG berasal dari Lewis dkk. (2020). Paper itu menggabungkan dua jenis memori. <i>Memori parametrik</i> adalah model seq2seq BART-large (400 juta parameter). <i>Memori non-parametrik</i> adalah indeks vektor Wikipedia (dump Desember 2018) yang dipotong menjadi potongan 100 kata tanpa tumpang-tindih, total 21 juta dokumen, dicari dengan maximum inner product search memakai FAISS. Model dilatih dengan 5 atau 10 dokumen terambil per contoh.</p>
+  <p>Dokumen terambil \(z\) diperlakukan sebagai variabel laten yang dimarginalkan. Ada dua cara:</p>
+  $$p_{\text{RAG-Seq}}(y\mid x)\;\approx\;\sum_{z\,\in\,\text{top-}k}p_\eta(z\mid x)\prod_{i}p_\theta(y_i\mid x,z,y_{&lt;i})$$
+  $$p_{\text{RAG-Tok}}(y\mid x)\;\approx\;\prod_{i}\;\sum_{z\,\in\,\text{top-}k}p_\eta(z\mid x)\,p_\theta(y_i\mid x,z,y_{&lt;i})$$
+  <dl class="eq-explain">
+    <dt>\(x, y\)</dt><dd>pertanyaan dan jawaban; \(y_i\) token jawaban ke-\(i\), \(y_{&lt;i}\) token sebelumnya</dd>
+    <dt>\(z\)</dt><dd>satu dokumen terambil; jumlah diambil atas \(k\) dokumen teratas saja, karena itu tanda \(\approx\)</dd>
+    <dt>\(p_\eta(z\mid x)\)</dt><dd>retriever: seberapa yakin dokumen \(z\) relevan untuk \(x\)</dd>
+    <dt>\(p_\theta(\cdot)\)</dt><dd>generator: peluang token jawaban bila \(z\) ada di konteks</dd>
+  </dl>
+  <p>RAG-Sequence memakai satu dokumen untuk seluruh jawaban, lalu merata-ratakan hasilnya atas dokumen. RAG-Token boleh berganti dokumen di setiap token: rata-rata diambil per token, baru hasilnya dikalikan.</p>
+  <p><b>Cek angka.</b> Dua dokumen dengan \(p(z_1\mid x)=0{,}7\) dan \(p(z_2\mid x)=0{,}3\). Jawaban dua token. Dengan \(z_1\) di konteks, peluang tokennya 0,9 dan 0,8; dengan \(z_2\), 0,2 dan 0,5.</p>
+  <ul>
+    <li>RAG-Sequence: \(0{,}7\cdot(0{,}9\cdot0{,}8)+0{,}3\cdot(0{,}2\cdot0{,}5)=0{,}7\cdot0{,}72+0{,}3\cdot0{,}10=0{,}504+0{,}030=0{,}534\).</li>
+    <li>RAG-Token: \((0{,}7\cdot0{,}9+0{,}3\cdot0{,}2)\cdot(0{,}7\cdot0{,}8+0{,}3\cdot0{,}5)=0{,}69\cdot0{,}71=0{,}4899\).</li>
+  </ul>
+  <p>Pesannya ada di faktor \(p_\eta(z\mid x)\): bila retriever memberi bobot besar pada dokumen yang salah, peluang jawaban benar turun secara perkalian, apa pun mutu generatornya. Mutu retrieval bukan urusan sampingan.</p>
+  <p>Sistem produksi 2023–2026 jarang melatih retriever dan generator bersama seperti Lewis dkk. Pola yang dominan adalah LLM beku ditambah beberapa chunk hasil ambil yang disisipkan ke prompt; model membaca semua chunk sekaligus, sehingga marginalisasi terjadi secara implisit di dalam attention. Ini sintesis praktik, bukan kutipan paper. Rumus di atas tetap berguna sebagai model mental.</p>
+
+  <h3>Yang tidak diselesaikan retrieval</h3>
+  <p>Bagaimana dengan fine-tuning? Melatih ulang model pada dokumen kantor memang memasukkan sebagian isinya ke bobot, tetapi tiga masalah tetap tinggal: setiap perubahan dokumen menuntut training ulang, model tidak bisa menunjukkan dari kalimat mana sebuah fakta berasal, dan izin akses per pengguna tidak bisa diterapkan pada bobot. Fine-tuning lebih cocok untuk mengubah <i>perilaku</i> (format, gaya, kepatuhan instruksi) daripada menambah <i>fakta</i> yang sering berubah (<a href="../m23-peft-lora/index.html#s-kenapa-peft">M23</a>; keputusan prompt, RAG, atau fine-tuning dibahas di <a href="../m46-llmops-capstone/index.html#s-keputusan-adaptasi">M46</a>).</p>
+  <p>Retrieval memindahkan sumber pengetahuan, tidak memperbaiki penalaran. Empat masalah tetap ada: korpus yang memang tidak memuat jawaban, dokumen yang saling bertentangan atau usang, penalaran yang salah atas dokumen yang benar, dan kecenderungan model untuk tetap menjawab ketika bukti tidak ada. Pada lab nanti, model 0,5B yang diberi tiga chunk tentang e-book, data anggota, dan tata tertib menjawab "Perpustakaan tidak meminjamkan laptop kepada pengunjung." Korpus tidak menyebut laptop sama sekali.</p>
+
+  <div class="callout warn" data-label="Miskonsepsi: RAG menghilangkan halusinasi">
+    <p>RAG mengubah sumber halusinasi, tidak menghapusnya. Model bisa (a) mengabaikan konteks dan memakai ingatan parametriknya, (b) menggabungkan dua chunk secara keliru: satu jawaban nyata di lab menulis jam Sabtu "09.00 sampai 16.00" dengan sitasi yang valid, padahal 16.00 adalah jam ruang anak, (c) mengutip dokumen usang dengan setia (denda Rp1.000), dan (d) menjawab pertanyaan yang buktinya tidak ada. Studi ALCE (Gao dkk., 2023) mencatat bahwa pada dataset ELI5 "even the best models lack complete citation support 50% of the time". Mekanisme halusinasi dibahas di <a href="../m30-halusinasi/index.html#s-taksonomi">M30</a>.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     2. PIPELINE RAG
+     ===================================================================== -->
+<section class="sec" id="s-pipeline-rag" data-title="Pipeline RAG">
+  <h2>Pipeline RAG dan titik keputusan di tiap stasiun</h2>
+  <p>Sistem RAG terdiri dari dua fase dengan ritme berbeda. <b>Tahap indeks</b> berjalan offline, sekali setiap kali dokumen berubah: muat dan urai dokumen (PDF, HTML, tabel), bersihkan, pecah menjadi chunk, tambahkan metadata (judul, tanggal, pemilik, izin), lalu bangun indeks leksikal (<span data-g="BM25">BM25</span>) dan/atau indeks vektor. <b>Tahap query</b> berjalan untuk setiap pertanyaan: (opsional) tulis ulang query, cari kandidat, saring dengan metadata, urutkan ulang, pilih k chunk sesuai anggaran token, susun prompt bersumber, bangkitkan jawaban bersitasi, lalu (opsional) periksa dukungan setiap kalimat.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 900 360" role="img" aria-label="Pipeline RAG: lajur atas tahap indeks dari dokumen sampai indeks; lajur bawah tahap query dari pertanyaan sampai jawaban bersitasi dan cek dukungan">
+      <defs><marker id="m29-ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="m29-ah1e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah ext"/></marker></defs>
+      <text class="s" x="10" y="18">TAHAP INDEKS · offline, sekali per perubahan dokumen</text>
+      <g data-tip="<b>Dokumen</b><br>Korpus lab: 10 dokumen fiktif, 1.701 kata, 2.988 token o200k."><rect class="box ext" x="10" y="30" width="138" height="56" rx="10"/><text class="t" x="79" y="54" text-anchor="middle">Dokumen</text><text class="s" x="79" y="72" text-anchor="middle">10 dokumen</text></g>
+      <g data-tip="<b>Urai</b><br>Parser PDF/HTML/tabel. Salah pilih: tabel jadi teks acak, angka lepas dari header-nya."><rect class="box" x="186" y="30" width="138" height="56" rx="10"/><text class="t" x="255" y="54" text-anchor="middle">Urai</text><text class="s" x="255" y="72" text-anchor="middle">teks + struktur</text></g>
+      <g data-tip="<b>Chunk</b><br>Lab: per bagian dokumen, maksimal 64 kata, judul dokumen di depan → 46 chunk (21–69 kata)."><rect class="box cyan" x="362" y="30" width="138" height="56" rx="10"/><text class="t" x="431" y="54" text-anchor="middle">Chunk</text><text class="s" x="431" y="72" text-anchor="middle">46 chunk</text></g>
+      <g data-tip="<b>Embed + BM25 + metadata</b><br>Lab: BM25 atas token kata dan embedding granite-97m (384 dimensi)."><rect class="box violet" x="538" y="30" width="160" height="56" rx="10"/><text class="t" x="618" y="54" text-anchor="middle">Embed + BM25</text><text class="s" x="618" y="72" text-anchor="middle">+ tanggal, izin</text></g>
+      <g data-tip="<b>Indeks</b><br>Vektor + indeks kata. Ukuran indeks bergantung pada tumpang-tindih chunk (rumus T)."><path class="box ext" d="M760 38 a52 9 0 0 1 104 0 v40 a52 9 0 0 1 -104 0 z"/><path class="ln ext" d="M760 38 a52 9 0 0 0 104 0"/><text class="t" x="812" y="64" text-anchor="middle">Indeks</text></g>
+      <path class="ln" d="M148 58H184" marker-end="url(#m29-ah1)"/><path class="ln" d="M324 58H360" marker-end="url(#m29-ah1)"/><path class="ln" d="M500 58H536" marker-end="url(#m29-ah1)"/><path class="ln" d="M698 58H758" marker-end="url(#m29-ah1)"/>
+      <text class="s" x="10" y="136">TAHAP QUERY · setiap pertanyaan</text>
+      <g data-tip="<b>Pertanyaan</b><br>Contoh: “Berapa denda keterlambatan per buku per hari saat ini?” (Q17)."><rect class="box acc" x="10" y="150" width="122" height="56" rx="10"/><text class="t" x="71" y="174" text-anchor="middle">Pertanyaan</text><text class="s" x="71" y="192" text-anchor="middle">Q17</text></g>
+      <g data-tip="<b>Tulis ulang (opsional)</b><br>Query rewriting, HyDE, multi-query. Satu panggilan LLM tambahan per query."><rect class="box dash" x="160" y="150" width="122" height="56" rx="10"/><text class="t" x="221" y="174" text-anchor="middle">Tulis ulang</text><text class="s" x="221" y="192" text-anchor="middle">opsional</text></g>
+      <g data-tip="<b>Cari</b><br>BM25 + dense, digabung dengan RRF (k = 60) → 20 kandidat."><rect class="box violet" x="310" y="150" width="122" height="56" rx="10"/><text class="t" x="371" y="174" text-anchor="middle">Cari</text><text class="s" x="371" y="192" text-anchor="middle">20 kandidat</text></g>
+      <g data-tip="<b>Urutkan ulang</b><br>Cross-encoder membaca pasangan (pertanyaan, chunk) → 3 chunk teratas."><rect class="box green" x="460" y="150" width="122" height="56" rx="10"/><text class="t" x="521" y="174" text-anchor="middle">Urutkan ulang</text><text class="s" x="521" y="192" text-anchor="middle">→ 3 chunk</text></g>
+      <g data-tip="<b>Susun prompt</b><br>Instruksi sitasi + abstain, chunk ber-ID (bertanggal di template llm_mini), pertanyaan. 485–612 token tokenizer Qwen pada run model (dua contoh few-shot ikut, tanpa tanggal)."><rect class="box yellow" x="610" y="150" width="122" height="56" rx="10"/><text class="t" x="671" y="174" text-anchor="middle">Susun prompt</text><text class="s" x="671" y="192" text-anchor="middle">485–612 token</text></g>
+      <g data-tip="<b>LLM</b><br>Lab: Qwen2.5-0.5B base, greedy, CPU."><rect class="box acc" x="760" y="150" width="122" height="56" rx="10"/><text class="t" x="821" y="174" text-anchor="middle">LLM</text><text class="s" x="821" y="192" text-anchor="middle">0,5B, greedy</text></g>
+      <g data-tip="<b>Jawaban bersitasi</b><br>Setiap kalimat diakhiri ID sumber, mis. [D09-00]."><rect class="box acc" x="610" y="262" width="150" height="56" rx="10"/><text class="t" x="685" y="286" text-anchor="middle">Jawaban bersitasi</text><text class="s" x="685" y="304" text-anchor="middle">“Rp500 … [D09-00]”</text></g>
+      <g data-tip="<b>Cek dukungan (opsional)</b><br>Apakah tiap kalimat benar-benar didukung chunk yang disitasi? Bila tidak: tandai atau abstain."><rect class="box dash" x="410" y="262" width="150" height="56" rx="10"/><text class="t" x="485" y="286" text-anchor="middle">Cek dukungan</text><text class="s" x="485" y="304" text-anchor="middle">opsional</text></g>
+      <path class="ln" d="M132 178H158" marker-end="url(#m29-ah1)"/><path class="ln" d="M282 178H308" marker-end="url(#m29-ah1)"/><path class="ln" d="M432 178H458" marker-end="url(#m29-ah1)"/><path class="ln" d="M582 178H608" marker-end="url(#m29-ah1)"/><path class="ln" d="M732 178H758" marker-end="url(#m29-ah1)"/>
+      <path class="ln" d="M821 206V290H762" marker-end="url(#m29-ah1)"/><path class="ln" d="M610 290H562" marker-end="url(#m29-ah1)"/>
+      <path class="ln ext dash" d="M812 88V112H371V148" marker-end="url(#m29-ah1e)"/>
+      <text class="s" x="390" y="108">indeks dipakai di setiap pencarian</text>
+      <text class="s" x="10" y="350">Angka di bawah kotak: pipeline acuan lab pada korpus Arunika. Arahkan kursor ke tiap kotak untuk keterangan.</text>
+    </svg>
+    <figcaption><b>Gambar 29.1.</b> Pipeline RAG dasar. Kotak putus-putus adalah tahap opsional. Diadaptasi dari Lewis dkk. (2020) dan Barnett dkk. (2024).</figcaption>
+  </figure>
+
+  <p>Setiap stasiun memaksa satu keputusan, dan setiap keputusan punya cara gagal yang khas. Tabel berikut dipakai lagi di bagian kegagalan untuk mendiagnosis jawaban yang salah.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Stasiun</th><th>Keputusan</th><th>Gagal bila salah pilih</th></tr></thead>
+      <tbody>
+        <tr><td>Urai</td><td>parser PDF/tabel, OCR</td><td>tabel jadi teks acak; angka lepas dari header-nya</td></tr>
+        <tr><td>Chunk</td><td>ukuran \(c\), tumpang-tindih \(o\), ikut struktur atau tidak</td><td>bukti terbelah (\(c\) terlalu kecil) atau token boros (\(c\) terlalu besar)</td></tr>
+        <tr><td>Indeks</td><td>model embedding, BM25, metadata</td><td>istilah langka (kode, nama) hilang di dense; sinonim hilang di BM25</td></tr>
+        <tr><td>Query</td><td>tulis ulang, HyDE, multi-query</td><td>query pendek atau ambigu tidak cocok dengan gaya dokumen</td></tr>
+        <tr><td>Cari</td><td>jumlah kandidat \(n\), hybrid</td><td>chunk benar tidak masuk kandidat</td></tr>
+        <tr><td>Urutkan ulang</td><td>model reranker, ambang</td><td>chunk benar terdorong keluar dari \(k\) teratas; dokumen usang naik</td></tr>
+        <tr><td>Susun prompt</td><td>urutan, \(k\), instruksi sitasi dan abstain</td><td>bukti ada tetapi tenggelam di tengah konteks panjang</td></tr>
+        <tr><td>Generasi</td><td>model, format sitasi</td><td>bukti tidak terekstrak, format salah, jawaban tidak lengkap</td></tr>
+        <tr><td>Verifikasi</td><td>cek dukungan, ambang abstain</td><td>kalimat tak didukung lolos ke pengguna</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Pipeline acuan di lab</h3>
+  <p>Lab berikut menjalankan pipeline sungguhan yang diukur di CPU mesin pembuat kursus. Dokumen dipecah per bagian (judul <code>## </code>) dengan paling banyak 64 kata, dan judul dokumen ditaruh di depan setiap chunk: 46 chunk, panjang 21–69 kata. Pencarian memakai dua indeks. Indeks leksikal BM25 dihitung langsung di browser (rumus BM25 dan <span data-g="Reciprocal rank fusion">RRF</span> dibahas di <a href="../m28-embedding-vector-search/index.html#s-hybrid">M28</a>). Indeks dense memakai <code>ibm-granite/granite-embedding-97m-multilingual-r2</code> (Apache-2.0, 384 dimensi), adik kecil dari embedder utama M28 dan 2,4–3,6× lebih cepat di CPU (pengukuran riset dan builder M28); skornya praterhitung. Kedua daftar digabung dengan reciprocal rank fusion (RRF, \(k=60\)) menjadi 20 kandidat. Kandidat diurutkan ulang oleh <span data-g="Cross-encoder">cross-encoder</span> <code>cross-encoder/mmarco-mMiniLMv2-L12-H384-v1</code> (Apache-2.0, 117,6 juta parameter, dilatih pada mMARCO, yaitu MS MARCO yang diterjemahkan mesin ke 14 bahasa; kartu modelnya mencantumkan kode <code>in</code>, kode lama untuk Bahasa Indonesia). Tiga chunk teratas masuk prompt, dan generatornya <code>Qwen/Qwen2.5-0.5B</code> versi base (bukan model chat), greedy, di CPU.</p>
+  <p>Jawaban model nyata tersedia untuk 10 pertanyaan; inferensi CPU sekitar setengah menit per jawaban membatasi jumlahnya. Untuk 40 pertanyaan lain, lab menampilkan jawaban acuan tulisan manusia dengan label yang jelas.</p>
+
+  <figure class="fig wide">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-alur-rag.png" src="../../videos/v-alur-rag.mp4" aria-label="Video: satu pertanyaan melewati pipeline RAG"></video>
+    <figcaption><b>Video 94 detik, bernarasi.</b> Q17 "Berapa denda keterlambatan per buku per hari saat ini?" pada korpus fiktif Arunika (aset yang sama dengan Lab 29.1). BM25 dihitung di halaman dengan resep modul ini: 8 token unik, pengumuman 15 Nov 2026 (D09-00) 13,0 dan peraturan 1 Jul 2024 (D03-02) 11,5. Reranker mmarco membalik urutannya (logit 6,06 lawan 5,76): ia menilai kecocokan isi dan tidak menimbang tanggal, walaupun tanggal itu tertulis di judul dokumen yang ikut dibacanya. Template bertanggal <code>llm_mini/rag.py</code> menaruh tanggal di depan tiap sumber dan memuat aturan "pakai sumber dengan tanggal terbaru". Jawaban nyata Qwen2.5-0.5B (prompt tanpa tag tanggal, konteks D03-02, D09-00, D03-01): Rp500, benar tetapi tanpa sitasi. Jawaban rancangan yang setia, bukan keluaran model, menautkan tiap kalimat ke sumbernya (D09-00, D09-00, D03-02). Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <div class="lab" id="lab-pipeline-rag-3d" data-tags="3D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Pipeline RAG dari Ujung ke Ujung</h3></div>
+    <p class="lab-goal">Satu pertanyaan mengalir melewati tujuh stasiun. Bola di stasiun 3 adalah 46 chunk (kolom = dokumen D01–D10, tinggi = skor pencarian); chunk emas berwarna hijau, chunk yang masuk prompt diberi lingkaran. <b>Yang harus disadari:</b> mutu jawaban dibatasi tahap terlemah, dan tahap itu sering retrieval atau rerank, bukan model; tetapi tidak selalu.</p>
+    <div class="lab-body">
+      <div class="lab-stage"><div class="v3-host"></div><p class="stage-cap" data-role="cap"></p></div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Pertanyaan uji</span><select data-c="q" aria-label="Pertanyaan uji"></select></label>
+        <div class="ctrl"><span>Retrieval</span><div class="seg" data-c="mode"><button type="button" data-value="bm25">BM25</button><button type="button" data-value="dense">dense</button><button type="button" data-value="hybrid" class="on">hybrid</button></div></div>
+        <label class="toggle"><input type="checkbox" data-c="rr" checked> Urutkan ulang (reranker)</label>
+        <label class="ctrl"><span>k chunk ke prompt</span><output></output><input type="range" data-c="k" min="1" max="5" step="1" value="3"></label>
+        <label class="toggle"><input type="checkbox" data-c="tgl"> Tanggal dokumen di prompt</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="BM25 dihitung di browser; skor dense granite-97m dan logit reranker mmarco praterhitung (code/rerank_cpu.py, CPU float32); 10 jawaban Qwen2.5-0.5B praterhitung (run riset R29, bf16, greedy; 3 direproduksi code/generasi_cpu.py)" data-tanggal="24–25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul data-role="notice">
+        <li>Default Q17 (denda saat ini): reranker menaruh peraturan 2024 D03-02 di atas pengumuman 2026 D09-00 (logit 6,06 lawan 5,76). Dengan k = 3 keduanya masuk prompt, dan model 0,5B menjawab benar (Rp500) tanpa sitasi. Turunkan k ke 1: hanya D03-02 yang masuk prompt, span 0/1, stasiun 4 merah. Lalu pilih BM25 dan matikan reranker: chunk teratas kembali D09-00.</li>
+        <li>Pilih Q07 (mahasiswa membayar?): butuh dua chunk. Sesudah rerank, D02-02 naik ke peringkat 1 tetapi D02-00 jatuh ke peringkat 14; span 1/2, jawaban model salah, tahap terlemah: rerank. Matikan reranker: D02-00 kembali ke peringkat 2, tetapi D02-02 di peringkat 4, span tetap 1/2. Naikkan k ke 4: baru 2/2. Pertanyaan multi-bukti butuh k lebih besar.</li>
+        <li>Pilih Q35 (Dongeng Anak 13 Januari 2027): kedua chunk emas ada di prompt (span 2/2), tetapi model tetap menjawab "Di ruang anak." Kegagalan di generasi; retrieval sudah benar.</li>
+        <li>Pilih Q45 dan Q48 (tak terjawab): tidak ada bola hijau. Q45 dijawab "Tidak ada di dokumen." (benar), Q48 dikarang. Lalu ketik query bebas "parkir motor": hanya D05-05 yang punya skor BM25 (5,72; 45 chunk lain 0). Klik stasiun 3: di korpus-mini-id M28 yang mencakup seluruh kota, tiga paragraf teratas berasal dari dokumen Parkir dan Lalu Lintas. Cakupan korpus menentukan apakah pertanyaan bisa dijawab.</li>
+        <li>Ketik query bebas "jam buka perpustakaan", lalu klik stasiun 3. Korpus M29 menjawab Senin–Jumat 08.00–20.00 dan Sabtu 09.00–15.00, tutup Minggu (D01-02). Pembanding korpus-mini-id M28 menulis Selasa–Minggu 08.00–20.00, tutup Senin, dan alamatnya pun berbeda (Jalan Kenanga 21 lawan Jalan Kenari 12). Kedua korpus ditulis terpisah untuk dua modul dan tidak disinkronkan. Basis pengetahuan nyata sering begini juga: bila keduanya digabung tanpa aturan prioritas sumber, retrieval yang benar tetap membawa fakta yang bertentangan.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Dari 10 jawaban nyata Qwen2.5-0.5B: 4 benar, 1 sebagian, 5 salah. Kesalahannya tersebar di tahap berbeda. Q07 gagal karena reranker mendorong chunk bukti kedua keluar dari prompt. Q35 dan Q19 gagal di generasi walaupun bukti ada di prompt. Q02 gagal di sintesis: sitasinya valid, tetapi jam ruang anak tercampur ke jam Sabtu. Q48 adalah pertanyaan tak terjawab yang tetap dijawab. Hanya satu dari lima kesalahan yang berakar di retrieval dan rerank. Kesimpulannya: perbaiki tahap terlemah lebih dulu, dan ukur dulu untuk tahu tahap mana itu.</p>
+
+  <div class="callout tip" data-label="Aturan praktis: mulai sederhana, ukur, baru tambah">
+    <p>Mulai dari pipeline paling sederhana yang bisa diukur (BM25 + dense + RRF), siapkan 40–100 pertanyaan uji berlabel lebih dulu, lalu tambahkan komponen satu per satu sambil mengukur sebelum–sesudah. Barnett dkk. (2024) merangkum pengalaman tiga proyek: "validation of a RAG system is only feasible during operation", dan "the robustness of a RAG system evolves rather than designed in at the start".</p>
+  </div>
+
+  <h3>Pipeline yang sama dengan framework</h3>
+  <p>Framework seperti llama-index mengemas stasiun-stasiun ini menjadi beberapa baris: splitter, indeks vektor, retriever, dan query engine yang menyusun prompt dan memanggil LLM. Cuplikan berikut menjalankannya pada korpus Arunika dengan embedding dan LLM tiruan, jadi tanpa jaringan dan tanpa kunci API. Embedding tiruan memberi vektor konstan, sehingga semua skor sama dan urutannya tidak bermakna; yang dibuktikan hanya bahwa alurnya berjalan. Nilai bawaan yang patut diingat: <code>Settings.chunk_size</code> 1024 dan <code>Settings.chunk_overlap</code> 200, jauh lebih besar dari chunk acuan lab.</p>
+  <div class="code" data-lang="python" data-file="code/rag_framework.py (cuplikan smoke)" data-verif="smoke" data-verif-note="llama-index-core 0.14.26, MockEmbedding/MockLLM, tanpa jaringan, ±14 detik">
+<script type="text/plain">
+from llama_index.core import Document, MockEmbedding, Settings, VectorStoreIndex
+from llama_index.core.llms import MockLLM
+from llama_index.core.node_parser import SentenceSplitter
+
+Settings.embed_model = MockEmbedding(embed_dim=8)   # ganti: embedding sungguhan
+Settings.llm = MockLLM(max_tokens=16)              # ganti: LLM sungguhan (paket integrasi vendor)
+docs = [Document(text=d["teks"], metadata={"judul": d["judul"], "tanggal": d["tanggal"]}) for d in dokumen]
+nodes = SentenceSplitter(chunk_size=256, chunk_overlap=32).get_nodes_from_documents(docs)
+index = VectorStoreIndex(nodes)
+hasil = index.as_retriever(similarity_top_k=3).retrieve("Jam berapa perpustakaan buka pada hari Sabtu?")
+jawab = index.as_query_engine(similarity_top_k=3).query("Jam berapa perpustakaan buka pada hari Sabtu?")
+print("node:", len(nodes), "· hasil retriever:", len(hasil), "· skor:", sorted({round(h.score, 4) for h in hasil}))
+print("query engine:", type(jawab).__name__, "· node sumber:", len(jawab.source_nodes), "· teks MockLLM:", repr(str(jawab)[:40]))
+</script>
+    <ol class="ann">
+      <li data-lines="5-6">Dua baris yang diganti untuk pemakaian nyata. Tanpa keduanya, llama-index mencoba layanan bawaan yang butuh kunci API.</li>
+      <li data-lines="7">Metadata (judul, tanggal) ikut disimpan di node, dan ikut memakan jatah <code>chunk_size</code>.</li>
+      <li data-lines="10-11">Retriever mengembalikan node bersama skornya; query engine menambah langkah susun prompt dan generasi.</li>
+    </ol>
+  </div>
+  <pre class="code-out">node: 22 · hasil retriever: 3 · skor: [1.0]
+query engine: Response · node sumber: 3 · teks MockLLM: 'text text text text text text text text '</pre>
+  <div class="fn-ref" data-fns="llama_index.core.Document,llama_index.core.VectorStoreIndex,llama_index.core.MockEmbedding,llama_index.core.llms.MockLLM"></div>
+</section>
+
+<!-- =====================================================================
+     3. CHUNKING
+     ===================================================================== -->
+<section class="sec" id="s-chunking" data-title="Chunking">
+  <h2>Chunking: ukuran, tumpang-tindih, dan batas struktur</h2>
+  <p>Retrieval tidak memilih dokumen, tetapi potongan dokumen. <span data-g="Chunking">Chunking</span> adalah keputusan tentang potongan itu. Potongan terlalu kecil memotong kalimat bukti dan kehilangan konteks: chunk berbunyi "dendanya Rp500" tanpa keterangan denda apa. Potongan terlalu besar membuat satu vektor mewakili banyak topik sekaligus, sehingga kurang tajam, dan setiap chunk yang terambil menghabiskan banyak token prompt.</p>
+
+  <h3>Berapa chunk dan berapa token indeks?</h3>
+  <p>Ambil satu dokumen panjang \(D\) token, ukuran chunk \(c\), dan <span data-g="Tumpang-tindih chunk">tumpang-tindih</span> \(o\) dengan \(0\le o&lt;c\). Jendela bergeser sejauh langkah \(s=c-o\). Chunk ke-\(i\) (mulai dari 0) menempati token \([\,i\,s,\;i\,s+c\,)\). Penurunannya empat langkah:</p>
+  <ol class="steps">
+    <li>Chunk terakhir adalah chunk pertama yang sudah mencapai ujung dokumen: \(i\,s+c\ge D\).</li>
+    <li>Jadi indeks chunk terakhir adalah bilangan bulat terkecil yang memenuhi \(i\ge (D-c)/s\), yaitu \(i^*=\lceil (D-c)/s\rceil\).</li>
+    <li>Indeks mulai dari 0, sehingga jumlah chunk \(N=i^*+1\).</li>
+    <li>Semua chunk kecuali yang terakhir panjangnya \(c\); chunk terakhir menutup sisa \(D-(N-1)\,s\). Jumlahkan: \(T=(N-1)\,c+D-(N-1)(c-o)=D+(N-1)\,o\).</li>
+  </ol>
+  $$N=1+\left\lceil\frac{D-c}{c-o}\right\rceil\;\;(D&gt;c),\qquad N=1\;\;(D\le c),\qquad T=D+(N-1)\,o,\qquad \frac{T}{D}\approx\frac{c}{c-o}\ \text{untuk}\ D\gg c$$
+  <dl class="eq-explain">
+    <dt>\(D\)</dt><dd>panjang satu dokumen (token atau kata); korpus banyak dokumen dihitung per dokumen lalu dijumlahkan, karena chunk tidak melintasi batas dokumen</dd>
+    <dt>\(c, o\)</dt><dd>ukuran chunk dan tumpang-tindih; \(s=c-o\) adalah jarak geser jendela</dd>
+    <dt>\(N\)</dt><dd>jumlah chunk = jumlah vektor yang harus di-embed dan disimpan</dd>
+    <dt>\(T\)</dt><dd>total token yang di-embed; setiap tumpang-tindih dihitung dua kali, sehingga ada tambahan \((N-1)\,o\)</dd>
+  </dl>
+  <p><b>Cek angka.</b> Default file search OpenAI adalah 800 token dengan tumpang-tindih 400. Untuk korpus satu juta token: \(N=1+\lceil 999.200/400\rceil=1+2.498=2.499\) chunk dan \(T=1.000.000+2.498\cdot400=1.999.200\) token. Indeks dan biaya embedding hampir dua kali ukuran korpus. Rumus dicocokkan dengan simulasi jendela geser token demi token:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>D</th><th>c</th><th>o</th><th>N</th><th>T (token indeks)</th><th>T/D</th></tr></thead>
+      <tbody>
+        <tr><td>1.000.000</td><td>800</td><td>400</td><td>2.499</td><td>1.999.200</td><td>1,9992</td></tr>
+        <tr><td>1.000.000</td><td>512</td><td>0</td><td>1.954</td><td>1.000.000</td><td>1,0000</td></tr>
+        <tr><td>1.000.000</td><td>512</td><td>128</td><td>2.604</td><td>1.333.184</td><td>1,3332</td></tr>
+        <tr><td>10.000</td><td>256</td><td>64</td><td>52</td><td>13.264</td><td>1,3264</td></tr>
+        <tr><td>2.988</td><td>200</td><td>50</td><td>20</td><td>3.938</td><td>1,3179</td></tr>
+        <tr><td>100</td><td>128</td><td>32</td><td>1</td><td>100</td><td>1,0000</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="code" data-lang="python" data-file="rumus_chunk.py" data-verif="dijalankan">
+<script type="text/plain">
+import math
+
+def n_chunks(D, c, o):
+    return 1 if D <= c else 1 + math.ceil((D - c) / (c - o))
+
+def idx_tokens(D, c, o):
+    return D if D <= c else D + (n_chunks(D, c, o) - 1) * o
+
+def simulate(D, c, o):               # jendela geser token demi token
+    s = tot = n = 0
+    while True:
+        n += 1; tot += min(c, D - s)
+        if s + c >= D: return n, tot
+        s += c - o
+
+for D, c, o in [(1_000_000, 800, 400), (1_000_000, 512, 128), (2988, 200, 50)]:
+    assert (n_chunks(D, c, o), idx_tokens(D, c, o)) == simulate(D, c, o)
+    print(D, c, o, n_chunks(D, c, o), idx_tokens(D, c, o))
+</script>
+    <ol class="ann">
+      <li data-lines="3-4">Rumus \(N\); kasus \(D\le c\) memberi satu chunk.</li>
+      <li data-lines="9-14">Simulasi tanpa rumus: geser jendela sampai ujung dokumen tercapai, jumlahkan panjang setiap chunk.</li>
+      <li data-lines="17">Rumus dan simulasi harus sama persis untuk setiap kasus; versi proyek ada di <code>llm_mini/rag.py</code> (<code>jumlah_chunk</code>, <code>token_indeks</code>).</li>
+    </ol>
+  </div>
+  <pre class="code-out">1000000 800 400 2499 1999200
+1000000 512 128 2604 1333184
+2988 200 50 20 3938</pre>
+
+  <figure class="fig wide">
+<svg class="dg" viewBox="0 0 900 400" role="img" aria-label="Dokumen D03 186 kata: chunk tetap 32 kata dengan tumpang-tindih 8 memotong 3 dari 8 span bukti; chunk yang mengikuti bagian dokumen menjaga semua span utuh">
+<defs><pattern id="m29-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--accent);stroke-width:2;opacity:.55"/></pattern></defs>
+<text class="t" x="40" y="20">Dokumen D03 · 186 kata (judul + 4 bagian), tanggal 2024-07-01</text>
+<g data-tip="<b>Judul dokumen</b><br>kata 0–9 (10 kata)"><rect class="box " x="40" y="30" width="44.1" height="22" rx="4"/></g>
+<g data-tip="<b>Bagian: Lama peminjaman</b><br>kata 10–51 (42 kata)"><rect class="box ext" x="84.1" y="30" width="185.2" height="22" rx="4"/><text class="s" x="176.7" y="45" text-anchor="middle">Lama peminjaman</text></g>
+<g data-tip="<b>Bagian: Perpanjangan</b><br>kata 52–86 (35 kata)"><rect class="box " x="269.2" y="30" width="154.3" height="22" rx="4"/><text class="s" x="346.4" y="45" text-anchor="middle">Perpanjangan</text></g>
+<g data-tip="<b>Bagian: Denda keterlambatan</b><br>kata 87–144 (58 kata)"><rect class="box ext" x="423.5" y="30" width="255.7" height="22" rx="4"/><text class="s" x="551.4" y="45" text-anchor="middle">Denda keterlambatan</text></g>
+<g data-tip="<b>Bagian: Buku hilang atau rusak</b><br>kata 145–185 (41 kata)"><rect class="box " x="679.2" y="30" width="180.8" height="22" rx="4"/><text class="s" x="769.6" y="45" text-anchor="middle">Buku hilang atau rusak</text></g>
+<text class="t" x="40" y="78">Chunk tetap: c = 32 kata, o = 8 (8 chunk, 242 kata di-indeks)</text>
+<g data-tip="<b>Chunk tetap #0</b><br>kata 0–31"><path class="ln cyan" d="M41 98 V90 H180.1 V98"/></g>
+<g data-tip="<b>Chunk tetap #1</b><br>kata 24–55<br>8 kata pertama sama dengan chunk sebelumnya"><path class="ln violet" d="M146.8 126 V134 H285.9 V126"/></g>
+<rect x="145.8" y="105" width="35.3" height="14" fill="url(#m29-hatch)"/>
+<g data-tip="<b>Chunk tetap #2</b><br>kata 48–79<br>8 kata pertama sama dengan chunk sebelumnya"><path class="ln cyan" d="M252.6 98 V90 H391.7 V98"/></g>
+<rect x="251.6" y="105" width="35.3" height="14" fill="url(#m29-hatch)"/>
+<g data-tip="<b>Chunk tetap #3</b><br>kata 72–103<br>8 kata pertama sama dengan chunk sebelumnya"><path class="ln violet" d="M358.4 126 V134 H497.5 V126"/></g>
+<rect x="357.4" y="105" width="35.3" height="14" fill="url(#m29-hatch)"/>
+<g data-tip="<b>Chunk tetap #4</b><br>kata 96–127<br>8 kata pertama sama dengan chunk sebelumnya"><path class="ln cyan" d="M464.2 98 V90 H603.3 V98"/></g>
+<rect x="463.2" y="105" width="35.3" height="14" fill="url(#m29-hatch)"/>
+<g data-tip="<b>Chunk tetap #5</b><br>kata 120–151<br>8 kata pertama sama dengan chunk sebelumnya"><path class="ln violet" d="M570 126 V134 H709.1 V126"/></g>
+<rect x="569" y="105" width="35.3" height="14" fill="url(#m29-hatch)"/>
+<g data-tip="<b>Chunk tetap #6</b><br>kata 144–175<br>8 kata pertama sama dengan chunk sebelumnya"><path class="ln cyan" d="M675.8 98 V90 H814.9 V98"/></g>
+<rect x="674.8" y="105" width="35.3" height="14" fill="url(#m29-hatch)"/>
+<g data-tip="<b>Chunk tetap #7</b><br>kata 168–185<br>8 kata pertama sama dengan chunk sebelumnya"><path class="ln violet" d="M781.6 126 V134 H859 V126"/></g>
+<rect x="780.6" y="105" width="35.3" height="14" fill="url(#m29-hatch)"/>
+<line class="ln" x1="40" y1="112" x2="860" y2="112"/>
+<g data-tip="<b>Span bukti Q12</b><br>kata 12–19: utuh di satu chunk"><rect x="92.9" y="107" width="35.3" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q13</b><br>kata 20–33: TERBELAH di batas chunk"><rect x="128.2" y="107" width="61.7" height="10" rx="2" class="f-red" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q14</b><br>kata 34–51: utuh di satu chunk"><rect x="189.9" y="107" width="79.4" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q15</b><br>kata 53–63: utuh di satu chunk"><rect x="273.7" y="107" width="48.5" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q16</b><br>kata 77–86: utuh di satu chunk"><rect x="379.5" y="107" width="44.1" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q20</b><br>kata 105–115: utuh di satu chunk"><rect x="502.9" y="107" width="48.5" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q21</b><br>kata 116–130: TERBELAH di batas chunk"><rect x="551.4" y="107" width="66.1" height="10" rx="2" class="f-red" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q22</b><br>kata 161–176: TERBELAH di batas chunk"><rect x="749.8" y="107" width="70.5" height="10" rx="2" class="f-red" opacity=".85"/></g>
+<text class="t" x="40" y="188">Chunk struktur: satu chunk per bagian (judul bagian ikut di depan isi)</text>
+<g data-tip="<b>Chunk struktur: Lama peminjaman</b><br>kata 10–51"><path class="ln cyan" d="M85.1 208 V200 H268.2 V208"/></g>
+<g data-tip="<b>Chunk struktur: Perpanjangan</b><br>kata 52–86"><path class="ln violet" d="M270.2 236 V244 H422.5 V236"/></g>
+<g data-tip="<b>Chunk struktur: Denda keterlambatan</b><br>kata 87–144"><path class="ln cyan" d="M424.5 208 V200 H678.2 V208"/></g>
+<g data-tip="<b>Chunk struktur: Buku hilang atau rusak</b><br>kata 145–185"><path class="ln violet" d="M680.2 236 V244 H859 V236"/></g>
+<line class="ln" x1="40" y1="222" x2="860" y2="222"/>
+<g data-tip="<b>Span bukti Q12</b><br>kata 12–19: utuh di satu chunk"><rect x="92.9" y="217" width="35.3" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q13</b><br>kata 20–33: utuh di satu chunk"><rect x="128.2" y="217" width="61.7" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q14</b><br>kata 34–51: utuh di satu chunk"><rect x="189.9" y="217" width="79.4" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q15</b><br>kata 53–63: utuh di satu chunk"><rect x="273.7" y="217" width="48.5" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q16</b><br>kata 77–86: utuh di satu chunk"><rect x="379.5" y="217" width="44.1" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q20</b><br>kata 105–115: utuh di satu chunk"><rect x="502.9" y="217" width="48.5" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q21</b><br>kata 116–130: utuh di satu chunk"><rect x="551.4" y="217" width="66.1" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<g data-tip="<b>Span bukti Q22</b><br>kata 161–176: utuh di satu chunk"><rect x="749.8" y="217" width="70.5" height="10" rx="2" class="f-green" opacity=".85"/></g>
+<rect class="f-green" x="40" y="259" width="18" height="10" rx="2" opacity=".85"/><text class="s" x="64" y="268">span bukti utuh di satu chunk</text><rect class="f-red" x="230" y="259" width="18" height="10" rx="2" opacity=".85"/><text class="s" x="254" y="268">span terbelah di batas chunk</text><rect x="510" y="259" width="18" height="10" fill="url(#m29-hatch)"/><text class="s" x="534" y="268">kata tumpang-tindih (masuk dua chunk)</text>
+<rect class="box" x="40" y="292" width="820" height="92" rx="10"/>
+<text class="t" x="56" y="318">Satu dokumen D token, ukuran c, tumpang-tindih o, langkah s = c − o:</text>
+<text class="t big m" x="56" y="344">N = 1 + ⌈(D − c)/(c − o)⌉</text><text class="t big m" x="420" y="344">T = D + (N − 1)·o</text>
+<text class="s" x="56" y="368">D03: N = 1 + ⌈154/24⌉ = 8, T = 186 + 7·8 = 242 kata · default OpenAI 800/400 pada 1 juta token: N = 2.499, T = 1.999.200 (≈ 2× korpus)</text>
+</svg>
+    <figcaption><b>Gambar 29.2.</b> Dokumen D03 (peraturan peminjaman, 186 kata) dipotong dua cara. Chunk tetap 32 kata dengan tumpang-tindih 8 memotong 3 dari 8 span bukti (merah); chunk yang mengikuti bagian dokumen menjaga kedelapan span utuh. Batas chunk dan posisi span dihitung dari korpus lab. Gambar asli kursus.</figcaption>
+  </figure>
+
+  <h3>Empat strategi</h3>
+  <div class="tabs">
+    <div class="tab-panel" data-label="Tetap"><p><b>Ukuran tetap dengan tumpang-tindih.</b> Jendela geser per token atau kata, seperti rumus di atas. Sederhana dan mudah dihitung. Default yang dicek: OpenAI file search 800/400 token (batas <code>max_chunk_size_tokens</code> 100–4096, <code>chunk_overlap_tokens</code> paling banyak setengahnya); <code>TokenTextSplitter</code> llama-index-core 0.14.26: 1024/20. Gemini File Search menyediakan <code>max_tokens_per_chunk</code> dan <code>max_overlap_tokens</code> tanpa menyebut default di dokumentasinya.</p></div>
+    <div class="tab-panel" data-label="Ikut struktur"><p><b>Ikut struktur dokumen</b>: heading, lalu paragraf, lalu kalimat. <code>SentenceSplitter</code> llama-index (default <code>chunk_size=1024</code>, <code>chunk_overlap=200</code>) memecah per paragraf lalu per kalimat; splitter rekursif framework lain bekerja serupa. Chunk acuan lab memakai versi sendiri: paragraf utuh dikemas per bagian selama muat dalam \(c\) kata, dan judul bagian ditaruh di depan isi.</p></div>
+    <div class="tab-panel" data-label="Semantik"><p><b>Semantik</b>: potong di titik ketika embedding kalimat berurutan berubah tajam. Qu, Tu &amp; Bao (2024) menyimpulkan "the computational costs associated with semantic chunking are not justified by consistent performance gains". Mahal, dan manfaatnya tidak konsisten.</p></div>
+    <div class="tab-panel" data-label="Late chunking"><p><span data-g="Late chunking">Late chunking</span> (Günther dkk., 2024): seluruh dokumen di-embed dulu dengan model konteks panjang, lalu representasi token dipotong per chunk sesudah Transformer dan sebelum mean pooling. Vektor setiap chunk ikut "melihat" isi dokumen di sekitarnya tanpa memanggil LLM.</p></div>
+  </div>
+  <p>Ukuran chunk juga dibatasi oleh model di hilir, bukan hanya oleh mutu pencarian. Cross-encoder lab dipanggil dengan <code>max_length=512</code>: pertanyaan dan chunk harus muat dalam 512 token tokenizer-nya, dan sisanya dipotong sebelum dinilai. Chunk acuan lab (paling panjang 69 kata, ±120 token o200k) jauh di bawah batas itu, tetapi chunk 800 token seperti default OpenAI akan terpotong, sehingga bukti di ujung chunk tidak pernah dilihat reranker. Embedder punya batasnya sendiri (granite r2: 32.768 token). Prompt akhir pun punya anggaran: \(k\) chunk × \(c\) token harus muat bersama instruksi dan pertanyaan, dan setiap chunk tambahan dibayar per pertanyaan.</p>
+  <p>Satu variasi murah patut dicoba di semua strategi: taruh judul dokumen di depan setiap chunk. Ini versi termurah dari contextual retrieval (bagian lanjutan). Di korpus lab, judul tidak mengubah temuan BM25 pada \(c=64\) (0,909 pada \(k=3\)) tetapi menambah ±20 kata per tiga chunk; manfaatnya terasa pada embedding dan pada keterbacaan sitasi. Ingat juga bahwa satuan sitasi tidak harus sama dengan satuan retrieval: Anthropic Citations memecah dokumen teks dan PDF per kalimat untuk keperluan sitasi.</p>
+
+  <h3>Hasil pengukuran pada korpus Arunika</h3>
+  <p>Tabel berikut memotong korpus dengan berbagai konfigurasi, mencari dengan BM25, dan menjalankan 44 pertanyaan terjawab. "Batas atas" adalah fraksi pertanyaan yang semua span buktinya utuh di salah satu chunk, berapa pun peringkatnya. "Temuan@k" adalah fraksi pertanyaan yang semua span buktinya utuh di \(k\) chunk teratas.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Mode</th><th>c (kata)</th><th>o</th><th>Chunk</th><th>Kata indeks</th><th>Batas atas</th><th>Temuan@1</th><th>@3</th><th>@5</th><th>Kata prompt @3</th></tr></thead>
+      <tbody>
+        <tr><td>tetap</td><td>16</td><td>0</td><td>111</td><td>1.701</td><td>0,273</td><td>0,136</td><td>0,205</td><td>0,205</td><td>47</td></tr>
+        <tr><td>tetap</td><td>16</td><td>8</td><td>206</td><td>3.269</td><td>0,500</td><td>0,250</td><td>0,409</td><td>0,455</td><td>48</td></tr>
+        <tr><td>tetap</td><td>32</td><td>0</td><td>58</td><td>1.701</td><td>0,727</td><td>0,591</td><td>0,636</td><td>0,659</td><td>93</td></tr>
+        <tr><td>tetap</td><td>32</td><td>16</td><td>101</td><td>3.157</td><td>1,000</td><td>0,591</td><td>0,886</td><td>0,932</td><td>94</td></tr>
+        <tr><td>tetap</td><td>64</td><td>16</td><td>37</td><td>2.133</td><td>1,000</td><td>0,750</td><td>0,909</td><td>1,000</td><td>180</td></tr>
+        <tr><td>tetap</td><td>256</td><td>0</td><td>10</td><td>1.701</td><td>1,000</td><td>0,864</td><td>1,000</td><td>1,000</td><td>528</td></tr>
+        <tr><td>struktur</td><td>64</td><td>0</td><td>46</td><td>1.649</td><td>1,000</td><td>0,795</td><td>0,909</td><td>0,977</td><td>115</td></tr>
+        <tr><td>struktur + judul</td><td>64</td><td>0</td><td>46</td><td>1.945</td><td>1,000</td><td>0,795</td><td>0,909</td><td>0,977</td><td>134</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="riset R29 (BM25 atas 44 pertanyaan terjawab), dihitung ulang langsung oleh lab di bawah" data-tanggal="24 Des 2026"></p>
+  <p>Cara membacanya. (1) Tumpang-tindih menaikkan batas atas karena kalimat yang terbelah di satu chunk utuh di chunk tetangganya (\(c=32\): 0,727 → 1,000), dengan harga indeks hampir dua kali. (2) Chunk struktur 64 kata mencapai temuan@3 yang sama dengan chunk tetap 64/16 (0,909), tetapi dengan prompt 115 kata, bukan 180, karena batasnya mengikuti bagian dokumen. (3) Korpus ini kecil, sehingga chunk 256 kata sama dengan satu dokumen utuh dan "menang". Pada korpus ribuan dokumen, chunk besar mulai kalah karena makin banyak chunk setengah relevan yang bersaing. Jangan menggeneralisasi angka korpus kecil.</p>
+  <p>Lab memakai rasio korpus ini, 1,757 token o200k per kata, untuk mengubah jumlah kata menjadi perkiraan token. Rasio teks dan tokenizer lain berbeda (<a href="../m06-tokenisasi/index.html#s-dampak">M06</a>).</p>
+
+  <div class="lab" id="lab-chunking" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Ukuran Chunk &amp; Tumpang-tindih</h3></div>
+    <p class="lab-goal">Lab memotong 10 dokumen secara langsung, membangun BM25, dan menjalankan 44 pertanyaan terjawab untuk setiap konfigurasi. <b>Yang harus disadari:</b> chunk kecil mudah ditemukan tetapi memotong bukti dan kehilangan konteks; chunk besar menjaga bukti utuh tetapi memboroskan token prompt.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="pita" aria-label="Pita kata satu dokumen dengan batas chunk, daerah tumpang-tindih, dan span bukti utuh atau terbelah"></canvas>
+        <p class="m29-hint" data-role="hover">Arahkan kursor ke pita untuk melihat isi chunk.</p>
+        <canvas data-role="kurva" aria-label="Grafik temuan dan batas atas terhadap ukuran chunk, serta kata yang masuk prompt"></canvas>
+      </div>
+      <div class="lab-controls">
+        <div class="ctrl"><span>Mode chunking</span><div class="seg" data-c="mode"><button type="button" data-value="tetap" class="on">tetap</button><button type="button" data-value="struktur">struktur</button></div></div>
+        <label class="ctrl"><span>Ukuran chunk c (kata)</span><span class="out" data-role="cOut"></span><input type="range" data-c="ci" min="0" max="8" step="1" value="4" aria-label="Ukuran chunk"></label>
+        <div class="ctrl" data-role="oCtrl"><span>Tumpang-tindih o</span><div class="seg" data-c="of"><button type="button" data-value="0">0</button><button type="button" data-value="0.125">12,5%</button><button type="button" data-value="0.25" class="on">25%</button><button type="button" data-value="0.5">50%</button></div></div>
+        <label class="toggle" data-role="jCtrl" style="display:none"><input type="checkbox" data-c="judul"> Judul dokumen di depan chunk</label>
+        <label class="ctrl"><span>k chunk teratas</span><output></output><input type="range" data-c="k" min="1" max="10" step="1" value="3"></label>
+        <label class="ctrl"><span>Dokumen di pita</span><select data-c="doc" aria-label="Dokumen di pita"></select></label>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul data-role="notice">
+        <li>Mode tetap, pilih tumpang-tindih 0, geser c ke 16: 111 chunk kecil, batas atas 0,273, temuan@3 0,205. Di pita D03 hanya 1 dari 8 span bukti yang utuh (hijau); sisanya terbelah.</li>
+        <li>c = 32: tumpang-tindih 0 memberi batas atas 0,727; pilih 50% (o = 16) dan batas atas menjadi 1,000, temuan@3 0,886, tetapi kata indeks naik dari 1.701 ke 3.157.</li>
+        <li>c = 256: temuan@3 1,000, tetapi rata-rata 528 kata (±927 token) masuk prompt, hampir sepertiga korpus.</li>
+        <li>Mode struktur, c = 64: temuan@3 0,909 dengan 114,5 kata prompt (mode tetap 64/16: 180,0 kata untuk temuan yang sama); nyalakan judul dokumen: kata indeks 1.649 → 1.945, temuan sama.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Jebakan khusus Bahasa Indonesia</h3>
+  <p>Penulisan jam dan ribuan Indonesia memakai titik: 08.00, Rp25.000. Pemecah kalimat yang menganggap titik sebagai akhir kalimat memotong angka itu begitu sebuah kalimat lebih panjang dari jatah chunk. Contoh nyata dengan llama-index-core 0.14.26: kalimat "Perpustakaan buka pukul 08.00 sampai 20.00 setiap Senin sampai Jumat." berukuran 29 token tokenizer bawaannya, jadi muat utuh pada <code>chunk_size=32</code>. Pada <code>chunk_size=24</code> kalimat harus dipecah, dan regex sekundernya memotong di titik jam:</p>
+  <div class="code" data-lang="python" data-file="code/rag_framework.py (cuplikan)" data-verif="smoke" data-verif-note="llama-index-core 0.14.26 dengan MockEmbedding dan MockLLM, tanpa jaringan, ±14 detik">
+<script type="text/plain">
+from llama_index.core.node_parser import SentenceSplitter
+
+kalimat = "Perpustakaan buka pukul 08.00 sampai 20.00 setiap Senin sampai Jumat."
+for cs in (32, 24, 16):
+    print(f"chunk_size={cs}:", SentenceSplitter(chunk_size=cs, chunk_overlap=min(8, cs // 2)).split_text(kalimat))
+</script>
+    <ol class="ann">
+      <li data-lines="5">Jatah dihitung dalam token tokenizer bawaan llama-index, bukan kata. Metadata dokumen ikut memakan jatah bila <code>include_metadata=True</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">chunk_size=32: ['Perpustakaan buka pukul 08.00 sampai 20.00 setiap Senin sampai Jumat.']
+chunk_size=24: ['Perpustakaan buka pukul 08.00 sampai 20.', '00 sampai 20.00 setiap Senin sampai Jumat.']
+chunk_size=16: ['Perpustakaan buka pukul 08.', '00 sampai 20.00 setiap Senin sampai Jumat.']</pre>
+  <p>Chunk "…sampai 20." lalu "00 sampai …" tidak lagi memuat jam tutup yang utuh di mana pun. Metadata memperparah: dokumen yang sama dengan metadata {judul, tanggal} dan <code>chunk_size=32</code> terpotong di "pukul 08.", disertai peringatan "Metadata length (15) is close to chunk size (32)". Uji splitter pada dokumen nyatamu sebelum membangun indeks.</p>
+  <div class="fn-ref" data-fns="llama_index.core.node_parser.SentenceSplitter"></div>
+
+  <div class="callout warn" data-label="Miskonsepsi: tumpang-tindih selalu memperbaiki retrieval">
+    <p>Tumpang-tindih memperbaiki batas yang terbelah, tetapi menambah \((N-1)\,o\) token indeks dan membuat chunk tetangga hampir kembar. Top-k lalu terisi salinan yang sama: pada \(c=16, o=8\), BM25 sering mengembalikan dua chunk bertumpuk untuk satu kalimat, sehingga \(k=3\) praktis hanya berisi dua kalimat berbeda.</p>
+  </div>
+  <div class="callout industry" data-label="Aturan praktis (bukan fakta bersumber)">
+    <p>Mulai dari chunk 256–512 token yang mengikuti struktur, tumpang-tindih 10–20%, top-k 5–20 sesudah rerank, lalu ukur dengan kumpulan uji sendiri. Jangan meniru angka dari tutorial tanpa mengukurnya pada korpusmu.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     4. SISI QUERY
+     ===================================================================== -->
+<section class="sec" id="s-query" data-title="Perbaikan sisi query">
+  <h2>Perbaikan di sisi query: tulis ulang, dokumen hipotetis, banyak query</h2>
+  <p>Pertanyaan pengguna pendek, bergaya lisan, dan sering memakai kata yang berbeda dari dokumen: "bulan puasa" lawan "Ramadan", "anjing" lawan "hewan peliharaan", "internet" lawan "Wi-Fi". BM25 hanya menghitung kata yang sama persis. Embedding menangkap sinonim, tetapi bisa meleset pada istilah langka. Ada tiga keluarga perbaikan yang bekerja sebelum pencarian.</p>
+  <ul>
+    <li><b><span data-g="Query rewriting">Query rewriting</span>.</b> LLM menulis ulang query menjadi bentuk yang cocok dengan gaya dokumen, atau menjadi pertanyaan mandiri dari riwayat percakapan: "yang itu berapa?" menjadi "berapa denda keterlambatan buku?". Retrieval API OpenAI bahkan punya parameter <code>rewrite_query</code> ("automatically rewrite your queries for optimal performance"). Biayanya satu panggilan LLM tambahan per query. Dengan model murah biayanya kecil: 150 token masuk dan 30 token keluar pada Claude Haiku 5.5 (US$0,10 dan US$0,50 per 1 juta token, 24 Des 2026): \(150\cdot0{,}10\cdot10^{-6}\) + \(30\cdot0{,}50\cdot10^{-6}\) = US$0,00003 per query. Yang lebih terasa adalah latensinya: satu putaran model penuh sebelum pencarian bisa dimulai.</li>
+    <li><b><span data-g="HyDE">HyDE</span> (Hypothetical Document Embeddings).</b> Gao, Ma, Lin &amp; Callan (2022) meminta LLM instruksi menulis <i>dokumen hipotetis</i> yang menjawab query. Dokumen itu "captures relevance patterns but is unreal and may contain false details". Encoder kontrastif tanpa supervisi (Contriever) meng-encode dokumen tersebut, dan vektornya dipakai mencari dokumen nyata; "the encoder's dense bottleneck" diharapkan menyaring detail yang salah. Hasilnya jauh lebih baik dari Contriever biasa dan "comparable to fine-tuned retrievers" pada beberapa tugas dan bahasa. Kondisinya penting: metode ini dirancang untuk retrieval <i>zero-shot</i> tanpa label relevansi. Untuk embedder modern yang sudah dilatih pada pasangan query–dokumen, manfaatnya harus diukur ulang.</li>
+    <li><b>Multi-query dan RAG-Fusion.</b> Buat beberapa variasi query, ambil kandidat untuk masing-masing, gabungkan dengan RRF. Rackauckas (2024) mengevaluasi secara manual di Infineon: jawaban lebih lengkap, tetapi "some answers strayed off topic when the generated queries' relevance to the original query is insufficient".</li>
+    <li><b>Dekomposisi dan step-back.</b> Pertanyaan multi-langkah dipecah. "Saya anggota pelajar dan terlambat tiga hari mengembalikan dua buku pada pertengahan Desember 2026. Berapa dendanya?" (Q19) butuh tiga fakta: aturan denda, aturan yang berlaku Desember 2026, dan aturan khusus pelajar. Setiap sub-pertanyaan diambil terpisah.</li>
+  </ul>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 900 380" role="img" aria-label="Kiri: perbaikan sisi query (tulis ulang, HyDE, multi-query). Tengah: indeks. Kanan: perbaikan sisi indeks (konteks di depan chunk, metadata tanggal dan status)">
+      <defs><marker id="m29-ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="t" x="10" y="20">SISI QUERY · sebelum pencarian</text>
+      <text class="t" x="560" y="20">SISI INDEKS · saat membangun indeks</text>
+      <g data-tip="<b>Query asli</b><br>Pendek dan lisan; kata 'puasa' tidak muncul di dokumen (dokumen menulis 'Ramadan')."><rect class="box acc" x="10" y="34" width="240" height="44" rx="10"/><text class="t" x="130" y="61" text-anchor="middle">“jam buka saat bulan puasa?”</text></g>
+      <g data-tip="<b>Query rewriting</b><br>LLM menulis ulang ke gaya dokumen. +1 panggilan LLM per query."><rect class="box yellow" x="10" y="104" width="240" height="56" rx="10"/><text class="t" x="130" y="127" text-anchor="middle">Tulis ulang</text><text class="s" x="130" y="146" text-anchor="middle">“jam layanan selama Ramadan”</text></g>
+      <g data-tip="<b>HyDE</b><br>LLM menulis paragraf hipotetis. Jam 14.00 di sini SALAH (dokumen: 15.00), tetapi vektornya tetap dekat ke chunk yang benar."><rect class="box violet" x="10" y="176" width="240" height="72" rx="10"/><text class="t" x="130" y="198" text-anchor="middle">HyDE: dokumen hipotetis</text><text class="s" x="130" y="217" text-anchor="middle">“Selama Ramadan perpustakaan buka</text><text class="s" x="130" y="233" text-anchor="middle">pukul 08.00–14.00 …” (boleh salah detail)</text></g>
+      <g data-tip="<b>Multi-query</b><br>Beberapa variasi query → beberapa daftar kandidat → digabung RRF."><rect class="box cyan" x="10" y="264" width="240" height="56" rx="10"/><text class="t" x="130" y="287" text-anchor="middle">Multi-query → RRF</text><text class="s" x="130" y="306" text-anchor="middle">3 varian, 3 daftar, 1 urutan</text></g>
+      <path class="ln" d="M130 78V102" marker-end="url(#m29-ah3)"/>
+      <path class="ln" d="M250 132H368" marker-end="url(#m29-ah3)"/><path class="ln" d="M250 212C310 212 320 200 368 186" marker-end="url(#m29-ah3)"/><path class="ln" d="M250 292C310 292 330 240 368 210" marker-end="url(#m29-ah3)"/>
+      <g data-tip="<b>Indeks</b><br>BM25 + vektor; chunk membawa metadata."><path class="box ext" d="M370 140 a80 14 0 0 1 160 0 v90 a80 14 0 0 1 -160 0 z"/><path class="ln ext" d="M370 140 a80 14 0 0 0 160 0"/><text class="t" x="450" y="190" text-anchor="middle">Indeks</text><text class="s" x="450" y="208" text-anchor="middle">BM25 + vektor</text></g>
+      <g data-tip="<b>Chunk asli</b><br>Tanpa konteks: denda apa? dari peraturan yang mana? masih berlaku?"><rect class="box" x="560" y="34" width="330" height="56" rx="10"/><text class="t" x="725" y="57" text-anchor="middle">Chunk asli</text><text class="s" x="725" y="76" text-anchor="middle">“Denda untuk satu buku paling banyak Rp30.000.”</text></g>
+      <g data-tip="<b>Contextual retrieval</b><br>LLM menulis 50–100 token konteks dari seluruh dokumen, ditaruh di depan chunk sebelum embedding dan BM25."><rect class="box green" x="560" y="112" width="330" height="72" rx="10"/><text class="t" x="725" y="134" text-anchor="middle">+ konteks buatan LLM</text><text class="s" x="725" y="153" text-anchor="middle">“Dari peraturan peminjaman 2024 (digantikan</text><text class="s" x="725" y="169" text-anchor="middle">pengumuman 15 Nov 2026) bagian denda: …”</text></g>
+      <g data-tip="<b>Metadata</b><br>Dipakai untuk filter SEBELUM ranking; deterministik, tidak bergantung pada skor relevansi."><rect class="box yellow" x="560" y="206" width="330" height="56" rx="10"/><text class="t" x="725" y="229" text-anchor="middle">+ metadata</text><text class="s m" x="725" y="248" text-anchor="middle">{tanggal: 2024-07-01, digantikan_oleh: D09-00}</text></g>
+      <path class="ln" d="M725 90V110" marker-end="url(#m29-ah3)"/><path class="ln" d="M725 184V204" marker-end="url(#m29-ah3)"/>
+      <path class="ln" d="M560 234C540 234 540 210 532 200" marker-end="url(#m29-ah3)"/>
+      <g data-tip="<b>Anthropic (2024)</b><br>Rata-rata lintas domain, metrik 1 − recall@20."><rect class="box dash" x="560" y="284" width="330" height="56" rx="10"/><text class="t" x="725" y="306" text-anchor="middle">Anthropic 2024: kegagalan top-20</text><text class="s" x="725" y="325" text-anchor="middle">5,7% → 3,7% / 2,9% / 1,9% (−35% / −49% / −67%)</text></g>
+      <text class="s" x="10" y="368">Keduanya bekerja sebelum model membaca apa pun; tidak ada parameter model yang diubah.</text>
+    </svg>
+    <figcaption><b>Gambar 29.3.</b> Perbaikan sisi query (kiri) dan sisi indeks (kanan). Contoh HyDE sengaja memuat detail salah. Diadaptasi dari Gao dkk. (2022) dan Anthropic (2024).</figcaption>
+  </figure>
+
+  <p><b>Perbaikan di sisi indeks</b> bekerja saat indeks dibangun: metadata (tanggal terbit, status "digantikan", departemen, izin) untuk menyaring sebelum ranking; judul atau konteks di depan chunk; contextual retrieval (bagian lanjutan); dan indeks ganda BM25 + dense.</p>
+  <p><b>Kapan tidak perlu.</b> Ukur dulu. Di korpus lab ada 9 pertanyaan parafrase. BM25 menaruh chunk relevan di peringkat 1 untuk 7 di antaranya; dense untuk 6; sesudah hybrid dan rerank, 8 dari 9 di peringkat 1 dan semuanya di 3 teratas. Contoh yang menarik adalah Q26 ("Saya bukan anggota. Bagaimana cara memakai internet di perpustakaan?"): BM25 menaruh chunk Wi-Fi di peringkat 2 karena kata "internet" tidak ada di dokumen, sedangkan dense menaruhnya di peringkat 1. Bila retriever hybrid sudah menemukan chunk benar di 20 kandidat dan reranker menaikkannya, query rewriting hanya menambah latensi dan biaya.</p>
+  <div class="callout note">
+    <p>Teknik sisi query mengubah <i>teks yang dicari</i>, sedangkan rumus pencarian dan fusinya tetap. Rumus BM25, embedding kalimat, dan RRF dibahas di <a href="../m28-embedding-vector-search/index.html#s-hybrid">M28</a>; modul ini memakainya sebagai komponen.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     5. RERANK
+     ===================================================================== -->
+<section class="sec" id="s-rerank" data-title="Ambil banyak, urutkan ulang">
+  <h2>Ambil banyak, urutkan ulang</h2>
+  <p>Embedding pencarian adalah <i>bi-encoder</i>: pertanyaan dan dokumen di-encode terpisah, dokumen cukup sekali saat indeks dibangun. Cepat, tetapi pertanyaan dan dokumen tidak pernah "saling melihat"; kemiripannya hanya dot product dua vektor. <span data-g="Reranker">Reranker</span> biasanya <i>cross-encoder</i>: pasangan (pertanyaan, chunk) masuk ke Transformer bersamaan, sehingga attention bisa menghubungkan kata di pertanyaan dengan kata di chunk. Lebih teliti, tetapi harus dijalankan untuk setiap pasangan saat pertanyaan datang (arsitekturnya di <a href="../m28-embedding-vector-search/index.html#s-late-interaction">M28</a>).</p>
+  <div class="callout intuition">
+    <p>Bi-encoder seperti petugas yang mencocokkan ringkasan pertanyaan dengan kartu katalog yang ditulis jauh hari sebelumnya: cepat, karena kartunya sudah jadi, tetapi kartu itu tidak tahu apa yang akan ditanyakan. Cross-encoder membaca pertanyaan dan chunk berdampingan, sehingga bisa memperhatikan apakah kata yang cocok muncul dalam hubungan yang tepat. Harganya, setiap chunk harus dibaca ulang untuk setiap pertanyaan, sehingga ia hanya dipakai pada beberapa puluh kandidat.</p>
+  </div>
+  <p>Polanya: ambil \(n\) kandidat dengan murah (\(n\) = 20–150), urutkan ulang dengan cross-encoder, ambil \(k\) teratas (\(k\) = 3–20). Biayanya \(n\) forward cross-encoder per pertanyaan. Di mesin pembuat kursus, 1.349 pasangan dinilai dalam 78–87 detik di CPU 4 thread (tiga run), kira-kira 60 ms per pasangan, jadi 20 kandidat ±1,2 detik per pertanyaan (satu mesin, beban paralel; GPU atau API jauh lebih cepat).</p>
+
+  <h3>Hasil terukur di korpus lab</h3>
+  <p>Relevan berarti chunk memuat minimal satu span bukti utuh. Empat cara mengurutkan 46 chunk acuan, diukur pada 44 pertanyaan terjawab:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Metode</th><th>hit@1</th><th>hit@3</th><th>hit@5</th><th>MRR@20</th><th>recall span@3</th></tr></thead>
+      <tbody>
+        <tr><td>BM25</td><td>0,841</td><td>0,932</td><td>1,000</td><td>0,902</td><td>0,920</td></tr>
+        <tr><td>Dense granite-97m</td><td>0,773</td><td>0,955</td><td>1,000</td><td>0,863</td><td>0,932</td></tr>
+        <tr><td>RRF(BM25, dense), k = 60</td><td>0,841</td><td>1,000</td><td>1,000</td><td>0,917</td><td>0,989</td></tr>
+        <tr><td>RRF top-20 + rerank mmarco</td><td><b>0,886</b></td><td>1,000</td><td>1,000</td><td><b>0,939</b></td><td>0,989</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="code/rerank_cpu.py + code/evaluasi_rag.py (CPU float32); angka identik dengan riset R29 (run bf16)" data-tanggal="25 Des 2026"></p>
+  <p>Pada korpus sekecil ini dense tidak mengalahkan BM25, karena banyak pertanyaan memuat kata persis dokumen. Rerank menaikkan chunk relevan pertama pada lima pertanyaan (Q05, Q07, Q08, Q09, Q14; misalnya Q08 "Dokumen apa yang dibutuhkan pelajar untuk mendaftar?" dari peringkat 2 ke 1) dan menurunkannya pada tiga (Q19, Q24, Q28). Reranker membantu rata-rata, tidak setiap kali. Jumlah kandidat pun perlu diukur: di korpus ini hit@1 sesudah rerank 0,909 untuk 5 kandidat dan 0,886 untuk 20 (selisih satu pertanyaan), karena kandidat tambahan juga memberi reranker kesempatan menaikkan chunk yang salah.</p>
+  <p>Dua kasus lebih penting dari rata-ratanya. Pertama, Q17 "Berapa denda keterlambatan per buku per hari saat ini?". BM25 menaruh pengumuman 2026 (D09-00, skor 13,01) di atas peraturan 2024 (D03-02, 11,50), tetapi logit reranker D03-02 6,06 &gt; D09-00 5,76. Q18 (denda maksimal) sama: aturan lama naik ke peringkat 1. Reranker menilai "seberapa relevan", bukan "seberapa berlaku". Kedua, Q07 butuh dua chunk. Rerank menaikkan D02-02 ke peringkat 1, sehingga hit@1 membaik, tetapi D02-00 jatuh dari peringkat 2 ke 14. Metrik "ada satu yang relevan" melaporkan perbaikan, padahal jawaban model memburuk.</p>
+
+  <div class="code" data-lang="python" data-file="code/rerank_cpu.py (inti)" data-verif="dijalankan" data-verif-note="CPU, 1.349 pasangan dalam 78–87 detik; keluaran nyata di code/README.md">
+<script type="text/plain">
+import torch
+from sentence_transformers import SentenceTransformer, CrossEncoder
+torch.set_num_threads(4)
+emb = SentenceTransformer("ibm-granite/granite-embedding-97m-multilingual-r2", device="cpu",
+                          model_kwargs={"dtype": torch.float32})      # bawaannya bf16: lambat di CPU
+E = emb.encode(texts, normalize_embeddings=True, batch_size=32)       # (46, 384)
+Qe = emb.encode(questions, normalize_embeddings=True, batch_size=32)  # (50, 384)
+dense = Qe @ E.T                                                     # cosine (50, 46)
+ce = CrossEncoder("cross-encoder/mmarco-mMiniLMv2-L12-H384-v1", device="cpu", max_length=512)
+logit = ce.predict(pairs, batch_size=32, activation_fn=torch.nn.Identity(), show_progress_bar=False)
+</script>
+    <ol class="ann">
+      <li data-lines="4-5">Granite r2 termuat bf16 secara bawaan; di CPU, float32 lebih cepat. Selisih cosine bf16 vs float32 di korpus ini paling besar 0,0081, dan 3 chunk teratas sesudah rerank sama untuk 50/50 pertanyaan.</li>
+      <li data-lines="6-8">Embedding dinormalisasi, jadi dot product = cosine. Kartu <code>SentenceTransformer</code> dan <code>encode</code> ada di M28.</li>
+      <li data-lines="10">Logit mentah (<code>Identity</code>), bukan peluang. Pasangan = gabungan 20 teratas BM25, dense, dan RRF per pertanyaan.</li>
+    </ol>
+  </div>
+  <pre class="code-out">metode                         hit@1   hit@3   hit@5   MRR@20
+BM25                           0.8409  0.9318  1.0000  0.9023
+dense granite-r2               0.7727  0.9545  1.0000  0.8625
+RRF(BM25,dense) k=60           0.8409  1.0000  1.0000  0.9167
+RRF top-20 + rerank mmarco     0.8864  1.0000  1.0000  0.9394
+Q17 sesudah rerank: [('D03-02', 6.0558), ('D09-00', 5.7574), ('D03-01', -1.4812)]</pre>
+  <div class="fn-ref" data-fns="sentence_transformers.CrossEncoder,sentence_transformers.CrossEncoder.predict,torch.set_num_threads"></div>
+
+  <h3>Skor reranker bukan peluang</h3>
+  <p>Logit mmarco tidak terkalibrasi. Di korpus lab rentangnya −10,61 sampai 10,63. Godaan pertama adalah memakai logit tertinggi sebagai sinyal abstain: bila chunk terbaik pun skornya rendah, tolak menjawab. Hasilnya selalu kompromi. Pada ambang \(t=0\), 10 dari 44 pertanyaan terjawab ikut ditolak, sedangkan hanya 2 dari 6 pertanyaan tak terjawab yang ditolak dengan benar. Pada \(t=4\), keenam pertanyaan tak terjawab tertolak, tetapi juga 22 dari 44 yang terjawab. Logit maksimum pertanyaan terjawab terendah adalah −3,96 (Q07); pertanyaan tak terjawab "parkir sepeda motor" (Q45) justru mencapai 3,18, karena chunk tentang parkir mobil dan rak sepeda sangat dekat topiknya. Abstain yang serius butuh sinyal lain: cek dukungan, dan kalibrasi (<a href="../m30-halusinasi/index.html#s-abstain">M30</a>).</p>
+
+  <div class="lab" id="lab-rerank" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Ambil Banyak, Urutkan Ulang</h3></div>
+    <p class="lab-goal">Kiri: peringkat kandidat sebelum rerank; kanan: sesudah diurutkan logit cross-encoder (praterhitung). Garis hijau = chunk relevan. <b>Yang harus disadari:</b> reranker menaikkan chunk yang benar-benar menjawab dalam banyak kasus, tetapi skornya bukan peluang dan tidak mengenal tanggal; ambang abstain dari skor reranker selalu kompromi.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="slope" aria-label="Slope chart peringkat kandidat sebelum dan sesudah rerank"></canvas>
+        <p class="m29-hint" data-role="hover">Arahkan kursor ke sebuah baris untuk membaca chunk-nya.</p>
+        <canvas data-role="hist" aria-label="Sebaran logit reranker tertinggi per pertanyaan dengan garis ambang abstain"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Pertanyaan uji</span><select data-c="q" aria-label="Pertanyaan uji"></select></label>
+        <div class="ctrl"><span>Kandidat dari</span><div class="seg" data-c="src"><button type="button" data-value="rrf" class="on">RRF</button><button type="button" data-value="bm25">BM25</button><button type="button" data-value="dense">dense</button></div></div>
+        <div class="ctrl"><span>Jumlah kandidat n</span><div class="seg" data-c="n"><button type="button" data-value="3">3</button><button type="button" data-value="5">5</button><button type="button" data-value="10">10</button><button type="button" data-value="20" class="on">20</button></div></div>
+        <label class="ctrl"><span>Ambang abstain t (logit)</span><output></output><input type="range" data-c="t" min="-6" max="11" step="0.5" value="0" data-fmt="f1"></label>
+        <div class="info-panel" data-role="agg"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="logit cross-encoder/mmarco-mMiniLMv2-L12-H384-v1 dan cosine granite-97m praterhitung (code/rerank_cpu.py); BM25 dan RRF dihitung di browser" data-tanggal="25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul data-role="notice">
+        <li>Default Q08: chunk syarat pendaftaran D02-01 naik dari peringkat 2 ke 1. Agregat RRF → rerank: hit@1 0,841 → 0,886, MRR@20 0,917 → 0,939.</li>
+        <li>Pilih Q17: garis hijau D09-00 tetap di peringkat 2 sebelum dan sesudah; D03-02 (2024) di atasnya. Reranker tidak menimbang tanggal, walaupun tanggalnya tertulis di judul dokumen.</li>
+        <li>Pilih Q07: satu garis hijau naik ke 1, garis hijau lain turun ke 14.</li>
+        <li>Geser ambang: t = 0 → 10/44 salah-abstain dan 2/6 benar-abstain; t = 4 → 22/44 dan 6/6. Tidak ada titik yang memisahkan biru dan oranye dengan bersih.</li>
+        <li>Pilih kandidat dari BM25 dan n = 3: hit@1 sesudah rerank 0,864, karena untuk tiga pertanyaan chunk relevan tidak ada di 3 teratas BM25 dan reranker tidak bisa menaikkannya. n = 5 memberi 0,909, n = 20 0,886: kandidat lebih banyak juga memberi reranker lebih banyak kesempatan menaikkan chunk yang salah. Selisihnya satu pertanyaan dari 44; n adalah hyperparameter yang diukur, bukan ditebak.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn" data-label="Miskonsepsi: skor kemiripan tinggi berarti dokumennya menjawab">
+    <p>Cosine embedding dan logit reranker mengukur kedekatan topik. Tiga bukti dari korpus lab. (a) Cosine granite antar pertanyaan dan chunk berada di pita sempit 0,68–0,96; untuk separuh pertanyaan, chunk <i>tak relevan</i> tertingginya ber-cosine ≥ 0,875, dan yang paling tinggi 0,954. Nilai absolut tidak bermakna, hanya urutannya (bandingkan <span data-g="Anisotropi">anisotropi</span> di M07). (b) Pertanyaan tak terjawab "parkir sepeda motor" mendapat logit 3,18 pada chunk parkir mobil dan sepeda. (c) Kalimat karangan "perpustakaan menyediakan parkir sepeda motor gratis" ber-cosine 0,93 dengan chunk yang disitasinya. Kemiripan berarti topiknya sama, bukan jawabannya ada.</p>
+  </div>
+  <div class="callout industry">
+    <p>Anthropic (2024) mengambil 150 kandidat lalu mengurutkan ulang ke 20 dengan reranker Cohere; kombinasi reranking, contextual embeddings, dan contextual BM25 menurunkan kegagalan top-20 dari 5,7% ke 1,9% (detail di bagian lanjutan). Layanan RAG terkelola menyembunyikan tahap ini: <code>ranker</code> OpenAI bernilai default <code>auto</code>.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     6. JAWABAN BERSITASI
+     ===================================================================== -->
+<section class="sec" id="s-jawaban-bersitasi" data-title="Jawaban bersitasi">
+  <h2>Menyusun prompt bersumber dan jawaban bersitasi</h2>
+  <p>Chunk terpilih belum menjadi jawaban. Tahap berikutnya menyusun prompt yang membuat model memakai chunk itu dengan benar, lalu menyebut sumbernya. Template acuan modul ini (fungsi <code>susun_prompt</code> di proyek <code>llm_mini</code>) memuat empat unsur:</p>
+  <ol class="steps">
+    <li><b>ID stabil per chunk</b>, misalnya <code>[D09-00]</code>, bukan nomor urut di prompt. ID yang sama dipakai indeks, log, dan sitasi, sehingga jawaban bisa diperiksa ulang.</li>
+    <li><b>Tanggal dokumen di depan chunk</b>, supaya model punya bahan untuk memilih versi terbaru, ditambah instruksi eksplisit tentang konflik.</li>
+    <li><b>Instruksi abstain eksplisit</b>: kalimat persis yang harus ditulis bila jawabannya tidak ada.</li>
+    <li><b>Urutan chunk.</b> Bukti penting sebaiknya di awal atau akhir konteks; model cenderung melewatkan bukti di tengah konteks panjang (<span data-g="Lost in the middle">lost in the middle</span>, dibahas di <a href="../m27-prompting-konteks/index.html#s-kegagalan-konteks">M27</a>).</li>
+  </ol>
+  <div class="code" data-lang="python" data-file="code/contoh_prompt.py (inti)" data-verif="dijalankan">
+<script type="text/plain">
+import json
+from llm_mini import rag
+
+S = json.load(open(ROOT / "research" / "data" / "R29-rag.json", encoding="utf-8"))   # ROOT = folder kursus
+ch = {c["id"]: c for c in rag.chunks_korpus(S["korpus_arunika"]["dokumen"])}
+print(rag.susun_prompt("Berapa denda keterlambatan per buku per hari saat ini?", [ch["D09-00"], ch["D03-02"]]))
+CH = {k: v["text"] for k, v in ch.items()}
+jawaban = ("Sejak 1 Desember 2026, denda keterlambatan adalah Rp500 per buku per hari [D09-00]. "
+           "Denda dapat dihapus bila anggota menyumbangkan satu buku baru [D07-01].")
+for r in rag.cek_dukungan(jawaban, CH, konteks=["D09-00", "D03-02"]):
+    print(r["label"], r["recall_konten"], r["chunk"], "di_konteks =", r["di_konteks"])
+</script>
+    <ol class="ann">
+      <li data-lines="5">46 chunk acuan: per bagian dokumen, ≤ 64 kata, judul dokumen di depan; field <code>tanggal</code> ikut dari dokumen.</li>
+      <li data-lines="6">Template R29: instruksi sitasi, konflik versi, dan abstain; lalu sumber ber-ID dan bertanggal; lalu pertanyaan.</li>
+      <li data-lines="10-11">Kalimat kedua mengutip D07-01 yang tidak ada di prompt dan tidak memuat klaimnya: recall konten 0,25, label "tidak didukung", <code>di_konteks = False</code>.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[instruksi] Jawab hanya berdasarkan sumber. Akhiri setiap kalimat dengan ID sumber dalam kurung siku.
+Bila sumber bertentangan, pakai sumber dengan tanggal terbaru dan sebutkan perubahannya.
+Bila jawabannya tidak ada di sumber, jawab: "Tidak ada di dokumen."
+[sumber]
+[D09-00] (2026-11-15) Pengumuman Perubahan Layanan (diterbitkan 15 November 2026) | Denda keterlambatan yang baru Mulai 1 Desember 2026, denda keterlambatan pengembalian buku menjadi Rp500 per buku per hari, dengan batas paling banyak Rp20.000 per buku. Ketentuan ini menggantikan besaran denda dalam peraturan peminjaman tahun 2024. Ketentuan lain dalam peraturan tersebut tetap berlaku.
+[D03-02] (2024-07-01) Peraturan Peminjaman, Perpanjangan, dan Denda (berlaku sejak 1 Juli 2024) | Denda keterlambatan Keterlambatan pengembalian dikenai denda Rp1.000 per buku per hari. Denda untuk satu buku paling banyak Rp30.000. Hari Minggu dan hari libur nasional tidak dihitung sebagai hari keterlambatan. Anggota yang memiliki tunggakan denda lebih dari Rp50.000 tidak dapat meminjam buku sampai tunggakannya dilunasi. Denda dapat dibayar tunai di loket atau melalui dompet digital di aplikasi Arunika Baca.
+[pertanyaan] Berapa denda keterlambatan per buku per hari saat ini?
+didukung 0.9091 D09-00 di_konteks = True
+tidak didukung 0.25 D07-01 di_konteks = False</pre>
+  <p>Model kecil tidak patuh pada instruksi format. Dengan dua contoh few-shot dan template sejenis, hanya 2 dari 10 jawaban Qwen2.5-0.5B (base) yang menyertakan sitasi. Model chat yang lebih besar biasanya lebih patuh (tidak diukur di modul ini), tetapi kepatuhan format tetap harus divalidasi otomatis, bukan diasumsikan.</p>
+
+  <h3>Fitur sitasi dan grounding di API vendor</h3>
+  <p>Tiga vendor besar kini menyediakan sitasi bawaan, sehingga kamu tidak perlu mengurai <code>[D09-00]</code> dari teks sendiri. Semua fakta di bawah dibaca dari dokumentasi resmi pada 24 Des 2026.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Vendor</th><th>Fitur</th><th>Bentuk sitasi</th><th>Catatan penting</th></tr></thead>
+      <tbody>
+        <tr><td>Anthropic</td><td>Citations (rilis 23 Jan 2025) pada blok <code>document</code></td><td><code>char_location</code> / <code>page_location</code> / <code>content_block_location</code> + <code>cited_text</code></td><td>teks dan PDF dipecah per kalimat; <code>cited_text</code> tidak dihitung token output; tidak bisa digabung dengan structured outputs (400)</td></tr>
+        <tr><td>Anthropic</td><td>Blok <code>search_result</code> (GA 8 Agu 2025)</td><td>sitasi seperti hasil web search</td><td>untuk hasil RAG milikmu, dikirim di <code>tool_result</code> atau pesan user</td></tr>
+        <tr><td>OpenAI</td><td>Tool <code>file_search</code> (Responses API)</td><td>anotasi <code>file_citation</code></td><td>RAG terkelola atas vector store; chunk default 800/400; <code>max_num_results</code> 1–50</td></tr>
+        <tr><td>Google</td><td>File Search (diumumkan 6 Nov 2025)</td><td>anotasi <code>file_citation</code> (+ <code>page_number</code>)</td><td>penyimpanan gratis; tidak bisa digabung dengan Grounding with Google Search</td></tr>
+        <tr><td>Google</td><td><span data-g="Grounding">Grounding</span> with Google Search</td><td>anotasi <code>url_citation</code> dengan indeks awal/akhir</td><td>5.000 permintaan gratis per bulan (Gemini 3 ke atas), lalu US$14 per 1.000; batas 1.500 per hari</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="platform.claude.com (citations, search-results), developers.openai.com (file search, retrieval), ai.google.dev (file-search, google-search, pricing)" data-tanggal="24 Des 2026"></p>
+  <div class="code" data-lang="python" data-file="sitasi_anthropic.py" data-verif="tidak-dijalankan" data-verif-note="API berbayar">
+<script type="text/plain">
+# [tidak dijalankan: API berbayar] — struktur dari dokumentasi Anthropic (dibuka riset 24 Des 2026)
+msg = client.messages.create(model="claude-opus-5-6", max_tokens=1024, messages=[{"role": "user", "content": [
+    {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": teks_D09_00},
+     "title": "D09-00 Pengumuman Perubahan Layanan", "context": "Diterbitkan 15 November 2026",
+     "citations": {"enabled": True}},
+    {"type": "text", "text": "Berapa denda keterlambatan per buku per hari saat ini?"}]}])
+for blok in msg.content:                      # blok teks membawa citations[] berisi cited_text dan lokasi
+    print(blok.text, [c.cited_text for c in (blok.citations or [])])
+</script>
+    <ol class="ann">
+      <li data-lines="3-6">Satu blok <code>document</code> per chunk; <code>title</code> dan <code>context</code> dibaca model tetapi tidak dikutip.</li>
+      <li data-lines="8-9">Penunjuk sitasi dijamin valid; isi klaimnya tetap harus dicek.</li>
+    </ol>
+  </div>
+  <div class="code" data-lang="python" data-file="file_search_openai.py" data-verif="tidak-dijalankan" data-verif-note="API berbayar">
+<script type="text/plain">
+# [tidak dijalankan: API berbayar] — parameter dari dokumentasi OpenAI (dibuka riset 24 Des 2026)
+resp = client.responses.create(model="gpt-6.3-astra", input="Berapa denda keterlambatan saat ini?",
+    tools=[{"type": "file_search", "vector_store_ids": ["<vs_id>"], "max_num_results": 5,
+            "ranking_options": {"hybrid_search": {"embedding_weight": 0.7, "text_weight": 0.3}}}],
+    include=["file_search_call.results"])     # tanpa include, chunk mentah tidak dikirim balik
+</script>
+    <ol class="ann">
+      <li data-lines="4">Bobot 0,7/0,3 hanya ilustratif, bukan rekomendasi vendor; <code>hybrid_search</code> hanya ada di tool, tidak di pencarian langsung.</li>
+    </ol>
+  </div>
+  <div class="fn-ref" data-fns="anthropic.messages.citations,anthropic.search_result,openai.responses.file_search,gemini.file_search"></div>
+
+  <h3>Memeriksa dukungan per kalimat</h3>
+  <p><span data-g="Sitasi">Sitasi</span> yang valid hanya menjamin penunjuknya ada. Apakah isi chunk benar-benar mendukung kalimatnya adalah pertanyaan lain. Pemeriksa paling sederhana bekerja per kalimat:</p>
+  <ol class="steps">
+    <li>Pecah jawaban menjadi kalimat; ambil sitasi tiap kalimat. Kalimat tanpa sitasi diperiksa terhadap semua chunk di prompt.</li>
+    <li>Hitung <i>recall konten</i>: fraksi token isi kalimat (tanpa kata fungsi seperti "yang", "di", "dan") yang muncul di chunk. Kata "tidak" sengaja tidak dibuang, karena negasi bermakna.</li>
+    <li>Periksa angka: semua angka di kalimat harus ada di chunk, dengan titik dan koma dibuang (jadi "16.00" dan "1600" dianggap sama; keterbatasan yang disengaja).</li>
+    <li>Label "didukung" bila recall ≥ θ (default 0,6) dan angka cocok; "angka tidak cocok" bila ada angka yang tidak ada di chunk; selain itu "tidak didukung". Kalimat abstain ("Tidak ada di dokumen.") tidak diperiksa.</li>
+  </ol>
+  <p><b>Cek angka.</b> Kalimat "Ya, perpustakaan menyediakan parkir sepeda motor gratis di halaman depan [D05-05]." Sitasi dibuang, lalu token isinya: <i>ya, perpustakaan, menyediakan, parkir, sepeda, motor, gratis, halaman, depan</i> (9 token; "di" adalah kata fungsi). Chunk D05-05 memuat 7 di antaranya; "ya" dan "motor" tidak ada. Recall \(=7/9=0{,}778\ge0{,}6\), tidak ada angka yang perlu dicocokkan, jadi labelnya "didukung". Satu kata yang hilang adalah inti klaimnya, dan pemeriksa leksikal tidak tahu bobot kata itu.</p>
+  <p>Pada 18 kalimat jawaban rancangan berlabel emas, pemeriksa ini meloloskan 8 dari 10 kalimat yang benar-benar didukung dan menangkap 3 dari 5 kalimat yang tidak didukung. Dua kalimat palsu lolos: kalimat karangan parkir sepeda motor (recall 0,78; hanya kata "ya" dan "motor" yang tidak ada di chunk) dan "Mahasiswa membayar Rp20.000 per tahun" (angka 20.000 memang ada di chunk, tetapi untuk perpanjangan anggota umum). Dua kalimat benar ditolak: parafrase ("Sesi dimulai pukul 16.00 seperti biasa", recall 0,57) dan tanggal 13 Januari yang terletak di dalam rentang "5 sampai 19 Januari". Dua kalimat yang setia pada peraturan 2024 dinilai didukung, dan memang begitu definisi <span data-g="Faithfulness">faithfulness</span>; jawabannya tetap salah per 24 Desember 2026. Pelajarannya: dukungan butuh pengikatan entitas dengan angkanya dan sedikit penalaran, sehingga produksi memakai model NLI atau LLM-juri, yang juga tidak sempurna.</p>
+
+  <div class="lab" id="lab-cek-dukungan" data-tags="2D, aset nyata">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Kalimat Ini Didukung Sumber Mana?</h3></div>
+    <p class="lab-goal">Pilih jawaban (10 jawaban nyata Qwen2.5-0.5B dan 10 jawaban rancangan). Setiap kalimat diperiksa langsung oleh pemeriksa di atas, berdampingan dengan label emas manusia dan cosine granite. <b>Yang harus disadari:</b> retrieval yang benar tidak menjamin jawaban setia; sitasi yang valid tidak menjamin klaim benar; kemiripan tinggi tidak sama dengan dukungan.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m29-two">
+          <div><p class="small muted mb0">Kalimat jawaban (klik untuk melihat chunk)</p><div data-role="kal"></div></div>
+          <div><p class="small muted mb0">Chunk yang dirujuk</p><div class="m29-doc" data-role="chunk"></div></div>
+        </div>
+        <canvas data-role="scatter" aria-label="Sebaran 31 kalimat: recall konten terhadap cosine kalimat dan chunk, diwarnai label emas"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Jawaban</span><select data-c="ans" aria-label="Jawaban contoh"></select></label>
+        <label class="ctrl"><span>Ambang recall konten θ</span><output></output><input type="range" data-c="th" min="0.3" max="0.9" step="0.05" value="0.6" data-fmt="f2"></label>
+        <label class="toggle"><input type="checkbox" data-c="tok" checked> Tampilkan token yang cocok</label>
+        <label class="toggle"><input type="checkbox" data-c="cos"> Tampilkan cosine</label>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="pemeriksa dihitung di browser (sama dengan llm_mini/rag.py); jawaban Qwen2.5-0.5B praterhitung (riset R29); jawaban rancangan dan label emas ditulis riset R29 dan builder M29; cosine granite-97m float32 (code/rerank_cpu.py)" data-tanggal="24–25 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul data-role="notice">
+        <li>Default "Q45 · halusinasi": kalimat karangan parkir sepeda motor dinilai didukung (recall 0,78) dan cosine-nya 0,93, padahal label emas "tidak didukung". Naikkan θ ke 0,8: baru tertangkap.</li>
+        <li>Pilih "Q35 · setia": kedua kalimat benar, tetapi pemeriksa menolak keduanya (angka 13 tidak ada di "5 sampai 19 Januari"; parafrase "seperti biasa" menurunkan recall ke 0,57).</li>
+        <li>Pilih "Q02 · model": sitasi D01-02 valid dan pemeriksa bilang didukung (semua angka ada di chunk), tetapi 16.00 adalah jam ruang anak. Sitasi valid tidak menjamin klaim benar.</li>
+        <li>Lihat sebaran di bawah: titik merah (emas tidak didukung, cosine 0,80–0,95) berada di dalam pita titik hijau (0,79–0,97). Cosine tidak bisa memisahkan keduanya. Recall konten sedikit lebih baik: kesepakatan heuristik dengan emas 22/29 pada θ = 0,6 dan 24/29 pada θ = 0,8.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- =====================================================================
+     7. RAG LANJUTAN
+     ===================================================================== -->
+<section class="sec" id="s-rag-lanjutan" data-title="RAG lanjutan">
+  <h2>RAG lanjutan: konteks per chunk, metadata, graf, dan agent</h2>
+
+  <h3>Contextual retrieval</h3>
+  <p>Chunk sering kehilangan konteks dokumennya. Contoh dari tulisan Anthropic: "The company's revenue grew by 3% over the previous quarter." Perusahaan mana? Kuartal kapan? <span data-g="Contextual retrieval">Contextual retrieval</span> (Anthropic, 19 Sep 2024) memperbaikinya saat indeks dibangun. Untuk setiap chunk, LLM membaca seluruh dokumen dan menulis konteks singkat (biasanya 50–100 token) yang ditaruh di depan chunk sebelum embedding (<i>contextual embeddings</i>) dan sebelum indeks BM25 (<i>contextual BM25</i>). Prompt resminya: "Please give a short succinct context to situate this chunk within the overall document for the purposes of improving search retrieval of the chunk. Answer only with the succinct context and nothing else."</p>
+  <p>Hasil yang dilaporkan, dengan kondisinya: rata-rata lintas beberapa domain (codebase, fiksi, paper arXiv, paper sains), embedding terbaik Gemini Text 004, metrik kegagalan = 1 − recall@20. Kegagalan top-20 turun dari 5,7% ke 3,7% (−35%) dengan contextual embeddings, ke 2,9% (−49%) bila contextual BM25 ditambahkan, dan ke 1,9% (−67%) bila reranking juga ditambahkan (ambil 150, urutkan ulang ke 20). Biaya satu kali yang dinyatakan: "$1.02 per million document tokens", dengan asumsi chunk 800 token, dokumen 8.000 token, instruksi 50 token, konteks 100 token per chunk, memakai <span data-g="Prompt caching">prompt caching</span>. Rekonstruksi dengan harga Claude Haiku 5.5 hari ini (input US$0,10; tulis cache US$0,125; baca US$0,01; output US$0,50 per 1 juta), 10 chunk per dokumen 8k: \(8.000\cdot0{,}125 + 10\cdot8.000\cdot0{,}01 + 10\cdot850\cdot0{,}10 + 10\cdot100\cdot0{,}50 = 3.150\) mikro-dolar per dokumen, atau ±US$0,39 per juta token dokumen. Itu hitungan kursus ini, bukan klaim vendor. Tulisan yang sama memberi catatan yang jarang dikutip: bila basis pengetahuan lebih kecil dari 200.000 token (±500 halaman), "you can just include the entire knowledge base in the prompt".</p>
+  <p class="src-date" data-sumber="anthropic.com/news/contextual-retrieval; harga Haiku 5.5: platform.claude.com/docs/en/about-claude/pricing" data-tanggal="dibuka 24 Des 2026"></p>
+
+  <h3>Metadata dan tanggal</h3>
+  <p>Konflik versi (Q17, Q18, juga Q02 dengan jam Sabtu yang berubah mulai 1 Januari 2027) tidak bisa diselesaikan oleh skor relevansi, karena dokumen lama dan baru sama-sama relevan. Ada tiga mekanisme:</p>
+  <ol class="steps">
+    <li><b>Filter sebelum ranking</b>: <code>filters</code> di OpenAI, <code>metadata_filter</code> di Gemini File Search, klausa <code>where</code> di vector database.</li>
+    <li><b>Tandai chunk yang digantikan saat indeks dibangun</b>: misalnya <code>digantikan_oleh: D09-00</code> pada chunk denda D03-02, lalu turunkan atau buang chunk itu.</li>
+    <li><b>Taruh tanggal di prompt</b> dan instruksikan model memilih yang terbaru, seperti template di bagian sebelumnya.</li>
+  </ol>
+  <p>Hanya dua yang pertama yang deterministik. Mekanisme ketiga bergantung pada kepatuhan model; model 0,5B di lab menjawab Q19 dengan aturan 2024 walaupun pengumuman 2026 ada di prompt.</p>
+
+  <h3>GraphRAG: pertanyaan global atas seluruh korpus</h3>
+  <p>Sebagian pertanyaan tidak punya jawaban di satu chunk: "Apa tema utama dataset ini?" Ini <i>query-focused summarization</i>, bukan retrieval, dan top-k chunk tidak bisa menjawabnya. <span data-g="GraphRAG">GraphRAG</span> (Edge dkk., 2024, Microsoft Research) bekerja dalam tiga langkah: (1) LLM mengekstrak graf entitas dan relasi dari chunk; (2) graf dibagi menjadi komunitas dengan algoritma Leiden, dan setiap komunitas diringkas lebih dulu; (3) saat query, setiap ringkasan komunitas menghasilkan jawaban parsial (map), lalu jawaban parsial diringkas menjadi jawaban global (reduce). Untuk pertanyaan <i>global sensemaking</i> atas dataset ±1 juta token (transkrip podcast dan artikel berita; 125 pertanyaan per perbandingan), paper melaporkan "substantial improvements over a conventional RAG baseline for both the comprehensiveness and diversity of generated answers". Kondisinya perlu diingat: indeksnya mahal (banyak panggilan LLM untuk ekstraksi dan ringkasan), dan keunggulannya diukur pada pertanyaan global, bukan pertanyaan fakta tunggal seperti korpus lab. Paket <code>graphrag</code> versi 3.3.0 (PyPI, 8 Okt 2026, lisensi MIT).</p>
+
+  <h3>RAG agentic: model yang memutuskan kapan mencari</h3>
+  <p>Pipeline sejauh ini menjalankan satu pencarian per pertanyaan. Pada <span data-g="RAG agentic">RAG agentic</span>, model sendiri memutuskan <i>kapan</i> mencari, <i>apa</i> query-nya, dan <i>kapan</i> berhenti, lewat loop: pikir, panggil tool pencarian, baca hasil, cari lagi atau jawab. Garis keturunannya: Self-RAG (Asai dkk., 2023) melatih model memakai <i>reflection tokens</i> untuk mengambil dokumen "on-demand" dan mengkritik hasilnya; Search-R1 (Jin dkk., 2025) melatih model dengan reinforcement learning untuk membuat beberapa query di tengah penalarannya, dan melaporkan peningkatan 41% (Qwen2.5-7B) dan 20% (Qwen2.5-3B) dibanding berbagai baseline RAG "under the same setting". Di API, web search tool Anthropic, <code>file_search</code> OpenAI, dan File Search Gemini dipanggil model sebagai tool; mekanisme loop tool dan agent dibahas di <a href="../m31-tool-use-mcp/index.html#s-loop-tool">M31</a> dan <a href="../m32-agent/index.html#s-loop-agent">M32</a>.</p>
+
+  <figure class="fig">
+    <svg class="dg" viewBox="0 0 860 360" role="img" aria-label="Loop RAG agentic: pikir, cari, baca dan nilai, kembali ke pikir; keluar ke jawab bersitasi atau abstain; contoh jejak Q19 tiga langkah">
+      <defs><marker id="m29-ah4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="m29-ah4g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah green"/></marker></defs>
+      <g data-tip="<b>Pikir</b><br>Rencanakan sub-pertanyaan berikutnya dari apa yang sudah diketahui."><rect class="box violet" x="30" y="40" width="170" height="60" rx="30"/><text class="t" x="115" y="66" text-anchor="middle">Pikir</text><text class="s" x="115" y="84" text-anchor="middle">rencana sub-pertanyaan</text></g>
+      <g data-tip="<b>Cari (tool)</b><br>Indeks lokal, web search, atau grep atas berkas; model menulis query-nya sendiri."><rect class="box ext" x="290" y="40" width="170" height="60" rx="30"/><text class="t" x="375" y="66" text-anchor="middle">Cari (tool)</text><text class="s" x="375" y="84" text-anchor="middle">indeks · web · grep</text></g>
+      <g data-tip="<b>Baca &amp; nilai</b><br>Cukup? Bertentangan? Ada yang usang?"><rect class="box yellow" x="160" y="170" width="170" height="60" rx="30"/><text class="t" x="245" y="196" text-anchor="middle">Baca &amp; nilai</text><text class="s" x="245" y="214" text-anchor="middle">cukup? bertentangan?</text></g>
+      <path class="ln" d="M200 70H288" marker-end="url(#m29-ah4)"/>
+      <path class="ln" d="M375 100C375 150 350 185 332 196" marker-end="url(#m29-ah4)"/>
+      <path class="ln" d="M160 196C110 180 100 140 108 102" marker-end="url(#m29-ah4)"/>
+      <text class="s" x="18" y="140">belum</text><text class="s" x="18" y="155">cukup</text>
+      <g data-tip="<b>Jawab + sitasi</b><br>Berhenti bila bukti cukup."><rect class="box green" x="30" y="282" width="170" height="50" rx="10"/><text class="t" x="115" y="312" text-anchor="middle">Jawab + sitasi</text></g>
+      <g data-tip="<b>Abstain</b><br>Berhenti bila anggaran langkah habis tanpa bukti."><rect class="box red" x="290" y="282" width="170" height="50" rx="10"/><text class="t" x="375" y="312" text-anchor="middle">Abstain</text></g>
+      <path class="ln green" d="M215 230L135 280" marker-end="url(#m29-ah4g)"/><path class="ln" d="M275 230L355 280" marker-end="url(#m29-ah4)"/>
+      <text class="s" x="120" y="262">bukti cukup</text><text class="s" x="320" y="262">anggaran habis</text>
+      <rect class="box" x="500" y="30" width="350" height="250" rx="12"/>
+      <text class="t" x="516" y="56">Contoh jejak · Q19</text>
+      <text class="s" x="516" y="76">“Pelajar, terlambat 3 hari, 2 buku, pertengahan Des 2026?”</text>
+      <text class="s" x="516" y="106"><tspan class="f-ink">1.</tspan> cari “denda keterlambatan”</text>
+      <text class="s" x="534" y="124">→ aturan 2024 (Rp1.000) + pengumuman 2026 (Rp500)</text>
+      <text class="s" x="516" y="152"><tspan class="f-ink">2.</tspan> nilai: aturan 2026 berlaku; ada program</text>
+      <text class="s" x="534" y="170">Desember? cari “pelajar Desember denda”</text>
+      <text class="s" x="534" y="188">→ D09-01 Program Desember Membaca</text>
+      <text class="s" x="516" y="216"><tspan class="f-ink">3.</tspan> jawab: Rp0, pelajar bebas denda</text>
+      <text class="s" x="534" y="234">1–31 Des 2026 [D09-01]</text>
+      <text class="s" x="516" y="264">Model 0,5B satu-langkah di lab: menyalin aturan 2024.</text>
+      <text class="s" x="500" y="316">Self-RAG (2023) · Search-R1 (2025) · agentic search (2026)</text>
+    </svg>
+    <figcaption><b>Gambar 29.4.</b> RAG agentic sebagai loop, dengan jejak ideal untuk Q19 (ilustratif: ditulis tangan, bukan keluaran model). Diadaptasi dari Asai dkk. (2023) dan Jin dkk. (2025).</figcaption>
+  </figure>
+
+  <p><b>Agentic search 2026.</b> Dua paper Mei 2026 menguji agent yang mengakses korpus langsung. Sen dkk. (14 Mei 2026) membandingkan grep dan retrieval vektor pada 116 pertanyaan LongMemEval dengan harness Chronos, Claude Code, Codex, dan Gemini CLI: "grep generally yields higher accuracy than vector retrieval in our comparisons", dengan hasil yang sangat bergantung pada harness. Li dkk. (3 Mei 2026) melaporkan agent yang mencari korpus mentah dengan grep, baca berkas, dan skrip, tanpa embedding atau indeks, "substantially outperforms strong sparse, dense, and reranking baselines on several BRIGHT and BEIR datasets". Bacaan yang seimbang: bukti ini menunjukkan bahwa retrieval satu langkah top-k menjadi leher botol untuk tugas agentic. Ia tidak menunjukkan bahwa indeks vektor tidak berguna untuk korpus prosa besar dengan pertanyaan berparafrase. Statusnya tren, bukan konsensus.</p>
+</section>
+
+<!-- =====================================================================
+     8. EVALUASI RAG
+     ===================================================================== -->
+<section class="sec" id="s-evaluasi-rag" data-title="Evaluasi RAG">
+  <h2>Evaluasi RAG pada dua tingkat</h2>
+  <p>Evaluasi yang hanya melihat jawaban akhir tidak bisa membedakan gagal retrieval dari gagal generasi. Karena itu RAG dievaluasi pada dua tingkat. <b>Tingkat retrieval</b>: apakah konteks yang masuk prompt memuat bukti, dan seberapa bersih urutannya? <b>Tingkat jawaban</b>: apakah jawaban setia pada konteks dan menjawab yang ditanya? Kegagalan di tingkat pertama membuat angka di tingkat kedua tidak bermakna.</p>
+
+  <figure class="fig">
+    <svg class="dg" viewBox="0 0 860 380" role="img" aria-label="Segitiga evaluasi: pertanyaan, konteks terambil, jawaban, dan jawaban acuan; sisi-sisinya diberi nama metrik; di bawah contoh context precision lima chunk">
+      <g data-tip="<b>Pertanyaan</b>"><rect class="box acc" x="40" y="30" width="170" height="50" rx="10"/><text class="t" x="125" y="60" text-anchor="middle">Pertanyaan</text></g>
+      <g data-tip="<b>Konteks terambil</b><br>k chunk yang masuk prompt, berurutan."><rect class="box ext" x="470" y="30" width="190" height="50" rx="10"/><text class="t" x="565" y="60" text-anchor="middle">Konteks terambil</text></g>
+      <g data-tip="<b>Jawaban</b><br>Keluaran model."><rect class="box violet" x="255" y="190" width="170" height="50" rx="10"/><text class="t" x="340" y="220" text-anchor="middle">Jawaban</text></g>
+      <g data-tip="<b>Jawaban acuan</b><br>Ditulis manusia; dipecah menjadi klaim untuk context recall."><rect class="box dash" x="690" y="120" width="160" height="50" rx="10"/><text class="t" x="770" y="150" text-anchor="middle">Jawaban acuan</text></g>
+      <path class="ln cyan" d="M210 55H468"/><text class="s" x="339" y="44" text-anchor="middle">context precision (urutan) · context recall</text>
+      <path class="ln dash" d="M660 70L728 118"/><text class="s" x="700" y="98">recall: klaim acuan</text>
+      <path class="ln green" d="M540 80L400 188"/><text class="s" x="480" y="150">faithfulness</text>
+      <path class="ln" d="M150 80L290 188"/><text class="s" x="150" y="150">answer relevancy</text>
+      <text class="t" x="40" y="292">Tingkat retrieval · tingkat jawaban</text>
+      <text class="s" x="40" y="312">Contoh context precision (Ragas), lima chunk; hijau = relevan:</text>
+      <g data-tip="Precision@1 = 1, Precision@3 = 2/3 → (1 + 2/3)/2 = 0,833"><rect class="f-green" x="40" y="326" width="22" height="22" rx="4"/><rect class="f-muted" opacity=".35" x="66" y="326" width="22" height="22" rx="4"/><rect class="f-green" x="92" y="326" width="22" height="22" rx="4"/><rect class="f-muted" opacity=".35" x="118" y="326" width="22" height="22" rx="4"/><rect class="f-muted" opacity=".35" x="144" y="326" width="22" height="22" rx="4"/><text class="t m" x="180" y="342">[1,0,1,0,0] → 0,833</text></g>
+      <g data-tip="Precision@3 = 1/3, Precision@5 = 2/5 → (1/3 + 2/5)/2 = 0,367"><rect class="f-muted" opacity=".35" x="430" y="326" width="22" height="22" rx="4"/><rect class="f-muted" opacity=".35" x="456" y="326" width="22" height="22" rx="4"/><rect class="f-green" x="482" y="326" width="22" height="22" rx="4"/><rect class="f-muted" opacity=".35" x="508" y="326" width="22" height="22" rx="4"/><rect class="f-green" x="534" y="326" width="22" height="22" rx="4"/><text class="t m" x="570" y="342">[0,0,1,0,1] → 0,367</text></g>
+    </svg>
+    <figcaption><b>Gambar 29.5.</b> Dua tingkat evaluasi RAG. Jumlah chunk relevan sama (dua), urutan berbeda, skor turun dari 0,833 ke 0,367. Diadaptasi dari Es dkk. (2023) dan dokumentasi Ragas.</figcaption>
+  </figure>
+
+  <h3>Definisi persis</h3>
+  <p>Definisi berikut mengikuti dokumentasi Ragas versi stable (paket <code>ragas</code> 0.4.4, 14 Nov 2026). Definisi berubah antar versi, jadi selalu sebut versinya.</p>
+  $$\text{Context Precision@}K=\frac{\sum_{k=1}^{K}\left(\text{Precision@}k\times v_k\right)}{\text{jumlah item relevan di top-}K},\qquad \text{Precision@}k=\frac{TP@k}{TP@k+FP@k}$$
+  <dl class="eq-explain">
+    <dt>\(v_k\)</dt><dd>1 bila chunk di peringkat \(k\) relevan, 0 bila tidak; hanya posisi relevan yang menyumbang ke pembilang</dd>
+    <dt>\(TP@k, FP@k\)</dt><dd>jumlah chunk relevan dan tidak relevan di \(k\) teratas</dd>
+  </dl>
+  <p><span data-g="Context precision">Context precision</span> menghukum chunk relevan yang berada di peringkat bawah. Untuk relevansi [1, 0, 1, 0, 0]: Precision@1 = 1 dan Precision@3 = 2/3, jadi skornya \((1 + 2/3)/2 = 0{,}8333\). Untuk [0, 0, 1, 0, 1]: \((1/3 + 2/5)/2 = 0{,}3667\). Contoh lain: [1, 1, 0, 0, 0] → 1,0; [0, 1, 0, 0, 0] → 0,5; [0, 0, 0, 0, 0] → 0 (didefinisikan 0 bila tidak ada yang relevan).</p>
+  $$\text{Context Recall}=\frac{\text{klaim pada jawaban acuan yang didukung konteks terambil}}{\text{total klaim pada jawaban acuan}}$$
+  <p><span data-g="Context recall">Context recall</span> butuh jawaban acuan. Untuk Q17, jawaban acuan "Rp500 per buku per hari; paling banyak Rp20.000; berlaku sejak 1 Desember 2026" punya 3 klaim. Bila konteks hanya memuat D03-02 (aturan 2024) dan D09-01 (Desember Membaca), tidak ada klaim yang didukung: recall 0. Bila D09-00 ikut terambil, ketiganya didukung: recall 1,0. Contoh lain: 3 klaim, 2 didukung → 0,6667; 4 klaim, 1 didukung → 0,25. Varian tanpa LLM juga tersedia: <code>NonLLMContextRecall</code> (konteks relevan terambil dibagi total konteks acuan, lewat perbandingan string) dan <code>IDBasedContextRecall</code> (ID acuan yang ditemukan dibagi total ID acuan).</p>
+  $$\text{Faithfulness}=\frac{\text{klaim pada jawaban yang didukung konteks terambil}}{\text{total klaim pada jawaban}}\qquad\quad \text{Answer Relevancy}=\frac{1}{N}\sum_{i=1}^{N}\cos\!\left(E_{g_i},E_o\right)$$
+  <dl class="eq-explain">
+    <dt>\(E_o\)</dt><dd>embedding pertanyaan asli</dd>
+    <dt>\(E_{g_i}\)</dt><dd>embedding pertanyaan ke-\(i\) yang dibangkitkan LLM dari jawaban; \(N\) default 3 (parameter <code>strictness</code>); dokumentasi mencatat nilainya "usually" 0–1 tetapi tidak dijamin, karena cosine bisa negatif</dd>
+  </dl>
+  <p>Contoh dari lab: untuk Q17, lima chunk teratas sesudah rerank adalah D03-02, D09-00, D03-01, D03-00, D03-03. Hanya D09-00 yang relevan, jadi relevansinya [0, 1, 0, 0, 0] dan context precision@5 = Precision@2 = 0,5. Peraturan 2024 di peringkat 1 langsung memotong skor menjadi setengah.</p>
+  <p><span data-g="Faithfulness">Faithfulness</span> mengukur kesetiaan pada konteks, bukan kebenaran dunia. Jawaban yang setia pada peraturan 2024 bisa ber-faithfulness 1,0 dan tetap salah. <span data-g="Answer relevancy">Answer relevancy</span> menutup celah sebaliknya: generator tiruan proyek ini menjawab pertanyaan tak terjawab "Siapa nama kepala Perpustakaan Kota Arunika saat ini?" dengan kalimat "Perpustakaan Kota Arunika adalah perpustakaan umum milik Pemerintah Kota Arunika [D01-00]." Pemeriksa dukungan bilang didukung, faithfulness-nya 1,0, padahal kalimat itu tidak menjawab yang ditanya.</p>
+
+  <h3>Metrik berbasis label: murah dan deterministik</h3>
+  <p>Bila kumpulan uji menyimpan span bukti sebagai teks persis, label relevan setiap chunk bisa dihitung otomatis untuk chunking apa pun, tanpa LLM. Skrip berikut menghitung hit@k, recall span, MRR, dan context precision berbasis label untuk keempat metode, ditambah tabel ambang abstain (definisi hit@k, recall@k, dan MRR milik <a href="../m28-embedding-vector-search/index.html#s-evaluasi-retrieval">M28</a>).</p>
+  <div class="code" data-lang="python" data-file="code/evaluasi_rag.py (inti)" data-verif="dijalankan" data-verif-note="tanpa model, &lt; 1 detik; keluaran lengkap di code/README.md">
+<script type="text/plain">
+def context_precision(rel):            # rel: daftar 0/1 menurut peringkat (definisi Ragas)
+    hits = 0; acc = 0.0
+    for k, r in enumerate(rel, 1):
+        if r: hits += 1; acc += hits / k
+    return acc / hits if hits else 0.0
+
+def peringkat_relevan(order, relevan):  # peringkat chunk relevan pertama (untuk hit@k dan MRR)
+    for r, cid in enumerate(order, 1):
+        if cid in relevan: return r
+    return None
+
+# untuk tiap metode dan tiap pertanyaan terjawab:
+r = peringkat_relevan(order[:20], relevan)          # hit@k = (r <= k), MRR = 1/r
+span3 = sum(any(b in teks[c] for c in order[:3]) for b in q["bukti"]) / len(q["bukti"])
+cp3 = context_precision([int(c in relevan) for c in order[:3]])
+</script>
+    <ol class="ann">
+      <li data-lines="1-5">Persis rumus Ragas: Precision@k hanya dijumlahkan di posisi relevan.</li>
+      <li data-lines="15">Recall span: fraksi span bukti yang utuh di 3 chunk teratas. Inilah metrik yang menangkap masalah Q07 (hit@1 naik, span 1/2).</li>
+    </ol>
+  </div>
+  <pre class="code-out">metode                  hit@1   hit@3   hit@5   MRR@20  span@3  CP@3    CP@5
+BM25                   0.8409  0.9318  1.0000  0.9023  0.9205  0.8826  0.8985
+dense granite-r2       0.7727  0.9545  1.0000  0.8625  0.9318  0.8523  0.8568
+RRF(BM25,dense) k=60   0.8409  1.0000  1.0000  0.9167  0.9886  0.9129  0.9129
+RRF top-20 + rerank    0.8864  1.0000  1.0000  0.9394  0.9886  0.9356  0.9356
+
+Rerank menaikkan chunk relevan pertama: 5 pertanyaan (Q05 2→1, Q07 2→1, Q08 2→1, Q09 3→1, Q14 2→1)
+Rerank menurunkannya: 3 pertanyaan (Q19 1→2, Q24 1→3, Q28 1→2)
+  multi-bukti Q07: top-3 sesudah rerank ['D02-02', 'D06-04', 'D02-01'] → span tercakup 1/2</pre>
+
+  <h3>Kumpulan uji</h3>
+  <p>Minimal: pertanyaan, span bukti atau ID chunk relevan, dan jawaban acuan. Campurkan jenis pertanyaan: korpus lab berisi 15 fakta, 14 angka, 9 parafrase, 3 multi-bukti, 3 bergantung waktu, dan 6 <b>pertanyaan tak terjawab</b>. Yang terakhir sering dilupakan, padahal tanpa itu sistem yang selalu menjawab terlihat bagus pada semua metrik retrieval. Aturan praktis: 40–100 pertanyaan cukup untuk membandingkan konfigurasi bila selisihnya besar; selisih kecil butuh lebih banyak pertanyaan dan uji berpasangan (statistiknya di <a href="../m40-evaluasi/index.html#s-statistik-eval">M40</a>).</p>
+
+  <h3>Juri model dan batasnya</h3>
+  <p>Faithfulness versi Ragas memakai LLM untuk memecah jawaban menjadi klaim dan memutuskan apakah tiap klaim didukung. Paper Ragas (Es dkk., 2023) menekankan evaluasi tanpa jawaban acuan. Tiga batas wajib diingat. Juri bisa salah pada angka dan negasi, persis kegagalan pemeriksa heuristik di lab. Skornya bergantung pada model juri dan prompt-nya. Juri harus dikalibrasi terhadap sampel label manusia sebelum dipercaya (bias juri dibahas di <a href="../m40-evaluasi/index.html#s-juri-model">M40</a>). Alat lain yang beredar: ARES, TruLens (<i>RAG triad</i>), DeepEval 4.3.7, RAGChecker.</p>
+  <div class="callout key">
+    <p>Urutan evaluasi yang berguna: (1) metrik retrieval berbasis label dulu, karena murah dan deterministik; (2) recall span atau klaim untuk pertanyaan multi-bukti; (3) faithfulness dan answer relevancy dengan juri yang sudah dicocokkan dengan label manusia; (4) laju abstain pada pertanyaan tak terjawab.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     9. RAG VS KONTEKS PANJANG
+     ===================================================================== -->
+<section class="sec" id="s-rag-vs-konteks-panjang" data-title="RAG vs konteks panjang">
+  <h2>RAG atau masukkan semuanya ke konteks panjang?</h2>
+  <p>Model 2026 menyediakan <span data-g="Context window">context window</span> sekitar satu juta token: Claude 4.6 ke atas 1M, GPT-6.x 1.050.000 dengan input maksimum 922.000, Gemini Carbon 1M <span class="claim" data-claim="resmi"></span>. Pertanyaan wajarnya: kenapa tidak taruh seluruh korpus di prompt, simpan di prompt cache, dan lupakan retrieval? Jawabannya perhitungan, bukan ideologi.</p>
+
+  <h3>Model biaya</h3>
+  <p>Notasi per pertanyaan: korpus \(D\) token, instruksi \(s\), pertanyaan \(q\), jawaban \(a\), RAG mengirim \(k\) chunk berukuran \(c\). Harga per token: input \(p_{in}\), output \(p_{out}\), tulis cache \(p_w\), baca cache \(p_r\), embedding \(p_e\). Dengan \(T\) token indeks (rumus chunking) dan \(Q\) pertanyaan:</p>
+  $$C_{\text{RAG}}(Q)=\underbrace{T\,p_e}_{\text{indeks, sekali}}+Q\left[(s+q+k\,c)\,p_{in}+a\,p_{out}\right]$$
+  $$C_{\text{LC}}(Q)=\underbrace{(s+D)\,p_w+q\,p_{in}+a\,p_{out}}_{\text{pertanyaan pertama: tulis cache}}+(Q-1)\left[(s+D)\,p_r+q\,p_{in}+a\,p_{out}\right]$$
+  <p>Rumus kedua menganggap semua pertanyaan datang selagi cache masih hangat. Biaya tambahan per pertanyaan berikutnya adalah \((s+D)\,p_r\) untuk konteks panjang lawan \((s+k\,c)\,p_{in}\) untuk RAG; suku \(q\,p_{in}+a\,p_{out}\) sama di kedua sisi. Samakan keduanya dan abaikan \(s\):</p>
+  $$D^*=\frac{k\,c\,p_{in}}{p_r}$$
+  <p>Korpus lebih besar dari \(D^*\): RAG lebih murah untuk setiap \(Q\). Korpus lebih kecil: sesudah biaya tulis cache awal terbayar, konteks panjang lebih murah per pertanyaan. Titik impas jumlah pertanyaan diturunkan dari \(C_{\text{LC}}(Q)&lt;C_{\text{RAG}}(Q)\). Hapus \(Q(q\,p_{in}+a\,p_{out})\) di kedua sisi, kumpulkan suku yang mengandung \(Q\):</p>
+  $$(s+D)(p_w-p_r)-T\,p_e\;&lt;\;Q\left[(s+k\,c)\,p_{in}-(s+D)\,p_r\right]\quad\Longrightarrow\quad Q^*=\lfloor X\rfloor+1,\qquad X=\frac{(s+D)(p_w-p_r)-T\,p_e}{(s+k\,c)\,p_{in}-(s+D)\,p_r}$$
+  <p>\(Q^*\) adalah bilangan bulat terkecil yang lebih besar dari \(X\), dan hanya ada bila penyebutnya positif (\(D&lt;D^*\)). <b>Cek angka</b> untuk Claude Sonnet 5.6 (input US$2, tulis cache 5 menit US$2,50, baca US$0,10, output US$10 per 1 juta token), \(D=20.000\), \(s=500\), \(k\,c=2.000\), \(T=D\), embedding US$0,02 per 1 juta: pembilang \(20.500\cdot2{,}4\cdot10^{-6}-20.000\cdot0{,}02\cdot10^{-6}=0{,}0488\); penyebut \(2.500\cdot2\cdot10^{-6}-20.500\cdot0{,}1\cdot10^{-6}=0{,}00295\); \(X=16{,}54\), jadi \(Q^*=17\): mulai pertanyaan ke-17, konteks panjang lebih murah. Pencarian brute force memberi angka yang sama. \(D^*\) untuk model ini: \(2.000\cdot2/0{,}10=40.000\) token.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th>D</th><th>RAG per tanya</th><th>LC hangat per tanya</th><th>LC tanya pertama</th><th>Q*</th><th>Total 100 tanya RAG / LC</th></tr></thead>
+      <tbody>
+        <tr><td>claude-sonnet-5-6</td><td>20.000</td><td>0,00810</td><td>0,00515</td><td>0,05435</td><td>17</td><td>0,81 / 0,56</td></tr>
+        <tr><td>claude-sonnet-5-6</td><td>50.000</td><td>0,00810</td><td>0,00815</td><td>0,12935</td><td>tidak pernah</td><td>0,81 / 0,94</td></tr>
+        <tr><td>claude-sonnet-5-6</td><td>800.000</td><td>0,00810</td><td>0,08315</td><td>2,00435</td><td>tidak pernah</td><td>0,83 / 10,24</td></tr>
+        <tr><td>claude-haiku-5-5</td><td>20.000</td><td>0,000405</td><td>0,00036</td><td>0,00272</td><td>44</td><td>0,041 / 0,038</td></tr>
+        <tr><td>claude-haiku-5-5</td><td>200.000</td><td>0,000405</td><td>0,0108</td><td>0,1261</td><td>tidak pernah</td><td>0,045 / 1,20</td></tr>
+        <tr><td>gpt-6.2-sol</td><td>800.000</td><td>0,00810</td><td>0,1648</td><td>4,0072</td><td>tidak pernah</td><td>0,83 / 20,32</td></tr>
+        <tr><td>gemini-4-neon</td><td>20.000</td><td>0,01215</td><td>0,00773</td><td>0,06615</td><td>14</td><td>1,22 / 0,83</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="src-date" data-sumber="dolar AS; s = 500, q = 50, a = 300, k = 5, c = 400, embedding US$0,02/1M; harga dari halaman harga resmi Anthropic, OpenAI, Google; dihitung code/biaya_rag_lc.py" data-tanggal="harga 24 Des 2026"></p>
+  <p>Baris Haiku 5.5 dan GPT-6.2 Sol pada \(D\) besar terkena <b>tarif konteks panjang</b>. Di OpenAI, "Above 272,000 input tokens, Long rates apply to all input and output tokens in that request": harga baca cache Sol naik dari 0,10 ke 0,20, input dari 2 ke 4, output dari 10 ke 15. Claude Haiku 5.5 naik 5× bila prompt melebihi 100.000 token (baca cache 0,01 → 0,05). Claude 4.6 ke atas selain Haiku 5.5 "include the full 1M token context window at standard pricing". Gemini 4 hanya punya cache implisit (tidak ada harga tulis terpisah), dan halaman harganya memperingatkan: "Starting January 12, 2027, cache writes on all Gemini 4 models cost 1.25x".</p>
+
+  <h3>Cache harus hangat</h3>
+  <p>Hitungan di atas menganggap setiap pertanyaan mengenai cache. Cache Anthropic bertahan 5 menit (atau 1 jam dengan harga tulis 2×) dan disegarkan setiap kali dipakai; cache OpenAI 30 menit secara default (tulis 1,25×) atau 12 jam (2,5×). Bila pertanyaan datang acak (proses Poisson) dengan laju \(\lambda\) per jam dan cache bertahan \(\tau\) jam, peluang pertanyaan berikutnya datang sebelum cache kedaluwarsa adalah</p>
+  $$h=1-e^{-\lambda\tau}$$
+  <p>Dua pertanyaan per jam dengan TTL 5 menit: \(h=1-e^{-2/12}=0{,}15\); dua belas per jam: 0,63; enam puluh per jam: 0,99; dua per jam dengan TTL 1 jam: 0,86. Asumsi Poisson adalah model sederhana, bukan perilaku vendor. Pertanyaan yang jarang dan acak membuat konteks panjang terus membayar harga tulis cache, sedangkan RAG tidak peduli. Dengan peluang hangat \(h\), biaya setiap pertanyaan sesudah yang pertama menjadi campuran \(h\cdot\text{hangat}+(1-h)\cdot\text{dingin}\). Untuk Sonnet 5.6 dan korpus 50.000 token, pertanyaan dingin US$0,129 dan hangat US$0,00815; pada dua pertanyaan per jam (\(h=0{,}15\)) rata-ratanya US$0,111, sehingga 100 pertanyaan berharga US$11,09, bukan US$0,94. RAG tetap US$0,81.</p>
+
+  <h3>Latensi dan mutu</h3>
+  <p>Tanpa cache, konteks panjang harus melakukan <span data-g="Prefill">prefill</span> seluruh \(D\) token setiap kali; waktunya sebanding dengan \(D\). Dengan cache, prefill bagian yang di-cache jauh lebih murah. RAG menambah langkah retrieval (embedding query, pencarian, rerank) tetapi prefill-nya hanya \(s+q+k\,c\). Vendor tidak menerbitkan kecepatan prefill per model di halaman yang dibuka riset, jadi kalkulator di bawah memakai asumsi berlabel.</p>
+  <p>Bukti mutu dari literatur, dengan kondisi berbeda yang tidak boleh digabung menjadi satu angka:</p>
+  <ul>
+    <li>Li dkk. (2024, EMNLP industry): "when resourced sufficiently, LC consistently outperforms RAG in terms of average performance. However, RAG's significantly lower cost remains a distinct advantage". Mereka mengusulkan Self-Route, yang merutekan query ke RAG atau konteks panjang berdasarkan refleksi model.</li>
+    <li>Leng dkk. (Databricks, 2024; 20 LLM, konteks 2.000–128.000 token): "only a handful of the most recent state of the art LLMs can maintain consistent accuracy at long context above 64k tokens". Model 2024.</li>
+    <li>Jin dkk. (2024): mutu naik lalu turun saat jumlah passage terambil bertambah, karena <i>hard negatives</i>; mengurutkan ulang passage membantu.</li>
+    <li>LaRA (Li dkk., 2025; 2.326 kasus uji, 11 LLM): pilihan terbaik "depends on a complex interplay of factors". Judulnya: No Silver Bullet.</li>
+  </ul>
+  <p>Konteks satu juta token adalah batas kapasitas, bukan jaminan mutu di seluruh panjangnya (<span data-g="Context rot">context rot</span>, <a href="../m27-prompting-konteks/index.html#s-kegagalan-konteks">M27</a>).</p>
+
+  <div class="lab" id="lab-rag-vs-panjang" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">RAG atau Masukkan Semuanya?</h3></div>
+    <p class="lab-goal">Kalkulator dua pendekatan dengan harga resmi bertanggal. <b>Yang harus disadari:</b> jawabannya bergantung angka. Korpus kecil dengan pertanyaan beruntun membuat konteks panjang ber-cache bisa menang; korpus besar membuat RAG menang telak; ambang tarif konteks panjang dan umur cache sering menjadi penentu.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="kum" aria-label="Biaya kumulatif RAG dan konteks panjang terhadap jumlah pertanyaan, dengan titik impas"></canvas>
+        <canvas data-role="perD" aria-label="Biaya per pertanyaan terhadap ukuran korpus, dengan garis D bintang dan pita tarif konteks panjang"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Model</span><select data-c="model" aria-label="Model"></select></label>
+        <label class="ctrl"><span>Ukuran korpus D (token)</span><span class="out" data-role="dOut"></span><input type="range" data-c="di" min="0" max="23" step="1" value="7" aria-label="Ukuran korpus"></label>
+        <label class="ctrl"><span>Jumlah pertanyaan Q</span><span class="out" data-role="qOut"></span><input type="range" data-c="qi" min="0" max="18" step="1" value="8" aria-label="Jumlah pertanyaan"></label>
+        <label class="toggle"><input type="checkbox" data-c="warm" checked> Anggap cache selalu hangat</label>
+        <label class="ctrl" data-role="lamCtrl" style="display:none"><span>Laju pertanyaan λ (per jam)</span><span class="out" data-role="lamOut"></span><input type="range" data-c="li" min="0" max="11" step="1" value="8" aria-label="Laju pertanyaan per jam"></label>
+        <div class="ctrl" data-role="ttlCtrl" style="display:none"><span>Umur cache</span><div class="seg" data-c="ttl"><button type="button" data-value="pendek" class="on">pendek</button><button type="button" data-value="panjang">panjang</button></div></div>
+        <details class="m29-adv">
+          <summary>Asumsi lanjutan</summary>
+          <label class="ctrl"><span>k chunk RAG</span><output></output><input type="range" data-c="k" min="1" max="20" step="1" value="5"></label>
+          <label class="ctrl"><span>Ukuran chunk c (token)</span><span class="out" data-role="ccOut"></span><input type="range" data-c="c" min="100" max="2000" step="100" value="400"></label>
+          <label class="ctrl"><span>Prefill (token/detik, asumsi)</span><span class="out" data-role="pfOut"></span><input type="range" data-c="pf" min="1000" max="50000" step="1000" value="10000"></label>
+          <label class="ctrl"><span>Percepatan bagian ber-cache (×, asumsi)</span><output></output><input type="range" data-c="sp" min="1" max="50" step="1" value="10"></label>
+          <label class="ctrl"><span>Retrieval + rerank RAG (detik)</span><output></output><input type="range" data-c="tr" min="0" max="3" step="0.1" value="1.2" data-fmt="f1"></label>
+          <small>Tetap: instruksi s = 500, pertanyaan q = 50, jawaban a = 300 token; embedding indeks text-embedding-3-small US$0,02 per 1 juta token.</small>
+        </details>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-role="src" data-sumber="harga: platform.claude.com, developers.openai.com, ai.google.dev (halaman harga resmi); latensi: asumsi berlabel, bukan angka vendor" data-tanggal="24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul data-role="notice">
+        <li>Default (Sonnet 5.6, D = 50.000, Q = 100): konteks panjang ber-cache US$0,00815 per pertanyaan, RAG US$0,0081: titik impas tidak pernah tercapai, karena D sedikit di atas D* = 40.000.</li>
+        <li>Turunkan D ke 20.000: Q* = 17. Naikkan ke 800.000: total 100 pertanyaan US$0,826 (RAG) lawan US$10,24 (konteks panjang).</li>
+        <li>Pilih gpt-6.2-sol pada D = 800.000: prompt melewati 272.000 token, tarif Long berlaku untuk seluruh permintaan, total konteks panjang US$20,32.</li>
+        <li>Kembali ke D = 50.000, matikan "cache selalu hangat", dan turunkan λ ke 2 per jam (umur cache pendek, 5 menit): cache hangat hanya ±15% waktu, konteks panjang membayar harga tulis cache hampir di setiap pertanyaan, dan totalnya melonjak dari US$0,936 ke US$11,09.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Kapan masing-masing unggul</h3>
+  <div class="grid-3">
+    <div class="card"><h4>Konteks panjang + cache</h4><p>Korpus kecil (kira-kira di bawah \(D^*\)), pertanyaan beruntun dalam satu sesi, tugas yang butuh pandangan menyeluruh (merangkum, membandingkan seluruh dokumen), dan bila pipeline retrieval belum ada.</p></div>
+    <div class="card"><h4>RAG</h4><p>Korpus besar atau terus tumbuh, banyak pengguna dengan izin akses berbeda, kebutuhan sitasi per potongan, dan pertanyaan jarang atau acak sehingga cache dingin.</p></div>
+    <div class="card"><h4>Hibrida</h4><p>Self-Route, atau RAG untuk mempersempit ke beberapa dokumen lalu konteks panjang untuk membaca dokumen terpilih secara utuh. Sering paling masuk akal.</p></div>
+  </div>
+  <div class="callout warn" data-label="Miskonsepsi: konteks panjang membuat RAG usang">
+    <p>Tiga bantahan berangka. Biaya: pada korpus 800.000 token dan 100 pertanyaan, RAG ±US$0,83 lawan konteks panjang ber-cache ±US$10,24 (Sonnet 5.6) atau ±US$20,32 (GPT-6.2 Sol, tarif Long). Batas fisik: korpus perusahaan sering jauh melampaui satu juta token. Mutu: akurasi menurun di konteks sangat panjang pada banyak model (Leng dkk., 2024). Sebaliknya juga benar: untuk korpus 20.000 token yang ditanya terus-menerus, membangun pipeline RAG bisa menjadi rekayasa berlebihan.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     10. KEGAGALAN RAG
+     ===================================================================== -->
+<section class="sec" id="s-kegagalan-rag" data-title="Pola kegagalan">
+  <h2>Tujuh titik gagal dan cara mendiagnosisnya</h2>
+  <p>Barnett, Kurniawan, Thudumu, Brannelly &amp; Abdelrazek (2024) merangkum pengalaman membangun tiga sistem RAG (riset, pendidikan, biomedis) menjadi tujuh titik gagal. Tabel berikut memetakan setiap titik ke tahap pipeline dan ke contoh nyata di korpus lab.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>FP</th><th>Nama (persis)</th><th>Tahap</th><th>Contoh di korpus lab</th><th>Cara mendiagnosis</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>Missing Content</td><td>korpus</td><td>Q45 parkir motor, Q48 laptop</td><td>pertanyaan tak terjawab di set uji; ukur laju abstain</td></tr>
+        <tr><td>2</td><td>Missed the Top Ranked Documents</td><td>cari, rerank</td><td>Q24: chunk e-book turun ke peringkat 3 sesudah rerank</td><td>hit@k dengan label bukti; lihat peringkat chunk emas</td></tr>
+        <tr><td>3</td><td>Not in Context — Consolidation strategy Limitations</td><td>rerank, susun prompt</td><td>Q07: D02-00 peringkat 2 sesudah RRF, peringkat 14 sesudah rerank, tidak masuk prompt</td><td>bandingkan kandidat dengan isi prompt akhir</td></tr>
+        <tr><td>4</td><td>Not Extracted</td><td>generasi</td><td>Q35: chunk renovasi ada di prompt, model menjawab "Di ruang anak."</td><td>beri konteks emas langsung; faithfulness</td></tr>
+        <tr><td>5</td><td>Wrong Format</td><td>generasi</td><td>8 dari 10 jawaban tanpa sitasi walau diminta</td><td>validasi format dan sitasi otomatis</td></tr>
+        <tr><td>6</td><td>Incorrect Specificity</td><td>generasi</td><td>Q40: "Tidak boleh" tanpa pengecualian hewan pendamping</td><td>rubrik jawaban acuan</td></tr>
+        <tr><td>7</td><td>Incomplete</td><td>generasi</td><td>Q19: menyalin aturan denda umum, melewatkan Desember Membaca</td><td>context recall + kelengkapan klaim</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Empat masalah lain tidak ada di daftar Barnett tetapi sama pentingnya: <b>konflik versi</b> (Q17, Q18: reranker memilih aturan 2024), <b>batas chunk</b> (bukti terbelah, bagian chunking), <b>izin akses</b> (dokumen yang tidak boleh dilihat pengguna ikut terambil), dan <b>injeksi lewat dokumen</b>: teks di dalam dokumen yang berisi instruksi untuk model. Pertahanannya dibahas di <a href="../m43-safety-regulasi/index.html#s-jailbreak-injeksi">M43</a>; prinsip dasarnya, isi dokumen diperlakukan sebagai data, bukan perintah.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 900 340" role="img" aria-label="Peta titik gagal: tujuh penanda FP1 sampai FP7 dan empat penanda tambahan pada tahap pipeline RAG, masing-masing dengan contoh dari korpus lab">
+      <defs><marker id="m29-ah6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <g data-tip="<b>Korpus</b>"><rect class="box ext" x="10" y="140" width="104" height="50" rx="10"/><text class="t" x="62" y="170" text-anchor="middle">Korpus</text></g>
+      <g data-tip="<b>Chunk</b>"><rect class="box cyan" x="138" y="140" width="104" height="50" rx="10"/><text class="t" x="190" y="170" text-anchor="middle">Chunk</text></g>
+      <g data-tip="<b>Indeks</b>"><rect class="box violet" x="266" y="140" width="104" height="50" rx="10"/><text class="t" x="318" y="170" text-anchor="middle">Indeks</text></g>
+      <g data-tip="<b>Cari</b>"><rect class="box violet" x="394" y="140" width="104" height="50" rx="10"/><text class="t" x="446" y="170" text-anchor="middle">Cari</text></g>
+      <g data-tip="<b>Urutkan ulang</b>"><rect class="box green" x="522" y="140" width="104" height="50" rx="10"/><text class="t" x="574" y="170" text-anchor="middle">Rerank</text></g>
+      <g data-tip="<b>Susun prompt</b>"><rect class="box yellow" x="650" y="140" width="104" height="50" rx="10"/><text class="t" x="702" y="170" text-anchor="middle">Prompt</text></g>
+      <g data-tip="<b>Generasi</b>"><rect class="box acc" x="778" y="140" width="112" height="50" rx="10"/><text class="t" x="834" y="170" text-anchor="middle">Generasi</text></g>
+      <path class="ln" d="M114 165H136" marker-end="url(#m29-ah6)"/><path class="ln" d="M242 165H264" marker-end="url(#m29-ah6)"/><path class="ln" d="M370 165H392" marker-end="url(#m29-ah6)"/><path class="ln" d="M498 165H520" marker-end="url(#m29-ah6)"/><path class="ln" d="M626 165H648" marker-end="url(#m29-ah6)"/><path class="ln" d="M754 165H776" marker-end="url(#m29-ah6)"/>
+      <g data-tip="<b>FP1 Missing Content</b><br>Q45 parkir motor, Q48 laptop: jawabannya tidak ada di korpus."><circle class="f-red" cx="62" cy="60" r="16"/><text class="t" x="62" y="65" text-anchor="middle" style="fill:var(--bg)">1</text><text class="s" x="62" y="96" text-anchor="middle">Q45, Q48</text><path class="ln red" d="M62 104V138"/></g>
+      <g data-tip="<b>FP2 Missed the Top Ranked Documents</b><br>Q24: chunk e-book turun ke peringkat 3."><circle class="f-red" cx="490" cy="60" r="16"/><text class="t" x="490" y="65" text-anchor="middle" style="fill:var(--bg)">2</text><text class="s" x="490" y="96" text-anchor="middle">Q24</text><path class="ln red" d="M490 104L520 138"/></g>
+      <g data-tip="<b>FP3 Not in Context</b><br>Q07: D02-00 terdorong dari peringkat 2 ke 14."><circle class="f-red" cx="638" cy="60" r="16"/><text class="t" x="638" y="65" text-anchor="middle" style="fill:var(--bg)">3</text><text class="s" x="638" y="96" text-anchor="middle">Q07</text><path class="ln red" d="M638 104V138"/></g>
+      <g data-tip="<b>FP4–FP7 di generasi</b><br>4 Not Extracted (Q35) · 5 Wrong Format (8/10 tanpa sitasi) · 6 Incorrect Specificity (Q40) · 7 Incomplete (Q19)"><circle class="f-red" cx="790" cy="60" r="14"/><text class="t" x="790" y="65" text-anchor="middle" style="fill:var(--bg)">4</text><circle class="f-red" cx="822" cy="60" r="14"/><text class="t" x="822" y="65" text-anchor="middle" style="fill:var(--bg)">5</text><circle class="f-red" cx="854" cy="60" r="14"/><text class="t" x="854" y="65" text-anchor="middle" style="fill:var(--bg)">6</text><circle class="f-red" cx="886" cy="60" r="14"/><text class="t" x="886" y="65" text-anchor="middle" style="fill:var(--bg)">7</text><text class="s" x="838" y="96" text-anchor="middle">Q35 · sitasi · Q40 · Q19</text><path class="ln red" d="M838 104V138"/></g>
+      <g data-tip="<b>Tambahan: injeksi lewat dokumen</b><br>Teks berisi instruksi di dalam korpus; perlakukan isi dokumen sebagai data."><rect class="f-orange" x="44" y="232" width="36" height="24" rx="6"/><text class="s" x="62" y="276" text-anchor="middle">injeksi</text><path class="ln yellow" d="M62 230V192"/></g>
+      <g data-tip="<b>Tambahan: batas chunk</b><br>Bukti terbelah di batas chunk (bagian chunking)."><rect class="f-orange" x="172" y="232" width="36" height="24" rx="6"/><text class="s" x="190" y="276" text-anchor="middle">batas chunk</text><path class="ln yellow" d="M190 230V192"/></g>
+      <g data-tip="<b>Tambahan: izin akses</b><br>Dokumen yang tidak boleh dilihat pengguna ikut terambil; saring sebelum ranking."><rect class="f-orange" x="364" y="232" width="36" height="24" rx="6"/><text class="s" x="382" y="276" text-anchor="middle">izin akses</text><path class="ln yellow" d="M382 230L382 192"/></g>
+      <g data-tip="<b>Tambahan: konflik versi</b><br>Q17, Q18: reranker memilih aturan 2024. Tangani dengan metadata tanggal/status."><rect class="f-orange" x="556" y="232" width="36" height="24" rx="6"/><text class="s" x="574" y="276" text-anchor="middle">versi: Q17, Q18</text><path class="ln yellow" d="M574 230V192"/></g>
+      <text class="s" x="10" y="322">Lingkaran merah: tujuh titik gagal Barnett dkk. · kotak jingga: masalah tambahan yang wajib diuji.</text>
+    </svg>
+    <figcaption><b>Gambar 29.6.</b> Peta titik gagal pada pipeline, dengan contoh dari korpus lab. Diadaptasi dari Barnett dkk. (2024).</figcaption>
+  </figure>
+
+  <h3>Prosedur diagnosis, dari hulu ke hilir</h3>
+  <ol class="steps">
+    <li><b>Apakah jawabannya ada di korpus?</b> Bila tidak, ini FP1: yang benar adalah abstain.</li>
+    <li><b>Apakah chunk emas masuk kandidat \(n\) teratas?</b> Bila tidak: periksa chunking, istilah, dan query (rewriting, hybrid).</li>
+    <li><b>Apakah chunk emas masuk \(k\) teratas dan prompt?</b> Bila tidak: periksa rerank, \(k\), dan tanggal dokumen; coba tanpa rerank.</li>
+    <li><b>Dengan konteks emas diberikan langsung, apakah model menjawab benar?</b> Satu eksperimen ini memisahkan masalah retrieval dari masalah generasi. Bila tetap salah: ganti model, instruksi, atau urutan.</li>
+    <li><b>Apakah setiap kalimat didukung?</b> Bila jawaban benar tetapi sitasi hilang atau salah: validasi format, pakai fitur sitasi API.</li>
+  </ol>
+  <p>Catat setiap perubahan dengan metrik pada kumpulan uji yang sama, sebelum dan sesudah. Satu atau dua contoh yang membaik bukan bukti.</p>
+  <div class="callout warn" data-label="Miskonsepsi: cukup tambah vector database, masalah selesai">
+    <p>Vector database hanya stasiun indeks dan pencarian, satu dari sembilan stasiun di tabel bagian pipeline. Chunking, metadata dan tanggal, rerank, prompt, dan generasi masing-masing bisa gagal. Di korpus lab, dari lima jawaban model yang salah, hanya satu (Q07) yang berakar di retrieval, dan itu pun karena reranker menurunkan chunk yang sebenarnya sudah ditemukan. Untuk korpus berisi ribuan dokumen, pencarian eksak di memori atau BM25 biasa sudah cukup cepat (<a href="../m28-embedding-vector-search/index.html#s-vector-db">M28</a>).</p>
+  </div>
+  <div class="callout industry">
+    <p>Kebiasaan tim yang matang: untuk setiap pertanyaan gagal, cetak 20 kandidat dengan skor BM25, dense, RRF, rerank, dan label relevan dalam satu tabel (persis format aset lab ini). Pola kegagalannya biasanya terlihat dalam beberapa menit. RAG terkelola (OpenAI file search, Gemini File Search) memindahkan chunking dan indeks ke vendor: cepat dibangun, tetapi chunking, model embedding, dan reranker tidak sepenuhnya bisa diatur, dan evaluasi tetap tanggung jawabmu.</p>
+  </div>
+</section>
+
+<!-- =====================================================================
+     11. PROYEK llm_mini
+     ===================================================================== -->
+<section class="sec" id="s-proyek-rag" data-title="Proyek: rag.py">
+  <h2>Proyek <code>llm_mini</code>: <code>rag.py</code></h2>
+  <p>Modul ini mengisi <code>project/llm_mini/rag.py</code>, berkas yang nanti dipakai capstone M46. Isinya pipeline mini yang sama dengan lab, ditulis dengan pustaka standar dan numpy saja: <code>chunk_tetap</code> dan <code>chunk_struktur</code> (identik dengan lab), <code>jumlah_chunk</code> dan <code>token_indeks</code> (rumus \(N\) dan \(T\)), <code>chunks_korpus</code> (46 chunk acuan berlabel ID dan tanggal), <code>IndeksRAG</code> (BM25, cosine, dan RRF dari <code>retrieval.py</code> milik M28), <code>susun_prompt</code>, <code>cek_dukungan</code>, dan <code>generator_tiruan</code>. Generator tiruan bukan LLM: ia memilih kalimat chunk yang paling banyak berbagi token isi dengan pertanyaan, lalu menambahkan sitasi; bila tumpang-tindihnya di bawah ambang, ia abstain. Tujuannya menguji pipeline tanpa model.</p>
+  <p>Satu catatan tentang BM25. Proyek memakai BM25 resmi kursus dari M28 (varian Lucene, token minimal dua karakter), sedangkan lab mengikuti resep pengukuran riset (faktor \(k_1+1\), token satu huruf ikut). Skalanya berbeda, peringkatnya hampir sama: dengan <code>retrieval.py</code> M28, chunk teratas kedua resep sama untuk 44 dari 44 pertanyaan terjawab (hit@1 0,841, hit@3 0,932 untuk keduanya).</p>
+  <div class="code" data-lang="python" data-file="code/contoh_proyek.py (inti)" data-verif="dijalankan">
+<script type="text/plain">
+import json
+from llm_mini import rag
+
+S = json.load(open(ROOT / "research" / "data" / "R29-rag.json", encoding="utf-8"))   # ROOT = folder kursus
+ch = {c["id"]: c for c in rag.chunks_korpus(S["korpus_arunika"]["dokumen"])}
+Q = {q["id"]: q["q"] for q in S["pertanyaan_uji"]["pertanyaan"]}
+top3 = {"Q25": ["D04-03", "D04-00", "D04-04"],          # 3 chunk teratas sesudah rerank (aset rag-praterhitung)
+        "Q46": ["D01-00", "D04-03", "D02-01"],
+        "Q49": ["D05-04", "D05-05", "D02-02"]}
+for qid, ids in top3.items():
+    kon = [ch[i] for i in ids]
+    jawab = rag.generator_tiruan(Q[qid], kon)
+    cek = rag.cek_dukungan(jawab, {c["id"]: c["text"] for c in kon})
+    print(qid, "->", jawab, "|", cek[0]["label"])
+</script>
+    <ol class="ann">
+      <li data-lines="12">Generator tiruan: deterministik, mengutip chunk sumber kalimatnya.</li>
+      <li data-lines="13">Pemeriksa dukungan yang sama dengan lab; aturan abstain aktif.</li>
+    </ol>
+  </div>
+  <pre class="code-out">Q25 -> Wi-Fi gratis tersedia di seluruh gedung dengan nama jaringan Arunika-Publik [D04-03]. | didukung
+Q46 -> Perpustakaan Kota Arunika adalah perpustakaan umum milik Pemerintah Kota Arunika [D01-00]. | didukung
+Q49 -> Tidak ada di dokumen. | abstain</pre>
+  <p>Baris Q46 adalah pelajaran kecil yang sama dengan seluruh modul: tumpang-tindih leksikal 3/6 (perpustakaan, kota, arunika) melewati ambang, jawabannya setia pada chunk, dan pemeriksa dukungan bilang didukung. Tetapi pertanyaannya tentang nama kepala perpustakaan, dan jawabannya tidak ada di korpus. Uji proyek ada di <code>project/tests/test_rag.py</code> (kurang dari satu detik, tanpa model dan tanpa jaringan).</p>
+</section>
+
+<!-- =====================================================================
+     LATIHAN & RINGKASAN
+     ===================================================================== -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 29.1 — Chunking di atas kertas, lalu di lab</h3>
+    <div class="meta">±25 menit · kertas + Lab Ukuran Chunk</div>
+    <p>Hitung \(N\) dan \(T\) untuk korpus lab sebagai satu dokumen: \(D = 2.988\) token, \(c = 200\), \(o = 50\). Lalu cari di lab chunking konfigurasi dengan temuan@3 ≥ 0,9 dan kata prompt paling sedikit. Tulis satu paragraf: kompromi apa yang kamu pilih dan kenapa.</p>
+    <div class="accept"><b>Kriteria selesai:</b> \(N = 20\) dan \(T = 3.938\) (cocokkan dengan tabel rumus); konfigurasi pilihan disebut lengkap (mode, c, o, judul) beserta temuan@3, kata prompt, dan kata indeks dari readout.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 29.2 — Audit reranker</h3>
+    <div class="meta">±30 menit · Lab Ambil Banyak, Urutkan Ulang · Python opsional</div>
+    <p>Temukan semua pertanyaan yang peringkat chunk relevan pertamanya turun sesudah rerank (sumber RRF, n = 20). Lalu rancang satu aturan berbasis metadata untuk Q17 dan Q18: chunk yang digantikan dokumen lebih baru diturunkan ke bawah daftar. Hitung ulang hit@1 RRF + rerank untuk 44 pertanyaan dengan aturan itu (dengan tangan dari tabel kandidat, atau dengan memodifikasi <code>code/evaluasi_rag.py</code>).</p>
+    <div class="accept"><b>Kriteria selesai:</b> daftar berisi Q19, Q24, Q28 (Q17 dan Q18 tetap di peringkat 2); aturanmu menaikkan D09-00 ke peringkat 1 untuk Q17 dan Q18 tanpa merusak Q20 dan Q21, yang buktinya justru ada di D03-02 (pengumuman 2026 menulis "Ketentuan lain dalam peraturan tersebut tetap berlaku"); hit@1 baru dilaporkan dan dibandingkan dengan 0,886.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 29.3 — Tebing tarif konteks panjang</h3>
+    <div class="meta">±15 menit · kertas + kalkulator</div>
+    <p>Untuk Claude Haiku 5.5 dengan \(s = 500\), \(q = 50\), \(a = 300\), hitung biaya pertanyaan pertama konteks panjang untuk korpus 90.000 dan 110.000 token. Jelaskan kenapa biayanya melonjak lebih dari 6× padahal korpusnya hanya bertambah 22%.</p>
+    <div class="accept"><b>Kriteria selesai:</b> US$0,0115 dan US$0,0698 (cocokkan dengan kalkulator); penjelasan menyebut ambang 100.000 token dan tarif yang berlaku untuk seluruh permintaan (input 0,10 → 0,50; tulis cache 0,125 → 0,625; output 0,50 → 2,50).</div>
+  </div>
+</section>
+
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>RAG memindahkan pengetahuan dari bobot ke teks yang dicari saat pertanyaan datang. Dalam rumus Lewis dkk., mutu retriever masuk sebagai faktor perkalian: dokumen salah, jawaban salah.</li>
+      <li>Pipeline punya dua fase (indeks dan query) dan sembilan stasiun. Mutu jawaban dibatasi tahap terlemah; di korpus lab hanya 1 dari 5 jawaban salah yang berakar di retrieval.</li>
+      <li>Chunking: \(N = 1 + \lceil (D-c)/(c-o)\rceil\), \(T = D + (N-1)\,o\). Chunk kecil memotong bukti; chunk besar memboroskan token; tumpang-tindih menaikkan biaya indeks. Chunk yang mengikuti struktur dokumen sering memberi kompromi terbaik.</li>
+      <li>Ambil banyak, urutkan ulang: rerank menaikkan hit@1 0,841 → 0,886 di lab, tetapi skornya bukan peluang, tidak mengenal tanggal, dan bisa mendorong bukti kedua keluar. Konflik versi ditangani metadata.</li>
+      <li>Sitasi valid tidak sama dengan klaim didukung, dan kemiripan tinggi tidak sama dengan jawaban. Periksa dukungan per kalimat dan sertakan pertanyaan tak terjawab di kumpulan uji.</li>
+      <li>Evaluasi dua tingkat: context precision dan recall untuk retrieval; faithfulness dan answer relevancy untuk jawaban. Faithfulness mengukur kesetiaan pada konteks, bukan kebenaran.</li>
+      <li>RAG lawan konteks panjang adalah perhitungan: \(D^* = k\,c\,p_{in}/p_r\), titik impas \(Q^*\), tarif konteks panjang, dan umur cache menentukan pemenangnya.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, dan durasi dicek dengan <code>tools/yt-verify.mjs</code> (24 dan 25 Des 2026). Belum ada video terverifikasi tentang contextual retrieval, evaluasi RAG, atau RAG lawan konteks panjang 2026; video penjelasan kursus <code>v-alur-rag</code> direncanakan untuk mengisi celah itu.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/models/korpus-mini-id.js"></script>
+<script src="../../assets/models/rag-praterhitung.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

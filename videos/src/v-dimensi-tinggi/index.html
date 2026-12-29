@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Dimensi tinggi: panah acak hampir selalu tegak lurus</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../papan/video.css">
+</head>
+<body>
+<div id="root" data-composition-id="v-dimensi-tinggi" data-width="1920" data-height="1080" data-duration="ucap">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0"></canvas>
+  <div class="kick clip" data-start="0"><b>M02</b><span>Generative AI Engineering</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="dialog.js"></script>
+<script src="contoh.js"></script>
+<script src="data.js"></script>
+<script src="../papan/takarir.js"></script>
+<script src="../papan/kit.js"></script>
+<script src="../papan/papan.js"></script>
+<script>
+const { g, C, S, E, p, pada, saat, lapis, redup, judul, txt, txt2, kotak, garis, bulat, pil, campur, satu, penutup, seg, lerp, clamp, id, lebar } = Papan;
+/* Warna tetap: biru muda = panah pertama, merah muda = panah kedua (yang acak), hijau = hampir tegak lurus, kuning = kue (kuadrat angka-angkanya), ungu = pasangan lain, merah = melewati 0,2. */
+const SATU = C.cyan, DUA = C.acc, TEGAK = C.gre, KUE = C.yel, LAIN = C.vio, LEWAT = C.red;
+
+/* ---------- hitungan: data.js dibuat data.py, simulasi yang sama dengan tabel "Hasil simulasi" di M02 ---------- */
+const M = DATA.d, DD = [2, 3, 10, 100, 768], rad = Math.PI / 180, der = (c) => Math.acos(c) / rad, cosd = (a) => Math.cos(a * rad), sind = (a) => Math.sin(a * rad);
+const ribu = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'), persen = (u, d = 1) => id(100 * u, d) + '%', B0 = [0.6, 0.8], SUDUT_B = der(B0[0]), UW = M[768].uw, WAKIL = UW[0], SUDUT_W = der(WAKIL), SUDUT_01 = der(M[768].cos01), LEMPAR = M[2].lempar;
+const BATAS = UW.reduce((o, v) => (o.push(o[o.length - 1] + v * v), o), [0]), TOTAL = BATAS[768]; // batas potongan kue 768 angka
+window.UJI = { pasangan: DATA.pasangan, rumusPasangan: (DATA.N * (DATA.N - 1)) / 2, tabel: DD.map((d) => ({ d, potongKue: 1 / d, akar: 1 / Math.sqrt(d), terukur: M[d].sd, hampirTegakLurus: persen(M[d].dekat, 2), lewat02: persen(M[d].lewat02 / DATA.pasangan, 2), nLewat02: M[d].lewat02, maks: M[d].maks, sudutTerkecil: M[d].sudutMin, sudutBiasa: der(1 / Math.sqrt(d)), jumlahHist: M[d].hist.reduce((a, b) => a + b, 0) })),
+  lemparan: LEMPAR, kuadrat: B0.map((v) => v * v), jumlahKuadrat: B0[0] ** 2 + B0[1] ** 2, sudutB: SUDUT_B, panahWakil: M[768].wakil, angkaPertama: WAKIL, kuadratnya: WAKIL ** 2, sudutWakil: SUDUT_W, jumlahKue768: TOTAL, cosPasanganPertama: M[768].cos01, sudutPasanganPertama: SUDUT_01, batasHampir: [der(0.1), der(-0.1)], kipas768: [M[768].kipas[0], M[768].kipas[239]], dibaca: [1 + B0[0], 1 + 1 / Math.sqrt(768)], gpt2: [50257, 768] };
+
+/* ---------- alat gambar ---------- */
+/** nilai yang berpindah bertahap: mulai v, lalu [[detik, nilai baru, lama], …] */
+const gerak = (t, v, L) => { for (const [a, b, lama = 0.6] of L) v = lerp(v, b, seg(t, a, a + lama)); return v; };
+const KIRI = { cx: 510, cy: 700, R: 400 }, KANAN = { cx: 1410, cy: 700, R: 400 }, ujung = (P, a, r = P.R) => [P.cx + r * cosd(a), P.cy - r * sind(a)];
+/** busur derajat; ujungnya = tulis 0° dan 180° di bawah garis alas */
+const busur = (P, { al = 1, ujungnya = 1 } = {}) => redup(al, () => { g.beginPath(); g.arc(P.cx, P.cy, P.R, Math.PI, 2 * Math.PI); g.closePath(); g.fillStyle = '#10141d'; g.fill(); g.strokeStyle = C.line; g.lineWidth = 3; g.stroke();
+  for (let a = 0; a <= 180; a += 10) garis(...ujung(P, a, P.R - (a % 30 ? 13 : 24)), ...ujung(P, a, P.R - 3), { col: a % 30 ? C.line : C.mut, lw: 2 });
+  [30, 60, 90, 120, 150].forEach((a) => txt(a + '°', P.cx + (P.R + 36) * cosd(a), P.cy - (P.R + 24) * sind(a) + 8, { sz: 23, a: 'center', col: C.mut, mono: 1 })); if (ujungnya) [[0, 'right', P.R], [180, 'left', -P.R]].forEach(([a, r, x]) => txt(a + '°', P.cx + x, P.cy + 32, { sz: 23, a: r, col: C.mut, mono: 1 })); });
+const baji = (P, a, b, col, al, r = P.R - 4) => redup(al, () => { g.fillStyle = col; g.beginPath(); g.moveTo(P.cx, P.cy); g.arc(P.cx, P.cy, r, -b * rad, -a * rad); g.closePath(); g.fill(); });
+const lengkung = (P, a, b, r, { col = C.ink, lw = 5, al = 1 } = {}) => redup(al, () => { if (Math.abs(b - a) < 0.5) return; g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); g.arc(P.cx, P.cy, r, -Math.max(a, b) * rad, -Math.min(a, b) * rad); g.stroke(); });
+/** panah berkepala runcing */
+const anak = (x1, y1, x2, y2, { col = C.ink, lw = 9, kepala = 36, al = 1 } = {}) => redup(al, () => { const n = Math.hypot(x2 - x1, y2 - y1); if (n < 6) return; const a = (x2 - x1) / n, b = (y2 - y1) / n, k = Math.min(kepala, n * 0.6), x = x2 - a * k, y = y2 - b * k; garis(x1, y1, x + a * 4, y + b * 4, { col, lw }); g.fillStyle = col; g.beginPath(); g.moveTo(x2, y2); g.lineTo(x - b * k * 0.42, y + a * k * 0.42); g.lineTo(x + b * k * 0.42, y - a * k * 0.42); g.closePath(); g.fill(); });
+const panahDi = (P, a, col, { u = 1, al = 1, lw = 9, r = P.R - 6 } = {}) => anak(P.cx, P.cy, ...ujung(P, a, r * u), { col, lw, al });
+/** kipas panah acak: K = sudut tiap panah; tumbuh(k) = panjang relatifnya */
+const kipas = (P, K, { al = 1, hijau = 0, tumbuh = () => 1 } = {}) => redup(al, () => { const dekat = campur(DUA, TEGAK, hijau); K.forEach((a, k) => { const u = tumbuh(k); if (u <= 0.02) return; const col = Math.abs(cosd(a)) < 0.1 ? dekat : DUA, [x, y] = ujung(P, a, (P.R - 7) * u); garis(P.cx, P.cy, x, y, { col, lw: 2, al: 0.3 }); bulat(x, y, 4.5, { isi: col, al: 0.85 }); }); });
+/** tahap s = 0…4 di antara d = 2, 3, 10, 100, 768 */
+const antara = (s, f) => { const i = Math.min(DD.length - 2, Math.floor(s)), u = s - i, a = f(DD[i], i), b = f(DD[i + 1], i + 1); return Array.isArray(a) ? (u < 1e-6 ? a : a.map((v, k) => lerp(v, b[k], u))) : lerp(a, b, u); };
+/** histogram cosine; tingginya diskalakan per dimensi supaya bentuknya terbaca */
+const PETAK_L = { x: 110, y: 236, w: 800, t: 460 }, PETAK_R = { x: 1010, y: 236, w: 800, t: 460 }, kx = (K, c) => K.x + ((c + 1) / 2) * K.w, SKALA = [130, 130, 120, 75, 40];
+const sumbu = (K, al = 1) => redup(al, () => { kotak(K.x, K.y, K.w, K.t, { isi: '#10141d', tepi: C.line, lw: 2, r: 10 }); [[-1, '−1', 'berlawanan', 'left'], [0, '0', 'tegak lurus', 'center'], [1, '1', 'searah', 'right']].forEach(([v, s, n, a]) => { garis(kx(K, v), K.y + K.t, kx(K, v), K.y + K.t + 9, { col: C.mut, lw: 2 }); txt(s, kx(K, v), K.y + K.t + 38, { sz: 28, a, mono: 1, col: C.ink2 }); txt(n, kx(K, v), K.y + K.t + 72, { sz: 26, a, col: C.mut }); }); txt('cosine', kx(K, 0.56), K.y + K.t + 38, { sz: 26, a: 'center', col: C.mut }); });
+const tumpuk = (K, H, warna, u = 1) => H.forEach((h, k) => { const c = -1 + (k + 0.5) / 50; if (h * u < 0.6) return; g.fillStyle = warna(c); g.fillRect(K.x + k * 8 + 0.5, K.y + K.t - h * u - 1, 7, h * u); });
+const rapi = (v) => id(v, Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1), centang = (x, y, u = 1, k = 1) => Papan.alur([[x - 15 * k, y], [x - 4 * k, y + 12 * k], [x + 17 * k, y - 14 * k]], { col: TEGAK, lw: 7, al: u });
+
+/* ---------- busur kiri: benda yang sama dari awal sampai akhir ---------- */
+judul('Dua panah, arah acak', 0, 1);
+judul('Bagaimana di 768 dimensi?', 2, 3);
+judul('Dimensi = banyaknya angka', 4, 5);
+judul('Cosine: kalikan, lalu jumlahkan', 6, 6);
+judul('Ukur hampir dua juta pasangan', 7, 7);
+judul('Makin banyak dimensi, makin tegak lurus', 8, 10);
+judul('Sebabnya: satu kue dibagi ke semua angka', 11, 14);
+judul('Dari potongan kue ke cosine', 15, 17);
+judul('Cosine yang biasa: akar dari satu per d', 18, 20);
+const tahap = (t) => gerak(t, 0, [[saat(9, 'tiga') - 0.35, 1, 0.6], [saat(9, 'persen') + 0.45, 2, 0.5], [saat(9, 'persen') + 0.95, 3, Math.max(0.3, saat(9, 'seratus') + 0.3 - saat(9, 'persen') - 0.95)], [S(10) - 0.1, 4, saat(10, 'delapan') + 0.3 - S(10)]]);
+const T_KISI = saat(14, 'tujuh') - 0.3, SUDUT_A = 62; // saat busurnya diganti kisi 768 angka; kemiringan panah pertama sebelum diputar
+lapis(0, 26, (t) => {
+  const ada = gerak(t, 1, [[T_KISI - 0.2, 0, 0.5], [S(15) - 0.65, 1, 0.5], [S(21) - 0.6, 0, 0.5], [S(23) - 0.5, 1, 0.5]]); if (ada < 0.004) return;
+  redup(ada, () => {
+    const P = KIRI, sumbuCos = Math.min(seg(t, S(6) - 0.3, S(6) + 0.2), 1 - seg(t, S(7) - 0.5, S(7) - 0.1)); busur(P, { ujungnya: sumbuCos < 0.5 });
+    /* sudut tiap panah */
+    const lempar = saat(0, 'dilempar') - 0.1, aA = gerak(t, 0, [[S(14), SUDUT_A, 0.01], [saat(15, 'putar'), 0, Math.max(1, saat(15, 'kanan') + 0.3 - saat(15, 'putar'))]]);
+    const aB = gerak(t, 20, [[lempar, 172, 0.45], [lempar + 0.45, LEMPAR[0], 0.5], [saat(1, 'searah') - 0.25, LEMPAR[4], 0.4], [saat(1, 'berlawanan') - 0.2, LEMPAR[5], 0.45], [saat(1, 'miring') - 0.2, LEMPAR[1], 0.4], [E(3) + 0.3, SUDUT_B, 0.6], [saat(5, 'sudutnya') - 0.3, SUDUT_01, 0.7], [S(6) - 0.4, SUDUT_B, 0.5], [saat(6, 'satu') - 0.35, 0, 0.6], [saat(6, 'nol') - 0.35, 90, 0.7], [S(8), SUDUT_B, 0.1], [S(16) - 0.2, SUDUT_W, 0.7], [S(24), SUDUT_W, 0.1]]) + aA;
+    const adaA = p(0, 0, 0.12), adaB = gerak(t, 0, [[lempar, 1, 0.15], [S(3) - 0.2, 0.0, 0.4], [S(4) - 0.45, 1, 0.5], [S(7) - 0.4, 0, 0.4], [S(11) - 0.5, 1, 0.5], [S(18) - 0.4, 0, 0.4], [S(26) - 0.4, 1, 0.5]]);
+    /* kipas panah acak dan baji "hampir tegak lurus" */
+    const s = tahap(t), hijau = gerak(t, 0, [[saat(8, 'tegak') - 0.1, 1, 0.4], [S(11), 0, 0.1], [S(22), 1, 0.1]]), adaK = gerak(t, 0, [[S(3) - 0.1, 1, 0.1], [S(4) - 0.55, 0, 0.35], [S(7) - 0.1, 1, 0.1], [S(11) - 0.6, 0, 0.35], [S(23) - 0.4, 1, 0.5], [S(26) - 0.5, 0, 0.4]]), mulai = t < S(5) ? S(3) - 0.05 : saat(7, 'ribu') - 0.3;
+    baji(P, der(0.1), der(-0.1), TEGAK, 0.26 * hijau * adaK); if (adaK > 0) kipas(P, t > S(21) ? M[768].kipas : antara(s, (d) => M[d].kipas), { al: adaK, hijau, tumbuh: (k) => (t > S(8) ? 1 : seg(t, mulai + ((k * 97) % 240) * 0.004, mulai + 0.35 + ((k * 97) % 240) * 0.004)) });
+    /* jejak dua belas lemparan */
+    const jejak = 1 - seg(t, S(3) - 0.2, S(3) + 0.3); redup(jejak, () => LEMPAR.forEach((a, k) => { const m = k ? seg(t, S(1) + 0.09 * (k - 1), S(1) + 0.22 + 0.09 * (k - 1)) : seg(t, S(1) - 0.2, S(1)); if (m > 0.02) { const [x, y] = ujung(P, a, (P.R - 7) * m); garis(P.cx, P.cy, x, y, { col: DUA, lw: 3, al: 0.42 }); bulat(x, y, 6, { isi: DUA, al: 0.8 }); } }));
+    /* wilayah cosine yang biasa, 18–20: menyempit bersama d */
+    const adaW = gerak(t, 0, [[S(18) - 0.3, 1, 0.5], [S(21) - 0.6, 0, 0.4]]), sW = gerak(t, 0, [[saat(18, 'seratus') - 0.3, 3, 0.9], [saat(19, 'tujuh') - 0.1, 4, 1.4]]), aW = antara(sW, (d) => der(1 / Math.sqrt(d)));
+    redup(adaW, () => { baji(P, aW, 180 - aW, DUA, 0.3); panahDi(P, aW, DUA, { lw: 6 }); panahDi(P, 180 - aW, DUA, { lw: 6 }); txt('biasanya', 110, 246, { sz: 28, col: C.mut }); txt(`${id(aW, 0)}°–${id(180 - aW, 0)}°`, 110, 300, { sz: 50, w: 800, mono: 1, col: DUA }); });
+    /* komponen ke kanan dan ke atas */
+    const [bx, by] = ujung(P, aB, P.R - 6), komp = Math.max(Math.min(pada(4, 'kanan', 0.4), 1 - seg(t, S(5) - 0.3, S(5))), Math.min(seg(t, S(11) - 0.2, S(11) + 0.2), 1 - seg(t, T_KISI - 0.4, T_KISI))), atas = t < S(6) ? pada(4, 'atas', 0.4) * komp : komp;
+    if (komp > 0) { garis(P.cx, P.cy, bx, P.cy, { col: C.ink, lw: 7, al: komp }); txt('0,6', (P.cx + bx) / 2, P.cy + 36, { sz: 34, w: 750, a: 'center', mono: 1, al: komp }); garis(bx, P.cy, bx, by + 12, { col: C.ink, lw: 7, al: atas }); txt('0,8', bx + 16, (P.cy + by) / 2 + 12, { sz: 34, w: 750, mono: 1, al: atas }); }
+    /* bayangan di garis alas = cosine (6) dan bayangan di arah arti 1 (26) */
+    const bayang = Math.max(sumbuCos, seg(t, saat(26, 'tegak') - 0.2, saat(26, 'tegak') + 0.3)); if (bayang > 0) { garis(bx, by, bx, P.cy, { col: DUA, lw: 3, putus: true, al: 0.8 * bayang }); garis(P.cx, P.cy + 7, bx, P.cy + 7, { col: DUA, lw: 14, al: bayang }); }
+    redup(sumbuCos, () => [[-1, '−1', 'berlawanan', 'left'], [0, '0', 'tegak lurus', 'center'], [1, '1', 'searah', 'right']].forEach(([v, n, k, a]) => { txt(n, P.cx + v * P.R, P.cy + 46, { sz: 30, w: 750, a, mono: 1 }); txt(k, P.cx + v * P.R, P.cy + 80, { sz: 26, a, col: C.mut }); }));
+    /* kedua panah */
+    const buram = Math.min(pada(5, 'panahnya', 0.4), 1 - seg(t, saat(5, 'sudutnya') - 0.35, saat(5, 'sudutnya'))); txt('tidak bisa digambar', P.cx, P.cy - 170, { sz: 38, w: 750, a: 'center', col: LEWAT, al: buram });
+    redup(1 - 0.88 * buram, () => { if (adaA) panahDi(P, aA, SATU, { u: adaA }); if (adaB > 0) { lengkung(P, aA, aB, 92, { col: C.ink, al: adaB * (t < S(4) ? pada(0, 'Sudutnya', 0.3) : 1 - 0.7 * komp) }); panahDi(P, aB, DUA, { al: adaB }); } });
+    txt('panjang 1', P.cx + 96, P.cy - 178, { sz: 32, w: 700, a: 'right', col: DUA, al: Math.min(pada(11, 'sepanjang', 0.4), 1 - seg(t, S(13) - 0.3, S(13))) });
+    /* tulisan sudut di pojok */
+    const pojok = (al, atasnya, angka, col = C.ink) => redup(al, () => { txt(atasnya, 110, 246, { sz: 28, col: C.mut }); txt(angka, 110, 304, { sz: 58, w: 800, mono: 1, col }); }), hilang = 1 - seg(t, S(2) - 0.1, S(2) + 0.3);
+    if (t < S(3)) [['sudut', 0, saat(0, 'Sudutnya'), S(1) - 0.1], ['hampir searah', 4, saat(1, 'searah'), saat(1, 'berlawanan') - 0.3], ['berlawanan', 5, saat(1, 'berlawanan'), saat(1, 'miring') - 0.3], ['miring', 1, saat(1, 'miring'), 1e9]].forEach(([s1, k, a, b]) => pojok(Math.min(seg(t, a - 0.05, a + 0.2), 1 - seg(t, b, b + 0.2), hilang), s1, `${id(LEMPAR[k], 0)}°`, DUA));
+    pojok(Math.min(pada(5, 'sudutnya', 0.4), 1 - seg(t, S(6) - 0.4, S(6) - 0.1)), 'sudut', `${id(aB, 1)}°`, DUA); pojok(Math.min(seg(t, S(15) - 0.2, S(15) + 0.2), 1 - seg(t, S(18) - 0.6, S(18) - 0.3)), 'sudut', `${id(aB - aA, 0)}°`, DUA);
+    /* keterangan di bawah */
+    const bawah = (s1, al, col = C.ink2) => txt(s1, P.cx, P.cy + 82, { sz: 32, a: 'center', col, w: 650, al }); bawah('kertas: 2 dimensi', Math.min(seg(t, S(0) - 0.2, S(0) + 0.2), 1 - seg(t, S(4) - 0.6, S(4) - 0.2))); const dk = Math.round(Math.exp(antara(s, (d) => Math.log(d)))); bawah(`240 dari 2.000 panah, ${ribu(dk)} dimensi`, Math.min(seg(t, saat(7, 'ribu') - 0.2, saat(7, 'ribu') + 0.3), 1 - seg(t, S(11) - 0.7, S(11) - 0.4))); bawah('240 panah acak, 768 dimensi', Math.min(seg(t, S(23) - 0.2, S(23) + 0.3), 1 - seg(t, S(25) - 0.4, S(25) - 0.1)));
+    bawah('panah 2: satu contoh acak', Math.min(seg(t, S(16) - 0.1, S(16) + 0.3), 1 - seg(t, S(18) - 0.6, S(18) - 0.3)), C.mut);
+    /* 25: pasangan yang paling dekat */
+    const dekat = Math.min(pada(25, 'terkecilnya', 0.5), 1 - seg(t, S(26) - 0.5, S(26) - 0.2)); if (dekat > 0) { panahDi(P, M[768].sudutMin, KUE, { u: dekat, lw: 7 }); lengkung(P, 0, M[768].sudutMin, 150, { col: KUE, al: dekat }); txt(`${id(M[768].sudutMin, 1)}°`, P.cx + 150, P.cy - 112, { sz: 56, w: 800, mono: 1, col: KUE, al: dekat }); bawah('pasangan yang paling dekat', dekat, KUE); }
+    /* 26: dua arti */
+    const arti = seg(t, S(26) - 0.1, S(26) + 0.4); if (arti > 0) { txt('arti 1', P.cx + 250, P.cy - 22, { sz: 34, w: 750, col: SATU, al: arti }); txt('arti 2', P.cx - 24, P.cy - 300, { sz: 34, w: 750, a: 'right', col: DUA, al: arti }); txt('bayangan arti 2 di arah arti 1: 0,036', P.cx, P.cy + 82, { sz: 30, a: 'center', col: DUA, w: 650, al: bayang }); }
+  });
+});
+
+/* ---------- 0–3 kanan: tebakan 768 dimensi ---------- */
+lapis(0, 3, (t) => {
+  const P = KANAN, buka = pada(2, 'ruangnya', 0.6), jawab = S(3) - 0.05, tegak = pada(3, 'tegak', 0.5); redup(0.3 + 0.7 * buka, () => { busur(P); panahDi(P, 0, SATU, { u: buka }); });
+  baji(P, der(0.1), der(-0.1), TEGAK, 0.26 * tegak); kipas(P, M[768].kipas, { hijau: tegak, tumbuh: (k) => seg(t, jawab + ((k * 97) % 240) * 0.004, jawab + 0.4 + ((k * 97) % 240) * 0.004) }); if (t > jawab) panahDi(P, 0, SATU);
+  txt('?', P.cx, P.cy - 110, { sz: 230, w: 800, a: 'center', col: campur('#2a3142', C.yel, buka), al: 1 - seg(t, S(3) - 0.25, S(3)) }); txt('768 dimensi', P.cx, P.cy + 82, { sz: 32, a: 'center', col: C.ink2, w: 650, al: pada(2, 'tujuh', 0.5) }); redup(tegak, () => { txt('semua panahnya di', 1010, 246, { sz: 28, col: C.mut }); txt(`${id(M[768].kipas[0], 0)}°–${id(M[768].kipas[239], 0)}°`, 1010, 300, { sz: 50, w: 800, mono: 1, col: TEGAK }); });
+});
+
+/* ---------- 4–6 kanan: daftar angka, 768 angka, lalu cosine ---------- */
+const TERANG = (V) => { const m = 2.6 / Math.sqrt(768); return V.map((v) => Math.min(1, Math.abs(v) / m)); }, SEL0 = TERANG(M[768].u0), SEL1 = TERANG(M[768].u1);
+const kisi = (V, x, y, sel, warna, u = 1) => { const n = Math.round(768 * u); for (let k = 0; k < n; k++) { g.fillStyle = satu(V[k], warna); g.fillRect(x + (k % 32) * sel, y + Math.floor(k / 32) * sel, sel - 1.5, sel - 1.5); } };
+lapis(4, 6, (t) => {
+  const dua = 1 - seg(t, saat(5, 'ratusan') - 0.35, saat(5, 'ratusan')); redup(Math.min(p(4, 0, 0.12), dua), () => { txt('satu panah = deretan angka', 1040, 300, { sz: 34, col: C.ink2 });
+    [['0,6', 'ke kanan', 'kanan'], ['0,8', 'ke atas', 'atas']].forEach(([a, s, k], n) => { const u = pada(4, k, 0.4), Y = 340 + n * 150; kotak(1040, Y, 230, 126, { isi: C.panel, tepi: campur('#2a3142', DUA, u), r: 18, lw: 4 }); txt(a, 1155, Y + 84, { sz: 62, w: 800, mono: 1, a: 'center', al: u }); txt(s, 1304, Y + 78, { sz: 38, al: u }); }); txt2([['2 angka = ', C.ink2], ['2 dimensi', DUA]], 1040, 710, { sz: 44, w: 750, al: pada(4, 'dimensi', 0.4) * pada(4, 'dua', 0.4) }); });
+  const banyak = Math.min(seg(t, saat(5, 'ratusan') - 0.1, saat(5, 'ratusan') + 0.2), 1 - seg(t, S(6) - 0.4, S(6) - 0.1)), isi = seg(t, saat(5, 'ratusan') - 0.1, saat(5, 'ratusan') + 1.1); redup(banyak, () => { [[1010, SEL0, SATU, 'panah 1'], [1430, SEL1, DUA, 'panah 2']].forEach(([x, V, col, n]) => { txt(n, x, 312, { sz: 34, w: 750, col }); kisi(V, x, 336, 12, col, isi); txt('768 angka', x + 192, 672, { sz: 32, a: 'center', col: C.ink2 }); }); txt('terang = angkanya besar', 1412, 736, { sz: 24, a: 'center', col: C.mut }); });
+  /* cosine: kalikan yang berpasangan, lalu jumlahkan */
+  const a = gerak(t, SUDUT_B, [[saat(6, 'satu') - 0.35, 0, 0.6], [saat(6, 'nol') - 0.35, 90, 0.7]]), kali = p(6, 0, 0.12), jum = pada(6, 'jumlahkan', 0.4), has = pada(6, 'cosine', 0.4); redup(seg(t, S(6) - 0.15, S(6) + 0.25), () => {
+    [['panah 1', 1130, SATU], ['panah 2', 1410, DUA], ['hasil kali', 1690, C.ink2]].forEach(([s, x, col]) => txt(s, x, 290, { sz: 32, w: 700, a: 'center', col }));
+    [[1, cosd(a)], [0, sind(a)]].forEach(([u, v], k) => { const Y = 330 + k * 118; kotak(1040, Y, 180, 96, { isi: C.panel, tepi: SATU, r: 16 }); txt(id(u, 0), 1130, Y + 65, { sz: 48, w: 750, mono: 1, a: 'center' }); txt('×', 1270, Y + 63, { sz: 44, a: 'center', col: C.mut, al: kali }); kotak(1320, Y, 180, 96, { isi: C.panel, tepi: DUA, r: 16 }); txt(rapi(v), 1410, Y + 65, { sz: 48, w: 750, mono: 1, a: 'center' }); txt('=', 1550, Y + 63, { sz: 44, a: 'center', col: C.mut, al: kali }); txt(rapi(u * v), 1690, Y + 65, { sz: 48, w: 750, mono: 1, a: 'center', al: kali }); });
+    garis(1590, 572, 1790, 572, { col: C.mut, lw: 4, al: jum }); txt('jumlah', 1410, 648, { sz: 34, a: 'center', col: C.ink2, al: jum * (1 - has) }); txt('cosine', 1410, 652, { sz: 48, w: 800, a: 'center', col: DUA, al: has }); txt(rapi(cosd(a)), 1690, 656, { sz: 76, w: 800, mono: 1, a: 'center', col: campur(C.ink, DUA, has), al: jum });
+    const arah = t < saat(6, 'satu') - 0.1 ? '' : t < saat(6, 'nol') - 0.3 ? 'searah' : 'tegak lurus'; if (arah) pil(arah, 1690, 730, { sz: 34, col: DUA, tepi: DUA, pad: 26 }); txt('kedua panah panjangnya 1', 1040, 742, { sz: 26, col: C.mut }); });
+});
+
+/* ---------- 7–10 kanan: sebaran cosine menyempit ---------- */
+lapis(7, 10, (t) => {
+  const K = PETAK_R, s = tahap(t), naik = seg(t, S(8) - 0.25, S(8) + 0.9), pita = gerak(t, 0, [[saat(8, 'tegak') - 0.1, 1, 0.4]]), hitung = 1 - seg(t, S(8) - 0.5, S(8) - 0.15); sumbu(K);
+  redup(hitung, () => { const n = saat(7, 'Hampir'); txt('2.000 panah acak', 1410, 350, { sz: 44, w: 700, a: 'center', al: pada(7, 'ribu', 0.4) }); txt('2.000 × 1.999 ÷ 2', 1410, 430, { sz: 40, a: 'center', mono: 1, col: C.ink2, al: pada(7, 'semua', 0.4) }); txt(ribu(DATA.pasangan * seg(t, saat(7, 'semua') + 0.2, n + 0.5)), 1410, 560, { sz: 100, w: 800, a: 'center', col: LAIN, al: pada(7, 'semua', 0.5) }); txt('pasangan', 1410, 618, { sz: 38, a: 'center', col: C.ink2, al: pada(7, 'pasangannya', 0.4) }); });
+  if (naik > 0) { redup(pita, () => { g.fillStyle = TEGAK; g.globalAlpha *= 0.13; g.fillRect(kx(K, -0.1), K.y + 2, 0.1 * K.w, K.t - 3); }); const hij = campur(LAIN, TEGAK, pita); tumpuk(K, antara(s, (d, i) => M[d].hist.map((v) => v * 50 * SKALA[i])), (c) => (Math.abs(c) < 0.1 ? hij : LAIN), naik);
+    const dk = Math.exp(antara(s, (d) => Math.log(d))); redup(naik, () => { txt(ribu(dk), 1782, 312, { sz: 72, w: 800, a: 'right' }); txt('dimensi', 1782, 352, { sz: 30, a: 'right', col: C.mut }); });
+    /* bagian yang hampir tegak lurus: angkanya muncul saat disebut */
+    redup(pita, () => { txt('hampir tegak lurus', 1036, 282, { sz: 30, w: 700, col: TEGAK }); txt('sudut 84°–96°', 1036, 408, { sz: 26, col: C.mut }); }); [[2, saat(8, 'enam'), saat(9, 'tiga') - 0.4], [3, saat(9, 'sepuluh'), saat(9, 'persen') + 0.5], [100, saat(9, 'enam'), S(10) - 0.15], [768, saat(10, 'sembilan'), 1e9]].forEach(([d, a, b]) => txt(persen(M[d].dekat), 1036, 366, { sz: 78, w: 800, col: TEGAK, al: Math.min(seg(t, a - 0.1, a + 0.2), 1 - seg(t, b, b + 0.2)) })); txt('skala tegak menyesuaikan', 1782, 394, { sz: 22, a: 'right', col: C.mut, al: 0.75 * naik }); }
+});
+
+/* ---------- 11–14 kanan: kue berukuran satu; kiri: kisi 768 angka ---------- */
+const PIRING = { cx: 1250, cy: 535, R: 222 }, juring = (a, b, isi, { geser = 0, lw = 0 } = {}) => { const s = (a - 0.25) * 2 * Math.PI, e = (b - 0.25) * 2 * Math.PI, m = (s + e) / 2, x = PIRING.cx + geser * Math.cos(m), y = PIRING.cy + geser * Math.sin(m); g.beginPath(); g.moveTo(x, y); g.arc(x, y, PIRING.R, s, e); g.closePath(); g.fillStyle = isi; g.fill(); if (lw) { g.strokeStyle = C.bg; g.lineWidth = lw; g.stroke(); } };
+const KUNING = ['#f6c445', '#d9a52c', '#fbd772', '#e6b437'];
+lapis(11, 14, (t) => {
+  const pyt = pada(11, 'Pythagoras', 0.5), k1 = pada(12, 'tiga', 0.4), k2 = pada(12, 'empat', 0.4), pas = pada(12, 'pas', 0.4), potong = pada(12, 'nol', 0.5), bagi = clamp((t - saat(14, 'dibagi')) / Math.max(0.8, saat(14, 'delapan') + 0.3 - saat(14, 'dibagi'))), { cx, cy, R } = PIRING;
+  /* persamaan */
+  const lama = 1 - seg(t, saat(14, 'dibagi') - 0.2, saat(14, 'dibagi') + 0.2), pita = seg(t, saat(14, 'dibagi') + 0.3, saat(14, 'dibagi') + 0.8); txt('768 potong, jumlahnya tetap 1', 1010, 266, { sz: 38, w: 700, col: C.ink2, al: pita });
+  redup(lama, () => {
+  txt2([['0,6²', DUA], [' + ', C.mut], ['0,8²', KUE], [' = 1²', C.ink]], 1010, 268, { sz: 48, w: 750, al: pyt * (1 - k1) }); redup(k1, () => { const n = txt2([['0,36', DUA]], 1010, 268, { sz: 48, w: 750 }); redup(k2, () => txt2([[' + ', C.mut], ['0,64', KUE]], 1010 + n, 268, { sz: 48, w: 750 })); redup(pas, () => txt(' = 1', 1010 + lebar('0,36 + 0,64', 48, 750), 268, { sz: 48, w: 750 })); }); });
+  /* kuenya */
+  bulat(cx, cy, R + 12, { isi: '#161b26', tepi: C.line, lw: 3 }); const muncul = Math.max(0.3 * p(11, 0, 0.15), pada(11, 'kuadrat', 0.5)), geser = 9 * potong * (1 - bagi);
+  redup(muncul, () => { if (potong < 0.02) juring(0, 1, KUE); else if (bagi <= 0) { juring(0, B0[0] ** 2, campur(KUE, DUA, potong), { geser }); juring(B0[0] ** 2, 1, KUE, { geser }); } else { for (let k = 0; k < 768; k++) { const a = BATAS[k] / TOTAL, b = BATAS[k + 1] / TOTAL; if (a > bagi) break; juring(a, b, k ? KUNING[(k * 7) % 4] : DUA); } if (bagi < 1) { if (bagi < B0[0] ** 2) juring(bagi, B0[0] ** 2, DUA); juring(Math.max(bagi, B0[0] ** 2), 1, KUE); const s = (bagi - 0.25) * 2 * Math.PI; garis(cx, cy, cx + (R + 26) * Math.cos(s), cy + (R + 26) * Math.sin(s), { col: C.ink, lw: 6 }); } } });
+  redup(1 - seg(bagi, 0, 0.1), () => { txt('0,36', cx + 122, cy - 62, { sz: 40, w: 800, a: 'center', col: C.bg, al: k1 }); txt('0,64', cx - 92, cy + 62, { sz: 40, w: 800, a: 'center', col: C.bg, al: k2 }); });
+  /* jatah rata-rata */
+  const rata = (al, n, a, b) => redup(al, () => { txt(`dibagi ${n}`, 1530, 420, { sz: 38, w: 700 }); txt('rata-rata', 1530, 492, { sz: 28, col: C.mut }); txt(a, 1530, 552, { sz: 44, w: 700, mono: 1, col: KUE }); txt('= ' + b, 1530, 614, { sz: 50, w: 800, mono: 1, col: KUE }); });
+  redup(Math.min(pada(11, 'kuadrat', 0.4), 1 - pada(13, 'berdua', 0.3)), () => { txt('satu kue,', 1530, 510, { sz: 40, w: 700 }); txt('ukurannya 1', 1530, 562, { sz: 34, col: KUE, w: 650 }); }); rata(Math.min(pada(13, 'berdua', 0.4), 1 - seg(t, saat(14, 'dibagi') - 0.2, saat(14, 'dibagi') + 0.1)), 2, '1/2', id(0.5, 1)); rata(pada(14, 'delapan', 0.4), 768, '1/768', id(1 / 768, 4)); txt('remah', 1530, 672, { sz: 34, w: 700, col: C.ink2, al: pada(14, 'remahnya', 0.4) });
+  /* kisi: angka-angka di dalam panah yang sama */
+  const adaKisi = seg(t, T_KISI, T_KISI + 0.4); redup(adaKisi, () => { const L = 158, T = 238; UW.forEach((v, k) => { if (k / 768 > seg(t, T_KISI, T_KISI + 1.2)) return; g.fillStyle = satu(Math.min(1, (v * v * 768) / 5), KUE); g.fillRect(L + (k % 32) * 22, T + Math.floor(k / 32) * 22, 20, 20); }); kotak(L - 3, T - 3, 26, 26, { tepi: DUA, lw: 5, r: 5 }); txt('768 angka di dalam satu panah, terang = potongannya besar', 510, 800, { sz: 26, a: 'center', col: C.mut }); });
+});
+
+/* ---------- 15–17 kanan: diputar, lalu dikalikan berpasangan ---------- */
+lapis(15, 17, (t) => {
+  const aA = gerak(t, SUDUT_A, [[saat(15, 'putar'), 0, Math.max(1, saat(15, 'kanan') + 0.3 - saat(15, 'putar'))]]), aB = aA + SUDUT_B, lama = 1 - seg(t, S(16) - 0.45, S(16) - 0.1);
+  redup(lama, () => [['panah 1', aA, SATU], ['panah 2', aB, DUA]].forEach(([s, a, col], k) => { const Y = 330 + k * 190; txt(s, 1040, Y, { sz: 38, w: 750, col }); [[cosd(a), 1040], [sind(a), 1310]].forEach(([v, x]) => { kotak(x, Y + 24, 240, 100, { isi: C.panel, tepi: col, r: 16, lw: 4 }); txt(id(v, 2), x + 120, Y + 91, { sz: 50, w: 750, mono: 1, a: 'center' }); }); if (!k) txt('tinggal 1 dan 0', 1590, Y + 88, { sz: 30, col: SATU, al: seg(t, saat(15, 'kanan') + 0.2, saat(15, 'kanan') + 0.6) }); }));
+  redup(seg(t, S(16) - 0.15, S(16) + 0.25), () => {
+    const a1 = pada(16, 'satu', 0.3), a0 = pada(16, 'nol', 0.6), kali = pada(16, 'Kalikan', 0.4), sisa = pada(16, 'tersisa', 0.5), itu = pada(17, 'cosine', 0.4), baris = [0, 1, 2, 3, null, 767]; [['panah 1', 1210, SATU], ['panah 2', 1450, DUA], ['hasil kali', 1700, C.ink2]].forEach(([s, x, col]) => txt(s, x, 262, { sz: 30, w: 700, a: 'center', col }));
+    baris.forEach((i, k) => { const Y = 322 + k * 57; if (i === null) { [1060, 1210, 1450, 1700].forEach((x) => [-9, 1, 11].forEach((d) => bulat(x, Y - 12 + d, 2.6, { isi: C.mut }))); return; } const v = UW[i], ter = i ? 1 - 0.55 * sisa : 1; txt(`ke-${i + 1}`, 1060, Y, { sz: 25, a: 'center', col: C.mut }); redup(ter, () => { txt(i ? '0' : '1', 1210, Y, { sz: 36, w: 750, mono: 1, a: 'center', col: SATU, al: i ? a0 : a1 }); txt('×', 1310, Y, { sz: 32, a: 'center', col: C.mut, al: kali }); txt(id(v, 4), 1450, Y, { sz: 34, mono: 1, a: 'center', col: DUA }); txt('=', 1580, Y, { sz: 32, a: 'center', col: C.mut, al: kali }); txt(i ? '0' : id(v, 4), 1700, Y, { sz: 36, w: 750, mono: 1, a: 'center', col: i ? C.mut : C.ink, al: kali }); }); });
+    kotak(1010, 282, 814, 58, { tepi: DUA, lw: 4, r: 14, al: sisa }); garis(1600, 636, 1800, 636, { col: C.mut, lw: 4, al: sisa }); txt('jumlah', 1450, 694, { sz: 32, a: 'center', col: C.ink2, al: sisa * (1 - itu) }); txt('cosine', 1450, 696, { sz: 42, w: 800, a: 'center', col: DUA, al: itu }); txt(id(WAKIL, 4), 1700, 698, { sz: 54, w: 800, mono: 1, a: 'center', col: campur(C.ink, DUA, itu), al: sisa });
+    txt2([['kuadratnya ', C.ink2], [id(WAKIL ** 2, 4), KUE], [' = satu potong kue dari 768', C.ink2]], 1417, 776, { sz: 32, w: 700, a: 'center', al: pada(17, 'potong', 0.5) }); });
+});
+
+/* ---------- 18–20 kanan: tabel akar, lalu dicocokkan ---------- */
+lapis(18, 20, (t) => {
+  const X = [1090, 1290, 1520, 1735], akar = pada(18, 'diakarkan', 0.4), ukur = pada(20, 'pasangan', 0.4); [['dimensi', C.mut, 1], ['potong kue', KUE, 1], ['akarnya', DUA, akar], ['terukur', TEGAK, ukur]].forEach(([s, col, al], k) => txt(s, X[k], 272, { sz: 32, w: 700, a: 'center', col, al }));
+  [[2, p(18, 0, 0.1), akar], [3, p(18, 0.05, 0.15), akar], [100, pada(18, 'seratus', 0.3), pada(18, 'koma', 0.3)], [768, pada(19, 'tujuh', 0.3), pada(19, 'koma', 0.3)]].forEach(([d, u, v], k) => { const Y = 352 + k * 112, kini = d === 768 ? u : d === 100 ? u * (1 - seg(t, S(19) - 0.1, S(19) + 0.2)) : 0; redup(Math.max(0.25, u), () => { kotak(1010, Y - 48, 814, 94, { isi: C.panel, tepi: campur('#2a3142', DUA, kini), r: 18, lw: 3 }); txt(ribu(d), X[0], Y + 14, { sz: 42, w: 800, a: 'center' }); redup(u, () => txt(id(1 / d, d === 768 ? 4 : d === 3 ? 3 : d === 100 ? 2 : 1), X[1], Y + 13, { sz: 36, mono: 1, a: 'center', col: KUE })); txt('√', (X[1] + X[2]) / 2, Y + 14, { sz: 34, a: 'center', col: C.mut, al: v }); txt(id(1 / Math.sqrt(d), d === 100 ? 1 : 3), X[2], Y + 15, { sz: 44, w: 800, mono: 1, a: 'center', col: DUA, al: v }); txt(id(M[d].sd, 3), X[3] - 14, Y + 13, { sz: 36, w: 700, mono: 1, a: 'center', col: TEGAK, al: ukur }); centang(1795, Y, pada(20, 'Cocok', 0.3), 0.75); }); });
+  txt('terukur = simpangan baku cosine semua 1.999.000 pasangan', 1417, 782, { sz: 25, a: 'center', col: C.mut, al: ukur });
+});
+
+/* ---------- 21–22 cosine 0,2 di dua ruang ---------- */
+judul('Cosine 0,2: biasa atau istimewa?', 21, 22);
+lapis(21, 22, (t) => {
+  const garis2 = pada(21, 'dua', 0.4), isi3 = pada(21, 'Delapan', 0.5), buka = seg(t, S(22) - 0.25, S(22) + 0.2), nol = pada(22, 'tidak', 0.5);
+  [[PETAK_L, 3, 300, 1, isi3], [PETAK_R, 768, 40, 0.28 + 0.72 * buka, nol]].forEach(([K, d, sk, al, u]) => redup(al, () => { sumbu(K); redup(u, () => { g.fillStyle = LEWAT; g.globalAlpha *= 0.12; g.fillRect(K.x + 2, K.y + 2, 0.4 * K.w - 2, K.t - 3); g.fillRect(kx(K, 0.2), K.y + 2, 0.4 * K.w - 2, K.t - 3); }); const luar = campur(LAIN, LEWAT, u); tumpuk(K, M[d].hist.map((v) => v * 50 * sk), (c) => (Math.abs(c) >= 0.2 ? luar : LAIN)); [-0.2, 0.2].forEach((v) => { garis(kx(K, v), K.y + 2, kx(K, v), K.y + K.t, { col: LEWAT, lw: 4, putus: true, al: garis2 }); txt(id(v, 1), kx(K, v), K.y + K.t + 38, { sz: 27, w: 700, a: 'center', mono: 1, col: LEWAT, al: garis2 }); }); }));
+  txt('3 dimensi', 134, 286, { sz: 38, w: 750 }); txt('768 dimensi', 1034, 286, { sz: 38, w: 750, al: 0.4 + 0.6 * buka }); redup(isi3, () => { txt(persen(M[3].lewat02 / DATA.pasangan, 0), 750, 420, { sz: 112, w: 800, a: 'center', col: LEWAT }); txt('pasangan acak sampai', 750, 470, { sz: 27, a: 'center', col: C.ink }); txt('0,2 atau lebih jauh', 750, 506, { sz: 27, a: 'center', col: C.ink }); }); redup(nol, () => { txt(String(M[768].lewat02), 1650, 420, { sz: 112, w: 800, a: 'center', col: LEWAT }); txt('dari 1.999.000', 1650, 470, { sz: 27, a: 'center', col: C.ink }); txt('pasangan acak', 1650, 506, { sz: 27, a: 'center', col: C.ink }); txt('paling jauh', 1170, 420, { sz: 27, a: 'center', col: C.mut }); txt(id(M[768].maks, 2), 1170, 470, { sz: 46, w: 800, mono: 1, a: 'center', col: LAIN }); });
+});
+
+/* ---------- 23–26 kanan: gunanya di model bahasa ---------- */
+judul('Gunanya di dalam GPT-2', 23, 24);
+judul('Banyak arah, hampir tanpa gangguan', 25, 26);
+lapis(23, 26, (t) => {
+  redup(1 - seg(t, S(24) - 0.45, S(24) - 0.1), () => { txt('GPT-2 small: satu panah untuk tiap potongan kata', 1010, 270, { sz: 33, w: 700, maks: 800 }); ['ke-1', 'ke-2', 'ke-3', null, 'ke-50.257'].forEach((s, k) => { const Y = 312 + k * 88, u = Math.max(0.3 * p(23, 0, 0.1), seg(t, saat(23, 'satu') + 0.12 * k, saat(23, 'satu') + 0.3 + 0.12 * k)); redup(u, () => { if (!s) { [1090, 1520].forEach((x) => [-14, 0, 14].forEach((d) => bulat(x, Y + 32 + d, 4, { isi: C.mut }))); return; } txt(s, 1010, Y + 44, { sz: 32, w: 700, mono: 1, col: C.ink2 }); kotak(1230, Y, 580, 62, { isi: '#13202a', tepi: SATU, r: 10 }); for (let j = 1; j < 72; j++) garis(1230 + j * 8, Y + 5, 1230 + j * 8, Y + 57, { col: SATU, lw: 1, al: 0.28 }); pil('768 angka', 1520, Y + 31, { sz: 26, tepi: null, isi: '#13202a', col: SATU }); }); }); });
+  const titik = Math.min(seg(t, S(24) - 0.15, S(24) + 0.25), 1 - seg(t, S(26) - 0.5, S(26) - 0.15)); redup(titik, () => { const u1 = pada(24, 'muat', 1), u2 = clamp((t - saat(24, 'jauh') + 0.2) / 1.5); [[1010, 32, 768, u1, SATU, 'tepat tegak lurus', 'paling banyak 768'], [1390, 50, DATA.N, u2, TEGAK, 'hampir tegak lurus', '2.000 sudah muat']].forEach(([x, kol, n, u, col, a, b], k) => { txt(a, x, 290, { sz: 33, w: 700, col, al: k ? pada(24, 'hampir', 0.4) : pada(24, 'tepat', 0.4) }); g.fillStyle = col; for (let j = 0; j < Math.round(n * u); j++) { g.beginPath(); g.arc(x + 4 + (j % kol) * 8.4, 326 + Math.floor(j / kol) * 8.4, 3, 0, 7); g.fill(); } txt(b, x, k ? 706 : 572, { sz: 32, w: 750, al: k ? pada(24, 'banyak', 0.4) : pada(24, 'dimensinya', 0.4) }); }); txt('dan masih banyak tempat', 1390, 748, { sz: 28, col: C.mut, al: pada(24, 'banyak', 0.4) }); });
+  /* dibaca dari arah arti 1 */
+  redup(seg(t, S(26) - 0.1, S(26) + 0.3), () => { txt('disimpan bersama, lalu dibaca dari arah arti 1', 1010, 276, { sz: 32, w: 650, col: C.ink2 }); [[SUDUT_W, 1 / Math.sqrt(768), TEGAK, 'hampir utuh', pada(26, 'tegak', 0.5), 330], [SUDUT_B, B0[0], LEWAT, 'tercampur', pada(26, 'mengganggu', 0.5), 560]].forEach(([a, c, col, s, u, Y]) => redup(u, () => { txt(`kalau sudutnya ${id(a, 0)}°`, 1010, Y + 26, { sz: 34, w: 700 }); kotak(1010, Y + 50, 420, 76, { isi: '#143241', tepi: SATU, r: 10, lw: 4 }); txt('arti 1', 1220, Y + 100, { sz: 32, w: 700, a: 'center', col: SATU }); kotak(1434, Y + 50, Math.max(8, 420 * c), 76, { isi: DUA, r: 6 }); if (c > 0.3) txt('arti 2', 1434 + 210 * c, Y + 100, { sz: 32, w: 700, a: 'center', col: C.bg }); txt(`1 + ${id(c, c > 0.3 ? 1 : 3)} = ${id(1 + c, c > 0.3 ? 1 : 3)}`, 1010, Y + 178, { sz: 40, w: 750, mono: 1 }); txt(s, 1010 + lebar(`1 + ${id(c, c > 0.3 ? 1 : 3)} = ${id(1 + c, c > 0.3 ? 1 : 3)}`, 40, 750, 1) + 30, Y + 177, { sz: 34, w: 750, col }); })); });
+});
+
+penutup(27, [[27, 'Di dimensi besar, dua arah acak hampir tegak lurus', 'Dimensi'], [27, 'Cosine yang wajar untuk arah acak: sekitar 1/√d', 'Cosine'], [27, 'Banyak arah muat tanpa banyak saling mengganggu', 'Banyak']], 'Coba di M02: Hampir Ortogonal di Dimensi Tinggi');
+Kit.done();
+</script>
+</body>
+</html>

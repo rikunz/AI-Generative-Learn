@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<!-- v-prediksi-token (M03): satu putaran prediksi token berikutnya pada Bahasa Mini, 80 detik, tanpa suara.
+     Storyboard: research/R03-probabilitas-ngram.md §8. Semua peluang dihitung di halaman ini dengan TXT.mini
+     (distribusi eksak Bahasa Mini v1, sama dengan lab M03); tidak ada angka yang diketik tangan. -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Prediksi token berikutnya</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-prediksi-token" data-width="1920" data-height="1080" data-duration="80">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="80"></canvas>
+  <div class="kick clip" data-start="0" data-duration="80"><b>M03</b><span>Probabilitas, Teori Informasi &amp; Language Model N-gram</span></div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../../assets/js/lib/txt.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, seg } = K;
+
+/* ---------- data: distribusi eksak Bahasa Mini ---------- */
+const M = TXT.mini, NV = M.vocab.length;
+const SENT = ['budi', 'membeli', 'buku', '.', 'dia', 'membaca', 'buku', 'itu', '.', '</s>'];
+const dist = (pre) => Object.entries(M.nextDistMap(pre)).sort((a, b) => b[1] - a[1]); // [[token, p], …] menurun
+const PT = SENT.map((tok, i) => M.nextDistMap(SENT.slice(0, i))[tok]);         // peluang token benar per posisi
+const BITS = PT.map((p) => -Math.log2(p)), SUMB = BITS.reduce((a, b) => a + b, 0), MEANB = SUMB / SENT.length;
+const FLOOR = 1.546536; // entropy rate Bahasa Mini v1 (bit/token), R03 §4 dan FOUNDATION-SPEC
+const D2 = dist(['budi', 'membeli']), P2 = Object.fromEntries(D2), NZ = D2.length, TOP = D2[0][1], LOW = D2[D2.length - 1][1];
+const isTop = (p) => Math.abs(p - TOP) < 1e-9, NTIE = D2.filter(([, p]) => isTop(p)).length;
+const PICK = 'buku', PICKP = P2[PICK];
+const VOC = M.vocab;
+
+/* ---------- waktu pita token ---------- */
+const TAPE = [['budi', 1.2], ['membeli', 2.4], ['buku', 44.6], ['.', 49.6], ['dia', 51.4], ['membaca', 54.4], ['buku', 56.4], ['itu', 57.8], ['.', 59.2], ['</s>', 60.6]];
+const STEPS = [ // [awalan dipakai, mulai, selesai, token dipilih]
+  [3, 48.1, 49.8, '.'], [4, 49.8, 51.6, 'dia'], [5, 51.6, 54.6, 'membaca'], [6, 54.6, 56.6, 'buku'], [7, 56.6, 58.0, 'itu'], [8, 58.0, 59.4, '.'], [9, 59.4, 62.0, '</s>']];
+
+/* ---------- teks di layar ---------- */
+const tex = (s) => s.replace('−', '-').replace(/,/g, '{,}');
+Kit.title('Language model membaca awalan', 0.2, 9.6);
+Kit.sub(`Tugasnya hanya satu: diberi awalan, tebak token berikutnya. Contoh di video ini memakai Bahasa Mini, bahasa buatan kursus ini dengan kosakata ${NV} token.`, 0.9, 9.6);
+Kit.title('…lalu memberi skor untuk setiap token', 10.1, 21.6);
+Kit.sub(`Keluarannya satu skor (logit) untuk <b>setiap</b> token di kosakata: ${NV} angka. Di sini skornya ln p dari distribusi eksak; token yang mustahil mendapat −∞.`, 10.6, 21.6);
+Kit.title('Softmax: skor menjadi peluang', 22.1, 35.6);
+Kit.eq('p_i = \\frac{e^{z_i}}{\\sum_j e^{z_j}}', 22.8, 35.6, { left: '1390px', top: '200px', fontSize: '42px' });
+Kit.sub(`Pangkatkan setiap skor dengan e, lalu bagi dengan jumlahnya: semua peluang positif dan totalnya 1. Delapan benda masing-masing ${nf(TOP, 4)}; lima makanan ${nf(LOW, 4)}.`, 22.6, 35.6);
+Kit.title('Pilih satu token: argmax atau undian', 36.1, 47.6);
+Kit.sub(`Greedy (argmax) mengambil peluang terbesar; di sini ada ${NTIE} token yang seri. Sampling mengundi sesuai peluang: kali ini keluar <b>${PICK}</b>, peluangnya ${nf(PICKP, 4)}.`, 36.6, 47.6);
+Kit.title('Tempel, lalu ulangi sampai &lt;/s&gt;', 48.1, 61.6);
+Kit.sub('Token terpilih ditempel ke awalan, lalu langkah yang sama diulang. Sesudah “dia” peluangnya terbelah: membaca 0,5, melihat 0,5. Berhenti di token akhir &lt;/s&gt;.', 48.6, 61.6);
+Kit.title('Seberapa bagus prediksinya?', 62.1, 80);
+Kit.sub(`Surprisal tiap token = −log₂ p; untuk kalimat ini jumlahnya ${nf(SUMB, 2)} bit. Rata-rata −log₂ q(token benar) di seluruh data disebut cross-entropy; lantai Bahasa Mini ${nf(FLOOR, 4)} bit/token.`, 62.6, 80);
+
+/* ---------- pita token di atas ---------- */
+const chipW = (s, size = 32) => { g.save(); g.font = `700 ${size}px ${K.MONO}`; const w = g.measureText(s).width + 34; g.restore(); return w; };
+const chip = (s, x, y, o = {}) => { const w = chipW(s, o.size); alpha(o.a ?? 1, () => { box(x, y - 30, w, 60, 14, o.fill || C.panel2, o.stroke || C.line2, o.lw || 2); T(s, x + w / 2, y + 1, { mono: true, size: o.size || 32, w: 700, color: o.color || C.ink, align: 'center' }); }); return w; };
+function tape(t) {
+  const y = 300, dim = 1 - 0.55 * seg(t, 62.0, 62.8); let x = 160;
+  alpha(dim, () => {
+    x += chip('<s>', x, y, { color: C.mut, a: seg(t, 0.6, 1.0) }) + 14;
+    TAPE.forEach(([tok, at], i) => {
+      if (t < at) return;
+      const fresh = t < at + 1.2, isEnd = tok === '</s>';
+      x += chip(tok, x, y, { a: seg(t, at, at + 0.35), stroke: fresh ? C.acc : isEnd ? C.vio : C.line2, color: isEnd ? C.vio : C.ink, lw: fresh ? 3 : 2 }) + 14;
+    });
+    // tempat token berikutnya
+    const waiting = (t > 3.4 && t < 44.6) || STEPS.some(([, s, e, tok]) => t > s && t < e && !TAPE.some(([k, at]) => at <= t && at > s - 0.01));
+    if (waiting && t < 60.6) { const blink = 0.55 + 0.45 * Math.cos(t * 5.2); alpha(blink, () => { box(x, y - 30, 120, 60, 14, null, C.acc, 2.5); T('?', x + 60, y + 1, { mono: true, size: 32, w: 800, color: C.acc, align: 'center' }); }); }
+  });
+}
+
+/* ---------- adegan 2: peta anatomi + 88 logit ---------- */
+function scene2(t) {
+  const A = fade(t, 10.2, 22.4, 0.6, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    const Y = 455, H = 84, parts = [['token', 140, C.yel], ['embedding', 200, C.gre], ['blok × L', 300, C.acc], ['unembedding', 230, C.gre], ['logit', 140, C.acc]];
+    let x = (1920 - (parts.reduce((s, p) => s + p[1], 0) + 4 * 46)) / 2; const xs = [];
+    parts.forEach(([name, w, col], i) => {
+      const a = seg(t, 10.6 + 0.18 * i, 11.2 + 0.18 * i), mid = i === 2;
+      alpha(a, () => { box(x, Y, w, H, 14, mid ? 'rgba(242,95,180,.14)' : 'rgba(20,24,33,.94)', col, mid ? 3.5 : 2.5); T(name, x + w / 2, Y + H / 2, { size: 30, w: 750, color: col, align: 'center' }); if (i < 4) arrow(x + w + 4, Y + H / 2, x + w + 42, Y + H / 2, C.mut, 2.5, 12); });
+      xs.push([x, w]); x += w + 46;
+    });
+    T('model (di video ini: distribusi eksak Bahasa Mini, bukan jaringan saraf)', 960, Y + H + 34, { size: 24, w: 600, color: C.mut, align: 'center', a: seg(t, 11.6, 12.2) });
+    // denyut dari pita ke model
+    const u = seg(t, 11.4, 12.8); if (u > 0 && u < 1) [0, 1].forEach((k) => dot(lerp(260 + 160 * k, xs[0][0] + 70, u), lerp(330, Y, u), 9, C.yel));
+    const u2 = seg(t, 12.8, 14.2); if (u2 > 0 && u2 < 1) dot(lerp(xs[0][0] + 70, xs[4][0] + 70, u2), Y + H / 2, 10, C.acc);
+    // 88 logit dalam urutan kosakata
+    const L0 = 600, BX = 300, BWd = 1320 / NV, base = 830, sc = 52, zmin = -6, grow = seg(t, 14.2, 16.2);
+    T(`${NV} logit, urutan kosakata`, BX, L0 + 14, { size: 26, w: 700, color: C.ink2, a: grow });
+    line(BX, base, BX + 1320, base, C.line2, 2);
+    VOC.forEach((tok, i) => {
+      const p = P2[tok] || 0, x0 = BX + i * BWd;
+      if (p > 0) { const h = (Math.log(p) - zmin) * sc * grow; box(x0 + 2, base - h, BWd - 4, h, 3, C.cyan); }
+      else alpha(grow * 0.8, () => line(x0 + 3, base - 3, x0 + BWd - 3, base - 3, C.line2, 3));
+    });
+    alpha(seg(t, 16.0, 16.8), () => {
+      T(`${NZ} token mungkin: logit = ln p`, BX + 1320, L0 + 14, { size: 24, w: 700, color: C.cyan, align: 'right' });
+      T(`${NV - NZ} token mustahil: −∞`, BX + 1320, L0 + 48, { size: 24, w: 700, color: C.mut, align: 'right' });
+    });
+  });
+}
+
+/* ---------- adegan 3: batang peluang ---------- */
+const barX = (i) => 250 + i * 104;
+function probBars(t, a, o = {}) {
+  const base = 800, sc = 2600;
+  alpha(a, () => {
+    line(220, base, 1620, base, C.line2, 2);
+    D2.forEach(([tok, p], i) => {
+      const x = barX(i), h = p * sc * (o.grow ?? 1), top = isTop(p), hl = o.hl && tok === o.hl;
+      box(x, base - h, 80, h, 6, hl ? C.acc : top ? 'rgba(62,199,233,.85)' : 'rgba(62,199,233,.5)', hl ? C.ink : null, 2);
+      T(tok, x + 40, base + 28, { size: 24, w: 650, color: hl ? C.acc : C.ink2, align: 'center' });
+      T(nf(p, 4), x + 40, base - h - 22, { mono: true, size: 21, w: 700, color: hl ? C.acc : C.ink, align: 'center', a: o.vals ?? 1 });
+    });
+    T(`${NV - NZ} token lain: 0`, 1640, base - 20, { size: 24, w: 650, color: C.mut, a: o.vals ?? 1 });
+  });
+}
+function scene3(t) {
+  const A = fade(t, 22.2, 36.2, 0.5, 0.4); if (A <= 0) return;
+  probBars(t, A, { grow: seg(t, 22.8, 25.4), vals: seg(t, 25.0, 25.8) });
+  alpha(A * seg(t, 27.0, 27.8), () => {
+    const s = D2.reduce((q, [, p]) => q + p, 0);
+    seq([['jumlah semua peluang = ', C.mut], [fx(s, 4), C.gre]], 1110, 470, { size: 32 });
+    T(`P(· | budi membeli)`, 1110, 524, { mono: true, size: 30, w: 700, color: C.ink2 });
+  });
+}
+
+/* ---------- adegan 4: roda undian + argmax ---------- */
+const WHEEL = (() => { let a0 = 0; return D2.map(([tok, p]) => { const s = { tok, p, a0, a1: a0 + 2 * PI * p }; a0 = s.a1; return s; }); })();
+const pickSeg = WHEEL.find((s) => s.tok === PICK), RFIN = -(pickSeg.a0 + pickSeg.a1) / 2 + 0.06;
+function scene4(t) {
+  const A = fade(t, 36.2, 48.2, 0.5, 0.4); if (A <= 0) return;
+  alpha(A, () => {
+    const cx = 540, cy = 575, R = 215, u = seg(t, 38.0, 43.0), spin = RFIN - (1 - (1 - Math.pow(1 - clamp((t - 38) / 5), 3))) * 6 * PI;
+    WHEEL.forEach((s, i) => {
+      const a0 = s.a0 + spin - PI / 2, a1 = s.a1 + spin - PI / 2, won = t > 43.0 && s.tok === PICK;
+      g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, a0, a1); g.closePath(); g.fillStyle = won ? C.acc : i % 2 ? '#1e4f5f' : '#26697d'; if (!isTop(s.p)) g.fillStyle = won ? C.acc : i % 2 ? '#5a4a1d' : '#7a6422'; g.fill(); g.strokeStyle = C.panel; g.lineWidth = 2; g.stroke();
+      if (s.p >= TOP - 1e-12) { const am = (a0 + a1) / 2; T(s.tok, cx + 0.66 * R * Math.cos(am), cy + 0.66 * R * Math.sin(am), { size: 22, w: 750, color: C.ink, align: 'center' }); }
+    });
+    dot(cx, cy, 30, C.panel, C.line2, 2);
+    // penunjuk tetap di atas
+    g.fillStyle = C.ink; g.beginPath(); g.moveTo(cx, cy - R + 26); g.lineTo(cx - 18, cy - R - 16); g.lineTo(cx + 18, cy - R - 16); g.closePath(); g.fill();
+    T('sampling: diundi sesuai peluang', cx, cy + R + 40, { size: 26, w: 700, color: C.ink2, align: 'center' });
+    alpha(seg(t, 43.0, 43.5), () => { T('keluar:', 905, cy - 20, { size: 28, w: 700, color: C.ink2, align: 'center' }); T(PICK, 905, cy + 22, { mono: true, size: 36, w: 800, color: C.acc, align: 'center' }); T(`p = ${nf(PICKP, 4)}`, 905, cy + 62, { mono: true, size: 24, w: 700, color: C.acc, align: 'center' }); });
+    // argmax di kanan: batang kecil
+    const bx = 1040, base = 760, sc = 2400;
+    D2.forEach(([tok, p], i) => { const x = bx + i * 52, h = p * sc; box(x, base - h, 40, h, 4, isTop(p) ? 'rgba(62,199,233,.85)' : 'rgba(246,196,69,.55)'); });
+    line(bx - 10, base, bx + NZ * 52, base, C.line2, 2);
+    const ax0 = bx, ax1 = bx + NTIE * 52 - 12, ty = base - TOP * sc - 24;
+    alpha(seg(t, 38.6, 39.4), () => { line(ax0, ty, ax1, ty, C.yel, 3); line(ax0, ty, ax0, ty + 12, C.yel, 3); line(ax1, ty, ax1, ty + 12, C.yel, 3); T(`argmax: ${NTIE} token seri (${nf(TOP, 4)})`, (ax0 + ax1) / 2, ty - 30, { size: 26, w: 750, color: C.yel, align: 'center' }); });
+    T('benda', bx + 4 * 52 - 6, base + 30, { size: 22, w: 650, color: C.ink2, align: 'center' }); T('makanan', bx + 10.5 * 52 - 6, base + 30, { size: 22, w: 650, color: C.ink2, align: 'center' });
+    T('greedy (argmax): ambil yang terbesar', bx, 384, { size: 26, w: 700, color: C.ink2 });
+  });
+}
+
+/* ---------- adegan 5: ulangi ---------- */
+function scene5(t) {
+  const A = fade(t, 48.1, 62.4, 0.4, 0.4); if (A <= 0) return;
+  const cur = STEPS.find(([, s, e]) => t >= s && t < e) || STEPS[STEPS.length - 1], [n, s, e, pick] = cur, D = dist(SENT.slice(0, n)).slice(0, 4), rest = dist(SENT.slice(0, n)).length - D.length;
+  alpha(A, () => {
+    const a = fade(t, s, e, 0.25, 0.2), X0 = 420, Y0 = 470, BW = 900, RH = 66;
+    alpha(a, () => {
+      T(`P(token berikutnya | … ${SENT.slice(Math.max(0, n - 3), n).join(' ')})`, X0, Y0 - 40, { mono: true, size: 28, w: 700, color: C.ink2 });
+      D.forEach(([tok, p], i) => {
+        const y = Y0 + i * RH, chosen = tok === pick && t > e - 0.55, w = Math.max(4, p * BW * seg(t, s, s + 0.5));
+        T(tok, X0 - 20, y + 24, { mono: true, size: 30, w: 700, color: chosen ? C.acc : C.ink, align: 'right' });
+        box(X0, y + 4, w, 40, 6, chosen ? C.acc : 'rgba(62,199,233,.75)');
+        T(nf(p, 3), X0 + w + 14, y + 24, { mono: true, size: 26, w: 700, color: chosen ? C.acc : C.ink2 });
+      });
+      if (rest > 0) T(`+ ${rest} token lain`, X0, Y0 + D.length * RH + 16, { size: 24, w: 600, color: C.mut });
+    });
+  });
+}
+
+/* ---------- adegan 6: pita surprisal ---------- */
+function scene6(t) {
+  const A = seg(t, 62.4, 63.2); if (A <= 0) return;
+  alpha(A, () => {
+    const X0 = 200, CW = 128, base = 760, sc = 84;
+    line(X0 - 20, base, X0 + SENT.length * CW, base, C.line2, 2);
+    T('surprisal −log₂ p (bit)', X0 - 20, 384, { size: 26, w: 700, color: C.ink2 });
+    SENT.forEach((tok, i) => {
+      const a = seg(t, 63.0 + 0.45 * i, 63.5 + 0.45 * i), h = BITS[i] * sc * a, x = X0 + i * CW;
+      if (h > 0.5) box(x + 16, base - h, CW - 32, h, 6, BITS[i] > 2 ? C.ora : 'rgba(255,138,76,.6)');
+      T(tok, x + CW / 2, base + 30, { mono: true, size: 24, w: 700, color: tok === '</s>' ? C.vio : C.ink, align: 'center', a });
+      T(nf(BITS[i], 2), x + CW / 2, base - h - 22, { mono: true, size: 22, w: 700, color: C.ink, align: 'center', a });
+      T(`p = ${nf(PT[i], 3)}`, x + CW / 2, base + 62, { mono: true, size: 18, w: 600, color: C.mut, align: 'center', a });
+    });
+    // ringkasan kanan
+    const r = seg(t, 68.6, 69.4), PX = 1520;
+    alpha(r, () => {
+      box(PX - 20, 440, 360, 330, 20, 'rgba(20,24,33,.94)', C.line2, 2);
+      T('kalimat ini', PX + 10, 480, { size: 24, w: 650, color: C.mut });
+      seq([['Σ = ', C.mut], [`${nf(SUMB, 2)} bit`, C.ora]], PX + 10, 526, { size: 32 });
+      seq([['rata-rata ', C.mut], [`${nf(MEANB, 2)}`, C.ora]], PX + 10, 580, { size: 30 });
+      T('bit/token', PX + 10, 616, { size: 22, w: 600, color: C.mut });
+      line(PX + 10, 650, PX + 310, 650, C.line, 1.5);
+      T('lantai Bahasa Mini', PX + 10, 686, { size: 24, w: 650, color: C.mut });
+      seq([[`${nf(FLOOR, 4)}`, C.gre], [' bit/token', C.mut]], PX + 10, 726, { size: 28 });
+    });
+    alpha(seg(t, 72.0, 72.8), () => T('lantai = entropy rate: batas bawah rata-rata seluruh bahasa, bukan satu kalimat', 960, 852, { size: 24, w: 650, color: C.mut, align: 'center' }));
+  });
+}
+
+/* ---------- adegan 1: penanda awal ---------- */
+function scene1(t) {
+  const A = fade(t, 3.6, 10.2, 0.5, 0.5); if (A <= 0) return;
+  alpha(A, () => {
+    line(166, 350, 532, 350, C.mut, 2.5); line(166, 350, 166, 340, C.mut, 2.5); line(532, 350, 532, 340, C.mut, 2.5);
+    T('awalan (konteks)', 349, 384, { size: 28, w: 700, color: C.ink2, align: 'center' });
+    alpha(seg(t, 4.6, 5.2), () => { arrow(660, 440, 618, 342, C.acc, 2.5, 14); T('token berikutnya: ?', 670, 462, { size: 28, w: 700, color: C.acc }); });
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); tape(t); scene1(t); scene2(t); scene3(t); scene4(t); scene5(t); scene6(t); });
+Kit.done();
+</script>
+</body>
+</html>

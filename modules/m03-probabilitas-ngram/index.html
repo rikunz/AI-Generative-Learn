@@ -1,0 +1,1241 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M03 · Probabilitas, Teori Informasi &amp; Language Model N-gram — Generative AI Engineering</title>
+<meta name="description" content="Probabilitas bersyarat, chain rule, MLE, entropy, cross-entropy, KL, perplexity, softmax dan temperature, lalu language model n-gram ala Shannon dengan smoothing Kneser–Ney dan batasnya. Dihitung di atas Bahasa Mini yang distribusinya diketahui persis.">
+<script>(function(){try{var t=localStorage.getItem('aigen.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/css/course.css">
+<style>
+  /* gaya kecil khusus M03 */
+  .m03-gen { font: 500 14.5px/1.75 var(--font-mono); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 96px; max-height: 260px; overflow: auto; word-break: break-word; color: var(--ink-2); }
+  .m03-gen .cp { background: color-mix(in srgb, var(--yellow) 22%, transparent); border-radius: 3px; color: var(--ink); }
+  .m03-gen .bo { color: var(--violet); }
+  .m03-gen .sent { display: block; }
+  .m03-gen .ok { color: var(--green); font-weight: 700; }
+  .m03-gen .no { color: var(--red); font-weight: 700; }
+  .m03-gen .sp { color: var(--muted); }
+  .m03-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .m03-chips button { font: 600 13px var(--font-mono); border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); border-radius: 7px; padding: 5px 8px; cursor: pointer; min-height: 32px; }
+  .m03-chips button:hover { border-color: var(--accent); }
+  .m03-chips button small { color: var(--muted); font-weight: 500; margin-left: 4px; }
+  .m03-prefix { font: 600 14px/1.6 var(--font-mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; word-break: break-word; }
+  .m03-prefix .bos { color: var(--muted); }
+  .m03-steps td, .m03-steps th { font-family: var(--font-mono); font-size: 12.5px; padding: 3px 6px 3px 0; }
+  .m03-steps tr.det td { color: var(--muted); }
+  .m03-steps tr.zero td { color: var(--red); }
+  .m03-steps tr.sel td { color: var(--accent); }
+  .m03-warn { color: var(--red); font-weight: 600; }
+  .m03-tpl td:first-child { font-family: var(--font-mono); white-space: nowrap; }
+  .m03-small { font-size: 13px; color: var(--muted); }
+  .m03-dice text { font-family: var(--font-mono); }
+  .lab > .src-date { margin: 0 18px 14px; }
+  .m03-top ol { columns: 4 120px; column-gap: 18px; margin: 0; padding-left: 1.6em; font-size: 13px; }
+  .m03-top li { break-inside: avoid; }
+  .m03-top li code { font-size: 12px; }
+</style>
+</head>
+<body class="course" data-module="m03" data-root="../../">
+<noscript><div class="noscript">Halaman ini membutuhkan JavaScript untuk navigasi, lab interaktif, dan kuis.</div></noscript>
+<aside class="sidebar" id="sidebar" aria-label="Navigasi kursus"></aside>
+<div class="page">
+<header class="topbar" id="topbar"></header>
+<main id="main">
+
+<header class="mod-hero">
+  <div class="inner">
+    <div>
+      <div class="hero-kicker"><span class="hero-code" data-mod-code>M03</span><span data-mod-part></span></div>
+      <h1>Probabilitas, Teori Informasi &amp; Language Model N-gram</h1>
+      <p class="lede"><b>Pertanyaan pemandu:</b> apa arti "memprediksi kata berikutnya", dan bagaimana kita mengukur seberapa bagus sebuah prediksi? Dari n-gram Shannon tahun 1948 sampai LLM tahun 2026, besaran yang dioptimalkan sama: <span data-g="Cross-entropy">cross-entropy</span> prediksi token berikutnya. Modul ini membangun besaran itu dari nol, di atas Bahasa Mini: bahasa buatan kursus yang distribusi aslinya diketahui persis, sehingga setiap model bisa dibandingkan dengan jawaban yang benar.</p>
+      <ul class="chips" data-prereq-chips></ul>
+      <div class="hero-actions">
+        <a class="btn primary" href="#s-gambaran">Mulai belajar</a>
+        <a class="btn ghost" href="#lab-pohon-kalimat-3d">Langsung ke lab</a>
+      </div>
+    </div>
+    <div class="hero-viz" id="hero-m03"></div>
+    <section class="objectives" aria-label="Tujuan belajar">
+      <div class="obj-grid">
+        <div>
+          <h3>Setelah modul ini kamu mampu <small>7 tujuan</small></h3>
+          <ol>
+            <li>Menghitung peluang gabungan, marginal, bersyarat, dan aturan Bayes pada tabel kecil.</li>
+            <li>Menurunkan faktorisasi autoregresif \(P(w_1, \dots, w_n) = \prod_t P(w_t \mid w_{&lt;t})\) dan menjelaskan mengapa itu definisi language model.</li>
+            <li>Menunjukkan bahwa MLE distribusi kategorikal sama dengan menghitung frekuensi, dan mengapa yang diminimalkan adalah negative log-likelihood.</li>
+            <li>Menghitung entropy, cross-entropy, KL divergence, dan perplexity dengan tangan; menjelaskan bit vs nat dan mengapa perplexity dua tokenizer berbeda tidak bisa dibandingkan.</li>
+            <li>Menghitung softmax dengan temperature secara stabil (log-sum-exp) dan menjelaskan efek temperature pada entropy.</li>
+            <li>Membangun language model n-gram, memberinya smoothing, menghitung perplexity data uji, dan membangkitkan teks.</li>
+            <li>Menjelaskan tiga batas n-gram (sparsity, tidak ada generalisasi antar kata, konteks pendek) yang memotivasi embedding dan neural network.</li>
+          </ol>
+        </div>
+        <div data-anatomy="seg-logit seg-sampling seg-token ring-training"></div>
+        <nav class="mod-map" data-mod-map aria-label="Peta bagian modul"></nav>
+      </div>
+    </section>
+  </div>
+</header>
+
+<div class="doc">
+
+<!-- ===================================================================== GAMBARAN -->
+<section class="sec" id="s-gambaran" data-title="Gambaran besar">
+  <h2>Gambaran besar: satu besaran untuk semua model bahasa</h2>
+  <p>Sebuah <span data-g="Language model">language model</span> menerima awalan teks dan mengeluarkan satu distribusi peluang: untuk setiap token di vocabulary, seberapa mungkin token itu muncul berikutnya. Distribusi itu lahir dari deretan skor mentah yang disebut <span data-g="Logit">logit</span>, yang diubah <span data-g="Softmax">softmax</span> menjadi peluang. Lalu satu token dipilih, ditempelkan ke awalan, dan proses diulang. Cara kerja token demi token ini disebut <span data-g="Autoregresif">autoregresif</span>. Pada peta anatomi di atas, modul ini menyorot ujung kanan model: logit, sampling, dan token yang keluar, ditambah lingkar training karena di sanalah loss dihitung.</p>
+  <p>Bagaimana kita tahu prediksinya bagus? Ambil teks yang tidak pernah dilihat model. Di setiap posisi, lihat peluang yang diberikan model kepada token yang benar-benar muncul, ambil \(-\ln\) dari peluang itu, lalu rata-ratakan. Angka ini adalah cross-entropy per token. Makin kecil, makin sedikit model "terkejut" oleh teks nyata. Loss saat training GPT adalah angka yang sama, dihitung oleh <code>F.cross_entropy</code> dalam satuan nat. N-gram Shannon tahun 1948 dan LLM tahun 2026 berbeda pada cara menghasilkan distribusi, tetapi dinilai dengan besaran yang sama.</p>
+  <p>Modul ini menyusun besaran itu dari bahan paling dasar: peluang bersyarat → chain rule → maximum likelihood → entropy, cross-entropy, KL → perplexity → softmax dan temperature → n-gram → smoothing → batas n-gram. Setiap konsep muncul dulu sebagai contoh angka kecil yang bisa dihitung tangan, lalu sebagai lab yang menghitung sungguhan di browser.</p>
+
+  <figure class="fig">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-prediksi-token.png" src="../../videos/v-prediksi-token.mp4" aria-label="Video: satu putaran prediksi token berikutnya pada Bahasa Mini"></video>
+    <figcaption><b>Video 84 detik, bernarasi.</b> Satu putaran prediksi token berikutnya pada Bahasa Mini: awalan “budi membeli” → 88 logit → softmax (8 benda masing-masing 0,1136; 5 makanan masing-masing 0,0183) → argmax atau undian → ulangi sampai <code>&lt;/s&gt;</code>, lalu surprisal per token (9,74 bit untuk seluruh kalimat). Semua peluangnya eksak, dihitung dari distribusi Bahasa Mini v1 yang diperkenalkan di bawah. Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+
+  <h3>Bahasa Mini: bahasa yang jawabannya kita ketahui</h3>
+  <p>Untuk teks nyata, distribusi sebenarnya tidak pernah diketahui. Kita hanya punya sampel. Karena itu kursus ini memakai <b>Bahasa Mini v1</b>: bahasa buatan berbahasa Indonesia yang dibangkitkan program kecil dengan peluang tertulis. Ada 88 token (84 kata, titik, tanda tanya, <code>&lt;s&gt;</code>, <code>&lt;/s&gt;</code>), enam templat kalimat berbobot, dan tabel "dunia" berisi hewan, warna, dan tempat tinggal enam tokoh. Bahasanya terbatas: tepat 120.377 kalimat berbeda, panjang 3–10 kata. Karena setiap kalimat bisa dienumerasi, peluang eksak setiap kalimat dan setiap token berikutnya bisa dihitung. Semua angka Bahasa Mini di halaman ini berlaku untuk versi v1.</p>
+  <div class="table-wrap">
+    <table class="m03-tpl">
+      <thead><tr><th>Templat</th><th>Bobot</th><th>Contoh</th><th>Yang diuji</th></tr></thead>
+      <tbody>
+        <tr><td>T1</td><td>0,28</td><td>budi makan nasi .</td><td>urutan kata, batasan makna (makan hanya makanan)</td></tr>
+        <tr><td>T2</td><td>0,17</td><td>kucing tidur di rumah .</td><td>pilihan preposisi di/ke</td></tr>
+        <tr><td>T3</td><td>0,15</td><td>kucing yang makan nasi itu mengeong .</td><td>ketergantungan jarak jauh: kata terakhir ditentukan kata pertama</td></tr>
+        <tr><td>T4</td><td>0,15</td><td>budi membeli buku . dia membaca buku itu .</td><td>menyalin dari konteks: benda kedua = benda pertama</td></tr>
+        <tr><td>T5</td><td>0,15</td><td>hewan budi adalah anjing .</td><td>pengetahuan: jawaban hanya ada di tabel dunia</td></tr>
+        <tr><td>T6</td><td>0,10</td><td>dua tambah tiga sama dengan lima .</td><td>aturan (penjumlahan) vs hafalan</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Dengan Bahasa Mini kita bisa menjawab pertanyaan yang mustahil dijawab untuk bahasa nyata: berapa perplexity model yang sempurna? Jawabannya 2,9211 per token, dan angka ini akan muncul lagi sebagai garis lantai di lab modul ini, di M08 (RNN), dan di M13 (GPT mini). Visual di bagian atas halaman sudah memakainya: setiap kalimat berjalan token demi token dengan peluang eksaknya, dan tangga di bawahnya menjumlahkan "kejutan" dalam bit.</p>
+  <div class="callout intuition">
+    <p>Bayangkan permainan tebak kata. Kamu membaca "budi membeli buku . dia …" lalu harus memasang taruhan pada kata berikutnya. Pemain yang baik menaruh separuh taruhan di "membaca" dan separuh di "melihat", karena hanya dua kata itu yang cocok dengan buku. Language model adalah pemain yang memasang taruhan untuk semua token sekaligus, dan cross-entropy adalah rata-rata kerugiannya.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-probabilitas -->
+<section class="sec" id="s-probabilitas" data-title="Probabilitas bersyarat">
+  <h2>Probabilitas: gabungan, marginal, bersyarat, Bayes</h2>
+  <p>Language model menjawab satu pertanyaan berulang kali: kata apa yang mungkin muncul berikutnya, dan seberapa mungkin? Itu pertanyaan tentang <span data-g="Probabilitas bersyarat">probabilitas bersyarat</span>: peluang kata kedua <i>bila</i> kata pertama sudah diketahui. Sebelum masuk ke kalimat panjang, kita kuasai dulu empat jenis peluang pada tabel kecil.</p>
+  <p>Distribusi diskret memberi setiap hasil \(x\) sebuah bilangan \(P(x) \ge 0\) dengan \(\sum_x P(x) = 1\). Untuk dua variabel \(A\) dan \(B\):</p>
+  $$P(a) = \sum_b P(a, b), \qquad P(b \mid a) = \frac{P(a, b)}{P(a)}, \qquad P(a \mid b) = \frac{P(b \mid a)\,P(a)}{P(b)} .$$
+  <dl class="eq-explain">
+    <dt>\(P(a, b)\)</dt><dd>peluang gabungan: \(A = a\) <i>dan</i> \(B = b\) terjadi bersama</dd>
+    <dt>\(P(a)\)</dt><dd>peluang marginal: jumlahkan peluang gabungan atas semua nilai \(b\)</dd>
+    <dt>\(P(b \mid a)\)</dt><dd>peluang bersyarat: peluang \(b\) bila \(a\) diketahui terjadi (syarat \(P(a) &gt; 0\))</dd>
+    <dt>Bayes</dt><dd>membalik arah syarat; berlaku karena \(P(a, b) = P(b \mid a)P(a) = P(a \mid b)P(b)\)</dd>
+    <dt>independen</dt><dd>\(A\) dan \(B\) independen bila \(P(a, b) = P(a)P(b)\) untuk semua pasangan</dd>
+  </dl>
+  <p>Contohnya memakai kata, bukan dadu. Dari dunia mainan kita mencatat 20 frasa dua kata:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>kata 1 \ kata 2</th><th>mengeong</th><th>makan</th><th>membaca</th><th>marginal kata 1</th></tr></thead>
+      <tbody>
+        <tr><td><b>kucing</b></td><td>6</td><td>3</td><td>0</td><td>9/20 = 0,45</td></tr>
+        <tr><td><b>budi</b></td><td>0</td><td>5</td><td>6</td><td>11/20 = 0,55</td></tr>
+        <tr><td>marginal kata 2</td><td>0,30</td><td>0,40</td><td>0,30</td><td>1</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ol class="steps">
+    <li><b>Bersyarat.</b> \(P(\text{makan} \mid \text{kucing}) = 3/9 = 0{,}333\): dari 9 frasa yang diawali "kucing", 3 berlanjut "makan". Arah sebaliknya: \(P(\text{kucing} \mid \text{makan}) = 3/8 = 0{,}375\), karena 8 frasa berisi "makan".</li>
+    <li><b>Bayes.</b> \(P(\text{kucing} \mid \text{makan}) = P(\text{makan} \mid \text{kucing})\,P(\text{kucing})/P(\text{makan}) = 0{,}333 \times 0{,}45 / 0{,}40 = 0{,}375\). Cocok dengan hitungan langsung.</li>
+    <li><b>Tidak independen.</b> \(P(\text{kucing}, \text{makan}) = 3/20 = 0{,}15\), sedangkan \(P(\text{kucing})P(\text{makan}) = 0{,}45 \times 0{,}40 = 0{,}18\). Kata pertama memberi informasi tentang kata kedua, dan informasi itulah yang dimanfaatkan language model.</li>
+    <li><b>Nol.</b> \(P(\text{membaca} \mid \text{kucing}) = 0\): kejadian ini tidak pernah tercatat. Bagi dunia mainan itu masuk akal. Tetapi bila tabel berasal dari sampel teks yang terbatas, nol bisa berarti "belum terlihat", bukan "mustahil". Benih masalah ini akan tumbuh menjadi bagian smoothing.</li>
+  </ol>
+  <div class="callout warn">
+    <p><b>\(P(b \mid a) \ne P(a \mid b)\).</b> "Kucing biasanya mengeong" tidak sama dengan "yang mengeong biasanya kucing". Di tabel ini \(P(\text{mengeong} \mid \text{kucing}) = 6/9 = 0{,}667\), sedangkan \(P(\text{kucing} \mid \text{mengeong}) = 6/6 = 1\): semua yang mengeong adalah kucing, tetapi sepertiga frasa kucing bukan "mengeong". Membalik arah syarat tanpa Bayes adalah kesalahan penalaran yang umum, termasuk saat membaca klaim seperti "90% jawaban benar diberi skor tinggi" (itu belum berarti 90% jawaban berskor tinggi benar).</p>
+  </div>
+  <h3>Bayes di dalam prediksi token berikutnya</h3>
+  <p>Aturan Bayes bekerja di dalam setiap prediksi token. Ambil awalan Bahasa Mini "budi membeli". Peluang eksak token berikutnya: masing-masing dari 8 benda 0,1136, masing-masing dari 5 makanan 0,0183. Mengapa "buku" enam kali lebih mungkin daripada "nasi", padahal T1 memilih objek "membeli" secara seragam dari 13 benda dan makanan? Karena awalan itu bisa datang dari dua templat, dan kita harus menebak templat mana yang sedang berjalan.</p>
+  <ol class="steps">
+    <li><b>Peluang gabungan tiap templat.</b> T1: bobot 0,28 × kerja "membeli" (\(\tfrac16\)) × subjek "budi" (\(\tfrac18\)) = 0,005833. T4 ("NAMA membeli BENDA . dia …"): bobot 0,15 × "budi" (\(\tfrac18\)) = 0,01875. Templat lain tidak bisa menghasilkan "budi membeli".</li>
+    <li><b>Bayes: peluang templat diberi awalan.</b> \(P(\text{T4} \mid \text{budi membeli}) = 0{,}01875 / (0{,}005833 + 0{,}01875) = 0{,}7627\), dan \(P(\text{T1} \mid \cdot) = 0{,}2373\).</li>
+    <li><b>Campuran.</b> \(P(\text{buku} \mid \cdot) = 0{,}2373 \times \tfrac1{13} + 0{,}7627 \times \tfrac18 = 0{,}1136\), sedangkan \(P(\text{nasi} \mid \cdot) = 0{,}2373 \times \tfrac1{13} = 0{,}0183\): nasi hanya mungkin lewat T1.</li>
+  </ol>
+  <p>Setelah "buku" terbaca, posteriornya bergeser lagi: \(P(\text{T4} \mid \text{budi membeli buku}) = 0{,}839\), sehingga peluang titik berikutnya \(0{,}161 \times 0{,}392 + 0{,}839 \times 1 = 0{,}9023\). Setiap token baru memperbarui keyakinan tentang "apa yang sedang terjadi" di balik teks, lalu keyakinan itu menentukan distribusi token berikutnya. Language model yang baik melakukan pembaruan semacam ini secara implisit.</p>
+  <p>Language model pada dasarnya adalah tabel peluang bersyarat yang sangat besar: satu distribusi token berikutnya untuk setiap kemungkinan awalan. Bagian berikut menunjukkan bahwa tabel bersyarat itu cukup untuk memberi peluang pada kalimat apa pun.</p>
+</section>
+
+<!-- ===================================================================== s-chain-rule -->
+<section class="sec" id="s-chain-rule" data-title="Chain rule & autoregresif">
+  <h2>Chain rule dan faktorisasi autoregresif</h2>
+  <p>Kalimat dibangun kata demi kata. Peluang seluruh kalimat sama dengan peluang kata pertama, dikali peluang kata kedua <i>diberi</i> kata pertama, dikali peluang kata ketiga diberi dua kata sebelumnya, dan seterusnya. Identitas ini disebut <span data-g="Chain rule probabilitas">chain rule probabilitas</span>.</p>
+  <h3>Penurunan</h3>
+  <p>Dari definisi peluang bersyarat, \(P(a, b) = P(a)\,P(b \mid a)\). Terapkan berulang pada tiga kata, dengan \((w_2, w_3)\) diperlakukan sebagai satu kejadian:</p>
+  $$P(w_1, w_2, w_3) = P(w_1)\,P(w_2, w_3 \mid w_1) = P(w_1)\,P(w_2 \mid w_1)\,P(w_3 \mid w_1, w_2),$$
+  <p>dan secara umum</p>
+  $$P(w_1, \dots, w_n) = \prod_{t=1}^{n} P(w_t \mid w_{&lt;t}), \qquad \log P(w_1, \dots, w_n) = \sum_{t=1}^{n} \log P(w_t \mid w_{&lt;t}) .$$
+  <dl class="eq-explain">
+    <dt>\(w_t\)</dt><dd>token ke-\(t\) dalam kalimat</dd>
+    <dt>\(w_{&lt;t}\)</dt><dd>semua token sebelum posisi \(t\) (konteks), diawali <code>&lt;s&gt;</code></dd>
+    <dt>\(\prod\), \(\sum\)</dt><dd>hasil kali faktor; log hasil kali = jumlah log</dd>
+  </dl>
+  <p>Tidak ada asumsi apa pun di sini. Faktorisasi ini selalu benar untuk distribusi apa pun atas barisan. Inilah definisi formal language model: <b>distribusi atas seluruh barisan token, yang ditulis sebagai hasil kali distribusi token berikutnya</b>. GPT, RNN, dan n-gram semuanya menghitung faktor \(P(w_t \mid w_{&lt;t})\); perbedaannya hanya pada cara menghitung faktor itu. Asumsi baru masuk di n-gram, saat konteks \(w_{&lt;t}\) dipotong.</p>
+
+  <h3>Mengapa token akhir <code>&lt;/s&gt;</code> wajib</h3>
+  <p>Tanpa simbol akhir, model memberi peluang pada "budi makan" dan sekaligus pada semua perpanjangannya ("budi makan nasi", "budi makan nasi ."). Peluang semua kalimat dengan panjang berbeda tidak lagi berjumlah 1, sehingga angka-angka itu bukan distribusi. Dengan <code>&lt;/s&gt;</code> sebagai token yang juga diprediksi, setiap kalimat lengkap adalah satu jalur yang berakhir di daun pohon, dan peluang semua daun berjumlah tepat 1. Awal kalimat diberi <code>&lt;s&gt;</code> sebagai konteks, tetapi <code>&lt;s&gt;</code> sendiri tidak pernah diprediksi.</p>
+
+  <h3>Contoh eksak dari Bahasa Mini</h3>
+  <p>Kalimat "budi makan nasi ." dengan peluang bersyarat yang dihitung dari tata bahasa Bahasa Mini (bukan dari sampel):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>t</th><th>token</th><th>\(P(w_t \mid w_{&lt;t})\)</th><th>\(\log_2\)</th><th>dari mana angkanya</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>budi</td><td>0,071726</td><td>−3,801</td><td>empat templat bisa diawali nama (lihat di bawah)</td></tr>
+        <tr><td>2</td><td>makan</td><td>0,081328</td><td>−3,620</td><td>setelah "budi": T1 dengan kerja "makan"</td></tr>
+        <tr><td>3</td><td>nasi</td><td>0,2</td><td>−2,322</td><td>seragam atas 5 makanan</td></tr>
+        <tr><td>4</td><td>.</td><td>0,392</td><td>−1,351</td><td>tanpa sifat, tanpa "itu", tanpa lokasi: 0,56 × 0,7</td></tr>
+        <tr><td>5</td><td><code>&lt;/s&gt;</code></td><td>1</td><td>0</td><td>titik di T1 selalu mengakhiri kalimat</td></tr>
+        <tr><td></td><td><b>hasil kali</b></td><td><b>0,000457333</b></td><td><b>−11,094 bit</b></td><td>\(\ln P = -7{,}690\) nat</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Faktor pertama layak diurai, karena memperlihatkan bahwa satu peluang bersyarat adalah jumlah atas semua cara token itu bisa muncul. "budi" bisa membuka T1 (bobot 0,28; lima dari enam kata kerja memakai subjek nama, dipilih seragam dari 8 nama; "mengejar" memakai subjek dari 14 nama dan hewan), T2 (0,17; subjek dari 14 nama dan hewan), T4 (0,15; 8 nama), dan T5 (0,15; sepertiga bentuk diawali nama, dipilih dari 6 nama dunia):</p>
+  $$0{,}28\Big(\tfrac56\cdot\tfrac18 + \tfrac16\cdot\tfrac1{14}\Big) + 0{,}17\cdot\tfrac1{14} + 0{,}15\cdot\tfrac18 + 0{,}15\cdot\tfrac13\cdot\tfrac16 = 0{,}071726 .$$
+  <p>Faktor "." = 0,392 juga hasil kali: objek tanpa sifat (0,7) dan tanpa "itu" (0,8) memberi 0,56, lalu tanpa keterangan tempat (0,7): 0,56 × 0,7 = 0,392.</p>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 330" role="img" aria-label="Faktorisasi chain rule kalimat budi makan nasi titik, token demi token">
+      <defs><marker id="ah-g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+      <text class="s" x="20" y="22">konteks penuh untuk "nasi": semua token sebelumnya (chain rule, tanpa asumsi)</text>
+      <path class="ln acc" d="M24 36V30H392V36"/>
+      <text class="s f-acc" x="230" y="54" text-anchor="middle">n-gram orde 3: hanya 2 token terakhir</text>
+      <path class="ln dash" d="M152 62V58H392V62"/>
+      <g data-tip="<b>&lt;s&gt;</b><br>Penanda awal kalimat. Dipakai sebagai konteks, tidak pernah diprediksi."><rect class="box" x="24" y="70" width="100" height="44" rx="8"/><text class="t m" x="74" y="97" text-anchor="middle">&lt;s&gt;</text></g>
+      <g data-tip="<b>budi</b>: P = 0,071726<br>Jumlah atas templat T1, T2, T4, T5 yang bisa diawali nama."><rect class="box yellow" x="152" y="70" width="100" height="44" rx="8"/><text class="t" x="202" y="97" text-anchor="middle">budi</text></g>
+      <g data-tip="<b>makan</b>: P(makan | &lt;s&gt; budi) = 0,081328"><rect class="box yellow" x="280" y="70" width="112" height="44" rx="8"/><text class="t" x="336" y="97" text-anchor="middle">makan</text></g>
+      <g data-tip="<b>nasi</b>: P(nasi | &lt;s&gt; budi makan) = 0,2<br>Seragam atas 5 makanan (batasan makna: makan hanya makanan)."><rect class="box yellow" x="420" y="70" width="100" height="44" rx="8"/><text class="t" x="470" y="97" text-anchor="middle">nasi</text></g>
+      <g data-tip="<b>.</b>: P = 0,392 = 0,56 × 0,7<br>Tanpa sifat (0,7) dan tanpa itu (0,8), lalu tanpa lokasi (0,7)."><rect class="box yellow" x="548" y="70" width="80" height="44" rx="8"/><text class="t" x="588" y="97" text-anchor="middle">.</text></g>
+      <g data-tip="<b>&lt;/s&gt;</b>: P = 1<br>Token akhir juga diprediksi; di sini sudah pasti."><rect class="box yellow" x="656" y="70" width="100" height="44" rx="8"/><text class="t m" x="706" y="97" text-anchor="middle">&lt;/s&gt;</text></g>
+      <path class="ln" d="M202 116V146" marker-end="url(#ah-g1)"/><path class="ln" d="M336 116V146" marker-end="url(#ah-g1)"/><path class="ln" d="M470 116V146" marker-end="url(#ah-g1)"/><path class="ln" d="M588 116V146" marker-end="url(#ah-g1)"/><path class="ln" d="M706 116V146" marker-end="url(#ah-g1)"/>
+      <rect class="box acc" x="146" y="150" width="112" height="56" rx="8"/><text class="s" x="202" y="170" text-anchor="middle">P(w₁ | w&lt;₁)</text><text class="t m" x="202" y="192" text-anchor="middle">0,0717</text>
+      <rect class="box acc" x="280" y="150" width="112" height="56" rx="8"/><text class="s" x="336" y="170" text-anchor="middle">P(w₂ | w&lt;₂)</text><text class="t m" x="336" y="192" text-anchor="middle">0,0813</text>
+      <rect class="box acc" x="414" y="150" width="112" height="56" rx="8"/><text class="s" x="470" y="170" text-anchor="middle">P(w₃ | w&lt;₃)</text><text class="t m" x="470" y="192" text-anchor="middle">0,2</text>
+      <rect class="box acc" x="540" y="150" width="96" height="56" rx="8"/><text class="s" x="588" y="170" text-anchor="middle">P(w₄ | w&lt;₄)</text><text class="t m" x="588" y="192" text-anchor="middle">0,392</text>
+      <rect class="box acc" x="650" y="150" width="112" height="56" rx="8"/><text class="s" x="706" y="170" text-anchor="middle">P(w₅ | w&lt;₅)</text><text class="t m" x="706" y="192" text-anchor="middle">1</text>
+      <text class="s m" x="202" y="228" text-anchor="middle">−3,80 bit</text><text class="s m" x="336" y="228" text-anchor="middle">−3,62 bit</text><text class="s m" x="470" y="228" text-anchor="middle">−2,32 bit</text><text class="s m" x="588" y="228" text-anchor="middle">−1,35 bit</text><text class="s m" x="706" y="228" text-anchor="middle">0 bit</text>
+      <g data-tip="<b>Hasil kali</b> = peluang kalimat lengkap.<br>Jumlah log₂ = −11,094 bit; ln P = −7,690 nat."><rect class="box green" x="790" y="70" width="156" height="136" rx="10"/><text class="s" x="868" y="96" text-anchor="middle">P(kalimat) = Π</text><text class="t big m" x="868" y="124" text-anchor="middle">0,000457</text><text class="s" x="868" y="152" text-anchor="middle">Σ log₂ = −11,09 bit</text><text class="s" x="868" y="172" text-anchor="middle">= 2^−11,09</text></g>
+      <text class="s" x="146" y="268">−3,80 − 3,62 − 2,32 − 1,35 − 0 = −11,09 bit. Hasil kali kecil menjadi jumlah biasa setelah diambil log.</text>
+      <text class="s" x="146" y="290">Tanpa asumsi apa pun; n-gram memotong "konteks penuh" menjadi n−1 token terakhir (kurung putus-putus).</text>
+    </svg>
+    <figcaption><b>Gambar 3.1.</b> Chain rule pada kalimat Bahasa Mini "budi makan nasi .". Setiap token diprediksi dari semua token sebelumnya; peluang kalimat adalah hasil kali kelima faktor, dan log-nya adalah jumlah. Arahkan kursor ke kotak token untuk asal angkanya.</figcaption>
+  </figure>
+
+  <h3>Mengapa log</h3>
+  <p>Hasil kali puluhan peluang kecil cepat menjadi terlalu kecil untuk komputer (underflow). Kalimat 50 token dengan peluang rata-rata 0,01 per token punya peluang \(10^{-100}\); float32 sudah menyerah di sekitar \(10^{-38}\) (sebelum masuk wilayah subnormal), sedangkan 100 token berpeluang 0,001 memberi \(10^{-300}\), di tepi kemampuan float64. Jumlah log tidak punya masalah itu: \(\log_2 P\) kalimat tadi hanya −332 bit. Karena itu semua sistem menyimpan dan menjumlahkan log-peluang, dan lab di bawah menampilkan keduanya.</p>
+
+  <h3>Ledakan jumlah jalur</h3>
+  <p>Bayangkan pohon: akar = <code>&lt;s&gt;</code>, anak-anaknya = semua token pertama yang mungkin, cucunya = semua token kedua yang mungkin, dan seterusnya. Setiap kalimat adalah satu jalur dari akar ke daun <code>&lt;/s&gt;</code>. Di Bahasa Mini, akar punya 25 anak (8 nama, 6 hewan, 10 angka, dan "hewan" pembuka T5). Jumlah awalan berbeda menurut kedalaman t = 1 … 11 adalah 25; 191; 884; 5.635; 19.391; 48.179; 79.805; 95.735; 78.544; 40.660; 12.348. Puncaknya di kedalaman 8, lalu pohon menyempit lagi karena kalimat Bahasa Mini paling panjang 10 kata. Bahasa nyata tidak punya batas itu: dengan vocabulary GPT-2 berukuran 50.257 token, kedalaman 3 saja sudah \(50.257^3 \approx 1{,}27 \times 10^{14}\) jalur. Tabel "semua kalimat beserta peluangnya" mustahil dibuat. Yang bisa dibuat adalah aturan untuk menghitung <i>satu faktor</i> \(P(w_t \mid w_{&lt;t})\) kapan pun dibutuhkan.</p>
+
+  <div class="lab" id="lab-pohon-kalimat-3d" data-tags="3D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Pohon Probabilitas Kalimat</h3></div>
+    <p class="lab-goal">Yang harus disadari: peluang kalimat adalah hasil kali peluang bersyarat sepanjang jalur (log-nya = jumlah), dan jumlah jalur meledak eksponensial sehingga tidak mungkin ditabelkan. Posisi token berjalan dari kiri ke kanan; ketebalan cabang = peluang bersyarat; warna dan jarak ke belakang = bit kumulatif (\(-\log_2\) peluang awalan), jadi jalur yang makin tidak mungkin makin gelap dan makin jauh. Jalur kalimat terpilih berwarna merah muda.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="v3-host"></div>
+        <canvas data-role="prefix" aria-label="Grafik batang skala log: jumlah awalan berbeda per kedalaman di Bahasa Mini dibanding simpul yang digambar"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Kedalaman pohon</span><output></output><input type="range" data-c="depth" min="1" max="6" step="1" value="4"></label>
+        <label class="ctrl"><span>Cabang per simpul (K)</span><output></output><input type="range" data-c="k" min="2" max="8" step="1" value="5"></label>
+        <label class="ctrl"><span>Satuan log</span><select data-c="unit"><option value="bit">bit (log₂)</option><option value="nat">nat (ln)</option></select></label>
+        <label class="ctrl"><span>Kalimat (token dipisah spasi)</span><input type="text" data-c="kal" value="budi makan nasi ." maxlength="90" aria-label="Kalimat Bahasa Mini"></label>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="greedy">Ikuti jalur peluang terbesar</button><button class="btn sm" type="button" data-c="contoh">Contoh lain</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Kalimat bawaan "budi makan nasi ." memberi hasil kali 0,000457 dan jumlah log −11,094 bit. Ganti satuan ke nat: jumlahnya menjadi −7,690. Angka berbeda, informasinya sama (faktor 1,4427).</li>
+        <li>Klik "Contoh lain" sampai muncul "dua tambah tiga sama dengan lima .". Enam dari delapan langkahnya berpeluang 1 dan menyumbang 0 bit: setelah dua angka ditentukan, sisa kalimat sudah pasti.</li>
+        <li>Klik "Ikuti jalur peluang terbesar". Jalur rakus ini berakhir di "budi membeli buku . dia membaca buku itu ." dengan P = 0,00117. Ketik "hewan budi adalah anjing .": P = 0,00833, tujuh kali lebih besar. Memilih token terbesar satu per satu tidak menjamin kalimat paling mungkin.</li>
+        <li>Naikkan kedalaman dan K ke maksimum. Grafik batang di bawah pohon menunjukkan berapa awalan yang benar-benar ada di kedalaman itu (puncak 95.735 di kedalaman 8). Pohon yang digambar dibatasi ±1.500 simpul; tabel lengkap bahasa nyata tidak mungkin digambar sama sekali.</li>
+        <li>Ketik "budi makan buku ." Lab menandai langkah pertama yang mustahil (makan hanya untuk makanan) dan menghentikan hasil kali di nol.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "language model menyimpan kalimat".</b> Model menyimpan <i>parameter distribusi bersyarat</i>: di n-gram berupa tabel hitungan, di LLM berupa bobot. Ia memberi peluang pada kalimat yang tidak pernah dilihatnya, karena peluang itu dirakit dari faktor-faktor. Sebaliknya, model dengan parameter yang terlalu spesifik untuk datanya bisa <i>berperilaku</i> seperti menyalin; di bagian n-gram nanti, tiga perempat sampel 5-gram Bahasa Mini ternyata salinan persis kalimat latih. Itu akibat parameternya, bukan karena ada daftar kalimat yang disimpan.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-mle -->
+<section class="sec" id="s-mle" data-title="Likelihood & MLE">
+  <h2>Likelihood, negative log-likelihood, dan MLE</h2>
+  <p>Chain rule memberi tahu bentuk model. Pertanyaan berikutnya: dari mana angka-angka peluangnya? Kita punya data dan model berparameter \(\theta\). <span data-g="Likelihood">Likelihood</span> bertanya: seberapa besar peluang data <i>yang sudah teramati</i> menurut \(\theta\)? Datanya tetap, parameternya yang kita geser. <span data-g="Maximum likelihood estimation">Maximum likelihood estimation</span> (MLE) memilih \(\theta\) yang membuat data paling mungkin.</p>
+  <h3>Definisi untuk distribusi kategorikal</h3>
+  <p>Misalkan data adalah \(N\) token \(x_1, \dots, x_N\) yang dianggap diambil saling bebas dari distribusi kategorikal \(\theta = (\theta_1, \dots, \theta_K)\), dan token ke-\(k\) muncul \(c_k\) kali:</p>
+  $$\mathcal{L}(\theta) = \prod_{i=1}^{N} \theta_{x_i} = \prod_{k=1}^{K} \theta_k^{c_k}, \qquad \log\mathcal{L}(\theta) = \sum_k c_k \log\theta_k, \qquad \text{NLL}(\theta) = -\sum_k c_k \log\theta_k .$$
+  <dl class="eq-explain">
+    <dt>\(\theta_k\)</dt><dd>peluang token ke-\(k\) menurut model; \(\theta_k \ge 0\), \(\sum_k \theta_k = 1\)</dd>
+    <dt>\(c_k\)</dt><dd>berapa kali token ke-\(k\) muncul di data; \(\sum_k c_k = N\)</dd>
+    <dt>NLL</dt><dd><span data-g="Negative log-likelihood">negative log-likelihood</span>: minus log-likelihood, besaran yang diminimalkan</dd>
+  </dl>
+  <h3>Penurunan MLE dengan pengali Lagrange (versi singkat)</h3>
+  <p>Kita ingin memaksimalkan \(\sum_k c_k \log\theta_k\), tetapi \(\theta\) tidak bebas: jumlahnya harus 1. Pengali Lagrange menggabungkan tujuan dan kendala dalam satu fungsi:</p>
+  $$\Lambda(\theta, \lambda) = \sum_k c_k \log\theta_k - \lambda\Big(\sum_k \theta_k - 1\Big) .$$
+  <ol class="steps">
+    <li>Turunkan terhadap setiap \(\theta_k\) dan samakan dengan nol: \(\dfrac{\partial\Lambda}{\partial\theta_k} = \dfrac{c_k}{\theta_k} - \lambda = 0\), jadi \(\theta_k = c_k/\lambda\).</li>
+    <li>Pakai kendala: \(\sum_k \theta_k = \sum_k c_k/\lambda = N/\lambda = 1\), jadi \(\lambda = N\).</li>
+    <li>Hasilnya \(\hat\theta_k = c_k / N\). <b>MLE distribusi kategorikal = frekuensi relatif.</b> (Fungsi log cekung, jadi titik ini maksimum, bukan minimum.)</li>
+  </ol>
+  <p>Hal yang sama berlaku per konteks. Untuk bigram, setiap kata \(v\) punya distribusi kategorikal sendiri atas kata berikutnya, dan MLE-nya adalah</p>
+  $$\hat P(w \mid v) = \frac{C(v\,w)}{\sum_u C(v\,u)} .$$
+  <p>Seluruh "training" language model n-gram adalah menghitung. Tidak ada gradien, tidak ada iterasi. Itulah mengapa kode n-gram di modul ini berlabel <span class="verif v-dijalankan">dijalankan</span>: menjalankannya bukan training jaringan saraf.</p>
+  <h3>Contoh angka</h3>
+  <p>Setelah kata "makan", data mencatat nasi 4 kali, roti 3, sate 2, ikan 1 (\(N = 10\)). Bandingkan NLL tiga pilihan \(\theta\) (nilai dari <code>code/entropy_tools.py</code>):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>\(\theta\) (nasi, roti, sate, ikan)</th><th>NLL total (nat)</th><th>NLL per token</th></tr></thead>
+      <tbody>
+        <tr><td><b>MLE: 0,4; 0,3; 0,2; 0,1</b></td><td><b>12,7985</b></td><td><b>1,2799</b></td></tr>
+        <tr><td>seragam: 0,25 × 4</td><td>13,8629</td><td>1,3863</td></tr>
+        <tr><td>0,3; 0,3; 0,2; 0,2</td><td>13,2561</td><td>1,3256</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Frekuensi relatif memberi NLL terkecil. Perhatikan angka 1,2799 nat per token: itu persis entropy distribusi empiris (0,4; 0,3; 0,2; 0,1). Kebetulan ini bukan kebetulan, dan alasannya muncul di bagian berikut.</p>
+  <h3>Mengapa meminimalkan NLL, bukan memaksimalkan likelihood</h3>
+  <ol class="steps">
+    <li><b>Numerik.</b> Log mengubah hasil kali jutaan peluang kecil menjadi jumlah yang aman dari underflow.</li>
+    <li><b>Makna.</b> NLL rata-rata per token sama dengan cross-entropy antara distribusi empiris data dan model. Meminimalkannya sama dengan meminimalkan KL divergence dari data ke model.</li>
+    <li><b>Kebiasaan.</b> Optimizer (M05) dirumuskan sebagai peminimal. "Loss" = sesuatu yang diminimalkan.</li>
+  </ol>
+  <h3>Pratinjau M05: gradien NLL terhadap logit adalah \(q - y\)</h3>
+  <p>Neural LM tidak menghitung frekuensi; ia mengeluarkan logit \(z\) yang diubah softmax menjadi \(q\). Untuk satu posisi dengan token benar \(y\):</p>
+  $$\ell = -\log q_y = -z_y + \log\sum_j e^{z_j}, \qquad \frac{\partial\ell}{\partial z_k} = -[k = y] + \frac{e^{z_k}}{\sum_j e^{z_j}} = q_k - y_k .$$
+  <p>Dengan \(z = [2;\ 1;\ 0{,}1]\) dan token benar indeks 0: \(q = [0{,}6590;\ 0{,}2424;\ 0{,}0986]\), jadi gradien \(= [-0{,}3410;\ 0{,}2424;\ 0{,}0986]\). Autograd PyTorch memberi angka yang sama (blok kode di bagian softmax). Artinya: logit token benar didorong naik sebesar kekurangan peluangnya, dan logit token lain didorong turun sebesar peluang yang "salah alamat". Optimizer di <a href="../m05-backprop-optimisasi/index.html#s-backprop">M05</a> memakai gradien inilah, dan titik tetapnya (gradien nol) tercapai saat \(q\) sama dengan frekuensi data: MLE lagi.</p>
+  <div class="callout note">
+    <p>MLE jujur pada data, termasuk pada kekurangannya. Bila "makan ikan" tidak pernah teramati, MLE memberi P = 0. Pada data uji, satu kejadian berpeluang 0 membuat loss tak hingga. Masalah ini ditangani di bagian smoothing.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-entropi -->
+<section class="sec" id="s-entropi" data-title="Entropy, cross-entropy, KL">
+  <h2>Surprisal, entropy, cross-entropy, dan KL divergence</h2>
+  <p>Kejadian langka lebih mengejutkan dan membawa lebih banyak informasi. "Besok matahari terbit" tidak memberi tahu apa-apa; "besok salju turun di Jakarta" memberi tahu banyak. Teori informasi Shannon (1948) mengukur kejutan itu dengan log peluang.</p>
+  <h3>Definisi</h3>
+  $$I(x) = -\log p(x), \qquad H(p) = -\sum_x p(x)\log p(x), \qquad H(p, q) = -\sum_x p(x)\log q(x), \qquad D_{KL}(p\Vert q) = \sum_x p(x)\log\frac{p(x)}{q(x)} .$$
+  <dl class="eq-explain">
+    <dt>\(I(x)\)</dt><dd>surprisal: kejutan satu kejadian. Log basis 2 → <b>bit</b>; log natural → <b>nat</b>. 1 nat = 1/ln 2 = 1,4427 bit</dd>
+    <dt>\(H(p)\)</dt><dd><span data-g="Entropy">entropy</span>: kejutan rata-rata bila kejadian berasal dari \(p\); konvensi \(0 \log 0 = 0\)</dd>
+    <dt>\(H(p, q)\)</dt><dd>cross-entropy: kejutan rata-rata bila data berasal dari \(p\) tetapi kita memakai model \(q\)</dd>
+    <dt>\(D_{KL}(p\Vert q)\)</dt><dd><span data-g="KL divergence">KL divergence</span>: kelebihan kejutan karena memakai \(q\), bukan \(p\)</dd>
+  </dl>
+  <p>Ketiganya terhubung oleh satu identitas. Pisahkan \(\log q = \log p - \log(p/q)\):</p>
+  $$H(p, q) = -\sum_x p\log p + \sum_x p\log\frac{p}{q} = H(p) + D_{KL}(p\Vert q) .$$
+  <h3>Ketaksamaan Gibbs: KL tidak pernah negatif</h3>
+  <p>Pakai ketaksamaan \(\ln u \le u - 1\) (garis singgung di \(u = 1\) selalu di atas kurva log):</p>
+  $$-D_{KL}(p\Vert q) = \sum_{x:\,p&gt;0} p\ln\frac{q}{p} \le \sum_{x:\,p&gt;0} p\Big(\frac{q}{p} - 1\Big) = \sum_{x:\,p&gt;0} q - 1 \le 0 .$$
+  <p>Jadi \(D_{KL}(p\Vert q) \ge 0\), dan sama dengan nol hanya bila \(q = p\). Akibatnya \(H(p, q) \ge H(p)\): <b>cross-entropy tidak pernah lebih kecil dari entropy</b>. Bila \(p\) (data) tetap dan kita mengubah \(q\) (model), meminimalkan cross-entropy sama dengan meminimalkan KL, karena \(H(p)\) adalah konstanta. Itulah alasan teoretis di balik loss language model.</p>
+
+  <h3>Mengapa loss training disebut cross-entropy</h3>
+  <p>Ambil data \(x_1, \dots, x_N\) dengan hitungan \(c_k\), dan tulis distribusi empirisnya \(\hat p_k = c_k/N\). NLL rata-rata model \(q\) bisa disusun ulang:</p>
+  $$\frac1N\sum_{i=1}^{N} -\log q(x_i) = \sum_k \frac{c_k}{N}\big(-\log q_k\big) = -\sum_k \hat p_k \log q_k = H(\hat p, q) .$$
+  <p>Loss yang dihitung <code>F.cross_entropy</code> pada satu batch adalah cross-entropy antara distribusi empiris batch itu dan model. Contoh di bagian MLE: model MLE (0,4; 0,3; 0,2; 0,1) mencapai NLL 1,2799 nat per token, yang sama dengan \(H(\hat p)\), karena di titik itu \(q = \hat p\) dan KL-nya nol. Model lain membayar \(H(\hat p) + D_{KL}(\hat p\Vert q)\).</p>
+  <h3>Contoh hitung lengkap: empat simbol</h3>
+  <p>Kenyataan \(p = [\tfrac12, \tfrac14, \tfrac18, \tfrac18]\) atas (nasi, roti, sate, ikan); model \(q = [0{,}7;\ 0{,}1;\ 0{,}1;\ 0{,}1]\); \(u\) seragam. Langkah untuk \(H(p, q)\): surprisal model untuk tiap simbol adalah \(-\log_2 0{,}7 = 0{,}5146\) dan \(-\log_2 0{,}1 = 3{,}3219\) bit, lalu dirata-ratakan dengan bobot \(p\): \(\tfrac12(0{,}5146) + \tfrac14(3{,}3219) + \tfrac18(3{,}3219) + \tfrac18(3{,}3219) = 1{,}9183\) bit.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>besaran</th><th>rumus / langkah</th><th>bit</th><th>nat</th></tr></thead>
+      <tbody>
+        <tr><td>surprisal \(p\)</td><td>\(-\log_2 p\)</td><td>1; 2; 3; 3</td><td>—</td></tr>
+        <tr><td>\(H(p)\)</td><td>½·1 + ¼·2 + ⅛·3 + ⅛·3</td><td>1,75</td><td>1,213008</td></tr>
+        <tr><td>\(H(p, q)\)</td><td>½·0,5146 + ¼·3,3219 + ⅛·3,3219 + ⅛·3,3219</td><td>1,918251</td><td>1,329630</td></tr>
+        <tr><td>\(D_{KL}(p\Vert q)\)</td><td>1,918251 − 1,75</td><td>0,168251</td><td>0,116622</td></tr>
+        <tr><td>\(H(q)\)</td><td>entropy model</td><td>1,356780</td><td>0,940448</td></tr>
+        <tr><td>\(H(q, p)\)</td><td>peran ditukar</td><td>1,5</td><td>1,039721</td></tr>
+        <tr><td>\(D_{KL}(q\Vert p)\)</td><td>1,5 − 1,356780</td><td>0,143220</td><td>0,099273</td></tr>
+        <tr><td>\(H(p, u)\)</td><td>\(\log_2 4\)</td><td>2</td><td>1,386294</td></tr>
+        <tr><td>\(D_{KL}(p\Vert u) = D_{KL}(u\Vert p)\)</td><td>kebetulan sama</td><td>0,25</td><td>0,173287</td></tr>
+        <tr><td>perplexity \(p\)</td><td>\(2^{1{,}75}\)</td><td>3,3636</td><td></td></tr>
+        <tr><td>perplexity model \(q\) pada data \(p\)</td><td>\(2^{1{,}918251}\)</td><td>3,7796</td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>\(D_{KL}(p\Vert u) = D_{KL}(u\Vert p) = 0{,}25\) hanya kebetulan; pasangan \(p, q\) memperlihatkan wajah aslinya: 0,168 lawan 0,143.</p>
+
+  <h3>Entropy sebagai panjang kode</h3>
+  <p>Mengapa satuannya "bit"? Untuk \(p\) di atas, kode prefiks 0, 10, 110, 111 memberi nasi 1 bit, roti 2 bit, sate dan ikan masing-masing 3 bit. Panjang rata-ratanya \(\tfrac12\cdot1 + \tfrac14\cdot2 + \tfrac18\cdot3 + \tfrac18\cdot3 = 1{,}75\) bit, persis \(H(p)\): tidak ada kode yang bisa lebih pendek rata-ratanya. Bila kita merancang kode untuk \(q\) (panjang ideal 0,51; 3,32; 3,32; 3,32 bit) lalu memakainya pada data dari \(p\), rata-ratanya menjadi 1,918 bit. Kelebihan 0,168 bit per simbol adalah harga salah model: KL.</p>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Pohon kode biner untuk empat simbol dan panjang kode rata-rata">
+      <text class="t" x="20" y="24">Kode untuk p = [½, ¼, ⅛, ⅛]</text>
+      <g data-tip="<b>Akar</b><br>Bit pertama memisahkan nasi (p = ½) dari sisanya."><circle class="f-muted" cx="150" cy="60" r="7"/></g>
+      <path class="ln" d="M150 60L70 120"/><path class="ln" d="M150 60L230 120"/>
+      <text class="s m" x="100" y="86">0</text><text class="s m" x="196" y="86">1</text>
+      <path class="ln" d="M230 120L170 180"/><path class="ln" d="M230 120L290 180"/><text class="s m" x="190" y="146">0</text><text class="s m" x="266" y="146">1</text>
+      <path class="ln" d="M290 180L240 240"/><path class="ln" d="M290 180L340 240"/><text class="s m" x="254" y="206">0</text><text class="s m" x="320" y="206">1</text>
+      <circle class="f-muted" cx="230" cy="120" r="5"/><circle class="f-muted" cx="290" cy="180" r="5"/>
+      <g data-tip="<b>nasi</b>: kode 0 (1 bit) = −log₂ ½"><rect class="box cyan" x="30" y="122" width="80" height="34" rx="7"/><text class="t" x="70" y="138" text-anchor="middle">nasi</text><text class="s m" x="70" y="151" text-anchor="middle">0 · 1 bit</text></g>
+      <g data-tip="<b>roti</b>: kode 10 (2 bit) = −log₂ ¼"><rect class="box cyan" x="130" y="182" width="80" height="34" rx="7"/><text class="t" x="170" y="198" text-anchor="middle">roti</text><text class="s m" x="170" y="211" text-anchor="middle">10 · 2 bit</text></g>
+      <g data-tip="<b>sate</b>: kode 110 (3 bit) = −log₂ ⅛"><rect class="box cyan" x="200" y="242" width="80" height="34" rx="7"/><text class="t" x="240" y="258" text-anchor="middle">sate</text><text class="s m" x="240" y="271" text-anchor="middle">110 · 3 bit</text></g>
+      <g data-tip="<b>ikan</b>: kode 111 (3 bit) = −log₂ ⅛"><rect class="box cyan" x="300" y="242" width="80" height="34" rx="7"/><text class="t" x="340" y="258" text-anchor="middle">ikan</text><text class="s m" x="340" y="271" text-anchor="middle">111 · 3 bit</text></g>
+      <text class="t" x="420" y="24">p × panjang kode</text>
+      <text class="s m" x="420" y="62">nasi</text><rect class="f-cyan" x="470" y="50" width="100" height="16" rx="3"/><text class="s m" x="578" y="62">½ × 1 = 0,5</text>
+      <text class="s m" x="420" y="92">roti</text><rect class="f-cyan" x="470" y="80" width="100" height="16" rx="3"/><text class="s m" x="578" y="92">¼ × 2 = 0,5</text>
+      <text class="s m" x="420" y="122">sate</text><rect class="f-cyan" x="470" y="110" width="75" height="16" rx="3"/><text class="s m" x="553" y="122">⅛ × 3 = 0,375</text>
+      <text class="s m" x="420" y="152">ikan</text><rect class="f-cyan" x="470" y="140" width="75" height="16" rx="3"/><text class="s m" x="553" y="152">⅛ × 3 = 0,375</text>
+      <text class="t m" x="420" y="188">Σ = 1,75 bit = H(p)</text>
+      <g data-tip="<b>Kode yang dirancang untuk q</b> dipakai pada data dari p.<br>Panjang ideal −log₂ q: 0,51; 3,32; 3,32; 3,32 bit."><rect class="box acc" x="660" y="40" width="280" height="190" rx="10"/></g>
+      <text class="t" x="676" y="64">Kode untuk q = [0,7; 0,1; 0,1; 0,1]</text>
+      <text class="s m" x="676" y="90">panjang ideal: 0,51 · 3,32 · 3,32 · 3,32</text>
+      <text class="s m" x="676" y="114">dipakai pada data p:</text>
+      <text class="s m" x="676" y="134">½·0,51 + ¼·3,32 + ⅛·3,32 + ⅛·3,32</text>
+      <text class="t m" x="676" y="160">= 1,918 bit = H(p, q)</text>
+      <text class="t m f-acc" x="676" y="190">kelebihan 0,168 bit = KL(p‖q)</text>
+      <text class="s" x="676" y="214">harga memakai model yang salah</text>
+      <text class="s" x="420" y="240">Panjang kode simbol = surprisal-nya (−log₂ p).</text>
+      <text class="s" x="420" y="260">Tidak ada kode prefiks yang rata-ratanya di bawah H(p).</text>
+    </svg>
+    <figcaption><b>Gambar 3.2.</b> Surprisal dan entropy sebagai panjang kode rata-rata. Kiri: kode optimal untuk \(p\); panjang tiap kode sama dengan surprisal simbolnya. Kanan: kode yang dirancang untuk \(q\) menghabiskan 0,168 bit lebih banyak per simbol pada data \(p\). Diadaptasi dari gagasan Shannon (1948) tentang entropy sebagai laju kode minimum.</figcaption>
+  </figure>
+  <figure class="fig">
+    <svg class="dg" viewBox="0 0 720 300" role="img" aria-label="Diagram batang bertumpuk entropy ditambah KL sama dengan cross-entropy, untuk dua arah">
+      <path class="ln" d="M90 250H660"/><path class="ln" d="M90 250V30"/>
+      <text class="s m" x="82" y="254" text-anchor="end">0</text><text class="s m" x="82" y="166" text-anchor="end">1</text><text class="s m" x="82" y="78" text-anchor="end">2</text><text class="s m" x="82" y="34" text-anchor="end">2,5</text>
+      <path class="ln dash" d="M90 162H660" opacity=".35"/><path class="ln dash" d="M90 74H660" opacity=".35"/>
+      <text class="s" x="40" y="140" transform="rotate(-90 40 140)" text-anchor="middle">bit</text>
+      <g data-tip="<b>H(p) = 1,75 bit</b><br>Lantai: tidak ada model yang bisa lebih baik dari ini pada data p."><rect class="f-cyan" x="170" y="96" width="120" height="154" opacity=".85"/></g>
+      <g data-tip="<b>KL(p‖q) = 0,168 bit</b><br>Kelebihan biaya karena model q ≠ p."><rect class="f-acc" x="170" y="81.2" width="120" height="14.8"/></g>
+      <path class="ln acc dash" d="M150 96H320"/><text class="s f-acc" x="324" y="100">lantai = H(p)</text>
+      <text class="t m" x="230" y="74" text-anchor="middle">H(p,q) = 1,918</text>
+      <text class="s m" x="162" y="214" text-anchor="end">H(p) = 1,75</text>
+      <text class="s" x="230" y="272" text-anchor="middle">data p, model q</text>
+      <g data-tip="<b>H(q) = 1,357 bit</b><br>Kini q yang menjadi kenyataan."><rect class="f-cyan" x="450" y="130.6" width="120" height="119.4" opacity=".85"/></g>
+      <g data-tip="<b>KL(q‖p) = 0,143 bit</b><br>Berbeda dari 0,168: KL tidak simetris."><rect class="f-acc" x="450" y="118" width="120" height="12.6"/></g>
+      <text class="t m" x="510" y="110" text-anchor="middle">H(q,p) = 1,5</text>
+      <text class="s m" x="442" y="224" text-anchor="end">H(q) = 1,357</text>
+      <text class="s" x="510" y="272" text-anchor="middle">data q, model p</text>
+      <text class="t f-acc" x="380" y="48" text-anchor="middle">KL tidak simetris: 0,168 ≠ 0,143</text>
+    </svg>
+    <figcaption><b>Gambar 3.3.</b> Hubungan entropy, cross-entropy, dan KL: \(H(p) + D_{KL}(p\Vert q) = H(p, q)\). Batang kiri: data dari \(p\), model \(q\). Batang kanan: peran ditukar. Bagian merah muda (KL) tidak sama tingginya.</figcaption>
+  </figure>
+
+  <h3>KL bukan jarak</h3>
+  <p>Jarak sungguhan harus simetris dan memenuhi ketaksamaan segitiga. KL gagal di keduanya. Asimetri sudah terlihat: 0,168 lawan 0,143 bit. Untuk ketaksamaan segitiga, ambil tiga distribusi Bernoulli \(A = (0{,}9;\ 0{,}1)\), \(B = (0{,}5;\ 0{,}5)\), \(C = (0{,}1;\ 0{,}9)\): \(D_{KL}(A\Vert C) = 2{,}5359\) bit, padahal \(D_{KL}(A\Vert B) + D_{KL}(B\Vert C) = 0{,}5310 + 0{,}7370 = 1{,}2680\) bit. Jalan memutar lewat \(B\) lebih "pendek" daripada jalan langsung.</p>
+  <p>Arah KL punya makna. \(D_{KL}(p\Vert q)\) menghukum keras bila \(q\) kecil di tempat \(p\) besar: model "kaget" pada kejadian yang sering terjadi di data nyata. Bila \(q(x) = 0\) padahal \(p(x) &gt; 0\), KL menjadi tak hingga. Training language model meminimalkan arah ini (data di kiri, model di kanan), sehingga model dipaksa memberi peluang pada semua yang benar-benar muncul di data.</p>
+
+  <div class="lab" id="lab-entropi" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Entropy, Cross-Entropy &amp; KL</h3></div>
+    <p class="lab-goal">Yang harus disadari: KL tidak simetris, dan cross-entropy tidak pernah lebih kecil dari entropy. Seret puncak batang untuk mengubah \(p\) (kenyataan, cyan) atau \(q\) (model, merah muda); batang lain menyesuaikan diri agar jumlahnya tetap 1.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Dua grafik batang yang bisa diseret: distribusi p dan distribusi q, dengan surprisal di atas tiap batang"></canvas>
+        <canvas data-role="stack" aria-label="Batang bertumpuk: entropy ditambah KL sama dengan cross-entropy untuk dua arah"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Jumlah simbol</span><output></output><input type="range" data-c="n" min="2" max="8" step="1" value="4"></label>
+        <label class="ctrl"><span>Preset</span><select data-c="preset"><option value="dasar">p = [½, ¼, ⅛, ⅛], q = [0,7; 0,1; 0,1; 0,1]</option><option value="seragam">p seperti dasar, q seragam</option><option value="sama">q = p</option><option value="segitiga">Bernoulli: A = (0,9; 0,1), C = (0,1; 0,9)</option></select></label>
+        <label class="ctrl"><span>Satuan</span><select data-c="unit"><option value="bit">bit</option><option value="nat">nat</option></select></label>
+        <div><label class="toggle"><input type="checkbox" data-c="nol"> Izinkan peluang nol</label></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="swap">Tukar p ↔ q</button></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Preset dasar: H(p) = 1,75 bit, H(p,q) = 1,9183, KL(p‖q) = 0,1683, dan perplexity p = 3,3636. Klik "Tukar p ↔ q": KL(q‖p) = 0,1432 muncul di tempat KL(p‖q). Angkanya berbeda.</li>
+        <li>Seret batang mana pun sesukamu. Batang H(p,q) di grafik bawah tidak pernah lebih pendek dari H(p): bagian merah muda (KL) paling kecil nol, tepat saat q = p (preset "q = p").</li>
+        <li>Pilih preset Bernoulli. Panel kanan membandingkan KL(A‖C) = 2,5359 dengan KL(A‖B) + KL(B‖C) = 1,2680, dengan B = (0,5; 0,5) di tengahnya. Ketaksamaan segitiga dilanggar.</li>
+        <li>Aktifkan "Izinkan peluang nol", lalu seret satu batang q sampai 0 sementara batang p yang sama masih positif. H(p,q) dan KL(p‖q) menjadi ∞: model memberi peluang nol pada kejadian nyata.</li>
+      </ul>
+    </details>
+  </div>
+
+  <p>Fungsi yang dipakai lab ini bisa ditulis dalam beberapa baris Python. Berkas pendamping <code>code/entropy_tools.py</code> memuat versi lengkapnya beserta uji <code>assert</code> dari vektor uji riset:</p>
+  <div class="code" data-lang="python" data-file="code/cuplikan_entropi.py" data-verif="dijalankan" data-verif-note="Python 3.12.10, 24 Des 2026">
+<script type="text/plain">
+import math
+
+def entropy(p, base=2.0):
+    return -sum(x * math.log(x, base) for x in p if x > 0)     # 0 log 0 = 0
+
+def cross_entropy(p, q, base=2.0):
+    h = 0.0
+    for pi, qi in zip(p, q):
+        if pi == 0:
+            continue
+        if qi == 0:
+            return math.inf                 # model memberi 0 pada kejadian nyata
+        h -= pi * math.log(qi, base)
+    return h
+
+def kl(p, q, base=2.0):
+    return cross_entropy(p, q, base) - entropy(p, base)          # H(p,q) = H(p) + KL
+
+p, q = [0.5, 0.25, 0.125, 0.125], [0.7, 0.1, 0.1, 0.1]
+print(entropy(p), cross_entropy(p, q), kl(p, q), kl(q, p))
+assert cross_entropy(p, q) >= entropy(p)                         # Gibbs
+a, b, c = [0.9, 0.1], [0.5, 0.5], [0.1, 0.9]
+print(kl(a, c), kl(a, b) + kl(b, c))                             # KL bukan jarak
+</script>
+    <ol class="ann">
+      <li data-lines="4">Suku dengan \(p = 0\) dilewati: konvensi \(0 \log 0 = 0\), limit dari \(x\log x\) saat \(x \to 0\).</li>
+      <li data-lines="12">Kejadian yang nyata (p &gt; 0) tetapi diberi peluang 0 oleh model membuat cross-entropy tak hingga. Ini yang terjadi pada n-gram MLE tanpa smoothing.</li>
+      <li data-lines="17">KL dihitung lewat identitas \(H(p,q) - H(p)\), bukan rumus terpisah: satu sumber kebenaran.</li>
+      <li data-lines="21-23">Dua baris terakhir mencetak contoh ketaksamaan segitiga yang dilanggar.</li>
+    </ol>
+  </div>
+  <pre class="code-out">1.75 1.91825063385856 0.1682506338585601 0.14322035055296034
+2.5359400011538495 1.2679700005769248</pre>
+
+  <h3>Shannon menebak huruf (1948 dan 1951)</h3>
+  <p>Shannon tidak berhenti pada definisi. Pada 1948 (BSTJ vol. 27, hlm. 388) ia membangkitkan "aproksimasi bahasa Inggris" dengan alfabet 27 simbol (26 huruf dan spasi). Orde 0 memilih huruf seragam: "XFOML RXKHRJFFJUJ ZLPWCFWKCYJ …". Orde 1 memakai frekuensi huruf: "OCRO HLI RGWR NMIELWIS EU LL …". Orde 2 (digram): "ON IE ANTSOUTINYS ARE T INCTORE ST BE S DEAMY …". Orde 3 (trigram): "IN NO IST LAT WHEY CRATICT FROURE BIRS GROCID …". Lalu tingkat kata: orde 1 "REPRESENTING AND SPEEDILY IS AN GOOD APT OR COME …" dan orde 2 "THE HEAD AND IN FRONTAL ATTACK ON AN ENGLISH WRITER THAT THE CHARACTER OF THIS POINT …". Ia mencatat bahwa sampel tampak wajar sampai kira-kira dua kali jangkauan konstruksinya, dan memperkirakan redundansi bahasa Inggris sekitar 50% bila struktur statistiknya dibatasi sekitar delapan huruf (hlm. 399).</p>
+  <p>Pada 1951 (BSTJ 30:50–64) ia mengukur \(F_N\): entropy bersyarat huruf berikutnya diberi \(N-1\) huruf sebelumnya. Dengan alfabet 26 huruf: \(F_0 = \log_2 26 = 4{,}70\), \(F_1 = 4{,}14\), \(F_2 = 3{,}56\), \(F_3 = 3{,}3\) bit per huruf, dan lewat kata (entropy kata 11,82 bit dengan hukum Zipf \(p_n = 0{,}1/n\), dibagi 4,5 huruf per kata) \(F_{\text{word}} = 2{,}62\). Lalu eksperimen menebak: subjek manusia menebak teks huruf demi huruf, dan dari distribusi jumlah tebakan Shannon menurunkan batas atas dan bawah entropy. Dengan konteks 100 huruf, batasnya 0,6 sampai 1,3 bit per huruf (hlm. 64): efek jarak jauh menurunkan entropy ke orde 1 bit per huruf, redundansi kira-kira 75%. Dua angka itu, \(F_N\) yang turun saat konteks bertambah dan "lantai" yang dicapai konteks panjang, adalah pola yang akan kita lihat persis di Bahasa Mini.</p>
+  <div class="callout warn">
+    <p><b>Entropy adalah sifat distribusi, bukan sifat satu kalimat.</b> Satu kalimat punya surprisal (\(-\log P\) kalimat itu). Entropy adalah rata-rata surprisal atas semua kalimat, ditimbang peluangnya. "Teks ini entropinya tinggi" hanya bermakna bila yang dimaksud adalah sumber yang menghasilkan teks semacam itu.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-perplexity -->
+<section class="sec" id="s-perplexity" data-title="Perplexity & lantai">
+  <h2>Perplexity: jumlah pilihan efektif, dan lantainya</h2>
+  <p>Cross-entropy 1,9 bit per token sulit dibayangkan. <span data-g="Perplexity">Perplexity</span> menerjemahkannya ke bahasa sehari-hari: bila model rata-rata ragu di antara \(k\) pilihan yang sama mungkin, perplexity-nya \(k\). Model dengan perplexity 4 sama bingungnya dengan orang yang melempar dadu bersisi empat untuk setiap token.</p>
+  <h3>Definisi</h3>
+  <p>Untuk data uji \(w_1, \dots, w_N\):</p>
+  $$\text{PPL} = \exp\Big(-\frac{1}{N}\sum_{t=1}^{N}\ln q(w_t \mid w_{&lt;t})\Big) = 2^{\,\text{cross-entropy dalam bit}} = q(w_1, \dots, w_N)^{-1/N} .$$
+  <dl class="eq-explain">
+    <dt>\(N\)</dt><dd>jumlah token yang diprediksi: <code>&lt;/s&gt;</code> ikut dihitung, <code>&lt;s&gt;</code> tidak (SLP3 §3.3, catatan kaki 2)</dd>
+    <dt>\(q(w_t \mid w_{&lt;t})\)</dt><dd>peluang model untuk token yang benar-benar muncul</dd>
+    <dt>bentuk ketiga</dt><dd>perplexity = kebalikan rata-rata geometrik peluang per token</dd>
+  </dl>
+  <h3>Model seragam: perplexity = V, dan loss awal ≈ ln V</h3>
+  <p>Bila model memberi \(q(w) = 1/V\) untuk semua token, maka \(-\frac1N\sum\ln\frac1V = \ln V\), jadi PPL = V. Neural network yang baru diinisialisasi mengeluarkan logit hampir sama untuk semua token, sehingga distribusinya hampir seragam. Karena itu <b>loss awal model acak ≈ ln V</b>:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>V</th><th>contoh</th><th>loss awal ≈ ln V (nat)</th></tr></thead>
+      <tbody>
+        <tr><td>4</td><td>contoh empat simbol</td><td>1,386</td></tr>
+        <tr><td>27</td><td>alfabet Shannon (26 huruf + spasi)</td><td>3,296</td></tr>
+        <tr><td>87</td><td>token terprediksi Bahasa Mini</td><td>4,466</td></tr>
+        <tr><td>512</td><td>tokenizer model 260 ribu parameter</td><td>6,238</td></tr>
+        <tr><td>50.257</td><td>vocabulary GPT-2 (<code>config.json</code>)</td><td>10,825</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Ini cek kewarasan pertama saat training (M13): loss pada langkah 0 yang jauh di atas \(\ln V\) berarti logit awal terlalu besar atau ada bug. Blok kode di bagian softmax mendemonstrasikannya dengan logit acak berbentuk <code>(B, T, V)</code>.</p>
+  <h3>Contoh hitung: satu kalimat</h3>
+  <figure class="fig" id="video-cross-entropy">
+    <video controls preload="none" playsinline poster="../../videos/poster/v-cross-entropy.jpg" src="../../videos/v-cross-entropy.mp4" aria-label="Video: Perplexity 4,66: sebingung apa modelnya?"></video>
+    <figcaption><b>Video 189 detik, bernarasi.</b> Kalimat yang sama dihitung token demi token: peluang diubah menjadi rasa kaget dalam bit, dirata-ratakan menjadi cross-entropy, lalu diubah menjadi perplexity 4,66 (di hitungan di bawah ini 4,655). Suara narator dibuat dengan AI (VoxCPM2).</figcaption>
+  </figure>
+  <p>Kalimat "budi makan nasi ." dari bagian chain rule punya \(N = 5\) token terprediksi (empat kata dan <code>&lt;/s&gt;</code>) dan \(\sum_t \log_2 q = -11{,}094\) bit menurut distribusi eksak. Cross-entropy per token \(= 11{,}094/5 = 2{,}219\) bit, jadi perplexity \(= 2^{2{,}219} = 4{,}655\). Angka yang sama muncul di readout lab pohon. Satu kalimat bisa lebih atau kurang mengejutkan daripada rata-rata; perplexity yang bermakna dihitung atas ribuan kalimat uji, dan untuk Bahasa Mini rata-rata itu mendekati 2,921.</p>
+  <h3>Dua contoh dari buku teks</h3>
+  <p>SLP3 (bab 3, draf 19 Agustus 2026) memakai bahasa warna {red, blue, green}. Model seragam memberi perplexity 3 pada "red red red red blue". Model yang memberi P(red) = 0,8 dan P(green) = P(blue) = 0,1 memberi \(0{,}04096^{-1/5} = 1{,}89\). Buku yang sama melaporkan model unigram, bigram, dan trigram yang dilatih 38 juta kata Wall Street Journal: perplexity 962, 170, dan 109 pada data uji 1,5 juta kata. Konteks lebih panjang, perplexity lebih rendah.</p>
+  <figure class="fig">
+    <svg class="dg m03-dice" viewBox="0 0 900 250" role="img" aria-label="Perplexity sebagai dadu bersisi k: empat contoh">
+      <g data-tip="<b>Model seragam atas 4 simbol</b><br>H = 2 bit → PPL = 2² = 4."><polygon class="box cyan" points="110,40 170,130 50,130"/><text class="t big" x="110" y="112" text-anchor="middle">4</text></g>
+      <text class="t" x="110" y="160" text-anchor="middle">dadu 4 sisi</text><text class="s" x="110" y="180" text-anchor="middle">seragam atas 4 simbol</text><text class="s m" x="110" y="198" text-anchor="middle">H = 2 bit</text>
+      <g data-tip="<b>Distribusi p = [½, ¼, ⅛, ⅛]</b><br>H = 1,75 bit → PPL = 2^1,75 = 3,36: lebih mudah ditebak daripada dadu 4 sisi."><polygon class="box green" points="330,48 382,130 278,130"/><text class="t big m" x="330" y="112" text-anchor="middle">3,36</text></g>
+      <text class="t" x="330" y="160" text-anchor="middle">"dadu 3,36 sisi"</text><text class="s" x="330" y="180" text-anchor="middle">p = [½, ¼, ⅛, ⅛]</text><text class="s m" x="330" y="198" text-anchor="middle">H = 1,75 bit</text>
+      <g data-tip="<b>Unigram Bahasa Mini</b> (KN, data uji)<br>PPL 39,30: model yang mengabaikan konteks."><circle class="box yellow" cx="560" cy="88" r="50"/><text class="t big m" x="560" y="94" text-anchor="middle">39,3</text></g>
+      <text class="t" x="560" y="160" text-anchor="middle">dadu 39 sisi</text><text class="s" x="560" y="180" text-anchor="middle">unigram Bahasa Mini</text><text class="s m" x="560" y="198" text-anchor="middle">5,30 bit/token</text>
+      <g data-tip="<b>Lantai Bahasa Mini</b><br>Entropy rate eksak 1,5465 bit/token → PPL 2,921. Tidak ada model yang bisa lebih rendah."><polygon class="box acc" points="780,54 826,130 734,130"/><text class="t big m" x="780" y="112" text-anchor="middle">2,92</text></g>
+      <text class="t" x="780" y="160" text-anchor="middle">"dadu 2,92 sisi"</text><text class="s" x="780" y="180" text-anchor="middle">lantai Bahasa Mini</text><text class="s m" x="780" y="198" text-anchor="middle">1,5465 bit/token</text>
+      <text class="s" x="450" y="236" text-anchor="middle">perplexity = jumlah pilihan sama-mungkin yang setara dengan keraguan model. Dadu pecahan hanyalah metafora; yang tepat adalah 2^H.</text>
+    </svg>
+    <figcaption><b>Gambar 3.4.</b> Perplexity sebagai "dadu bersisi k". Model seragam atas 4 simbol setara dadu 4 sisi; distribusi \(p\) yang tidak rata setara 3,36 pilihan; unigram Bahasa Mini masih bingung di antara ±39 token; model sempurna Bahasa Mini tetap ragu di antara ±2,92 token, karena bahasanya sendiri acak.</figcaption>
+  </figure>
+
+  <h3>Bit per token, per karakter, per byte</h3>
+  <p>Total informasi sebuah teks tidak bergantung pada cara kita memotongnya. Yang berubah hanyalah pembaginya. Bits per token = total bit / jumlah token; <span data-g="Bits per character">bits per character</span> (BPC) = total bit / jumlah karakter; bits per byte (BPB) = total bit / jumlah byte UTF-8. Bahasa Mini memperlihatkannya dengan jelas. Rata-rata satu kalimat membawa 11,0074 bit, terdiri atas 7,1174 token terprediksi atau 31,76 karakter (termasuk satu karakter akhir baris). Jadi lantai Bahasa Mini adalah 1,5465 bit/token (perplexity 2,921) <b>atau</b> 0,3466 bit/karakter (perplexity per karakter 1,2715). Model sama, data sama, angka "perplexity" berbeda lebih dari dua kali.</p>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "perplexity dua model selalu bisa dibandingkan".</b> Hanya bila tokenizer (vocabulary) dan data ujinya sama. Tokenizer yang memotong teks menjadi lebih sedikit token membuat setiap token membawa lebih banyak informasi, sehingga perplexity per token naik walau modelnya sama baik. Untuk membandingkan model dengan tokenizer berbeda, ubah ke BPC atau BPB pada teks yang sama.</p>
+  </div>
+
+  <h3>Lantai perplexity = entropy rate sumber</h3>
+  <p>Gibbs berkata \(H(p, q) \ge H(p)\) untuk setiap model \(q\). Bila \(p\) adalah sumber teks yang sebenarnya, cross-entropy per token model mana pun tidak bisa di bawah entropy per token sumber itu, yang disebut entropy rate. Untuk bahasa nyata, entropy rate tidak diketahui; Shannon hanya bisa memberi batas 0,6–1,3 bit per huruf. Untuk Bahasa Mini kita bisa menghitungnya <b>eksak</b> dengan mengenumerasi seluruh bahasa (120.377 kalimat, ±1 detik di Python, <code>code/bahasa_mini_angka.py</code>):</p>
+  $$H(S) = -\sum_s p(s)\ln p(s) = 7{,}629720 \text{ nat}, \qquad \mathbb{E}\big[|s| + 1\big] = 7{,}117429, \qquad \text{rate} = \frac{H(S)}{\mathbb{E}[|s|+1]} = 1{,}071977 \text{ nat/token} .$$
+  <dl class="eq-explain">
+    <dt>\(H(S)\)</dt><dd>entropy satu kalimat utuh (11,007 bit, setara memilih seragam dari ±2.058 kalimat)</dd>
+    <dt>\(|s| + 1\)</dt><dd>jumlah token terprediksi satu kalimat: kata-katanya ditambah <code>&lt;/s&gt;</code></dd>
+  </dl>
+  <p>Perplexity lantai = \(e^{1{,}071977} = 2{,}9211\). Estimasi Monte Carlo (rata-rata surprisal) pada 20.000 kalimat sampel memberi 1,072125 untuk seed 1 (selisih +0,014%) dan 1,077454 untuk seed 2 (+0,51%): dekat, tetapi tidak persis, karena sampel terbatas. Model apa pun, sebesar apa pun, tidak akan memberi perplexity di bawah 2,92 pada Bahasa Mini dalam jangka panjang. Bila sebuah model mencatat angka jelas di bawah itu (melebihi galat sampel ±1% pada 2.000 kalimat uji), yang terjadi adalah bug atau kebocoran data uji ke data latih.</p>
+  <div class="callout key">
+    <p><b>Coba nanti:</b> lab "Prediksi Berikutnya vs Kebenaran" di bagian batas n-gram menampilkan distribusi eksak dan tebakan n-gram berdampingan, beserta garis lantai 1,5465 bit/token. Di sana terlihat bahwa sebagian keraguan model bukan kesalahan model, melainkan keacakan bahasanya sendiri.</p>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "perplexity rendah berarti jawabannya benar".</b> Perplexity hanya mengukur kecocokan dengan distribusi teks uji, bukan kebenaran fakta. Di Bahasa Mini, kalimat fakta (T5, "hewan budi adalah anjing .") hanya bagian kecil dari token. Model yang menyebut hewan yang salah untuk "budi" hanya sedikit lebih buruk perplexity-nya, karena kesalahan itu terjadi di satu token dari ribuan. Fakta diukur dengan evaluasi terpisah (<a href="../m30-halusinasi/index.html#s-mengukur">M30</a>, <a href="../m40-evaluasi/index.html#s-jenis-evaluasi">M40</a>).</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Praktik industri.</b> (1) Loss training yang dilaporkan PyTorch adalah cross-entropy dalam <b>nat per token</b>; perplexity = <code>exp(loss)</code>, bit = nat / ln 2. (2) Langkah 0: loss ≈ ln V, kalau tidak ada yang salah. (3) Membandingkan model dengan tokenizer berbeda: pakai bits per byte pada teks yang sama. (4) Vendor frontier masih memakai besaran ini untuk mengukur kemajuan: OpenAI melaporkan log-perplexity base model GPT-3.5 ≈ 0,99, GPT-4 ≈ 0,91, dan model terbarunya &lt; 0,8 pada dataset held-out internal <span class="claim" data-claim="resmi"></span>. Angka itu hanya bisa dibandingkan di dalam dataset dan tokenizer mereka sendiri, persis karena alasan di atas. Kurva loss lintas generasi dibahas di <a href="../m16-training-skala/index.html#s-kurva-loss">M16</a>.</p>
+    <p class="src-date" data-sumber="OpenAI, &quot;Perplexity and Intelligence&quot; (openai.com, 22 Nov 2026), dikutip dari riset R01" data-tanggal="dicek 24 Des 2026"></p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-softmax -->
+<section class="sec" id="s-softmax" data-title="Softmax & temperature">
+  <h2>Logit, softmax, temperature, dan stabilitas numerik</h2>
+  <p>N-gram langsung menghasilkan peluang dari hitungan. Neural network tidak: layer terakhirnya mengeluarkan satu skor bebas per token, yang bisa negatif, bisa besar, dan tidak berjumlah 1. Skor ini disebut logit. Softmax mengubahnya menjadi distribusi dengan dua langkah: eksponen membuat semua nilai positif, lalu normalisasi membuat jumlahnya 1.</p>
+  $$\text{softmax}(z)_i = \frac{e^{z_i}}{\sum_j e^{z_j}}, \qquad \text{softmax}_T(z)_i = \frac{e^{z_i/T}}{\sum_j e^{z_j/T}}, \qquad \log q_i = z_i - \log\sum_j e^{z_j} .$$
+  <dl class="eq-explain">
+    <dt>\(z_i\)</dt><dd>logit token \(i\): log-peluang yang belum dinormalisasi</dd>
+    <dt>\(T\)</dt><dd><span data-g="Temperature">temperature</span>: pembagi semua logit sebelum softmax</dd>
+    <dt>\(\log\sum_j e^{z_j}\)</dt><dd>log-sum-exp (LSE), konstanta normalisasi dalam ruang log</dd>
+  </dl>
+  <h3>Sifat yang perlu diingat</h3>
+  <ol class="steps">
+    <li><b>Invarian geser.</b> \(\text{softmax}(z + c) = \text{softmax}(z)\): faktor \(e^{c}\) muncul di pembilang dan penyebut lalu habis. Logit [2; 1; 0,1] dan [102; 101; 100,1] memberi distribusi yang sama. Hanya selisih logit yang bermakna.</li>
+    <li><b>Ekstrem temperature.</b> \(T \to 0\): semua massa pindah ke logit terbesar (greedy, argmax). \(T \to \infty\): distribusi menjadi seragam. Mengalikan semua logit dengan 2 sama dengan memakai T = 0,5.</li>
+    <li><b>Entropy naik monoton terhadap T</b> (bila logit tidak semuanya sama). Dengan \(\beta = 1/T\), turunannya \(dH/d\beta = -\beta\,\mathrm{Var}_q(z) \le 0\): makin besar \(\beta\) (makin kecil T), makin rendah entropy.</li>
+  </ol>
+  <p>Contoh dengan logit [2,0; 1,0; 0,1] (NumPy dan <code>torch.softmax</code> identik; <code>code/entropy_tools.py</code>):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>T</th><th>p</th><th>H (nat)</th><th>H (bit)</th><th>PPL</th></tr></thead>
+      <tbody>
+        <tr><td>0,1</td><td>0,999955; 0,000045; ≈ 0</td><td>0,000499</td><td></td><td>1,0005</td></tr>
+        <tr><td>0,5</td><td>0,863777; 0,116900; 0,019323</td><td>0,453668</td><td>0,654505</td><td>1,574</td></tr>
+        <tr><td>1</td><td>0,659001; 0,242433; 0,098566</td><td>0,846738</td><td>1,221585</td><td>2,332</td></tr>
+        <tr><td>2</td><td>0,501688; 0,304289; 0,194023</td><td>1,026244</td><td>1,480557</td><td>2,791</td></tr>
+        <tr><td>10</td><td>0,366059; 0,331224; 0,302716</td><td>1,095598</td><td></td><td>2,991</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "temperature tinggi membuat model lebih kreatif karena tahu lebih banyak".</b> T hanya membagi semua logit dengan satu skalar. Peringkat token tidak berubah, argmax tidak berubah, dan tidak ada informasi baru tentang dunia. T tinggi membuat token ekor lebih sering terpilih, yang <i>terlihat</i> seperti kreativitas padahal model hanya lebih acak. Di Bahasa Mini, menaikkan T tidak membuat model tahu hewan milik "rina", yang memang tidak ada di tabel dunia. Token yang peluangnya nol tetap nol pada T berapa pun, karena \(-\infty / T = -\infty\).</p>
+  </div>
+  <h3>Argmax vs sampling</h3>
+  <p>Setelah distribusi ada, satu token harus dipilih. <b>Greedy</b> memilih token berpeluang terbesar: deterministik, sama setiap kali. <b>Sampling</b> mengundi token sesuai peluangnya, misalnya dengan <code>torch.multinomial</code> atau <code>torch.distributions.Categorical</code>. Strategi lain (top-k, top-p, min-p, beam search) dibahas di <a href="../m26-decoding-sampling/index.html#s-sampling">M26</a>. Contoh di bawah memakai logit yang dirancang meniru distribusi eksak sesudah "budi membeli buku . dia" (membaca dan melihat masing-masing ±0,5):</p>
+  <div class="code" data-lang="python" data-file="code/cuplikan_sampling.py" data-verif="dijalankan" data-verif-note="torch 2.16.0+cpu, 24 Des 2026">
+<script type="text/plain">
+import torch
+
+torch.manual_seed(7)
+token = ["membaca", "melihat", "membuka", "mengejar"]
+logit = torch.tensor([2.0, 2.0, -4.0, -4.0])          # setelah "budi membeli buku . dia"
+p = torch.softmax(logit, dim=-1)
+print([round(v, 4) for v in p.tolist()])
+print(token[int(torch.argmax(p))])                    # greedy: selalu indeks pertama yang maksimum
+idx = torch.multinomial(p, num_samples=10, replacement=True)
+print([token[i] for i in idx.tolist()])
+dist = torch.distributions.Categorical(logits=logit)
+print(round(dist.entropy().item() / torch.log(torch.tensor(2.0)).item(), 4), "bit")
+</script>
+    <ol class="ann">
+      <li data-lines="5">Logit ilustratif: dua kandidat sama besar, dua kandidat jauh di bawah. Selisih 6 pada logit berarti perbandingan peluang \(e^{6} \approx 403\).</li>
+      <li data-lines="8">Greedy selalu memilih "membaca" karena seri diputus oleh indeks pertama. "melihat" tidak pernah keluar, padahal sama mungkinnya.</li>
+      <li data-lines="9">Sampling dengan pengembalian: kedua kandidat utama muncul bergantian. <code>replacement=False</code> (default) akan gagal memberi 10 sampel yang bermakna dari 4 indeks.</li>
+      <li data-lines="11-12"><code>Categorical(logits=…)</code> menormalisasi sendiri; <code>entropy()</code> dalam nat, dibagi ln 2 menjadi bit. Hampir 1 bit: koin yang adil.</li>
+    </ol>
+  </div>
+  <pre class="code-out">[0.4988, 0.4988, 0.0012, 0.0012]
+membaca
+['membaca', 'membaca', 'melihat', 'melihat', 'melihat', 'melihat', 'membaca', 'melihat', 'melihat', 'melihat']
+1.025 bit</pre>
+
+  <h3>Stabilitas numerik dan log-sum-exp</h3>
+  <p>Softmax naif menghitung \(e^{z_i}\) langsung. Itu aman untuk logit kecil, tetapi \(e^{x}\) meluap menjadi tak hingga di atas \(\ln(3{,}4028 \times 10^{38}) = 88{,}7228\) pada float32, dan di atas 709,7827 pada float64. Logit LLM nyata jarang sebesar itu, tetapi logit yang dikalikan atau dijumlahkan dalam perhitungan antara bisa saja. Trik log-sum-exp mengurangi maksimum lebih dulu:</p>
+  $$\log\sum_j e^{z_j} = m + \log\sum_j e^{z_j - m}, \qquad m = \max_j z_j .$$
+  <p>Suku terbesar menjadi \(e^{0} = 1\), jadi tidak ada yang meluap, dan jumlahnya paling kecil 1, jadi log-nya tidak pernah \(-\infty\). Tiga contoh:</p>
+  <ol class="steps">
+    <li>\(z = [1000;\ 1001;\ 1002]\): naif → \(e^{1000} = \infty\), softmax naif = \(\infty/\infty\) = NaN. Stabil: \(1002 + \ln(e^{-2} + e^{-1} + 1) = 1002{,}4076059644\), softmax = [0,090031; 0,244728; 0,665241], sama dengan softmax [0; 1; 2].</li>
+    <li>\(z = [-1000;\ -1001;\ -1002]\): naif → \(\ln 0 = -\infty\). Stabil: \(-999{,}5923940356\).</li>
+    <li>Logit [0; 120] di float32: <code>torch.log(torch.softmax(z))</code> = [−inf, 0], karena \(e^{-120}\) terlalu kecil untuk float32 dan menjadi 0 sebelum diambil log. <code>torch.log_softmax(z)</code> = [−120, 0]. Karena itu loss selalu dihitung dari logit lewat <code>log_softmax</code> atau <code>cross_entropy</code>.</li>
+  </ol>
+
+  <div class="lab" id="lab-softmax-temperatur" data-tags="2D, kalkulator">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Softmax &amp; Temperature</h3></div>
+    <p class="lab-goal">Yang harus disadari: temperature tidak menambah pengetahuan, hanya meratakan atau menajamkan distribusi yang sama; dan implementasi naif meluap, log-sum-exp tidak.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="bars" aria-label="Batang peluang softmax stabil dan softmax naif berdampingan"></canvas>
+        <canvas data-role="curve" aria-label="Kurva entropy sebagai fungsi temperature dengan penanda temperature aktif"></canvas>
+        <div class="info-panel" data-role="info" style="margin-top:12px"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset logit</span><select data-c="preset"><option value="dasar">[2; 1; 0,1]</option><option value="dia">Bahasa Mini: sesudah "… buku . dia"</option><option value="empat">[3; 3; 3; 3]</option></select></label>
+        <label class="ctrl"><span>Temperature T</span><output></output><input type="range" data-c="t" min="0" max="10" step="1" value="6"></label>
+        <label class="ctrl"><span>Geser semua logit sebesar</span><select data-c="shift"><option value="0">0</option><option value="80">+80 (dekat batas float32)</option><option value="1000">+1000</option></select></label>
+        <div><label class="toggle"><input type="checkbox" data-c="f32"> Simulasikan float32 (Math.fround)</label></div>
+        <div data-role="sliders"></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="sample">Sampel 20 token</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Preset [2; 1; 0,1] pada T = 1: p = 0,659 / 0,242 / 0,099 dan H = 0,8467 nat. Geser T ke 0,5: H = 0,4537; ke 2: H = 1,0262. Argmax tetap token pertama di semua temperature.</li>
+        <li>Pilih "Geser semua logit sebesar +1000". Batang stabil tidak berubah sedikit pun (invarian geser), dan log-sum-exp stabil menjadi 1.002,417030: tepat 1000 lebih besar dari 2,417030. Versi naif menjadi ∞ dan softmax naifnya NaN, karena \(e^{1002}\) meluap bahkan di float64.</li>
+        <li>Pilih geser +80, lalu aktifkan float32. Logit terbesar menjadi 82 dan versi naif masih selamat; naikkan logit pertama ke 9 (logit 89): \(e^{89}\) melewati 88,72 dan naif menjadi tak hingga di float32.</li>
+        <li>Pilih preset "sesudah … buku . dia" lalu geser T ke mana pun. membaca dan melihat tetap 0,5 / 0,5, dan token mustahil tetap 0: temperature tidak mengubah fakta tata bahasa.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Fungsi PyTorch untuk loss dan peluang</h3>
+  <p>Kode berikut mencocokkan semua angka di atas dengan PyTorch. Perhatikan baris "JEBAKAN": memberi probabilitas ke <code>F.cross_entropy</code> tidak memicu error apa pun, tetapi loss-nya salah. Identitas tambahan yang dicetak <code>code/entropy_tools.py</code>: <code>F.nll_loss(torch.log_softmax(logits, -1), target)</code> = 0,280308, sama persis dengan <code>F.cross_entropy</code>, karena cross-entropy memang log-softmax lalu negative log-likelihood.</p>
+  <div class="code" data-lang="python" data-file="code/cuplikan_torch.py" data-verif="dijalankan" data-verif-note="torch 2.16.0+cpu, 24 Des 2026">
+<script type="text/plain">
+import torch
+import torch.nn.functional as F
+
+logits = torch.tensor([[2.0, 1.0, 0.1], [0.5, 2.5, 0.3], [1.2, 0.2, 3.0]])
+target = torch.tensor([0, 1, 2])
+print(F.cross_entropy(logits, target, reduction="none"))
+print(F.cross_entropy(logits, target))                              # rata-rata (nat)
+print(F.cross_entropy(logits, torch.tensor([0, -100, 2])))          # baris 2 diabaikan
+print(F.cross_entropy(logits, target, label_smoothing=0.1))
+print(F.cross_entropy(torch.softmax(logits, -1), target))          # JEBAKAN: input probabilitas
+
+z = torch.tensor([2.0, 1.0, 0.1], requires_grad=True)
+F.cross_entropy(z.unsqueeze(0), torch.tensor([0])).backward()
+print(z.grad)                                                       # = softmax(z) - onehot
+print(torch.logsumexp(torch.tensor([1000.0, 1001.0, 1002.0]), 0))
+print(torch.log(torch.softmax(torch.tensor([0.0, 120.0]), -1)))     # -inf: jangan
+print(torch.log_softmax(torch.tensor([0.0, 120.0]), -1))            # stabil
+</script>
+    <ol class="ann">
+      <li data-lines="4-5">Tiga posisi, tiga kelas. <code>input</code> berbentuk <code>(N, C)</code> berisi logit; <code>target</code> berisi indeks kelas.</li>
+      <li data-lines="7">Default <code>reduction='mean'</code>: rata-rata tiga loss per posisi = 0,280308 nat.</li>
+      <li data-lines="8"><code>ignore_index=-100</code> (default) membuang posisi itu dari jumlah <i>dan</i> pembagi: rata-rata dua posisi sisanya. Dipakai untuk padding dan, di M22, untuk bagian prompt.</li>
+      <li data-lines="10">Softmax dua kali: fungsi menghitung log-softmax dari "probabilitas" seolah-olah logit. Loss 0,723 alih-alih 0,280, tanpa peringatan.</li>
+      <li data-lines="12-14">Gradien autograd = softmax(z) − one-hot(y), persis penurunan di bagian MLE.</li>
+      <li data-lines="15-17">Log-sum-exp float32 = 1002,4076 (float64 memberi 1002,4076059644); <code>log(softmax)</code> kehilangan −120 menjadi −inf.</li>
+    </ol>
+  </div>
+  <pre class="code-out">tensor([0.4170, 0.2200, 0.2038])
+tensor(0.2803)
+tensor(0.3104)
+tensor(0.4103)
+tensor(0.7229)
+tensor([-0.3410,  0.2424,  0.0986])
+tensor(1002.4076)
+tensor([-inf, 0.])
+tensor([-120.,    0.])</pre>
+  <p>Satu detail bentuk tensor sering membuat pemula tersandung. Logit language model berbentuk <code>(B, T, V)</code>: batch, posisi, vocabulary. <code>F.cross_entropy</code> menganggap sumbu ke-1 sebagai kelas, jadi logit harus diratakan ke <code>(B·T, V)</code> atau dipermutasi ke <code>(B, V, T)</code>. Kode berikut juga membuktikan klaim "loss awal ≈ ln V" dengan logit acak kecil (bukan training: hanya satu perhitungan maju):</p>
+  <div class="code" data-lang="python" data-file="code/cuplikan_loss_awal.py" data-verif="dijalankan" data-verif-note="torch 2.16.0+cpu, 24 Des 2026">
+<script type="text/plain">
+import math
+import torch
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+B, T, V = 4, 32, 87                                  # 87 token terprediksi di Bahasa Mini
+logits = 0.02 * torch.randn(B, T, V)                 # logit acak kecil: hampir seragam
+target = torch.randint(0, V, (B, T))
+loss = F.cross_entropy(logits.view(B * T, V), target.view(B * T))
+print(round(loss.item(), 4), round(math.log(V), 4))  # loss ≈ ln V
+loss2 = F.cross_entropy(logits.permute(0, 2, 1), target)   # alternatif: (B, V, T)
+print(torch.allclose(loss, loss2))
+print(round(math.exp(loss.item()), 2))               # perplexity ≈ V
+</script>
+    <ol class="ann">
+      <li data-lines="7">Skala 0,02 meniru inisialisasi kecil; logit hampir sama untuk semua token.</li>
+      <li data-lines="9">Bentuk <code>(B·T, V)</code> dan target <code>(B·T)</code>: setiap posisi adalah satu contoh klasifikasi.</li>
+      <li data-lines="10">4,4654 ≈ ln 87 = 4,4659. Selisih kecil berasal dari logit yang tidak persis sama.</li>
+      <li data-lines="11-12">Permutasi ke <code>(B, V, T)</code> memberi loss identik: sumbu kelas harus sumbu ke-1.</li>
+    </ol>
+  </div>
+  <pre class="code-out">4.4654 4.4659
+True
+86.96</pre>
+  <h3>Referensi fungsi</h3>
+  <div class="fn-ref" data-fns="torch.softmax,torch.log_softmax,torch.logsumexp,torch.nn.functional.cross_entropy,torch.multinomial,torch.distributions.Categorical"></div>
+</section>
+
+<!-- ===================================================================== s-ngram -->
+<section class="sec" id="s-ngram" data-title="Language model n-gram">
+  <h2>Language model n-gram ala Shannon</h2>
+  <p>Chain rule meminta \(P(w_t \mid w_{&lt;t})\) untuk konteks sepanjang apa pun. Itu terlalu banyak untuk ditabelkan. <span data-g="N-gram">N-gram</span> mengambil jalan pintas: lupakan semua kecuali \(n-1\) token terakhir.</p>
+  <h3>Asumsi Markov</h3>
+  $$P(w_t \mid w_{&lt;t}) \approx P(w_t \mid w_{t-n+1:t-1}), \qquad \hat P_{\text{MLE}}(w \mid h) = \frac{C(h\,w)}{\sum_v C(h\,v)} .$$
+  <dl class="eq-explain">
+    <dt>\(n\)</dt><dd>orde model: unigram (\(n = 1\)) mengabaikan konteks, bigram melihat 1 token, trigram 2 token</dd>
+    <dt>\(h\)</dt><dd>riwayat: \(n-1\) token terakhir; di awal kalimat diisi \(n-1\) token <code>&lt;s&gt;</code>, di akhir ditambah satu <code>&lt;/s&gt;</code></dd>
+    <dt>\(C(h\,w)\)</dt><dd>berapa kali barisan \(h\) diikuti \(w\) di korpus latih</dd>
+  </dl>
+  <p>Inilah <span data-g="Markov assumption">Markov assumption</span>: satu-satunya asumsi yang membedakan n-gram dari chain rule yang eksak. Estimasinya adalah MLE yang sudah kita turunkan: frekuensi relatif per konteks. Menghitung n-gram cukup dengan <code>collections.Counter</code>:</p>
+  <div class="code" data-lang="python" data-file="code/cuplikan_counter.py" data-verif="dijalankan" data-verif-note="Python 3.12.10, 24 Des 2026">
+<script type="text/plain">
+from collections import Counter
+
+korpus = ["budi makan nasi .", "sari makan roti .", "budi makan nasi di rumah ."]
+token = []
+for k in korpus:
+    token += ["<s>"] + k.split() + ["</s>"]          # padding satu <s> untuk bigram
+
+uni = Counter(token)
+bi = Counter(zip(token, token[1:]))                # pasangan berurutan
+print(uni.total(), len(uni), uni.most_common(3))
+
+def p_mle(w, v):                                   # P(w | v) = C(v w) / Σ_u C(v u)
+    tot = sum(c for (a, _), c in bi.items() if a == v)
+    return bi[(v, w)] / tot
+
+print(p_mle("makan", "budi"), p_mle("nasi", "makan"), p_mle("roti", "makan"))
+print(bi[("makan", "ikan")], ("makan", "ikan") in bi)   # kunci tak ada: 0, tidak ditambahkan
+</script>
+    <ol class="ann">
+      <li data-lines="6">Satu <code>&lt;s&gt;</code> cukup untuk bigram (n − 1 = 1); trigram butuh dua.</li>
+      <li data-lines="9"><code>zip(token, token[1:])</code> menghasilkan semua pasangan berurutan. Pasangan (<code>&lt;/s&gt;</code>, <code>&lt;s&gt;</code>) antarkalimat ikut terhitung; di sini tidak dipakai.</li>
+      <li data-lines="10"><code>total()</code> = 20 token, <code>len</code> = 10 tipe. Jangan tertukar.</li>
+      <li data-lines="16">"makan" diikuti nasi 2 kali dan roti 1 kali: 2/3 dan 1/3. "budi" selalu diikuti "makan": 1,0.</li>
+      <li data-lines="17">Kunci yang tidak ada memberi 0. MLE untuk "makan ikan" = 0: perlu smoothing.</li>
+    </ol>
+  </div>
+  <pre class="code-out">20 10 [('&lt;s&gt;', 3), ('makan', 3), ('.', 3)]
+1.0 0.6666666666666666 0.3333333333333333
+0 False</pre>
+
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Jendela trigram bergeser di atas kalimat Bahasa Mini" style="overflow:hidden">
+      <g class="m03-ribbon">
+        <rect class="box" x="10" y="40" width="58" height="34" rx="6"/><text class="s m" x="39" y="62" text-anchor="middle">&lt;s&gt;</text>
+        <rect class="box" x="72" y="40" width="58" height="34" rx="6"/><text class="s m" x="101" y="62" text-anchor="middle">&lt;s&gt;</text>
+        <rect class="box yellow" x="134" y="40" width="64" height="34" rx="6"/><text class="t" x="166" y="62" text-anchor="middle">budi</text>
+        <rect class="box yellow" x="202" y="40" width="84" height="34" rx="6"/><text class="t" x="244" y="62" text-anchor="middle">membeli</text>
+        <rect class="box yellow" x="290" y="40" width="64" height="34" rx="6"/><text class="t" x="322" y="62" text-anchor="middle">buku</text>
+        <rect class="box yellow" x="358" y="40" width="34" height="34" rx="6"/><text class="t" x="375" y="62" text-anchor="middle">.</text>
+        <rect class="box yellow" x="396" y="40" width="52" height="34" rx="6"/><text class="t" x="422" y="62" text-anchor="middle">dia</text>
+        <rect class="box yellow" x="452" y="40" width="88" height="34" rx="6"/><text class="t" x="496" y="62" text-anchor="middle">membaca</text>
+        <rect class="box red" x="544" y="40" width="64" height="34" rx="6"/><text class="t" x="576" y="62" text-anchor="middle">buku</text>
+        <rect class="box yellow" x="612" y="40" width="44" height="34" rx="6"/><text class="t" x="634" y="62" text-anchor="middle">itu</text>
+        <rect class="box yellow" x="660" y="40" width="34" height="34" rx="6"/><text class="t" x="677" y="62" text-anchor="middle">.</text>
+        <rect class="box yellow" x="698" y="40" width="58" height="34" rx="6"/><text class="t m" x="727" y="62" text-anchor="middle">&lt;/s&gt;</text>
+      </g>
+      <g data-tip="<b>Jendela 1</b>: konteks (&lt;s&gt;, &lt;s&gt;) → budi.<br>Di corpus(20000, 1) konteks ini diikuti budi 1.451 kali."><rect class="ln cyan" x="6" y="32" width="196" height="50" rx="9" fill="none" stroke-width="2.2"/><text class="s f-cyan" x="104" y="98" text-anchor="middle">(&lt;s&gt; &lt;s&gt;) → budi</text></g>
+      <g data-tip="<b>Jendela 2</b>: konteks (. dia) → membaca.<br>Hitungan: melihat 2.503, membaca 197, membuka 190, mengejar 171."><rect class="ln violet" x="354" y="26" width="190" height="62" rx="9" fill="none" stroke-width="2.2"/><text class="s f-violet" x="449" y="20" text-anchor="middle">(. dia) → membaca</text></g>
+      <g data-tip="<b>Jendela 3</b>: konteks (dia membaca) → buku.<br>Hitungan: buku 197 dari 197."><rect class="ln green" x="392" y="36" width="220" height="42" rx="8" fill="none" stroke-width="2.2"/><text class="s f-green" x="502" y="98" text-anchor="middle">(dia membaca) → buku</text></g>
+      <rect class="box" x="10" y="130" width="420" height="158" rx="10"/>
+      <text class="t" x="26" y="154">Tabel hitungan trigram, corpus(20000, 1)</text>
+      <text class="s m" x="26" y="178">(dia membaca) → buku 197</text>
+      <text class="s m" x="26" y="198">(. dia) → melihat 2.503 · membaca 197</text>
+      <text class="s m" x="96" y="215">membuka 190 · mengejar 171</text>
+      <text class="s m" x="26" y="237">(dia melihat) → kursi 414 · sepeda 397</text>
+      <text class="s m" x="96" y="254">kunci 389 · payung 373 · meja 361</text>
+      <text class="s m" x="96" y="271">pintu 207 · buku 192 · bola 170</text>
+      <rect class="box red" x="450" y="130" width="496" height="158" rx="10"/>
+      <text class="t" x="466" y="154">"buku" kedua: jaraknya 4 token dari "buku" pertama</text>
+      <text class="s" x="466" y="178">Trigram tidak melihat "buku" pertama. Di sini tertolong batasan makna:</text>
+      <text class="s" x="466" y="198">"membaca" hanya untuk buku, jadi (dia membaca) cukup.</text>
+      <text class="s" x="466" y="222">Untuk "dia melihat ___" konteks 2 token memberi 8 kemungkinan benda;</text>
+      <text class="s" x="466" y="242">orde 5 (konteks "buku . dia melihat") memberi buku 192 dari 192.</text>
+    </svg>
+    <figcaption><b>Gambar 3.5.</b> Jendela trigram bergeser di atas kalimat T4. Setiap posisi diprediksi dari dua token sebelumnya; hitungan diambil dari korpus latih Bahasa Mini 20.000 kalimat (seed 1). T4 menuntut model menyalin benda dari jarak empat token, yang baru tertangkap oleh orde 5.</figcaption>
+  </figure>
+
+  <h3>Membangkitkan teks</h3>
+  <p>Membangkitkan teks dengan n-gram = sampling berulang dari \(\hat P(\cdot \mid h)\) sampai <code>&lt;/s&gt;</code> keluar. Shannon melakukannya tanpa komputer. Untuk orde rendah ia memakai buku angka acak. Untuk orde lebih tinggi ia memakai "metode setara yang lebih sederhana": buka buku di halaman acak, cari kemunculan konteks terakhir, lalu tulis kata yang mengikutinya. Itu sampling MLE dari korpus berupa satu buku. Lab di bawah melakukan hal yang sama pada tiga korpus, termasuk teks Undang-Undang No. 28 Tahun 2014 tentang Hak Cipta yang dibundel kursus ini (tidak ada hak cipta atas peraturan perundang-undangan menurut Pasal 42 UU itu sendiri).</p>
+  <p>Teks bahasa nyata menunjukkan pola Shannon. Pada tingkat karakter, orde 0 menghasilkan sup huruf, orde 2 mulai memunculkan suku kata Indonesia, orde 4–5 menghasilkan kata utuh seperti "pasal", "atau", "ayat", "dengan". Pada tingkat kata, orde 3 menghasilkan potongan kalimat hukum yang meyakinkan, karena hampir setiap potongan disalin dari teks aslinya.</p>
+
+  <h3>N-gram ideal: \(F_n\) Bahasa Mini</h3>
+  <p>Karena distribusi Bahasa Mini diketahui, kita bisa menghitung entropy bersyarat token berikutnya diberi \(n-1\) token sebelumnya secara <b>eksak</b>: n-gram dengan data tak hingga, tanpa galat estimasi. Ini padanan \(F_N\) Shannon (<code>code/bahasa_mini_angka.py</code>):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>n</th><th>\(F_n\) (nat/token)</th><th>bit/token</th><th>PPL</th><th>konteks yang mungkin di bahasa</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>3,673534</td><td>5,2998</td><td>39,391</td><td>1</td></tr>
+        <tr><td>2</td><td>1,520405</td><td>2,1935</td><td>4,574</td><td>78</td></tr>
+        <tr><td>3</td><td>1,257896</td><td>1,8148</td><td>3,518</td><td>562</td></tr>
+        <tr><td>4</td><td>1,193386</td><td>1,7217</td><td>3,298</td><td>2.535</td></tr>
+        <tr><td>5</td><td>1,135238</td><td>1,6378</td><td>3,112</td><td>11.524</td></tr>
+        <tr><td>6</td><td>1,082153</td><td>1,5612</td><td>2,951</td><td>35.169</td></tr>
+        <tr><td>7 ke atas</td><td>1,071977</td><td>1,5465</td><td>2,921</td><td>82.185 (n = 7)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>\(F_n\) turun monoton dan berhenti tepat di entropy rate mulai \(n = 7\). Alasannya terlihat dari templat: ketergantungan terpanjang Bahasa Mini adalah T3, di mana hewan di posisi 1 menentukan suara di posisi 7, sehingga dibutuhkan konteks 6 token. Bandingkan dengan Shannon: \(F_N\) bahasa Inggris juga turun saat \(N\) naik, tetapi lantainya tidak diketahui, hanya dibatasi.</p>
+
+  <div class="lab" id="lab-shannon-ngram" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Mesin Shannon: Generator N-gram</h3></div>
+    <p class="lab-goal">Yang harus disadari: orde naik membuat teks makin mirip bahasa, tetapi tabel meledak dan model mulai menyalin korpus. Teks keluaran diberi sorotan kuning di bagian yang tersalin persis dari korpus latih.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m03-gen" data-role="gen" aria-live="polite"></div>
+        <div class="stage-grid" style="margin-top:12px"><canvas data-role="ctx" aria-label="Batang skala log: konteks yang mungkin dibanding konteks yang muncul per orde"></canvas><canvas data-role="ppl" aria-label="Perplexity data uji menurut orde untuk tiga smoothing, dengan garis lantai Bahasa Mini"></canvas></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Korpus</span><select data-c="korpus"><option value="mini">Bahasa Mini (20.000 kalimat)</option><option value="uu">UU 28/2014 (teks bawaan)</option><option value="tempel">Teks tempelan</option></select></label>
+        <label class="ctrl"><span>Tingkat</span><select data-c="level"><option value="word">kata</option><option value="char">karakter</option></select></label>
+        <label class="ctrl"><span>Orde (0 = seragam)</span><output></output><input type="range" data-c="orde" min="0" max="5" step="1" value="2"></label>
+        <label class="ctrl"><span>Smoothing (untuk perplexity uji)</span><select data-c="smooth"><option value="mle">tanpa (MLE)</option><option value="addk">add-k</option><option value="kn" selected>Kneser–Ney (d = 0,75)</option></select></label>
+        <label class="ctrl" data-role="kwrap"><span>k (add-k)</span><output></output><input type="range" data-c="k" min="0.01" max="1" step="0.01" value="1"></label>
+        <label class="ctrl"><span>Seed</span><output></output><input type="range" data-c="seed" min="1" max="30" step="1" value="1"></label>
+        <label class="ctrl"><span>Panjang keluaran (token)</span><output></output><input type="range" data-c="len" min="20" max="160" step="20" value="60"></label>
+        <label class="ctrl" data-role="pastewrap"><span>Teks Indonesia (diproses di browser, tidak disimpan)</span><textarea data-c="paste" data-qa-skip rows="4" aria-label="Teks untuk korpus tempelan"></textarea></label>
+        <div class="btn-row" data-role="pastebtn"><button class="btn sm" type="button" data-c="pakai">Pakai teks ini</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-role="atrib" data-sumber="Bahasa Mini v1: corpus(20000, 1) latih, corpus(2000, 2) uji · UU 28/2014: peraturan.go.id, Pasal 42 huruf b (lihat assets/models/teks-uu28-2014.NOTICE.md)" data-tanggal="dibuat 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Bahasa Mini, kata, Kneser–Ney: perplexity uji turun dari 39,30 (orde 1) ke 4,58, 3,57, 3,40, dan 3,25 (orde 5), mendekati garis lantai 2,92 tanpa pernah menembusnya. Lihat kurva kanan.</li>
+        <li>Masih di Bahasa Mini kata, naikkan orde dari 2 ke 5. Kalimat valid (tanda ✓) naik dari 36,2% ke 79,2%, tetapi salinan persis korpus latih (⧉) ikut naik dari 28,9% ke 76,8%. Grafik kiri: konteks unik naik dari 78 ke 7.210, sedangkan konteks yang mungkin naik ke ±57 juta.</li>
+        <li>Pilih smoothing add-k dengan k = 1: perplexity Bahasa Mini memburuk saat orde naik (4,77 → 4,38 → 5,34 → 6,67). Pilih "tanpa (MLE)": mulai orde 3 perplexity menjadi ∞ karena ada token uji berpeluang nol (0,11% di orde 3, 4,17% di orde 5).</li>
+        <li>Pilih UU 28/2014, tingkat karakter. Orde 0 adalah sup huruf; orde 5 (seed 1) sudah menulis kata utuh seperti "dengan", "dimaksud", "putusan", dan perplexity uji per karakter turun ke 2,414. Ganti ke tingkat kata, orde 5: keluaran bersorot kuning 100%, karena hampir setiap 5-gram UU hanya muncul sekali sehingga model tinggal menyalin.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="callout warn">
+    <p><b>Miskonsepsi: "orde lebih tinggi selalu lebih baik".</b> Benar untuk n-gram <i>ideal</i> (\(F_n\) tidak pernah naik). Salah untuk n-gram <i>terestimasi dari data terbatas</i>: makin panjang konteks, makin sedikit contoh per konteks, makin banyak hitungan nol. Bagian berikut menunjukkan bahwa tanpa smoothing yang tepat, orde tinggi justru memburuk.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-smoothing -->
+<section class="sec" id="s-smoothing" data-title="Smoothing & Kneser–Ney">
+  <h2>Smoothing: dari hitungan nol ke Kneser–Ney</h2>
+  <p>MLE memberi peluang 0 pada setiap n-gram yang tidak pernah terlihat. Satu saja token uji berpeluang 0 membuat perplexity tak hingga, karena \(-\ln 0 = \infty\). Ini bukan masalah teoretis. Pada Bahasa Mini (latih 20.000 kalimat, uji 2.000 kalimat dengan seed berbeda), proporsi token uji yang berpeluang MLE nol adalah 0% (orde 1–2), 0,11% (orde 3), 1,72% (orde 4), dan 4,17% (orde 5). <span data-g="Smoothing">Smoothing</span> memindahkan sedikit massa peluang dari kejadian yang terlihat ke kejadian yang belum terlihat.</p>
+  <h3>Laplace dan add-k</h3>
+  $$P_{\text{add-}k}(w \mid h) = \frac{C(h\,w) + k}{\sum_v C(h\,v) + kV} .$$
+  <dl class="eq-explain">
+    <dt>\(k\)</dt><dd>hitungan palsu yang ditambahkan ke setiap pasangan (h, w); \(k = 1\) adalah Laplace</dd>
+    <dt>\(V\)</dt><dd>banyaknya token yang bisa diprediksi (87 di Bahasa Mini); \(kV\) di penyebut menjaga jumlahnya tetap 1</dd>
+  </dl>
+  <p>Kelemahannya muncul di konteks yang jarang. Konteks yang terlihat 2 kali menerima \(2 + 87 = 89\) di penyebut: 87 bagian dari 89 massa pindah ke kejadian yang tidak pernah terlihat. Di orde tinggi hampir semua konteks jarang, sehingga add-1 merusak model. Perplexity uji Bahasa Mini dengan add-1 naik dari 4,77 (orde 2) ke 4,38, 5,34, dan 6,67 (orde 5). Add-0,01 jauh lebih baik (3,77 di orde 5), tetapi tetap kalah dari Kneser–Ney:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>orde</th><th>KN d = 0,75</th><th>add-1</th><th>add-0,1</th><th>add-0,01</th><th>token uji MLE = 0</th><th>PPL latih KN</th><th>\(F_n\) ideal</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>39,297</td><td>39,298</td><td>39,296</td><td>39,296</td><td>0%</td><td>39,648</td><td>39,391</td></tr>
+        <tr><td>2</td><td>4,583</td><td>4,768</td><td>4,594</td><td>4,576</td><td>0%</td><td>4,584</td><td>4,574</td></tr>
+        <tr><td>3</td><td>3,572</td><td>4,377</td><td>3,673</td><td>3,588</td><td>0,11%</td><td>3,526</td><td>3,518</td></tr>
+        <tr><td>4</td><td>3,396</td><td>5,343</td><td>3,804</td><td>3,603</td><td>1,72%</td><td>3,256</td><td>3,298</td></tr>
+        <tr><td>5</td><td>3,245</td><td>6,668</td><td>4,199</td><td>3,767</td><td>4,17%</td><td>3,044</td><td>3,112</td></tr>
+        <tr><td>lantai</td><td colspan="6">—</td><td>2,921</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="m03-small">Perplexity per token, latih corpus(20000, 1), uji corpus(2000, 2), V = 87; PPL latih diukur pada 2.000 kalimat pertama korpus latih. Keluaran <code>code/ngram_lm.py --bahasa-mini</code>, sama dengan riset R03.</p>
+  <p>Perhatikan dua kolom terakhir. Di orde 4–5, perplexity <i>latih</i> lebih rendah dari \(F_n\) ideal: model terlihat lebih baik daripada n-gram sempurna pada data latihnya sendiri. Itu tanda menghafal. Di orde 1, perplexity uji 39,297 sedikit di bawah \(F_1\) = 39,391 (selisih 0,24%): galat sampel biasa pada 2.000 kalimat uji, bukan pelanggaran lantai.</p>
+  <h3>Interpolasi dan backoff</h3>
+  <p>Dua gagasan memanfaatkan orde rendah saat orde tinggi kekurangan data. <b>Interpolasi</b> mencampur semua orde: \(\hat P = \lambda_3 P_3 + \lambda_2 P_2 + \lambda_1 P_1\) dengan \(\sum\lambda = 1\), dan nilai \(\lambda\) dipilih pada data held-out. <b>Backoff</b> memakai orde tinggi bila hitungannya ada, dan "turun" ke orde lebih rendah bila tidak; Katz menambahkan diskon agar hasilnya tetap berjumlah 1.</p>
+  <h3>Absolute discounting</h3>
+  <p>Berapa banyak massa yang pantas dipindah? Church dan Gale (1991, dikutip SLP3 Lampiran C) menghitung bigram di 22 juta kata AP newswire, lalu melihat berapa kali bigram yang sama muncul di 22 juta kata berikutnya. Bigram yang muncul \(c\) kali di bagian pertama rata-rata muncul kira-kira \(c - 0{,}75\) kali di bagian kedua untuk \(c\) = 2 sampai 9 (contoh: 4 → 3,23; 5 → 4,21; 9 → 8,26). Hitungan yang teramati selalu sedikit melebih-lebihkan masa depan. Maka kurangi setiap hitungan dengan \(d \approx 0{,}75\), dan bagikan massa yang terkumpul ke orde lebih rendah.</p>
+  <h3>Kneser–Ney terinterpolasi</h3>
+  <p><span data-g="Kneser–Ney">Kneser–Ney</span> (Kneser &amp; Ney 1995) memakai absolute discounting dengan satu perubahan pada orde lebih rendah. Untuk bigram (SLP3 Lampiran C, persamaan C.6–C.8):</p>
+  $$P_{KN}(w_i \mid w_{i-1}) = \frac{\max\big(C(w_{i-1}w_i) - d,\ 0\big)}{\sum_v C(w_{i-1}v)} + \lambda(w_{i-1})\,P_{\text{cont}}(w_i),$$
+  $$\lambda(w_{i-1}) = \frac{d}{\sum_v C(w_{i-1}v)}\,\big|\{w : C(w_{i-1}w) &gt; 0\}\big|, \qquad P_{\text{cont}}(w) = \frac{\big|\{v : C(v\,w) &gt; 0\}\big|}{\big|\{(u', w') : C(u'w') &gt; 0\}\big|} .$$
+  <dl class="eq-explain">
+    <dt>suku pertama</dt><dd>hitungan biasa dikurangi diskon \(d\) (tidak boleh negatif)</dd>
+    <dt>\(\lambda(w_{i-1})\)</dt><dd>massa yang terkumpul dari diskon: \(d\) dikali banyaknya tipe lanjutan konteks itu, dibagi total hitungan konteks</dd>
+    <dt>\(P_{\text{cont}}(w)\)</dt><dd><b>continuation probability</b>: banyaknya konteks kiri <i>berbeda</i> yang pernah diikuti \(w\), dibagi banyaknya tipe bigram</dd>
+  </dl>
+  <div class="callout intuition">
+    <p>Bayangkan kamu mendengar kalimat yang terpotong di tengah, dengan konteks yang belum pernah kamu dengar sebelumnya. Tebakan terbaikmu bukan kata yang paling sering kamu dengar, melainkan kata yang terbiasa muncul di <i>banyak</i> situasi berbeda. "makan" muncul setelah tiga nama berbeda, jadi ia lanjutan yang lazim. "ayam" muncul tiga kali, tetapi selalu sebagai bagian dari "sate ayam"; di luar frasa itu ia jarang menjadi lanjutan.</p>
+  </div>
+  <p>Intuisinya: orde rendah hanya dipakai saat orde tinggi tidak tahu, yaitu saat kita bertanya "seberapa mungkin \(w\) muncul sebagai lanjutan <i>baru</i>?". Kata yang muncul setelah banyak konteks berbeda adalah lanjutan baru yang baik. Kata yang sering muncul tetapi selalu setelah konteks yang sama bukan. Contoh klasik SLP3: "Kong" sering muncul, tetapi hampir selalu setelah "Hong", jadi peluang lanjutannya kecil.</p>
+  <h3>Contoh tangan: korpus lima kalimat</h3>
+  <p>Korpus mini (d = 0,75):</p>
+  <ol class="steps">
+    <li><code>&lt;s&gt; budi makan sate ayam &lt;/s&gt;</code></li>
+    <li><code>&lt;s&gt; sari makan sate ayam &lt;/s&gt;</code></li>
+    <li><code>&lt;s&gt; dewi makan sate ayam &lt;/s&gt;</code></li>
+    <li><code>&lt;s&gt; budi melihat kucing &lt;/s&gt;</code></li>
+    <li><code>&lt;s&gt; kucing tidur &lt;/s&gt;</code></li>
+  </ol>
+  <p>Ada 22 token terprediksi dan 15 tipe bigram. Hitungan unigram: ayam 3, kucing 2. Konteks kiri berbeda: \(N_{1+}(\bullet\ \text{ayam}) = 1\) (hanya "sate"), \(N_{1+}(\bullet\ \text{kucing}) = 2\) ("melihat" dan <code>&lt;s&gt;</code>), \(N_{1+}(\bullet\ \text{makan}) = 3\), \(N_{1+}(\bullet\ \text{&lt;/s&gt;}) = 3\), kata lain 1. Jadi \(P_{\text{cont}}(\text{ayam}) = 1/15 = 0{,}0667\) dan \(P_{\text{cont}}(\text{kucing}) = 2/15 = 0{,}1333\), padahal "ayam" lebih sering muncul.</p>
+  <p>Konteks "melihat" muncul sekali, diikuti "kucing". Jadi \(\sum_v C(\text{melihat}\,v) = 1\), satu tipe lanjutan, dan \(\lambda(\text{melihat}) = 0{,}75 \times 1/1 = 0{,}75\):</p>
+  <ul>
+    <li>\(P_{KN}(\text{kucing} \mid \text{melihat}) = (1 - 0{,}75)/1 + 0{,}75 \times 2/15 = 0{,}25 + 0{,}10 = \mathbf{0{,}35}\)</li>
+    <li>\(P_{KN}(\text{ayam} \mid \text{melihat}) = 0 + 0{,}75 \times 1/15 = \mathbf{0{,}05}\)</li>
+    <li>\(P_{KN}(\text{makan} \mid \text{melihat}) = P_{KN}(\text{&lt;/s&gt;} \mid \text{melihat}) = 0{,}75 \times 3/15 = \mathbf{0{,}15}\)</li>
+    <li>kata lain (budi, dewi, sari, sate, tidur, melihat): \(0{,}75 \times 1/15 = 0{,}05\). Totalnya \(0{,}35 + 0{,}05 + 0{,}15 + 0{,}15 + 6 \times 0{,}05 = 1\).</li>
+  </ul>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>w</th><th>MLE</th><th>add-1 (V = 10)</th><th>absolute discount + unigram MLE</th><th>KN</th></tr></thead>
+      <tbody>
+        <tr><td>kucing</td><td>1</td><td>0,1818</td><td>0,3182</td><td>0,35</td></tr>
+        <tr><td>ayam</td><td>0</td><td>0,0909</td><td>0,1023</td><td>0,05</td></tr>
+        <tr><td>makan</td><td>0</td><td>0,0909</td><td>0,1023</td><td>0,15</td></tr>
+        <tr><td><code>&lt;/s&gt;</code></td><td>0</td><td>0,0909</td><td>0,1705</td><td>0,15</td></tr>
+        <tr><td>budi</td><td>0</td><td>0,0909</td><td>0,0682</td><td>0,05</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Absolute discounting dengan unigram biasa menaruh "ayam" (0,102) di atas kata seperti "budi", karena "ayam" sering muncul. Kneser–Ney menurunkannya ke 0,05, karena "ayam" hanya pernah muncul setelah "sate": bukan lanjutan yang lazim untuk konteks baru. Itulah inti Kneser–Ney.</p>
+  <figure class="fig wide">
+    <svg class="dg" viewBox="0 0 960 300" role="img" aria-label="Tiga grafik batang P(w | melihat): MLE, add-1, dan Kneser-Ney">
+      <defs><marker id="ah-g5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah acc"/></marker></defs>
+      <text class="t" x="20" y="22">MLE</text><text class="t" x="340" y="22">add-1 (V = 10)</text><text class="t" x="660" y="22">Kneser–Ney, d = 0,75</text>
+      <path class="ln" d="M20 240H300"/><path class="ln" d="M340 240H620"/><path class="ln" d="M660 240H940"/>
+      <!-- MLE: kucing 1 -->
+      <g data-tip="<b>MLE</b>: kucing = 1, semua lainnya 0.<br>Satu pengamatan, kepastian palsu."><rect class="f-acc" x="24" y="40" width="22" height="200"/></g>
+      <text class="s m" x="35" y="256" text-anchor="middle">kcg</text><text class="s m" x="35" y="34" text-anchor="middle">1</text>
+      <g class="s m"><text x="63" y="256" text-anchor="middle">aym</text><text x="91" y="256" text-anchor="middle">mkn</text><text x="119" y="256" text-anchor="middle">&lt;/s&gt;</text><text x="147" y="256" text-anchor="middle">bdi</text><text x="175" y="256" text-anchor="middle">dwi</text><text x="203" y="256" text-anchor="middle">sri</text><text x="231" y="256" text-anchor="middle">ste</text><text x="259" y="256" text-anchor="middle">tdr</text><text x="287" y="256" text-anchor="middle">mlh</text></g>
+      <!-- add-1: kucing 0.1818, others 0.0909 ; scale 200 px = 1 -->
+      <g data-tip="<b>add-1</b>: kucing (1+1)/(1+10) = 0,182; lainnya 1/11 = 0,091.<br>Massa dibagi rata, tanpa melihat kata."><rect class="f-cyan" x="344" y="203.6" width="22" height="36.4"/><rect class="f-cyan" x="372" y="221.8" width="22" height="18.2"/><rect class="f-cyan" x="400" y="221.8" width="22" height="18.2"/><rect class="f-cyan" x="428" y="221.8" width="22" height="18.2"/><rect class="f-cyan" x="456" y="221.8" width="22" height="18.2"/><rect class="f-cyan" x="484" y="221.8" width="22" height="18.2"/><rect class="f-cyan" x="512" y="221.8" width="22" height="18.2"/><rect class="f-cyan" x="540" y="221.8" width="22" height="18.2"/><rect class="f-cyan" x="568" y="221.8" width="22" height="18.2"/><rect class="f-cyan" x="596" y="221.8" width="22" height="18.2"/></g>
+      <text class="s m" x="355" y="197" text-anchor="middle">0,18</text><text class="s m" x="383" y="215" text-anchor="middle">0,09</text>
+      <g class="s m"><text x="355" y="256" text-anchor="middle">kcg</text><text x="383" y="256" text-anchor="middle">aym</text><text x="411" y="256" text-anchor="middle">mkn</text><text x="439" y="256" text-anchor="middle">&lt;/s&gt;</text><text x="467" y="256" text-anchor="middle">bdi</text><text x="495" y="256" text-anchor="middle">dwi</text><text x="523" y="256" text-anchor="middle">sri</text><text x="551" y="256" text-anchor="middle">ste</text><text x="579" y="256" text-anchor="middle">tdr</text><text x="607" y="256" text-anchor="middle">mlh</text></g>
+      <!-- KN: kucing .35, ayam .05, makan .15, </s> .15, others .05 -->
+      <g data-tip="<b>Kneser–Ney</b>: kucing 0,35; makan dan &lt;/s&gt; 0,15; lainnya 0,05.<br>Massa diskon dibagi menurut continuation probability."><rect class="f-green" x="664" y="170" width="22" height="70"/><rect class="box red" x="692" y="230" width="22" height="10"/><rect class="f-green" x="720" y="210" width="22" height="30"/><rect class="f-green" x="748" y="210" width="22" height="30"/><rect class="f-green" x="776" y="230" width="22" height="10"/><rect class="f-green" x="804" y="230" width="22" height="10"/><rect class="f-green" x="832" y="230" width="22" height="10"/><rect class="f-green" x="860" y="230" width="22" height="10"/><rect class="f-green" x="888" y="230" width="22" height="10"/><rect class="f-green" x="916" y="230" width="22" height="10"/></g>
+      <text class="s m" x="675" y="164" text-anchor="middle">0,35</text><text class="s m" x="731" y="204" text-anchor="middle">0,15</text><text class="s m" x="759" y="204" text-anchor="middle">0,15</text><text class="s m f-red" x="703" y="224" text-anchor="middle">0,05</text>
+      <g class="s m"><text x="675" y="256" text-anchor="middle">kcg</text><text x="703" y="256" text-anchor="middle">aym</text><text x="731" y="256" text-anchor="middle">mkn</text><text x="759" y="256" text-anchor="middle">&lt;/s&gt;</text><text x="787" y="256" text-anchor="middle">bdi</text><text x="815" y="256" text-anchor="middle">dwi</text><text x="843" y="256" text-anchor="middle">sri</text><text x="871" y="256" text-anchor="middle">ste</text><text x="899" y="256" text-anchor="middle">tdr</text><text x="927" y="256" text-anchor="middle">mlh</text></g>
+      <path class="ln acc" d="M60 60C220 40 560 90 700 160" marker-end="url(#ah-g5)"/>
+      <text class="s f-acc" x="300" y="56">massa diskon d = 0,75 dibagi menurut continuation probability</text>
+      <text class="s" x="940" y="284" text-anchor="end">"ayam" (merah): muncul 3 kali tetapi selalu setelah "sate" → 0,05 &lt; "makan" 0,15</text>
+    </svg>
+    <figcaption><b>Gambar 3.6.</b> Smoothing memindahkan massa peluang ke kejadian yang belum terlihat. Tiga versi \(P(w \mid \text{melihat})\) dari korpus lima kalimat, 10 token terprediksi (singkatan: kcg = kucing, aym = ayam, mkn = makan, bdi = budi, dwi = dewi, sri = sari, ste = sate, tdr = tidur, mlh = melihat). MLE memberi kepastian palsu; add-1 membagi rata; Kneser–Ney membagi menurut banyaknya konteks berbeda.</figcaption>
+  </figure>
+  <h3>Bentuk umum dan konvensi implementasi</h3>
+  <p>Untuk orde lebih tinggi, Kneser–Ney bersifat rekursif (SLP3 C.9–C.11): orde tertinggi memakai hitungan biasa, setiap orde lebih rendah memakai <i>continuation count</i>, dan unigram diinterpolasi dengan distribusi seragam: \(P_{KN}(w) = \frac{\max(c_{KN}(w) - d,\,0)}{\sum_{w'} c_{KN}(w')} + \lambda(\epsilon)\frac{1}{V}\). <i>Modified</i> Kneser–Ney (Chen &amp; Goodman 1998) memakai tiga diskon \(d_1, d_2, d_{3+}\) untuk hitungan 1, 2, dan ≥ 3; Chen dan Goodman (1999) menunjukkan varian KN konsisten terbaik di berbagai ukuran data. Nilai diskon juga bisa diestimasi dari data: \(d = n_1/(n_1 + 2n_2)\) (Ney dkk. 1994), dengan \(n_1\) dan \(n_2\) banyaknya n-gram yang muncul tepat sekali dan dua kali.</p>
+  <p>Implementasi kursus (<code>code/ngram_lm.py</code> di Python dan <code>TXT.ngram</code> di browser) mengikuti SLP3 dan diperiksa terhadap NLTK 3.10.4 <code>KneserNeyInterpolated(order=2, discount=0.75)</code>: P(kucing | melihat) = 0,35, P(ayam | melihat) = 0,05, P(makan | melihat) = P(<code>&lt;/s&gt;</code> | melihat) = 0,15, persis. Trigram juga cocok sampai 6 desimal (P(ayam | makan sate) = 0,825; P(kucing | budi melihat) = 0,5125), asalkan konvensinya disamakan. Lima perbedaan konvensi NLTK yang perlu diketahui:</p>
+  <ol class="steps">
+    <li>Default <code>discount=0.1</code>, bukan 0,75.</li>
+    <li>Dasar rekursinya continuation probability murni, tanpa interpolasi seragam 1/V. Hasilnya sama bila setiap kata vocabulary pernah muncul sebagai lanjutan; berbeda bila vocabulary memuat kata yang tidak pernah terlihat (peluang NLTK = 0, log = −∞).</li>
+    <li><code>padded_everygram_pipeline(n, …)</code> menambah \(n-1\) <code>&lt;s&gt;</code> <b>dan</b> \(n-1\) <code>&lt;/s&gt;</code>. Untuk orde 3 muncul trigram (kucing, <code>&lt;/s&gt;</code>, <code>&lt;/s&gt;</code>), sehingga P(<code>&lt;/s&gt;</code> | melihat kucing) menjadi 0,476103, bukan 0,45625.</li>
+    <li><code>len(lm.vocab)</code> menghitung <code>&lt;s&gt;</code>, <code>&lt;/s&gt;</code>, dan <code>&lt;UNK&gt;</code>: 12 pada korpus mini, padahal hanya 10 token yang diprediksi.</li>
+    <li>Konteks yang belum pernah terlihat langsung turun orde.</li>
+  </ol>
+  <p>Inti Kneser–Ney di <code>code/ngram_lm.py</code> hanya delapan baris. Fungsi memanggil dirinya sendiri dengan konteks yang dipendekkan satu token:</p>
+  <div class="code" data-lang="python" data-file="code/ngram_lm.py (inti KN)" data-verif="dijalankan" data-verif-note="Python 3.12.10, 24 Des 2026; dicek dengan NLTK 3.10.4">
+<script type="text/plain">
+def _kn(self, w, ctx, top):
+    k = len(ctx) + 1
+    if top:
+        c, tot, typ = self.c[k][ctx + (w,)], self.tot[k][ctx], self.typ[k][ctx]
+    else:
+        c, tot, typ = self.cc[k][ctx + (w,)], self.ctot[k][ctx], self.ctyp[k][ctx]
+    if k == 1:  # SLP3 Lampiran C (C.11): interpolasi dengan seragam 1/V
+        return max(c - self.d, 0) / tot + self.d * typ / tot / self.V
+    if tot == 0:  # konteks belum pernah terlihat: turun orde
+        return self._kn(w, ctx[1:], top=False)
+    lam = self.d * typ / tot  # massa yang didiskon, dibagi ke orde lebih rendah
+    return max(c - self.d, 0) / tot + lam * self._kn(w, ctx[1:], top=False)
+</script>
+    <ol class="ann">
+      <li data-lines="3-6"><code>c</code> = hitungan n-gram, <code>tot</code> = total hitungan konteks, <code>typ</code> = banyaknya tipe lanjutan konteks. Pada orde rendah ketiganya diganti versi continuation.</li>
+      <li data-lines="7-8">Dasar rekursi: unigram KN dicampur seragam \(1/V\), jadi tidak ada token yang berpeluang nol.</li>
+      <li data-lines="11-12">\(\lambda = d \cdot \text{typ} / \text{tot}\): massa yang dikumpulkan dari diskon, dibagikan ke distribusi orde lebih rendah. Inilah persamaan C.6–C.8 dalam kode.</li>
+    </ol>
+  </div>
+  <pre class="code-out">P(w | melihat): {'&lt;/s&gt;': 0.15, 'ayam': 0.05, 'budi': 0.05, 'dewi': 0.05, 'kucing': 0.35, 'makan': 0.15, 'melihat': 0.05, 'sari': 0.05, 'sate': 0.05, 'tidur': 0.05}
+continuation N1+(• w): {('&lt;/s&gt;',): 3, ('ayam',): 1, ('budi',): 1, ('dewi',): 1, ('kucing',): 2, ('makan',): 3, ('melihat',): 1, ('sari',): 1, ('sate',): 1, ('tidur',): 1}
+PPL uji  MLE: inf  add-1: 5.3924  KN: 3.7199
+statistik trigram: {'orde': 3, 'konteks_unik': 13, 'ngram_unik': 17, 'konteks_mungkin': 100, 'V': 10}
+ngram_lm: semua assert lolos</pre>
+  <div class="fn-ref" data-fns="collections.Counter"></div>
+  <div class="callout tip">
+    <p><b>Tips debugging n-gram.</b> (1) Jumlahkan \(\sum_w P(w \mid h)\) untuk beberapa konteks: harus 1 dalam 1e-9; KN dengan konvensi yang salah biasanya gagal di sini. (2) Uji pada korpus lima kalimat: P(kucing | melihat) = 0,35 harus keluar persis. (3) Perplexity model seragam harus V. (4) Di Bahasa Mini, perplexity data uji model orde n tidak boleh jauh di bawah \(F_n\); selisih besar berarti bug atau kebocoran data.</p>
+  </div>
+  <div class="callout industry">
+    <p><b>Praktik industri.</b> Untuk n-gram klasik, interpolated atau modified Kneser–Ney adalah baseline standar; add-1 hanya alat mengajar. Estimasi modified KN berskala besar dibahas Heafield dkk. (2013), dikutip SLP3 Lampiran C. Di era LLM, n-gram hidup sebagai mesin pencarian persis berskala internet dan alat audit data (bagian berikut), bukan sebagai pembangkit teks.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== s-batas-ngram -->
+<section class="sec" id="s-batas-ngram" data-title="Batas n-gram">
+  <h2>Batas n-gram: Zipf, ledakan konteks, dan jarak jauh</h2>
+  <p>Smoothing menambal hitungan nol, tetapi tidak menyelesaikan penyebabnya. Ada tiga batas yang tidak bisa ditembus n-gram berapa pun datanya. Ketiganya adalah alasan bidang ini berpindah ke embedding dan neural network.</p>
+  <h3>Hukum Zipf dan ekor panjang</h3>
+  <p><span data-g="Hukum Zipf">Hukum Zipf</span> (Zipf 1949; Shannon 1951 hlm. 53 memakai \(p_n = 0{,}1/n\)) menyatakan bahwa frekuensi kata berperingkat \(r\) kira-kira sebanding \(r^{-s}\) dengan \(s \approx 1\). Pada plot log–log, hubungan ini tampak sebagai garis lurus dengan kemiringan \(-s\):</p>
+  $$f(r) \approx \frac{C}{r^{s}} \quad\Longrightarrow\quad \log f(r) \approx \log C - s\log r .$$
+  <p>Pengukuran pada teks UU 28/2014 (batang tubuh + penjelasan; token = kata huruf kecil dengan regex <code>[a-z]+(-[a-z]+)*</code>; <code>code/statistik_uu.py</code>):</p>
+  <ul>
+    <li>N = 14.327 token, V = 1.547 tipe.</li>
+    <li>Kemiringan fit kuadrat terkecil \(\log_{10} f\) terhadap \(\log_{10} r\): −1,213 (semua peringkat), −1,169 (peringkat 1–1.000), −1,227 (peringkat 10–1.000).</li>
+    <li>Cakupan: 100 kata teratas menutup 61,9% token; 1.000 teratas 96,2%.</li>
+    <li>Hapax legomena (kata yang muncul sekali): 633 tipe = 40,9% tipe, tetapi hanya 4,4% token.</li>
+    <li>Teratas: hak 505, yang 487, atau 479, dan 443, pasal 348, dalam 252, ayat 249, dengan 237, ciptaan 229, dimaksud 227. Genre hukum terlihat jelas: frasa "cukup jelas" muncul 189 kali di bagian penjelasan.</li>
+  </ul>
+  <p>Sebagai pembanding, Bahasa Mini 20.000 kalimat hanya punya 77 tipe kata dan kemiringan −0,76. Bahasa Mini sengaja kecil dan rata, jadi <b>bukan</b> bahasa Zipfian; untuk melihat ekor panjang, pakai teks nyata. Akibat ekor panjang bagi n-gram: hampir separuh tipe kata hanya muncul sekali, sehingga hampir setiap konteks yang memuat kata jarang adalah konteks yang terlihat satu kali.</p>
+
+  <div class="lab" id="lab-zipf" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Hukum Zipf &amp; Ekor Panjang</h3></div>
+    <p class="lab-goal">Yang harus disadari: sebagian besar kata jarang muncul, jadi hitungan n-gram hampir selalu kekurangan data. Plot log–log peringkat vs frekuensi, garis fit dengan kemiringannya, dan cakupan k kata teratas.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <canvas data-role="loglog" aria-label="Plot log-log peringkat terhadap frekuensi kata, dengan garis fit dan garis Zipf ideal"></canvas>
+        <canvas data-role="cov" aria-label="Kurva cakupan kumulatif k kata teratas"></canvas>
+        <div class="info-panel m03-top" data-role="info" style="margin-top:12px"></div>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Sumber teks</span><select data-c="src"><option value="uu">UU 28/2014</option><option value="mini">Bahasa Mini corpus(20000, 1)</option><option value="tempel">Teks tempelan</option></select></label>
+        <label class="ctrl"><span>Rentang fit</span><select data-c="range"><option value="all">semua peringkat</option><option value="1-1000">peringkat 1–1.000</option><option value="10-1000">peringkat 10–1.000</option></select></label>
+        <label class="ctrl"><span>k untuk cakupan</span><output></output><input type="range" data-c="k" min="10" max="1000" step="10" value="100"></label>
+        <div><label class="toggle"><input type="checkbox" data-c="ideal" checked> Garis Zipf ideal f₁/r</label></div>
+        <label class="ctrl" data-role="pastewrap"><span>Teks Indonesia (diproses di browser)</span><textarea data-c="paste" data-qa-skip rows="4" aria-label="Teks untuk analisis Zipf"></textarea></label>
+        <div class="btn-row" data-role="pastebtn"><button class="btn sm" type="button" data-c="pakai">Analisis teks ini</button></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <p class="src-date" data-sumber="UU No. 28 Tahun 2014 tentang Hak Cipta, peraturan.go.id (Pasal 42 huruf b: tidak ada Hak Cipta atas peraturan perundang-undangan)" data-tanggal="diunduh 24 Des 2026"></p>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>UU 28/2014, semua peringkat: kemiringan −1,213, V = 1.547, hapax 633 (40,9% tipe). Ganti rentang ke 1–1.000: −1,169; ke 10–1.000: −1,227. Kemiringan bergantung rentang karena ekor berbentuk anak tangga.</li>
+        <li>Geser k: 100 kata teratas menutup 61,9% token. Seribu kata teratas menutup 96,2%, tetapi sisa 547 tipe (35% kosakata) hanya berbagi 3,8% token.</li>
+        <li>Pilih Bahasa Mini: hanya 77 tipe, kemiringan −0,758, tanpa satu pun hapax. Titik-titiknya melengkung jauh dari garis ideal: bahasa buatan ini tidak Zipfian.</li>
+        <li>Perhatikan "anak tangga" datar di ujung kanan plot UU: ratusan kata berfrekuensi 1, 2, 3 punya frekuensi sama sehingga titiknya berderet mendatar. Ini wajar untuk sampel terbatas.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Ledakan konteks: \(V^{n-1}\) lawan yang benar-benar muncul</h3>
+  <p>Model n-gram orde \(n\) punya konteks sepanjang \(n-1\) token, jadi banyaknya konteks yang <i>mungkin</i> adalah \(V^{n-1}\). Berapa yang benar-benar muncul? (UU dihitung sebagai satu aliran teks; Bahasa Mini per kalimat dengan padding, V = 87 token terprediksi.)</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>korpus</th><th>n</th><th>konteks mungkin \(V^{n-1}\)</th><th>konteks unik yang muncul</th><th>n-gram unik</th></tr></thead>
+      <tbody>
+        <tr><td>UU kata (V = 1.547)</td><td>2</td><td>1.547</td><td>1.547</td><td>6.404</td></tr>
+        <tr><td></td><td>3</td><td>2.393.209</td><td>6.404</td><td>9.218</td></tr>
+        <tr><td></td><td>4</td><td>3.702.294.323</td><td>9.218</td><td>10.738</td></tr>
+        <tr><td></td><td>5</td><td>5.727.449.317.681</td><td>10.738</td><td>11.702</td></tr>
+        <tr><td>UU karakter (V = 27)</td><td>3</td><td>729</td><td>373</td><td>2.311</td></tr>
+        <tr><td></td><td>5</td><td>531.441</td><td>6.681</td><td>12.440</td></tr>
+        <tr><td></td><td>6</td><td>14.348.907</td><td>12.440</td><td>18.893</td></tr>
+        <tr><td>Bahasa Mini kata (V = 87)</td><td>3</td><td>7.569</td><td>562</td><td>2.520</td></tr>
+        <tr><td></td><td>4</td><td>658.503</td><td>2.471</td><td>7.503</td></tr>
+        <tr><td></td><td>5</td><td>57.289.761</td><td>7.210</td><td>12.675</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Di UU, hampir setiap 4-gram adalah kejadian unik: 10.738 tipe dari ±14 ribu posisi. Jumlah parameter model n-gram adalah banyaknya entri tabel yang tidak nol (12.675 untuk 5-gram Bahasa Mini), bukan \(V^n\); tetapi hampir semua entri itu hanya didukung satu atau dua pengamatan. Bengio dkk. (2003) merumuskannya sebagai kutukan dimensi: memodelkan 10 kata berturutan dengan vocabulary 100.000 memerlukan hingga \(100.000^{10} - 1 = 10^{50} - 1\) parameter bebas.</p>
+
+  <h3>Tiga batas n-gram</h3>
+  <ol class="steps">
+    <li><b>Sparsity.</b> Sebagian besar kata jarang (Zipf), sehingga hitungan n-gram hampir selalu kekurangan data. Bahasa Mini 5-gram mencatat perplexity latih 3,04 lawan uji 3,25: model menghafal data latihnya, dan sampelnya 76,8% salinan persis.</li>
+    <li><b>Tidak ada generalisasi antar kata.</b> Hitungan "kucing yang makan …" tidak membantu "anjing yang makan …". Bagi n-gram, kata adalah simbol atomik tanpa kemiripan; "kucing" dan "anjing" sama asingnya dengan "kucing" dan "tambah". Embedding (<a href="../m07-embedding-kata/index.html#s-distribusional">M07</a>) memberi setiap kata sebuah vektor, sehingga kata yang mirip berbagi statistik.</li>
+    <li><b>Konteks pendek.</b> Untuk awalan "<code>&lt;s&gt;</code> kucing yang makan nasi itu ___", jawaban benar adalah "mengeong" dengan peluang 1. KN orde 4 hanya memberi 0,20, karena tiga token terakhirnya ("makan nasi itu") tidak memuat "kucing": KL(kebenaran‖KN-4) = 2,29 bit. Untuk "<code>&lt;s&gt;</code> tiga tambah empat sama dengan ___", KL = 3,60 bit. Neural LM (<a href="../m08-rnn-lstm/index.html#s-nplm">M08</a>) dan attention (M09–M10) memperpanjang konteks tanpa tabel eksponensial.</li>
+  </ol>
+
+  <div class="lab" id="lab-prediksi-berikutnya" data-tags="2D">
+    <div class="lab-head"><span class="lab-tag"></span><h3 class="lab-title">Prediksi Berikutnya vs Kebenaran</h3></div>
+    <p class="lab-goal">Yang harus disadari: ada lantai perplexity yang tidak bisa ditembus model sebaik apa pun, dan n-gram gagal pada ketergantungan jarak jauh. Susun awalan Bahasa Mini dengan mengeklik token; batang hitam = distribusi eksak dari tata bahasanya, batang berwarna = tebakan Kneser–Ney orde 1–4 (orde 5 opsional) yang dilatih pada 20.000 kalimat.</p>
+    <div class="lab-body">
+      <div class="lab-stage">
+        <div class="m03-prefix" data-role="prefix"></div>
+        <canvas data-role="bars" aria-label="Grafik batang berkelompok: distribusi eksak token berikutnya dibanding tebakan n-gram orde 1 sampai 4"></canvas>
+        <canvas data-role="ribbon" aria-label="Surprisal per posisi awalan menurut kebenaran dan model n-gram, dengan garis lantai"></canvas>
+      </div>
+      <div class="lab-controls">
+        <label class="ctrl"><span>Preset awalan</span><select data-c="preset"><option value="">&lt;s&gt; (awal kalimat)</option><option value="kucing yang makan nasi itu" selected>kucing yang makan nasi itu</option><option value="budi membeli buku . dia">budi membeli buku . dia</option><option value="budi membeli buku . dia melihat">budi membeli buku . dia melihat</option><option value="tiga tambah empat sama dengan">tiga tambah empat sama dengan</option><option value="hewan budi adalah">hewan budi adalah</option><option value="sari tinggal di">sari tinggal di</option><option value="budi pergi">budi pergi</option></select></label>
+        <div class="ctrl"><span>Token berikutnya yang mungkin (klik)</span><div class="m03-chips" data-role="chips"></div></div>
+        <div class="btn-row"><button class="btn sm" type="button" data-c="back">Hapus satu token</button><button class="btn sm" type="button" data-c="reset">Ulang</button></div>
+        <label class="ctrl"><span>Awalan bebas (boleh tidak valid)</span><input type="text" data-c="free" maxlength="90" aria-label="Awalan bebas Bahasa Mini"></label>
+        <div><label class="toggle"><input type="checkbox" data-c="o5"> Tampilkan orde 5</label></div>
+        <div class="info-panel" data-role="info"></div>
+      </div>
+    </div>
+    <div class="lab-readout" data-role="out"></div>
+    <details class="lab-notice">
+      <summary>Yang perlu diperhatikan</summary>
+      <ul>
+        <li>Awalan bawaan "kucing yang makan nasi itu": kebenaran = "mengeong" 1,0. KN-4 hanya memberi 0,2042 dan menyebar ke suara hewan lain (KL₄ = 2,29 bit), karena tiga token terakhirnya tidak memuat "kucing". Aktifkan orde 5: KL₅ = 2,06 bit, masih gagal; perlu orde 6.</li>
+        <li>Pilih preset "budi membeli buku . dia": kebenaran = membaca 0,5 / melihat 0,5. KL₂ dan KL₃ ±1,13 bit, tetapi KL₄ = 0,0016 karena konteks tiga token ("buku . dia") melihat bukunya. Klik token "melihat": jawaban benar "buku" (1,0), tetapi KL₄ = 3,71 bit. Dengan orde 5: KL₅ = 0,0052.</li>
+        <li>Pilih preset "tiga tambah empat sama dengan": KL₄ = 3,60 &gt; KL₃ = 3,02. Konteks lebih panjang tidak selalu lebih baik untuk satu awalan pada data terbatas (pasangan tiga + empat hanya muncul 18 kali di korpus latih), walau rata-rata perplexity tetap turun.</li>
+        <li>Pilih preset "&lt;s&gt; (awal kalimat)": KL₁ = 2,36 bit, tetapi KL₂ sudah 0,0021. Untuk token pertama, bigram (yang melihat <code>&lt;s&gt;</code>) sudah hampir sempurna.</li>
+        <li>Grafik bawah: surprisal tiap token awalan. Garis putus-putus 1,5465 bit adalah lantai rata-rata bahasa. Token yang pasti (peluang benar 1) bernilai 0 bit menurut kebenaran, tetapi n-gram orde rendah tetap membayar mahal di posisi itu.</li>
+      </ul>
+    </details>
+  </div>
+
+  <h3>Jembatan ke modul berikutnya</h3>
+  <p>M07 menjawab batas kedua: kata sebagai vektor, sehingga statistik "kucing" membantu "anjing". M08 menjawab batas pertama dan ketiga: language model neural Bengio (2003) memakai fungsi kontinu atas konteks, sehingga konteks yang belum pernah terlihat tetap mendapat prediksi yang masuk akal, dan RNN melipat konteks panjang ke dalam vektor berukuran tetap. Lalu attention (M09–M10) membiarkan setiap posisi melihat langsung ke posisi mana pun. Besaran yang dioptimalkan tidak pernah berubah: cross-entropy prediksi token berikutnya, dengan lantai yang sama. Di M08 dan M13 kita akan meletakkan RNN dan GPT mini di grafik yang sama dengan angka n-gram di modul ini: unigram 39,30; bigram KN 4,58; 5-gram KN 3,25; lantai 2,921.</p>
+  <h3>N-gram tidak mati: mesin pencarian berskala internet</h3>
+  <p>Sebagai pembangkit teks, n-gram sudah lama kalah. Sebagai struktur data, ia hidup lagi. <b>infini-gram</b> (Liu dkk., arXiv 2401.17377; v1 30 Jan 2024, v4 7 Apr 2025) menjalankan "∞-gram" dengan backoff ke konteks terpanjang yang pernah terlihat, di atas 5 triliun token, memakai suffix array dengan latensi milidetik; akurasi prediksi token berikutnya 47%, dan bisa menurunkan perplexity LLM bila dikombinasikan. <b>infini-gram mini</b> (Xu dkk., arXiv 2506.12229; v1 13 Jun 2025) memakai FM-index berukuran 44% korpus, mengindeks 83 TB teks internet dalam 99 hari dengan satu node CPU 128 vCPU, dan menemukan kontaminasi benchmark hingga 74,2% (GSM8K); topik kontaminasi milik <a href="../m40-evaluasi/index.html#s-kontaminasi-jenuh">M40</a>. <b>OLMoTrace</b> (Liu dkk., arXiv 2504.07096, demo ACL 2025) melacak potongan keluaran LM yang cocok persis dengan data latih multi-triliun token secara real time. Ledakan \(V^{n-1}\) diatasi dengan indeks terkompresi, bukan tabel. Pandangan "model bahasa = kompresor" juga kembali: Delétang dkk. (arXiv 2309.10668) melaporkan Chinchilla 70B mengompres patch ImageNet ke 43,4% dan LibriSpeech ke 16,4% ukuran mentah, lebih baik dari PNG (58,5%) dan FLAC (30,3%) <span class="claim" data-claim="resmi"></span>.</p>
+  <div class="callout industry">
+    <p><b>Praktik industri.</b> OLMoTrace menghubungkan miskonsepsi "LM menyimpan kalimat" dengan bukti: sebagian keluaran LLM memang cocok persis dengan data latih, sebagian besar tidak. Pencarian n-gram persis kini dipakai untuk audit data latih, deteksi kontaminasi benchmark, dan atribusi keluaran, sedangkan prediksinya diserahkan ke neural LM.</p>
+  </div>
+</section>
+
+<!-- ===================================================================== latihan -->
+<section class="sec" id="s-latihan" data-title="Latihan">
+  <h2>Latihan</h2>
+  <div class="exercise">
+    <h3>Latihan 3.1 — Hitung tangan, lalu cek</h3>
+    <div class="meta">±20 menit · kertas, lalu <code>code/entropy_tools.py</code></div>
+    <p>Untuk \(p = [0{,}6;\ 0{,}3;\ 0{,}1]\) dan \(q = [0{,}4;\ 0{,}4;\ 0{,}2]\), hitung \(H(p)\), \(H(p, q)\), \(D_{KL}(p\Vert q)\), \(D_{KL}(q\Vert p)\), dan perplexity \(2^{H(p)}\) dalam bit. Tulis surprisal setiap simbol dulu, lalu rata-ratakan. Cocokkan dengan fungsi <code>entropy</code>, <code>cross_entropy</code>, <code>kl</code>, dan <code>perplexity</code>, atau dengan lab Entropy (jumlah simbol 3, seret batangnya).</p>
+    <p>Pertanyaan refleksi: arah KL mana yang lebih besar, dan simbol mana yang paling menyumbang selisihnya?</p>
+    <div class="accept"><b>Kriteria selesai:</b> angka tanganmu sama dengan keluaran fungsi sampai 3 desimal, dan kamu bisa menjelaskan selisih kedua arah KL dari surprisal per simbol.</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 3.2 — Kneser–Ney tangan</h3>
+    <div class="meta">±25 menit · kertas, lalu <code>code/ngram_lm.py</code></div>
+    <p>Tambahkan kalimat "dewi melihat ayam" ke korpus lima kalimat di bagian smoothing. Hitung ulang \(N_{1+}(\bullet\ \text{ayam})\), banyaknya tipe bigram, \(P_{\text{cont}}(\text{ayam})\), \(\lambda(\text{melihat})\), dan \(P_{KN}(\text{ayam} \mid \text{melihat})\) dengan d = 0,75. Lalu cocokkan dengan <code>NGramLM(2, "kn")</code> dan dengan NLTK <code>KneserNeyInterpolated(2, discount=0.75)</code> (lihat fungsi <code>nltk_check</code>).</p>
+    <div class="accept"><b>Kriteria selesai:</b> tiga hasil (tangan, NGramLM, NLTK) sama sampai 6 desimal, dan \(\sum_w P_{KN}(w \mid \text{melihat}) = 1\).</div>
+  </div>
+  <div class="exercise">
+    <h3>Latihan 3.3 — Mesin Shannon di Python</h3>
+    <div class="meta">±30 menit · <code>code/ngram_lm.py --bahasa-mini</code></div>
+    <p>Jalankan tabel perplexity Bahasa Mini untuk orde 1–5 dengan add-1, add-0,01, dan Kneser–Ney. Gambar perplexity terhadap orde bersama garis lantai 2,921 dan kolom \(F_n\). Jelaskan dalam tiga kalimat mengapa add-1 memburuk di orde tinggi, memakai angka penyebut \(\sum_v C(h\,v) + kV\) pada satu konteks yang jarang.</p>
+    <div class="accept"><b>Kriteria selesai:</b> grafikmu memuat lima titik per smoothing, garis lantai, dan penjelasan yang menyebut berapa bagian massa yang dipindahkan add-1 pada konteks yang terlihat sekali.</div>
+  </div>
+  <h3>Kode pendamping</h3>
+  <p>Semua skrip ada di <code>modules/m03-probabilitas-ngram/code/</code> dan dijalankan dari folder modul dengan Python venv kursus. Keluaran nyatanya ada di <code>code/README.md</code>.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Berkas</th><th>Isi</th><th>Label</th></tr></thead>
+      <tbody>
+        <tr><td><code>entropy_tools.py</code></td><td>surprisal, entropy, cross-entropy, KL, perplexity, softmax, log-sum-exp + <code>assert</code> + demo PyTorch</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>ngram_lm.py</code></td><td>kelas <code>NGramLM</code> (MLE, add-k, KN), korpus mini, tabel Bahasa Mini, sampel, cek NLTK</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>bahasa_mini_angka.py</code></td><td>chain rule eksak, entropy rate, prefiks per kedalaman, \(F_n\), KL per awalan</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>statistik_uu.py</code></td><td>Zipf, ledakan konteks, \(F_n\) karakter pada teks UU</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>buat_aset_uu28.py</code></td><td>membuat aset <code>teks-uu28-2014</code> dari PDF resmi</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+        <tr><td><code>cuplikan_*.py</code></td><td>lima cuplikan kode yang ditampilkan di halaman, persis sama isinya</td><td><span class="verif v-dijalankan">dijalankan</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ===================================================================== ringkasan -->
+<section class="sec" id="s-ringkasan" data-title="Ringkasan">
+  <h2>Ringkasan</h2>
+  <div class="takeaways">
+    <h3>Yang harus kamu bawa pulang</h3>
+    <ul>
+      <li>Language model = distribusi atas barisan token, difaktorkan autoregresif: \(P(w_{1..n}) = \prod_t P(w_t \mid w_{&lt;t})\), dengan <code>&lt;/s&gt;</code> agar semua panjang kalimat berjumlah 1. Chain rule tidak berasumsi apa pun.</li>
+      <li>MLE kategorikal = frekuensi relatif; meminimalkan NLL rata-rata = meminimalkan cross-entropy terhadap data = meminimalkan KL. Gradien terhadap logit = \(q - y\).</li>
+      <li>\(H(p, q) = H(p) + D_{KL}(p\Vert q) \ge H(p)\). KL tidak simetris dan bukan jarak.</li>
+      <li>Perplexity = \(2^{\text{bit}} = e^{\text{nat}}\) = jumlah pilihan efektif. Model seragam: PPL = V, loss awal ≈ ln V. Bandingkan hanya pada tokenizer dan data uji yang sama; lintas tokenizer pakai BPC/BPB.</li>
+      <li>Ada lantai: entropy rate sumber. Bahasa Mini: 1,5465 bit/token, PPL 2,9211, dihitung eksak.</li>
+      <li>Softmax hanya peduli selisih logit; temperature meratakan atau menajamkan tanpa menambah pengetahuan. Hitung di ruang log: log-sum-exp, <code>log_softmax</code>, <code>F.cross_entropy</code> dengan logit.</li>
+      <li>N-gram = chain rule + asumsi Markov + MLE. Tanpa smoothing, satu hitungan nol membuat PPL ∞; Kneser–Ney memakai continuation probability dan tetap menjadi baseline klasik terbaik.</li>
+      <li>Tiga batas n-gram: sparsity (Zipf dan \(V^{n-1}\)), tidak ada generalisasi antar kata, konteks pendek. Ketiganya dijawab embedding (M07), neural LM (M08), dan attention (M09–M10).</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="s-kuis" data-title="Kuis" data-no-done>
+  <h2>Kuis pemahaman</h2>
+  <p class="muted">Pilih satu jawaban; penjelasan muncul setelah menjawab. Skor tersimpan di progres modul.</p>
+  <div id="quiz"></div>
+</section>
+
+<section class="sec" id="s-video" data-title="Video pilihan" data-no-done>
+  <h2>Video pilihan</h2>
+  <p class="muted">Video dipilih karena isinya sesuai dengan bagian modul yang disebut. Judul, kanal, dan durasi sudah dicek dengan <code>tools/yt-verify.mjs</code> (24 Des 2026). Semua berbahasa Inggris.</p>
+  <div id="videos"></div>
+</section>
+
+<section class="sec" id="s-ref" data-title="Referensi" data-no-done>
+  <h2>Referensi &amp; bacaan lanjut</h2>
+  <ul id="refs"></ul>
+</section>
+
+<section class="sec" id="glossary" data-title="Glosarium" data-no-done>
+  <h2>Glosarium modul</h2>
+  <div id="glossary-list"></div>
+</section>
+
+</div><!-- /.doc -->
+</main>
+</div><!-- /.page -->
+
+<script src="../../assets/data/curriculum.js"></script>
+<script src="../../assets/data/glossary-all.js"></script>
+<script src="../../assets/data/search-index.js"></script>
+<script src="../../assets/js/core/course.js"></script>
+<script src="../../assets/vendor/katex/katex.min.js"></script>
+<script src="../../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../../assets/vendor/three/three.min.js"></script>
+<script src="../../assets/vendor/three/OrbitControls.js"></script>
+<script src="../../assets/js/lib/plot2d.js"></script>
+<script src="../../assets/js/lib/viz3d.js"></script>
+<script src="../../assets/js/lib/txt.js"></script>
+<script src="../../assets/models/teks-uu28-2014.js"></script>
+<script src="data.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>

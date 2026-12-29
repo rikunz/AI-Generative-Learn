@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<!-- v-self-attention (M10): satu langkah self-attention, angka demi angka. 100 detik, tanpa suara.
+     Storyboard: research/R10-self-attention.md §8. Data: contoh §2.2 (sidecar contoh_qkv), sama dengan Lab 10.1:
+     "budi makan nasi", d = 4, Q/K/V diberikan langsung (di model nyata Q = XW_Q, dst.).
+     Semua angka dihitung ulang di halaman ini dan dicocokkan dengan sidecar (lihat CEK di bawah). -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Satu langkah self-attention, angka demi angka</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; } .eq { font-size: 64px; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-self-attention" data-width="1920" data-height="1080" data-duration="100">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="100"></canvas>
+  <div class="kick clip" data-start="0" data-duration="100"><b>M10</b><span>Self-Attention &amp; Multi-Head Attention</span></div>
+  <div class="foot clip" data-start="0" data-duration="100">contoh Lab 10.1 · d = 4</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, seg } = K;
+
+/* ---------- data R10 §2.2 dan hitungannya ---------- */
+const TOK = ['budi', 'makan', 'nasi'], D = 4, SQ = Math.sqrt(D);
+const Q = [[1, 0, 1, 0], [0, 1, 0, 1], [1, 1, 0, 0]], Kk = [[1, 0, 0, 0], [0, 1, 0, 1], [1, 0, 1, 0]], V = [[2, 0, 0, 1], [0, 2, 0, 1], [0, 0, 2, 1]];
+const dotv = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+const S = Q.map((q) => Kk.map((k) => dotv(q, k))), S2 = S.map((r) => r.map((v) => v / SQ));
+const softmax = (r) => { const m = Math.max(...r.filter(isFinite)), e = r.map((v) => (isFinite(v) ? Math.exp(v - m) : 0)), z = e.reduce((a, b) => a + b, 0); return e.map((v) => v / z); };
+const A = S2.map(softmax), O = A.map((a) => [0, 1, 2, 3].map((d) => a.reduce((s, w, j) => s + w * V[j][d], 0)));
+const S2c = S2.map((r, i) => r.map((v, j) => (j > i ? -Infinity : v))), Ac = S2c.map(softmax), Oc = Ac.map((a) => [0, 1, 2, 3].map((d) => a.reduce((s, w, j) => s + w * V[j][d], 0)));
+const EXP = S2[0].map(Math.exp), ZS = EXP.reduce((a, b) => a + b, 0);
+// CEK terhadap sidecar R10 contoh_qkv (toleransi 1e-6)
+const CEK = [[A[0], [0.307196, 0.186324, 0.50648]], [O[0], [0.614392, 0.372647, 1.012961, 1]], [Ac[1], [0.268941, 0.731059, 0]], [Oc[1], [0.537883, 1.462117, 0, 1]]].every(([a, b]) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6));
+if (!CEK) throw new Error('angka tidak cocok dengan sidecar R10');
+
+/* ---------- teks layar ---------- */
+Kit.title('Setiap token bertanya ke semua token', 0.2, 9.6);
+Kit.sub('Tiga token Bahasa Mini, vektor 4 angka. Angkanya sama dengan Lab 10.1, jadi setiap langkah bisa kamu ulangi sendiri.', 0.9, 9.6);
+Kit.title('Tiga proyeksi: query, key, value', 10.1, 23.6);
+Kit.sub('Di model nyata Q = XW<sub>Q</sub>, K = XW<sub>K</sub>, V = XW<sub>V</sub>. Di contoh ini ketiganya diberikan langsung supaya bisa dihitung tangan.', 10.6, 23.6);
+Kit.title('Skor = dot product query dengan setiap key', 24.1, 39.6);
+Kit.sub('Satu sel = satu pasangan (query baris i, key token j). Sembilan sel memberi matriks skor QKᵀ berukuran 3 × 3.', 24.6, 39.6);
+Kit.title('Bagi √d = 2 agar skor tidak terlalu besar', 40.1, 49.6);
+Kit.sub('Tanpa pembagi, skor membesar bersama d, softmax menjadi hampir one-hot, dan gradien melemah (Lab 10.2).', 40.6, 49.6);
+Kit.title('Softmax: skor menjadi bobot berjumlah 1', 50.1, 63.6);
+Kit.sub('Setiap baris dipangkatkan e lalu dibagi jumlahnya. Baris budi paling banyak melihat nasi (0,506).', 50.6, 63.6);
+Kit.title('Keluaran = rata-rata berbobot value', 64.1, 79.6);
+Kit.sub('Kolom terakhir V sengaja diisi 1 untuk semua token. Keluarannya selalu 1, bukti bahwa bobot satu baris berjumlah 1.', 64.6, 79.6);
+Kit.title('Causal mask: tidak boleh melihat masa depan', 80.1, 91.6);
+Kit.sub('Skor di atas diagonal diganti −∞ sebelum softmax. budi hanya melihat dirinya sendiri, jadi keluarannya = value-nya sendiri.', 80.6, 91.6);
+Kit.title('Itu satu langkah self-attention', 92.1, 100);
+Kit.sub('Satu baris rumus, empat operasi: dot product, skala, softmax, rata-rata berbobot. Sisanya (multi-head, MLP, residual) dibangun di atasnya.', 92.6, 100);
+Kit.eq('O = \\operatorname{softmax}\\!\\left(\\frac{QK^{\\top}}{\\sqrt{d_k}} + M\\right) V', 92.8, 100, { left: '465px', top: '330px' });
+
+/* ---------- tabel Q, K, V di kiri ---------- */
+const TX = 120, CW = 58, CH = 42, TY = { Q: 268, K: 448, V: 628 }, TCOL = { Q: C.cyan, K: C.ora, V: C.gre };
+function table(name, M, y, col, a, hlRow = -1, hlA = 0) {
+  alpha(a, () => {
+    T(name === 'Q' ? 'Q (query)' : name === 'K' ? 'K (key)' : 'V (value)', TX, y, { mono: true, size: 20, w: 800, color: col });
+    M.forEach((r, i) => {
+      const yy = y + 34 + i * CH; T(TOK[i], TX, yy + CH / 2, { mono: true, size: 17, w: 650, color: C.ink2 });
+      r.forEach((v, j) => { const x = TX + 96 + j * CW; box(x, yy + 3, CW - 6, CH - 6, 7, C.panel2, C.line2, 1.5); T(String(v), x + (CW - 6) / 2, yy + CH / 2 + 1, { mono: true, size: 20, w: 800, color: C.ink, align: 'center' }); });
+    });
+    if (hlRow >= 0 && hlA > 0) alpha(hlA, () => box(TX - 8, y + 34 + hlRow * CH, 96 + 4 * CW + 10, CH, 9, null, col, 3));
+  });
+}
+
+/* ---------- matriks 3 × 3 di tengah ---------- */
+const MX = 720, MY = 330, MCW = 130, MCH = 78;
+const heat = (v, lo, hi, col) => { const u = clamp((v - lo) / Math.max(1e-9, hi - lo)); const c = col.match(/\w\w/g).map((h) => parseInt(h, 16)); return `rgba(${c[0]},${c[1]},${c[2]},${0.10 + 0.55 * u})`; };
+/** cells: fungsi (i, j) → {txt, v, show, col, grey} */
+function matrix(title, cells, a, opt = {}) {
+  alpha(a, () => {
+    T(title, MX, MY - 58, { size: 22, w: 750, color: C.ink2 });
+    TOK.forEach((tk, j) => T(tk, MX + 110 + j * MCW + MCW / 2, MY - 20, { mono: true, size: 17, w: 700, color: C.ora, align: 'center' }));
+    T('key →', MX + 110 + 3 * MCW + 10, MY - 20, { size: 15, w: 650, color: C.mut });
+    TOK.forEach((tk, i) => {
+      const y = MY + i * MCH; T(tk, MX, y + MCH / 2, { mono: true, size: 17, w: 700, color: C.cyan });
+      for (let j = 0; j < 3; j++) {
+        const x = MX + 110 + j * MCW, c = cells(i, j); box(x + 4, y + 4, MCW - 8, MCH - 8, 10, c.grey ? 'rgba(80,88,104,.35)' : c.show > 0 ? c.bg : C.panel2, C.line2, 1.5);
+        if (c.show > 0) alpha(c.show, () => T(c.txt, x + MCW / 2, y + MCH / 2 + 1, { mono: true, size: c.size || 26, w: 800, color: c.grey ? C.mut : C.ink, align: 'center' }));
+      }
+    });
+    T('query ↓', MX - 4, MY + 3 * MCH + 22, { size: 15, w: 650, color: C.mut });
+    if (opt.hlRow >= 0) alpha(opt.hlA || 1, () => box(MX + 106, MY + opt.hlRow * MCH, 3 * MCW + 8, MCH, 12, null, C.acc, 3));
+    if (opt.hlCell) alpha(opt.hlCell[2], () => box(MX + 110 + opt.hlCell[1] * MCW, MY + opt.hlCell[0] * MCH, MCW, MCH, 12, null, C.yel, 3.5));
+  });
+}
+
+/* ---------- adegan ---------- */
+function tokens(t) {
+  const A0 = fade(t, 0.6, 10.6, 0.5, 0.6); if (A0 <= 0) return;
+  alpha(A0, () => TOK.forEach((tk, i) => { const a = seg(t, 1.0 + 0.5 * i, 1.6 + 0.5 * i), x = 560 + i * 280; alpha(a, () => { box(x, 470, 220, 96, 18, 'rgba(242,95,180,.14)', C.acc, 3); T(tk, x + 110, 520, { mono: true, size: 44, w: 800, color: C.ink, align: 'center' }); T(`token ${i + 1}`, x + 110, 600, { size: 18, w: 650, color: C.mut, align: 'center' }); }); }));
+  alpha(fade(t, 3.6, 10.6, 0.5, 0.6), () => { T('setiap token membuat satu query, satu key, dan satu value', 960, 680, { size: 26, w: 650, color: C.ink2, align: 'center' }); });
+}
+function qkv(t) {
+  const A0 = Math.min(seg(t, 10.6, 11.4), 1 - seg(t, 91.8, 92.6)); if (A0 <= 0) return;
+  // sorotan baris saat menghitung skor
+  const ci = cellAt(t), act = t >= 24.8 && t < 39.0 && ci >= 0, hi = act ? Math.floor(ci / 3) : -1, hj = act ? ci % 3 : -1;
+  const vHl = t >= 65 && t < 79.5 ? 1 : 0;
+  table('Q', Q, TY.Q, TCOL.Q, A0 * seg(t, 11.0, 11.8), hi, act ? 1 : 0);
+  table('K', Kk, TY.K, TCOL.K, A0 * seg(t, 11.8, 12.6), hj, act ? 1 : 0);
+  table('V', V, TY.V, TCOL.V, A0 * seg(t, 12.6, 13.4));
+  if (vHl) alpha(A0 * fade(t, 65, 79.5), () => box(TX - 10, TY.V - 18, 96 + 4 * CW + 14, 34 + 3 * CH + 26, 12, null, C.gre, 2.5));
+  alpha(A0 * fade(t, 14.0, 23.8, 0.6, 0.5), () => {
+    box(720, 300, 1080, 330, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('dari mana Q, K, V?', 750, 340, { size: 22, w: 750, color: C.ink2 });
+    seq([['q', C.cyan], ['(budi) = x(budi) · W_', C.ink2], ['Q', C.cyan], ['   k', C.ora], ['(budi) = x(budi) · W_', C.ink2], ['K', C.ora], ['   v', C.gre], ['(budi) = x(budi) · W_', C.ink2], ['V', C.gre]], 750, 400, { size: 21 });
+    T('Tiga matriks bobot yang dilatih. Vektor token yang sama diproyeksikan tiga kali:', 750, 460, { size: 20, w: 600, color: C.mut });
+    T('query = "apa yang kucari", key = "apa yang kutawarkan", value = "isi yang kuberikan".', 750, 492, { size: 20, w: 600, color: C.mut });
+    T('Bila Q = K = V = X, skor jadi simetris dan tiap token biasanya paling cocok dengan dirinya sendiri.', 750, 552, { size: 20, w: 600, color: C.ink2 });
+    T('Proyeksi terpisah memungkinkan relasi yang tidak simetris.', 750, 584, { size: 20, w: 600, color: C.ink2 });
+  });
+}
+const CELL0 = 25.0, CELLD = 1.45;
+const cellAt = (t) => (t < CELL0 ? -1 : Math.min(8, Math.floor((t - CELL0) / CELLD)));
+function scores(t) {
+  // adegan 3–7: satu matriks yang berubah isi
+  const A0 = Math.min(seg(t, 24.2, 25.0), 1 - seg(t, 91.8, 92.6)); if (A0 <= 0) return;
+  const ci = cellAt(t), shown = (i, j) => (t >= 39.0 ? 1 : seg(t, CELL0 + (i * 3 + j) * CELLD + 0.25, CELL0 + (i * 3 + j) * CELLD + 0.65));
+  let title, cells, opt = {};
+  if (t < 41.4) { title = 'skor QKᵀ'; cells = (i, j) => ({ txt: fx(S[i][j], 0), show: shown(i, j), bg: heat(S[i][j], 0, 2, C.yel) }); if (t < 39.0 && ci >= 0) opt.hlCell = [Math.floor(ci / 3), ci % 3, 1]; }
+  else if (t < 50.6) { const u = seg(t, 41.6, 43.0); title = u < 0.5 ? 'skor QKᵀ' : 'skor / √4'; cells = (i, j) => ({ txt: u < 0.5 ? fx(S[i][j], 0) : fx(S2[i][j], 1), show: Math.abs(1 - 2 * u) * 0.9 + 0.1, bg: heat(lerp(S[i][j], S2[i][j], u), 0, lerp(2, 1, u), C.yel) }); }
+  else if (t < 80.4) {
+    const rowFill = (i) => (i === 0 ? seg(t, 55.2, 56.0) : seg(t, 58.0 + 0.8 * (i - 1), 58.6 + 0.8 * (i - 1)));
+    title = 'bobot A = softmax per baris'; cells = (i, j) => { const f = rowFill(i); return f > 0 ? { txt: fx(A[i][j], 3), show: f, bg: heat(A[i][j], 0, 0.6, C.vio) } : { txt: fx(S2[i][j], 1), show: 0.55, bg: heat(S2[i][j], 0, 1, C.yel) }; };
+    if (t < 58.0 || (t >= 64.4 && t < 79.6)) opt = { hlRow: 0, hlA: t < 58 ? fade(t, 50.8, 58.0) : fade(t, 64.4, 79.6) };
+  } else {
+    const m = seg(t, 81.2, 82.6), r = seg(t, 84.0, 85.4);
+    title = r < 0.5 ? 'skor / √4 + mask' : 'bobot A dengan causal mask';
+    cells = (i, j) => { const up = j > i; if (up && m > 0) return { txt: '−∞', show: m, grey: true, size: 28 }; if (r > 0) return { txt: fx(Ac[i][j], 3), show: r, bg: heat(Ac[i][j], 0, 1, C.vio) }; return { txt: fx(S2[i][j], 1), show: 1, bg: heat(S2[i][j], 0, 1, C.yel) }; };
+    if (t > 86.4) opt = { hlRow: 0, hlA: fade(t, 86.4, 91.8) };
+  }
+  matrix(title, cells, A0, opt);
+  // kolom Σ = 1 di kanan matriks bobot
+  // hanya saat sel berisi bobot (bukan skor ter-mask): A di adegan 5–6, A kausal sesudah dinormalkan ulang
+  const sA = t < 80.4 ? seg(t, 60.8, 61.6) : seg(t, 84.8, 85.4);
+  if (t >= 56 && t < 91.8 && !(t >= 80.0 && t < 84.8)) alpha(A0 * sA * (t < 80.4 ? 1 - seg(t, 79.6, 80.0) : 1), () => TOK.forEach((_, i) => T('Σ = 1', MX + 110 + 3 * MCW + 18, MY + i * MCH + MCH / 2, { mono: true, size: 18, w: 700, color: C.gre })));
+}
+function sidePanel(t) {
+  // panel kanan: rincian hitungan sesuai adegan
+  const X = 1300, Y = 300, W = 520;
+  // adegan 3: dot product sel aktif
+  const a3 = fade(t, 25.0, 39.6, 0.4, 0.5);
+  if (a3 > 0) alpha(a3, () => {
+    box(X, Y, W, 330, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    const ci = Math.max(0, cellAt(t)), i = Math.floor(ci / 3), j = ci % 3;
+    T(`sel (${TOK[i]}, ${TOK[j]})`, X + 26, Y + 40, { size: 22, w: 750, color: C.yel });
+    seq([['q(', C.cyan], [TOK[i], C.cyan], [') · k(', C.ink2], [TOK[j], C.ora], [')', C.ink2]], X + 26, Y + 92, { size: 22 });
+    const terms = Q[i].map((q, d) => `${q}·${Kk[j][d]}`).join(' + ');
+    T(`= ${terms}`, X + 26, Y + 146, { mono: true, size: 22, w: 700, color: C.ink2 });
+    T(`= ${S[i][j]}`, X + 26, Y + 200, { mono: true, size: 34, w: 800, color: C.yel });
+    T('suku yang tidak nol hanya di dimensi', X + 26, Y + 262, { size: 17, w: 600, color: C.mut });
+    T('tempat query dan key sama-sama 1', X + 26, Y + 288, { size: 17, w: 600, color: C.mut });
+  });
+  // adegan 4: pembagi
+  const a4 = fade(t, 41.0, 49.8, 0.4, 0.5);
+  if (a4 > 0) alpha(a4, () => {
+    box(X, Y, W, 330, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('d = 4 → √d = 2', X + 26, Y + 50, { mono: true, size: 30, w: 800, color: C.yel });
+    T('baris budi: [1, 0, 2] → [0,5; 0; 1]', X + 26, Y + 118, { mono: true, size: 20, w: 700, color: C.ink2 });
+    T('Var(q · k) tumbuh sebanding d.', X + 26, Y + 180, { size: 20, w: 600, color: C.ink2 });
+    T('Dibagi √d, variansnya kembali ±1', X + 26, Y + 212, { size: 20, w: 600, color: C.ink2 });
+    T('berapa pun d-nya.', X + 26, Y + 244, { size: 20, w: 600, color: C.ink2 });
+  });
+  // adegan 5: softmax baris budi
+  const a5 = fade(t, 50.8, 63.8, 0.4, 0.5);
+  if (a5 > 0) alpha(a5, () => {
+    box(X, Y, W, 420, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('softmax baris budi', X + 26, Y + 40, { size: 22, w: 750, color: C.acc });
+    S2[0].forEach((v, j) => alpha(seg(t, 51.4 + 0.7 * j, 52.0 + 0.7 * j), () => seq([[`e^${fx(v, 1)}`, C.ink2], [' = ', C.mut], [fx(EXP[j], 4), C.ink]], X + 26, Y + 92 + j * 40, { size: 21 })));
+    alpha(seg(t, 53.6, 54.2), () => seq([['jumlah = ', C.mut], [fx(ZS, 4), C.ink]], X + 26, Y + 222, { size: 21 }));
+    // batang bobot
+    A[0].forEach((w, j) => { const a = seg(t, 55.2 + 0.3 * j, 56.0 + 0.3 * j), x0 = X + 130, y = Y + 280 + j * 40; T(TOK[j], X + 26, y, { mono: true, size: 18, w: 700, color: C.ora }); box(x0, y - 13, 300, 26, 6, C.panel2, null); alpha(a, () => { box(x0, y - 13, 300 * w * a / 0.6 > 300 ? 300 : (300 * w * a) / 0.6, 26, 6, C.vio, null); T(fx(w, 3), x0 + 310, y, { mono: true, size: 18, w: 800, color: C.ink }); }); });
+  });
+  // adegan 6: keluaran budi sebagai tumpukan value
+  const a6 = fade(t, 64.6, 79.8, 0.4, 0.5);
+  if (a6 > 0) alpha(a6, () => {
+    box(X, Y - 10, W, 540, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('keluaran baris budi', X + 22, Y + 30, { size: 22, w: 750, color: C.acc });
+    const CC = [C.cyan, C.ora, C.gre];
+    A[0].forEach((w, j) => alpha(seg(t, 65.4 + 0.9 * j, 66.0 + 0.9 * j), () => seq([[j ? '+ ' : '  ', C.mut], [fx(w, 3), CC[j]], [' × [', C.ink2], [V[j].join(', '), C.ink], ['] ', C.ink2], [`(${TOK[j]})`, C.mut]], X + 22, Y + 80 + j * 40, { size: 19 })));
+    alpha(seg(t, 68.6, 69.2), () => seq([['= [', C.ink2], [O[0].map((v) => fx(v, 3)).join('; '), C.yel], [']', C.ink2]], X + 22, Y + 210, { size: 21 }));
+    // batang tumpuk per dimensi
+    const bx = X + 70, bw = 340, sc = bw / 1.1;
+    ['d0', 'd1', 'd2', 'd3'].forEach((dn, d) => {
+      const y = Y + 270 + d * 46; T(dn, X + 22, y, { mono: true, size: 18, w: 700, color: C.ink2 }); let acc = 0;
+      A[0].forEach((w, j) => { const part = w * V[j][d], a = seg(t, 70.0 + 0.6 * j, 70.8 + 0.6 * j); if (part > 0) { alpha(a, () => box(bx + acc * sc, y - 14, part * sc * a, 28, 4, CC[j], null)); acc += part * a; } });
+      alpha(seg(t, 72.2, 72.8), () => T(fx(O[0][d], 3), bx + bw + 14, y, { mono: true, size: 18, w: 800, color: C.ink }));
+    });
+    alpha(seg(t, 73.4, 74.0), () => { T('d3 = 0,307 + 0,186 + 0,506 = 1', X + 22, Y + 470, { mono: true, size: 18, w: 700, color: C.gre }); T('keluaran makan dan nasi dihitung dengan cara yang sama', X + 22, Y + 504, { size: 16, w: 600, color: C.mut }); });
+  });
+  // adegan 7: keluaran kausal
+  const a7 = fade(t, 86.2, 91.8, 0.4, 0.5);
+  if (a7 > 0) alpha(a7, () => {
+    box(X, Y, W, 330, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('baris budi sesudah mask', X + 26, Y + 40, { size: 22, w: 750, color: C.acc });
+    seq([['bobot = [', C.ink2], [Ac[0].map((v) => fx(v, 0)).join('; '), C.yel], [']', C.ink2]], X + 26, Y + 100, { size: 22 });
+    seq([['keluaran = [', C.ink2], [Oc[0].map((v) => fx(v, 0)).join('; '), C.yel], [']', C.ink2]], X + 26, Y + 150, { size: 22 });
+    T('= value budi sendiri', X + 26, Y + 196, { size: 20, w: 650, color: C.gre });
+    seq([['makan: bobot [', C.ink2], [Ac[1].slice(0, 2).map((v) => fx(v, 3)).join('; '), C.ink], ['; 0]', C.ink2]], X + 26, Y + 256, { size: 19 });
+    T('nasi (token terakhir) tidak berubah', X + 26, Y + 294, { size: 18, w: 600, color: C.mut });
+  });
+}
+
+/* adegan 8: empat operasi di bawah rumus */
+function outro(t) {
+  const A0 = seg(t, 93.6, 94.4); if (A0 <= 0) return;
+  const OPS = [['1', 'QKᵀ', 'dot product', C.yel], ['2', '÷ √d_k', 'skala', C.yel], ['3', 'softmax', 'per baris', C.vio], ['4', '· V', 'rata-rata berbobot', C.gre]];
+  alpha(A0, () => {
+    OPS.forEach(([n, f, s, col], i) => { const a = seg(t, 94.0 + 0.5 * i, 94.5 + 0.5 * i), x = 250 + i * 365; alpha(a, () => { box(x, 680, 330, 104, 16, 'rgba(20,24,33,.94)', col, 2.5); T(n, x + 34, 732, { size: 30, w: 900, color: col, align: 'center' }); T(f, x + 66, 714, { mono: true, size: 24, w: 800, color: C.ink }); T(s, x + 66, 752, { size: 19, w: 650, color: C.ink2 }); }); });
+    alpha(seg(t, 96.2, 96.8), () => T('M = causal mask: 0 di diagonal dan di bawahnya, −∞ di atasnya', 960, 826, { size: 21, w: 650, color: C.mut, align: 'center' }));
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); tokens(t); qkv(t); scores(t); sidePanel(t); outro(t); });
+Kit.done();
+</script>
+</body>
+</html>

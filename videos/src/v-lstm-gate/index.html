@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<!-- v-lstm-gate (M08): LSTM 2 unit berbobot rancangan tangan mengingat simbol pertama sampai tanda tutup. 90 detik, tanpa suara.
+     Storyboard: research/R08-rnn-lstm.md §8. Bobot dan forward: R08 §7.4 (nn.LSTM(5, 2), urutan gate PyTorch i, f, g, o),
+     disalin dari VAI.m08.core.gate di modules/m08-rnn-lstm/labs.js supaya angkanya identik dengan lab-lstm-gate.
+     Vektor uji (R08 §7.4, torch 2.16 float64): "AxByB]" → c = [0,99867; 1,0], h = [0,76078; 0,76134] → "A". -->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>LSTM gate demi gate</title>
+<link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../common/video.css">
+<style>#cv { position: absolute; left: 0; top: 0; } .eq { font-size: 48px; }</style>
+</head>
+<body>
+<div id="root" data-composition-id="v-lstm-gate" data-width="1920" data-height="1080" data-duration="90">
+  <canvas id="cv" class="clip" width="1920" height="1080" data-start="0" data-duration="90"></canvas>
+  <div class="kick clip" data-start="0" data-duration="90"><b>M08</b><span>Neural Language Model, RNN, LSTM &amp; GRU</span></div>
+  <div class="foot clip" data-start="0" data-duration="90">nn.LSTM(5, 2) · bobot rancangan tangan</div>
+</div>
+<script src="../../vendor/gsap.min.js"></script>
+<script src="../../../assets/vendor/katex/katex.min.js"></script>
+<script src="../common/kit.js"></script>
+<script src="../common/kanvas.js"></script>
+<script>
+const { lerp, clamp } = Kit, PI = Math.PI, g = document.getElementById('cv').getContext('2d');
+const K = Kanvas(g), { C, MONO, T, seq, box, arrow, dot, line, fade, alpha, nf, fx, seg } = K;
+
+/* ---------- LSTM rancangan R08 §7.4 (salinan VAI.m08.core.gate) ---------- */
+const sig = (z) => 1 / (1 + Math.exp(-z)), tanh = Math.tanh, TOK = ['A', 'B', 'x', 'y', ']'];
+const params = (K1 = 8, K2 = 10) => { const K3 = 5, K4 = 8, KS = 8, WIS = -21, Wih = Array.from({ length: 8 }, () => [0, 0, 0, 0, 0]), Whh = Array.from({ length: 8 }, () => [0, 0]), b = new Array(8).fill(0); b[0] = K1; Whh[0][1] = WIS; b[1] = KS; b[2] = K2; b[3] = -KS; Wih[4][0] = K3; Wih[4][1] = -K3; b[5] = KS; Wih[6][4] = 2 * K4; b[6] = -K4; b[7] = KS; return { Wih, Whh, b }; };
+const run = (seq) => { const { Wih, Whh, b } = params(); let h = [0, 0], c = [0, 0]; const tr = []; for (let t = 0; t < seq.length; t++) { const x = TOK.indexOf(seq[t]), a = b.map((bb, r) => bb + (x >= 0 ? Wih[r][x] : 0) + Whh[r][0] * h[0] + Whh[r][1] * h[1]); const i = [sig(a[0]), sig(a[1])], f = [sig(a[2]), sig(a[3])], gg = [tanh(a[4]), tanh(a[5])], og = [sig(a[6]), sig(a[7])]; const cp = c, hp = h; c = [f[0] * c[0] + i[0] * gg[0], f[1] * c[1] + i[1] * gg[1]]; h = [og[0] * tanh(c[0]), og[1] * tanh(c[1])]; tr.push({ tok: seq[t], preI: a[0], i, f, g: gg, o: og, c, h, cp, hp }); } return tr; };
+const SEQ = Array.from('AxByB]'), TR = run(SEQ), LASTS = TR[TR.length - 1];
+const jawab = (hm) => (hm > 0.01 ? 'A' : hm < -0.01 ? 'B' : 'tidak tahu');
+const TS = [11.0, 25.0, 39.0, 53.0, 58.6, 67.0]; // waktu mulai tiap langkah
+const stepAt = (t) => { let k = -1; TS.forEach((s, j) => { if (t >= s) k = j; }); return k; };
+/** nilai unit m yang sedang tampil: transisi halus 1,4 detik dari langkah sebelumnya */
+const ZERO = { i: [0, 0], f: [0, 0], g: [0, 0], o: [0, 0], c: [0, 0], h: [0, 0] };
+function cur(t) {
+  const k = stepAt(t); if (k < 0) return { k, u: 0, s: ZERO, p: ZERO };
+  const s = TR[k], p = k > 0 ? TR[k - 1] : ZERO, u = seg(t, TS[k] + 0.3, TS[k] + 1.7);
+  const L = (key, j) => lerp(p[key][j], s[key][j], u);
+  return { k, u, s, p, v: { i: L('i', 0), f: L('f', 0), g: L('g', 0), o: L('o', 0), cIn: k > 0 ? TR[k - 1].c[0] : 0, c: lerp(k > 0 ? TR[k - 1].c[0] : 0, s.c[0], seg(t, TS[k] + 1.2, TS[k] + 2.6)), h: lerp(k > 0 ? TR[k - 1].h[0] : 0, s.h[0], seg(t, TS[k] + 2.0, TS[k] + 3.2)), hs: lerp(p.h[1], s.h[1], seg(t, TS[k] + 2.0, TS[k] + 3.2)) } };
+}
+const fv = (v, row) => (row === 'g' ? fx(v, 4) : row === 'c' || row === 'h' || row === 'hs' ? fx(v, 4) : fx(v, 5)); // i, f, o: 5 desimal (0,99995 / 0,00034)
+
+/* ---------- teks layar ---------- */
+Kit.title('Tugas: ingat simbol pertama sampai ]', 0.2, 9.6);
+Kit.sub('Sekuens: simbol pertama (A atau B), pengecoh, lalu ]. Saat ] datang, jawabannya harus simbol pertama. Bobot LSTM 2 unit ini dirancang tangan.', 0.9, 9.6);
+Kit.title('Langkah pertama: memori diisi +1', 10.1, 23.6);
+Kit.sub('Langkah 1 (A): bendera s masih 0, jadi gerbang input i terbuka penuh dan memori c diisi kandidat g = +1.', 10.6, 23.6);
+Kit.title('Pintu tulis tertutup, forget gate menyimpan', 24.1, 37.6);
+Kit.sub(`Langkah 2 (x): bendera sudah menyala, i menutup ke ${fx(TR[1].i[0], 4)}. Forget gate f = ${fx(TR[1].f[0], 5)} membuat memori hampir tidak berubah.`, 24.6, 37.6);
+Kit.title('Pengecoh B hampir tidak masuk', 38.1, 51.6);
+Kit.sub(`Langkah 3 (B): kandidat g = −1, tetapi i = ${fx(TR[2].i[0], 4)}, jadi hampir tidak ada yang tertulis. Memori turun dari ${fx(TR[1].c[0], 4)} ke ${fx(TR[2].c[0], 4)}, bukan berbalik.`, 38.6, 51.6);
+Kit.title('Memori disimpan, belum ditampilkan', 52.1, 65.6);
+Kit.sub(`Langkah 4–5: memori tetap ≈ ${fx(TR[4].c[0], 3)}. Output gate o = ${fx(TR[4].o[0], 4)}, jadi h hampir 0: isinya disimpan, belum ditampilkan.`, 52.6, 65.6);
+Kit.title('Output gate membuka memori: jawaban A', 66.1, 79.6);
+Kit.sub(`Langkah 6 (]): o terbuka, h = ${fx(LASTS.o[0], 4)} × tanh(${fx(LASTS.c[0], 4)}) = ${fx(LASTS.h[0], 3)}. Karena h > 0,01, jawabannya ${jawab(LASTS.h[0])}.`, 66.6, 79.6);
+Kit.title('Tiga gerbang, tiga keputusan', 80.1, 90);
+Kit.sub('f memilih apa yang diingat, i kapan menulis, o kapan menampilkan. Pada LSTM sungguhan ketiganya dipelajari dari data; di sini dirancang tangan.', 80.6, 90);
+const EQ = (a, b, c) => `\\begin{aligned} c_t &= ${a}{f_t \\odot c_{t-1}} + ${b}{i_t \\odot g_t} \\\\ h_t &= ${c}{o_t} \\odot \\tanh(c_t) \\end{aligned}`;
+const HL = (col) => `\\textcolor{${col}}`, NO = '';
+Kit.eq(EQ(HL(C.gre), NO, NO), 80.6, 83.6, { left: '170px', top: '330px' });
+Kit.eq(EQ(NO, HL(C.cyan), NO), 83.6, 86.6, { left: '170px', top: '330px' });
+Kit.eq(EQ(NO, NO, HL(C.vio)), 86.6, 90, { left: '170px', top: '330px' });
+
+/* ---------- strip token ---------- */
+function tokens(t) {
+  const A = seg(t, 0.8, 1.4); if (A <= 0) return;
+  const k = stepAt(t), X0 = 110, Y = 250, W = 92, GAP = 18;
+  alpha(A, () => {
+    SEQ.forEach((s, j) => { const a = seg(t, 1.0 + 0.45 * j, 1.5 + 0.45 * j), x = X0 + j * (W + GAP), now = j === k, done = j < k; alpha(a, () => { box(x, Y - 32, W, 64, 12, now ? 'rgba(242,95,180,.22)' : C.panel2, now ? C.acc : done ? C.line2 : C.line2, now ? 3 : 2); T(s, x + W / 2, Y + 2, { mono: true, size: 34, w: 800, color: done ? C.mut : C.ink, align: 'center' }); T(`t = ${j + 1}`, x + W / 2, Y + 50, { mono: true, size: 15, w: 600, color: C.mut, align: 'center' }); }); });
+    const lx = X0 + 6 * (W + GAP) + 14; alpha(seg(t, 3.4, 4.0), () => { T('di ], jawab', lx, Y - 14, { size: 19, w: 700, color: C.yel }); T('simbol pertama', lx, Y + 14, { size: 19, w: 700, color: C.yel }); });
+  });
+}
+
+/* ---------- sel LSTM unit m ---------- */
+const BELT = 452;
+function gateBox(x, y, name, fn, v, col, signed, label, a = 1) {
+  alpha(a, () => {
+    box(x - 50, y - 70, 100, 140, 12, 'rgba(20,24,33,.96)', col, 2.5);
+    T(name, x, y - 48, { size: 28, w: 800, color: col, align: 'center' });
+    T(fn, x, y - 22, { mono: true, size: 15, w: 600, color: C.mut, align: 'center' });
+    const bx = x - 15, by = y - 6, bw = 30, bh = 62;
+    box(bx, by, bw, bh, 5, C.panel2, C.line2, 1);
+    if (!signed) { const hh = bh * clamp(v); if (hh > 0.4) box(bx, by + bh - hh, bw, hh, 4, col, null); }
+    else { const mid = by + bh / 2, hh = (bh / 2) * Math.min(1, Math.abs(v)); if (hh > 0.4) box(bx, v >= 0 ? mid - hh : mid, bw, hh, 3, v >= 0 ? C.gre : C.red, null); line(bx - 5, mid, bx + bw + 5, mid, C.mut, 1.5); }
+    T(label, x, y + 92, { mono: true, size: 19, w: 750, color: C.ink, align: 'center' });
+  });
+}
+const op = (x, y, s, col = C.ink2) => { dot(x, y, 22, 'rgba(20,24,33,.98)', col, 2.5); T(s, x, y + 1, { size: 24, w: 800, color: col, align: 'center' }); };
+const valBox = (x, y, w, lab, v, col) => { box(x - w / 2, y - 30, w, 60, 12, 'rgba(20,24,33,.96)', col, 2.5); T(lab, x, y - 48, { mono: true, size: 18, w: 700, color: col, align: 'center' }); T(fx(v, 4), x, y + 2, { mono: true, size: 24, w: 800, color: C.ink, align: 'center' }); };
+function cell(t) {
+  const A = Math.min(seg(t, 3.6, 4.8), 1 - 0.92 * seg(t, 80.0, 80.8)); if (A <= 0) return;
+  const st = cur(t), v = st.v || { i: 0, f: 0, g: 0, o: 0, cIn: 0, c: 0, h: 0, hs: 0 }, k = st.k;
+  alpha(A, () => {
+    box(110, 330, 880, 540, 18, 'rgba(20,24,33,.55)', C.line);
+    T('sel LSTM, unit m (memori)', 134, 358, { size: 19, w: 700, color: C.mut });
+    // ban berjalan c
+    const cw = 4 + 6 * clamp(Math.abs(v.c));
+    line(270, BELT, 378, BELT, C.acc, cw); line(422, BELT, 568, BELT, C.acc, cw); line(612, BELT, 718, BELT, C.acc, cw);
+    arrow(700, BELT, 724, BELT, C.acc, 3, 14);
+    valBox(195, BELT, 150, 'c(t−1)', v.cIn, C.acc); valBox(800, BELT, 150, 'c(t)', v.c, C.acc);
+    op(400, BELT, '×', C.gre); op(590, BELT, '+', C.ink2);
+    T('jalur aditif: ∂c(t)/∂c(t−1) = f', 430, BELT - 46, { size: 17, w: 650, color: C.acc });
+    // gerbang
+    const GY = 700, gBlink = k === 2 ? 0.5 + 0.5 * Math.cos((t - TS[2]) * 9) * (1 - seg(t, TS[2] + 2.5, TS[2] + 3.5)) : 1;
+    line(400, GY - 70, 400, BELT + 24, C.gre, 2.5); arrow(400, GY - 72, 400, BELT + 26, C.gre, 2.5, 13);
+    op(590, 570, '×', C.ink2); line(520, GY - 70, 574, 586, C.cyan, 2.5); line(660, GY - 70, 606, 586, C.yel, 2.5); arrow(590, 546, 590, BELT + 26, C.ink2, 2.5, 13);
+    gateBox(400, GY, 'f', 'σ (lupa)', v.f, C.gre, false, fv(v.f, 'f'));
+    gateBox(520, GY, 'i', 'σ (tulis)', v.i, C.cyan, false, fv(v.i, 'i'));
+    alpha(gBlink, () => gateBox(660, GY, 'g', 'tanh', v.g, k === 2 && t < TS[2] + 3.5 ? C.red : C.yel, true, fv(v.g, 'g')));
+    // keluaran: tanh(c) × o → h
+    line(800, BELT + 30, 800, 512, C.acc, 2.5); box(762, 512, 76, 34, 8, 'rgba(20,24,33,.98)', C.line2, 2); T('tanh', 800, 530, { mono: true, size: 16, w: 700, color: C.ink2, align: 'center' });
+    op(800, 650, '×', C.vio); line(800, 546, 800, 628, C.ink2, 2.5); line(870, 650, 822, 650, C.vio, 2.5);
+    gateBox(920, GY, 'o', 'σ (tampil)', v.o, C.vio, false, fv(v.o, 'o'));
+    line(800, 672, 800, 706, C.ora, 2.5); arrow(800, 700, 800, 722, C.ora, 2.5, 13);
+    box(740, 724, 120, 56, 12, 'rgba(20,24,33,.96)', C.ora, 2.5); T('h_m', 800, 742, { mono: true, size: 15, w: 700, color: C.ora, align: 'center' }); T(fx(v.h, 4), 800, 764, { mono: true, size: 20, w: 800, color: C.ink, align: 'center' });
+    // bendera s: mengendalikan gerbang tulis i (garis putus melengkung di atas kotak f)
+    const on = clamp(v.hs / 0.76); dot(205, 640, 26, `rgba(246,196,69,${0.12 + 0.75 * on})`, C.yel, 2.5); T('s', 205, 641, { size: 22, w: 800, color: on > 0.5 ? '#1a1300' : C.yel, align: 'center' });
+    T('bendera s', 205, 690, { size: 17, w: 700, color: C.yel, align: 'center' }); T(`h_s = ${fx(v.hs, 4)}`, 205, 716, { mono: true, size: 17, w: 700, color: C.ink2, align: 'center' });
+    g.save(); g.strokeStyle = C.yel; g.lineWidth = 2.2; g.setLineDash([7, 6]); g.beginPath(); g.moveTo(230, 628); g.quadraticCurveTo(350, 548, 462, 642); g.stroke(); g.restore(); arrow(452, 634, 468, 648, C.yel, 2.2, 12);
+    T('pra-aktivasi i = 8 − 21 · h_s', 134, 830, { size: 17, w: 650, color: C.yel });
+    if (k >= 0) T(`= ${fx(TR[k].preI, 2)}`, 134, 856, { mono: true, size: 17, w: 700, color: C.ink2 });
+    // masukan langkah ini
+    if (k >= 0) T(`x(t) = ${SEQ[k]}`, 560, 846, { mono: true, size: 20, w: 750, color: C.ink, align: 'left' });
+  });
+}
+
+/* ---------- peta panas jejak ---------- */
+const ROWS = [['i_m', 'i', 0, C.cyan], ['f_m', 'f', 0, C.gre], ['g_m', 'g', 0, C.yel], ['o_m', 'o', 0, C.vio], ['c_m', 'c', 0, C.acc], ['h_m', 'h', 0, C.ora], ['h_s', 'h', 1, C.yel]];
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+function heat(t) {
+  const A = seg(t, 4.2, 5.2); if (A <= 0) return;
+  alpha(A, () => {
+    box(1060, 250, 760, 370, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('jejak gate per langkah (unit m dan bendera s)', 1086, 282, { size: 19, w: 650, color: C.mut });
+    const X0 = 1180, CW = 104, Y0 = 336, RH = 38;
+    SEQ.forEach((s, j) => T(s, X0 + j * CW + CW / 2, 312, { mono: true, size: 20, w: 800, color: C.ink2, align: 'center' }));
+    ROWS.forEach(([lab, key, unit, col], r) => {
+      const y = Y0 + r * RH; T(lab, 1086, y, { mono: true, size: 18, w: 700, color: col });
+      SEQ.forEach((s, j) => {
+        const a = seg(t, TS[j] + 1.6, TS[j] + 2.4), x = X0 + j * CW; box(x + 3, y - RH / 2 + 3, CW - 6, RH - 6, 6, C.panel2, null);
+        if (a <= 0) return; const v = TR[j][key][unit], signed = key === 'g' || key === 'c' || key === 'h', mag = signed ? Math.min(1, Math.abs(v)) : clamp(v), rgb = hex(signed ? (v >= 0 ? C.gre : C.red) : col);
+        alpha(a, () => { box(x + 3, y - RH / 2 + 3, CW - 6, RH - 6, 6, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${0.08 + 0.55 * mag})`, null); T(fv(v, key === 'h' && unit ? 'hs' : key), x + CW / 2, y + 1, { mono: true, size: 16, w: 700, color: C.ink, align: 'center' }); });
+      });
+    });
+    const k = stepAt(t); if (k >= 0) { const x = X0 + k * CW; box(x + 1, Y0 - RH / 2, CW - 2, RH * ROWS.length, 8, null, C.acc, 2.5); }
+  });
+}
+
+/* ---------- grafik c_m + kotak jawaban ---------- */
+function bottom(t) {
+  const A = seg(t, 4.6, 5.6); if (A <= 0) return;
+  alpha(A, () => {
+    box(1060, 650, 440, 220, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('memori c_m per langkah', 1084, 680, { size: 18, w: 650, color: C.mut });
+    const x0 = 1110, x1 = 1470, sy = (v) => 790 - v * 70, sx = (j) => x0 + (j / 6) * (x1 - x0);
+    line(x0, sy(0), x1, sy(0), C.line2, 1.5); line(x0, sy(1), x1, sy(1), 'rgba(139,149,169,.18)', 1, [5, 5]); line(x0, sy(-1), x1, sy(-1), 'rgba(139,149,169,.18)', 1, [5, 5]);
+    T('1', x0 - 10, sy(1), { mono: true, size: 14, w: 600, color: C.mut, align: 'right' }); T('0', x0 - 10, sy(0), { mono: true, size: 14, w: 600, color: C.mut, align: 'right' }); T('−1', x0 - 10, sy(-1), { mono: true, size: 14, w: 600, color: C.mut, align: 'right' });
+    const pts = [[0, 0]]; TR.forEach((s, j) => { if (t >= TS[j] + 1.2) pts.push([j + 1, lerp(j ? TR[j - 1].c[0] : 0, s.c[0], seg(t, TS[j] + 1.2, TS[j] + 2.6))]); });
+    g.strokeStyle = C.acc; g.lineWidth = 3; g.beginPath(); pts.forEach(([j, v], q) => (q ? g.lineTo(sx(j), sy(v)) : g.moveTo(sx(j), sy(v)))); g.stroke(); pts.forEach(([j, v]) => dot(sx(j), sy(v), 4.5, C.acc));
+    const hi = t > 52.4 && t < 66 ? fade(t, 52.6, 66, 0.5, 0.5) : 0; if (hi > 0) alpha(hi, () => T(`datar: ${fx(TR[2].c[0], 4)} → ${fx(TR[4].c[0], 4)}`, x1, sy(1) - 22, { mono: true, size: 16, w: 700, color: C.acc, align: 'right' }));
+    // jawaban
+    box(1530, 650, 290, 220, 18, 'rgba(20,24,33,.94)', C.line2, 2);
+    T('jawaban di ]', 1554, 680, { size: 18, w: 650, color: C.mut });
+    const k = stepAt(t), done = k === 5 && t > TS[5] + 3.2, ans = done ? jawab(LASTS.h[0]) : '?';
+    const pa = done ? seg(t, TS[5] + 3.2, TS[5] + 3.8) : 1;
+    alpha(pa, () => T(ans, 1675, 768, { size: done ? 92 : 72, w: 900, color: done ? C.gre : C.mut, align: 'center' }));
+    T(done ? `h_m = ${fx(LASTS.h[0], 3)} > 0,01` : 'aturan: h_m > 0,01 → A', 1675, 842, { mono: true, size: 15, w: 650, color: C.ink2, align: 'center' });
+  });
+}
+
+/* ---------- adegan 7: label tiga gerbang ---------- */
+function outro(t) {
+  const A = seg(t, 80.2, 80.8); if (A <= 0) return;
+  alpha(A, () => {
+    box(110, 330, 880, 540, 18, 'rgba(14,17,24,.97)', C.line);
+    const items = [['f', 'apa yang diingat', C.gre, 80.6], ['i', 'kapan menulis', C.cyan, 83.6], ['o', 'kapan menampilkan', C.vio, 86.6]];
+    items.forEach(([n, s, col, a0], j) => alpha(seg(t, a0 + 0.3, a0 + 0.9), () => { const y = 640 + j * 62; dot(200, y, 20, 'rgba(20,24,33,.98)', col, 3); T(n, 200, y + 1, { size: 24, w: 800, color: col, align: 'center' }); T(s, 236, y, { size: 30, w: 700, color: C.ink }); }));
+  });
+}
+
+Kit.onFrame((t) => { g.clearRect(0, 0, 1920, 1080); tokens(t); cell(t); heat(t); bottom(t); outro(t); });
+Kit.done();
+</script>
+</body>
+</html>
