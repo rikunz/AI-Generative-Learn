@@ -69,6 +69,8 @@
   const body = D.body;
   const ROOT = (body && body.dataset.root) || '';
   VAI.root = ROOT;
+  // ikon tab; favicon.ico di akar situs menjadi cadangan untuk browser yang memintanya sendiri
+  if (!$('link[rel~="icon"]')) { const l = D.createElement('link'); l.rel = 'icon'; l.type = 'image/svg+xml'; l.href = ROOT + 'assets/favicon.svg'; D.head.appendChild(l); }
   const MID = body && body.dataset.module;
   const MOD = C.modules.find((m) => m.id === MID) || null;
   const MODNUM = MOD ? parseInt(MOD.code.slice(1), 10) : null;
