@@ -622,10 +622,10 @@
   };
 
   /* ---------------- hosting ---------------- */
-  // Dua alamat ini diisi saat kursus dipasang online. Kosong = kursus hanya dipakai lokal.
-  //   video   : folder publik berisi v-*.mp4, mis. 'https://video.contoh.com/ai-generative/' (MP4 tidak ikut repo git)
+  // Alamat untuk versi online. Kosong = tidak ada.
+  //   video   : folder publik berisi v-*.mp4, bucket R2 (MP4 tidak ikut repo git)
   //   aiVoice : akar situs kursus AI Voice; bila kosong, tautan ke kursus itu menjadi teks biasa di versi online
-  const HOSTING = { video: '', aiVoice: '' };
+  const HOSTING = { video: 'https://learning-videos.rikunz.online/ai-generative/', aiVoice: '' };
   const LOKAL = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   const garis = (u) => u.replace(/\/*$/, '/');
   // Online: putar dari HOSTING.video. Lokal: putar videos/*.mp4; bila berkasnya tidak ada (hasil git clone), pindah ke HOSTING.video.

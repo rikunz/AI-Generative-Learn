@@ -2,6 +2,8 @@
 
 Kursus interaktif berbahasa Indonesia tentang generative AI untuk teks: dari vektor kata dan attention sampai Transformer, Mixture of Experts, reasoning model, LLM multimodal, dan praktik industri. Semua halaman berupa HTML statis yang berjalan di browser, online maupun offline.
 
+**Buka versi online: https://ai-generative.rikunz.online/**
+
 - 47 modul (M00–M46) dalam 9 bagian, ±132 jam materi.
 - 267 lab interaktif (52 di antaranya 3D), 618 soal kuis, 839 istilah glosarium, dan 59 video bernarasi.
 - Istilah teknis tetap dalam bahasa Inggris. Pembaca yang dituju: AI engineer pemula yang ingin mampu membangun dan membedah LLM.
